@@ -1078,9 +1078,14 @@ pub(super) fn rewrite<'a>(
             // occurrence stays as it was.
             KernelTermNode::Call { .. } | KernelTermNode::BoolCast { .. } => {
                 let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
-                match rewrite.shared_machine_operand(term) {
+                let value = rewrite.shared_machine_operand(term);
+                match value {
                     Some(value) if rewrite.refusal().is_none() => value,
-                    _ => term.clone(),
+                    // A declined walk still reads the refusal it may carry.
+                    _ => {
+                        let _ = rewrite.refusal();
+                        term.clone()
+                    }
                 }
             }
             KernelTermNode::MachineIf { arguments } => {
