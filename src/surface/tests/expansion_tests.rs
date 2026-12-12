@@ -30288,9 +30288,8 @@ fn a_sum_reading_entry_memory_is_retyped_at_its_base() {
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    // A logical read through `e == old(s->p) + i` after writing `s->p[i] = v`
-    // rewrites `e` to the entry-base pointer sum, exercising retyping of
-    // `old(s->p) + i` on the base.
+    // Reading through the saved pointer after the indexed write requires
+    // rewriting `e` to the pointer sum returned by `at`.
     let write_c = r#"
 struct E { unsigned long v; };
 struct S { int *p; struct E e; };
@@ -30320,16 +30319,31 @@ void set_indexed(struct S* s, uint64 i, int32 v) {
     close();
 }
 "#;
-    let write_sources = [("set_indexed.c", write_c)];
-    let write_verified = verify_c_sources(write_click, &write_sources).unwrap();
-    let write_expanded =
-        expand_checked_grouped_claim(write_click, &write_verified, "set_indexed").unwrap();
-    assert!(
-        write_expanded.contains("old((s->p as (int32 *))) + i"),
-        "{write_expanded}"
-    );
-    without_implicit_solve(|| verify_c_sources(&write_expanded, &write_sources))
-        .unwrap_or_else(|error| panic!("{error}\n{write_expanded}"));
+    // While s->p is borrowed its current value still names the base. Once
+    // the owner clears the field, the saved pointer needs the entry read.
+    let cleared_c = write_c.replace("s->p[i] = v;", "s->p[i] = v; s->p = 0;");
+    let cleared_click = write_click
+        .replace("int32 v) {\n    views s->p;", "int32 v) {\n    owns s->p;")
+        .replace("    step();", "    step();\n    step();");
+    for (program, proof, expected) in [
+        (
+            write_c,
+            write_click,
+            "rewrite(e, ((s->p + i) as (int32 *)))",
+        ),
+        (
+            cleared_c.as_str(),
+            cleared_click.as_str(),
+            "old((s->p as (int32 *))) + i",
+        ),
+    ] {
+        let sources = [("set_indexed.c", program)];
+        let verified = verify_c_sources(proof, &sources).unwrap();
+        let expanded = expand_checked_grouped_claim(proof, &verified, "set_indexed").unwrap();
+        assert!(expanded.contains(expected), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+            .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    }
 }
 
 #[test]
