@@ -83,6 +83,12 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
         }
         return;
     }
+    // A numeric observation of an address walks the address it retains, as
+    // the shared `IntegerAddress` arm does, without building its word.
+    if let Some(address) = machine.observed_address() {
+        collect_shared_address_carriers(address, variables);
+        return;
+    }
     // Integer and Boolean conversion roots are walked as stored, like the
     // same conversions below a shared root.
     collect_machine_operand_carriers(machine.operand_view_preserving_casts(), variables);
@@ -13517,6 +13523,32 @@ mod tests {
         assert_eq!(inner.program_values, expected.program_values);
         assert_eq!(inner.integer, expected.integer);
         assert_eq!(inner.algebraic, expected.algebraic);
+    }
+
+    /// A numeric observation of an address walks the address it retains:
+    /// the same carriers as its written `IntegerAddress` word, with no visit
+    /// to the written-word walker.
+    #[test]
+    fn an_address_observation_walks_its_retained_address() {
+        use crate::kernel::AddressObjectClass;
+        let _session = VerificationSession::enter();
+        let offset = Variable(1_007_490);
+        let address = Address::new("observed_cell".into(), AddressOffset::variable(offset));
+        let word = OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
+        let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, word.clone());
+        assert!(machine.observed_address().is_some());
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms.clone();
+            collect_machine_carriers(&machine, &mut carriers);
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms;
+            collect_bitvector_carriers(&word, &mut expected);
+            assert!(carriers.program_values.contains(&offset));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
     }
 
     #[test]
