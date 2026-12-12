@@ -9771,6 +9771,25 @@ impl<'a> TermRewrite<'a> {
     fn float_word(&mut self, operand: FloatOperandView<'_>) -> OldMachineTerm {
         let written = operand.written_operand().expect("float operand");
         let Some((from, to)) = self.float_exact else {
+            // A shared literal or variable is a leaf: rewrite it as
+            // `bits()` rewrites its leaves, without the compound walk.
+            if let FloatOperandView::Shared(root) = operand
+                && let Some(variable) = match root.node() {
+                    KernelTermNode::FloatLiteral { .. } => Some(None),
+                    KernelTermNode::Variable(variable) => Some(Some(*variable)),
+                    _ => None,
+                }
+            {
+                match variable {
+                    Some(variable) => self.reserve_machine_variable_once(variable),
+                    None => self.reserve_source_variables(self.new_carrier_variables()),
+                }
+                return match self.rewrite_leaf(written) {
+                    Some(word) => word,
+                    None if self.checked_work_exhausted() => OldMachineTerm::constant(0),
+                    None => written.clone(),
+                };
+            }
             return self.bits(written);
         };
         let root = operand.retained_operand();
@@ -13751,6 +13770,48 @@ mod tests {
                 assert_eq!(carriers.pointer_terms, expected.pointer_terms);
                 assert_eq!(carriers.nodes, expected.nodes);
             }
+        }
+    }
+
+    #[test]
+    fn float_predicate_leaves_are_rewritten_as_leaves() {
+        use crate::kernel::KernelFloatType;
+        let _session = VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let ty = KernelType::Program(format.program_type());
+            let [a, b] =
+                [1_007_590, 1_007_591].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
+            let literal = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+                format.value(OldMachineTerm::constant(0x3f80_0000)),
+            ));
+            let written = |root: &KernelTerm| {
+                FloatOperandView::Shared(root)
+                    .written_operand()
+                    .unwrap()
+                    .clone()
+            };
+            let program_values = BTreeMap::from([(
+                Variable(1_007_590),
+                TypedProgramValueReplacement::Bitvector(written(&b)),
+            )]);
+            let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
+            let mut rewrite =
+                TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+            assert_eq!(
+                rewrite.float_word(FloatOperandView::Shared(&a)),
+                written(&b)
+            );
+            assert!(rewrite.replaced_anything());
+            assert!(rewrite.reserved_variables.contains(&Variable(1_007_590)));
+            let mut unchanged =
+                TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+            for root in [&b, &literal] {
+                assert_eq!(
+                    unchanged.float_word(FloatOperandView::Shared(root)),
+                    written(root)
+                );
+            }
+            assert!(!unchanged.replaced_anything());
         }
     }
 
