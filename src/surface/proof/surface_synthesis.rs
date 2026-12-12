@@ -15189,6 +15189,38 @@ fn synthesize_pointer_equality_operand(
                 arguments: vec![source, word],
             });
         }
+        // A rewritten masked expression may compute its address without a
+        // direct word read. Decode the recorded complete read for the domain.
+        if read.is_none()
+            && matches!(
+                bits.binary(),
+                Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, _))
+            )
+            && let Some(origin) = &read_origin
+            && matches!(origin.displacement.view(), OffsetView::Constant(0))
+            && let Some(source_word) = synthesize_point_read(
+                &origin.point,
+                &origin.defining_address,
+                ProgramType::UInt64,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+            && let Some(source) = synthesize_integer_pointer_cast(
+                source_word,
+                target_type,
+                pointee_struct.clone(),
+                None,
+                None,
+                false,
+            )
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
         let cast = if let Some(origin) = &split_origin
             && state
                 .program_point()
