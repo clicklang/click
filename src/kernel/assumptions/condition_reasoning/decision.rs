@@ -820,9 +820,7 @@ impl PureFactContext {
         direct_value()
             .or_else(|| self.exact_machine_comparison_value(view, format, relation, held_views))
             .or_else(|| self.decide_positive_decrement(view))
-            .or_else(|| {
-                self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
-            })
+            .or_else(|| self.decide_from_machine_order_facts(view, format, relation, held_views))
     }
 
     fn decide_simplified_machine_comparison(
@@ -832,17 +830,14 @@ impl PureFactContext {
     ) -> Option<bool> {
         let view = simplified.producer_view();
         let (format, relation, operands) = view.comparison()?;
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
-        (left == right)
+        operands[0]
+            .same_predicate_operand(operands[1])
             .then(|| relation.holds(0, 0))
             .or_else(original_value)
             .or_else(|| self.condition_facts.stored_value(simplified))
             .or_else(|| self.exact_machine_comparison_value(view, format, relation, operands))
             .or_else(|| self.decide_positive_decrement(view))
-            .or_else(|| {
-                self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
-            })
+            .or_else(|| self.decide_from_machine_order_facts(view, format, relation, operands))
     }
 
     /// Decides a pointer comparison false from what the context already
@@ -5404,6 +5399,87 @@ mod int32_equality_view_tests {
                         }
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                         decided += usize::from(expected);
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
+    }
+}
+
+#[cfg(test)]
+mod machine_order_view_tests {
+    use super::*;
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+
+    /// A typed promotion root is ordered from order facts as its written
+    /// cast word is, against constants the fact does not name, without
+    /// export for an order.
+    #[test]
+    fn a_typed_promotion_is_ordered_from_order_facts_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let orders = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ];
+        let mut decided = 0;
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_046_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = V::Shared(&root).written_predicate_operand().into_owned();
+            let condition = |relation, term: V<'_>, bound: u32| {
+                condition_for_operand_views(
+                    destination,
+                    relation,
+                    [term, V::Old(&OldMachineTerm::constant(bound))],
+                )
+            };
+            for fact_relation in orders {
+                let context = PureFactContext::new()
+                    .assume_condition_field(condition(fact_relation, V::Old(&word), 7), true);
+                for relation in orders {
+                    for bound in [3, 10] {
+                        let native = condition(relation, V::Old(&word), bound);
+                        let constant = OldMachineTerm::constant(bound);
+                        let decide = |operand| {
+                            context.decide_from_machine_order_facts(
+                                native.producer_view(),
+                                destination,
+                                relation,
+                                [operand, V::Old(&constant)],
+                            )
+                        };
+                        let expected = decide(V::Old(&word));
+                        let exports = KernelTermExport::machine_export_count();
+                        let typed = decide(V::Shared(&root));
+                        assert_eq!(
+                            KernelTermExport::machine_export_count(),
+                            exports,
+                            "{source:?} to {destination:?} {relation:?} {bound}"
+                        );
+                        assert_eq!(
+                            typed, expected,
+                            "{source:?} to {destination:?}: {fact_relation:?} 7, \
+                             query {relation:?} {bound}"
+                        );
+                        decided += usize::from(expected.is_some());
                     }
                 }
             }
