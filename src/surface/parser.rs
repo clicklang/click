@@ -3874,7 +3874,7 @@ impl Parser {
     }
 
     fn parse_segment_primary(&mut self) -> Result<(SyntaxTerm, ProgramExpression), ClickError> {
-        if let Some(expression) = self.take_local_binding_reference()? {
+        if let Some(expression) = self.take_binding_reference(false)? {
             let lowered = contract_expression_as_program_expression(&expression)
                 .ok_or_else(|| self.error("a C declaration reference must denote a C place"))?;
             return Ok((expression, lowered));
@@ -17831,57 +17831,11 @@ impl Parser {
         found
     }
 
-    /// A source literal object: `f.string_literal(i)` or `"file.c"::f.string_literal(i)`.
-    fn take_string_literal_reference(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
-        let start = self.position;
-        let first = match self.peek() {
-            Some(Token::Ident(name)) => (false, name.clone()),
-            Some(Token::String(name)) => (true, name.clone()),
-            _ => return Ok(None),
-        };
-        self.position += 1;
-        let (source, function) = if self.peek() == Some(&Token::ColonColon) {
-            self.position += 1;
-            let Some(Token::Ident(function)) = self.peek() else {
-                self.position = start;
-                return Ok(None);
-            };
-            let function = function.clone();
-            self.position += 1;
-            let source = if first.0 {
-                first.1.clone()
-            } else {
-                // Source aliases use the same qualification as C objects.
-                match self.lookup_source_alias(&first.1)? {
-                    Some(source) => source.clone(),
-                    None => {
-                        self.position = start;
-                        return Ok(None);
-                    }
-                }
-            };
-            (Some(source), function)
-        } else {
-            if first.0 {
-                self.position = start;
-                return Ok(None);
-            }
-            if let Some((alias, name)) = first.1.split_once("::") {
-                let Some(source) = self.lookup_source_alias(alias)?.cloned() else {
-                    self.position = start;
-                    return Ok(None);
-                };
-                (Some(source), name.to_string())
-            } else {
-                (None, first.1.clone())
-            }
-        };
-        if self.peek() != Some(&Token::Dot)
-            || self.peek_next() != Some(&Token::Ident("string_literal".into()))
-        {
-            self.position = start;
-            return Ok(None);
-        }
+    fn finish_string_literal_reference(
+        &mut self,
+        source: Option<String>,
+        function: String,
+    ) -> Result<SyntaxTerm, ClickError> {
         self.position += 2;
         self.expect(Token::LParen)?;
         let ordinal = self.expect_index("string literal ordinal")?;
@@ -17910,8 +17864,8 @@ impl Parser {
             .string_literal_values
             .get(&id)
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
-        Ok(Some(SyntaxTerm::ProgramExpression(
-            ProgramExpression::value(value.clone()),
+        Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            value.clone(),
         )))
     }
 
@@ -17948,7 +17902,10 @@ impl Parser {
         )))
     }
 
-    fn take_local_binding_reference(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
+    fn take_binding_reference(
+        &mut self,
+        allow_string_literal: bool,
+    ) -> Result<Option<SyntaxTerm>, ClickError> {
         let start = self.position;
         let first = match self.peek() {
             Some(Token::Ident(name)) => (false, name.clone()),
@@ -17992,6 +17949,14 @@ impl Parser {
                 (None, first.1.clone())
             }
         };
+        if allow_string_literal
+            && self.peek() == Some(&Token::Dot)
+            && self.peek_next() == Some(&Token::Ident("string_literal".into()))
+        {
+            return self
+                .finish_string_literal_reference(source, function)
+                .map(Some);
+        }
         // A file owns its static declarations directly; a function's statics
         // use the same tree selector as its parameters and automatic locals.
         if function == "static" && self.peek() == Some(&Token::LParen) {
@@ -18196,11 +18161,8 @@ impl Parser {
         if let Some(literal) = self.parse_struct_value_literal()? {
             return Ok(literal);
         }
-        if let Some(binding) = self.take_local_binding_reference()? {
+        if let Some(binding) = self.take_binding_reference(true)? {
             return Ok(binding);
-        }
-        if let Some(literal) = self.take_string_literal_reference()? {
-            return Ok(literal);
         }
         let start = self.position;
         if let Ok(region) = self.parse_code_region_ref()

@@ -227,7 +227,7 @@ fn frontend_temporaries_have_no_declaration_selector() {
         let mut parser = Parser::new(selector).unwrap();
         parser.local_bindings = bindings.clone();
         assert!(
-            parser.take_local_binding_reference().unwrap().is_none(),
+            parser.take_binding_reference(false).unwrap().is_none(),
             "{selector}"
         );
     }
@@ -329,4 +329,18 @@ fn aggregate_return_storage_round_trips_the_full_frame_identity() {
             "{invalid}"
         );
     }
+}
+
+#[test]
+fn only_contract_bindings_commit_to_a_qualified_literal_selector() {
+    let mut parser = Parser::new("file::f.string_literal(").unwrap();
+    let start = parser.position;
+    assert!(parser.take_binding_reference(true).unwrap().is_none());
+    assert_eq!(parser.position, start);
+    parser
+        .source_aliases
+        .insert("file".into(), "bindings.c".into());
+    assert!(parser.take_binding_reference(false).unwrap().is_none());
+    assert_eq!(parser.position, start);
+    assert!(parser.take_binding_reference(true).is_err());
 }
