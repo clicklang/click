@@ -869,6 +869,17 @@ impl Elaborator<'_> {
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
+        // A generated binder, such as one a defining equation binds an
+        // argument to, steps by its declared type's pointee.
+        if let Some(binder) = expression.generated_binder()
+            && let Some(pointee) = typing
+                .binding_click_type(&crate::surface::binders::SurfaceBinder::Generated(binder))
+                .as_ref()
+                .and_then(ClickType::interface_type)
+                .and_then(|ty| ty.to_kernel_type().pointee_type())
+        {
+            return Some(pointee);
+        }
         match expression {
             SyntaxTerm::Let {
                 value,
@@ -1442,6 +1453,14 @@ impl Elaborator<'_> {
     ) -> Result<Option<ClickType>, String> {
         if let Some(cast_type) = generics::explicit_cast_click_type(argument) {
             return Ok(Some(cast_type));
+        }
+        // A generated binder, such as a `let` a defining equation binds an
+        // argument to, has the type its binding declares.
+        if let Some(binder) = argument.generated_binder()
+            && let Some(click_type) = typing
+                .binding_click_type(&crate::surface::binders::SurfaceBinder::Generated(binder))
+        {
+            return Ok(Some(click_type));
         }
         match argument {
             SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {

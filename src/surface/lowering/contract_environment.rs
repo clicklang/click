@@ -242,7 +242,11 @@ pub(in crate::surface) fn program_value_matches_click_type(
 fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: InterfaceType) -> bool {
     let target = interface_type.to_kernel_type();
     if pointer {
-        return if matches!(interface_type, InterfaceType::ParameterPointer(_)) {
+        // A slice is a wide pointer of exactly its slice type.
+        return if matches!(
+            interface_type,
+            InterfaceType::ParameterPointer(_) | InterfaceType::Slice(_)
+        ) {
             ty == target
         } else {
             interface_type.is_pointer() && ty.pointer_types_compatible(target)
