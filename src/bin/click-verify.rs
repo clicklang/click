@@ -2017,9 +2017,10 @@ mod tests {
             .join("mdtests/loop_binder_instance_footprint_includes_its_memory.md");
         let report =
             entry_with([fixture.display().to_string()]).expect_err("the loop may write the cell");
-        assert!(report.contains("close()"), "{report}");
-        assert!(report.contains("close();"), "{report}");
-        assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
+        assert!(
+            report.contains("separate(loop(0).footprint, memory(occupied[start]))"),
+            "{report}"
+        );
         assert!(report.contains("i >= end"), "{report}");
     }
 

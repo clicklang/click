@@ -127,8 +127,8 @@ it but cannot write a needed intermediate fact in Click, use
 
 The first link that fails becomes the new `G`; go back to step 2.
 
-For one recorded transition, write
-`preserve(B, region);` under a read-equality goal.
+For one recorded transition, state the read equality with `have` and use
+`close()` once the footprint separation is in scope.
 The execution-produced footprint includes stores, call effects and releases;
 no free-specific rule is needed. Establish `separate(region.footprint, B)`
 by one of the two routes in the primitive-rule map's footprint row. The

@@ -148,6 +148,7 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
     }
     let { next: n } = unfold(w);
     have occupied[start] == at(pre, occupied[start]) by {
+        have separate(loop(0).footprint, memory(occupied[start]));
         close();
     }
     have n == i by close();
@@ -175,5 +176,5 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
 ```
 
 ```expect
-fail: preserve separation is not exactly available
+fail: could not establish `separate(loop(0).footprint, memory(occupied[start]))`
 ```

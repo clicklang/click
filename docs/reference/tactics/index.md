@@ -106,7 +106,8 @@ when the default misses or when a proof must not search.
 - **Equalities and states.** `rewrite(from, to)` rewrites the goal with an
   equality at the current state.
   To establish a fact after a state change, write `have Q;`. Its closer
-  searches for a frame proof. For explicit evidence, prove a read equality across a separated footprint and apply that equality with `rewrite`.
+  searches for a frame proof. For explicit evidence, prove a read equality
+  across a separated footprint and apply that equality with `rewrite`.
   A full pointer-value equality also rewrites displaced copies such as `p + i`,
   retaining their selected bounds. An equality of `address(p)` and `address(q)`
   supplies numeric addresses without transferring object identity or bounds.
@@ -2291,7 +2292,7 @@ type. `close()` looks up the selected observations and constructs their equality
 it does not reconstruct values from cached cells or memory derivations. This
 includes pointers whose address and provenance have different internal names.
 The direct check retains read observations while lowering the goal for
-the frame rule, then released. Nested applications have isolated tables. Ordinary
+the frame rule and releases them afterward. Nested applications have isolated tables. Ordinary
 checking does not retain these observations. Missing observations fail locally;
 no alias or history fallback runs.
 Pointer preservation also accepts address equality when the pointer domains

@@ -218,9 +218,9 @@ must not answer the next one's question.
 
 Bounded cell-source checking does not consult those version memos. Each hop
 records one actual transition; a warm history result cannot stand in for a
-sequence of transitions or change whether a simple step succeeds. Longer
-preservation arguments must be supplied explicitly, for example through
-`close()`. The cache-independence regression queries the same
+sequence of transitions or change whether a simple step succeeds. For longer
+proofs, establish each footprint separation and use `close()` to prove
+the equality across that transition. The cache-independence regression queries the same
 read before and after warming the naming cache and requires identical results.
 
 ## One rule, and its answers

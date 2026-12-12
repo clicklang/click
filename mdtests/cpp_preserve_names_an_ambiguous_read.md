@@ -1,8 +1,8 @@
-# Preserve names an ambiguous read at the footprint entry
+# A read indexed by a second read across a constructor call
 
-The goal reads `view.size` as well as the separated cell, so both endpoints of
-the footprint read two `int32` addresses. `close()` requires one, and its
-refusal says which endpoint reads more than one.
+The equality across region 3 involves both `view.size` and the array element.
+It closes, but the proof still needs to connect the returned reference to
+the entry value after the intervening assignment and cleanup.
 
 ```cpp filename=construct-assignment.cpp function=probe profile=normal_only
 int* identity(int* p) noexcept { return p; }
@@ -72,5 +72,5 @@ int32& probe(struct View& view, int32 n) {
 ```
 
 ```expect
-fail: preserve requires the goal to read one int32 address at the footprint entry, but it reads more than one there
+fail: `ensures result[0] == old(view.data[(view.size - 1)])` failed
 ```

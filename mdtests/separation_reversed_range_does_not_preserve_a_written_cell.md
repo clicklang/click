@@ -30,5 +30,5 @@ void overwrite(int32 *p) {
 ```
 
 ```expect
-fail: preserve requires the int32 cell the goal reads to lie within the separated range
+fail: could not establish `*p == old(*p)`
 ```

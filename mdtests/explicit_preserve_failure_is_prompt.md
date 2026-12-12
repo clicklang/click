@@ -82,5 +82,5 @@ void arena_write(struct region* region, int32 value, int32 k) {
 ```
 
 ```expect
-fail: preserve separation is not exactly available
+fail: could not establish `region->arena->occupied[k] == at(statement(2).entry, region->arena->occupied[k])`
 ```
