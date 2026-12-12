@@ -34,6 +34,15 @@ impl RetainedBool {
         Self::from_root(root)
     }
 
+    /// The Boolean word a rewrite of this word's root produced: a literal
+    /// stays a literal and any other byte-sized root is kept as written.
+    pub(in crate::kernel) fn from_rewritten_root(root: KernelTerm) -> Self {
+        if let Some((_, bits)) = MachineOperandView::Shared(&root).written_literal_bits() {
+            return Self::literal(bits & 0xff != 0);
+        }
+        Self::from_root(root)
+    }
+
     pub(in crate::kernel) fn from_match(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(ProgramType::Bool)
             && matches!(root.node(), KernelTermNode::Match(_)))
