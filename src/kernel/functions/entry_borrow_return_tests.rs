@@ -514,6 +514,7 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
         &post,
         &post,
         &function,
+        &[],
         None,
         &ConsumedCellReturns::default(),
         &facts,

@@ -2298,6 +2298,7 @@ fn execute_function_paths(
                         resource_transfer,
                         &argument_values,
                         true,
+                        &[],
                         budget,
                     )?
                 } else if function_changes_declared_resource_quantities(function) {
@@ -14923,6 +14924,7 @@ fn evaluate_function_return_resources(
     post_state: &ExecutionState,
     body_state: &ExecutionState,
     function: &ProgramFunction,
+    prepared_outputs: &[Option<ResourceFact>],
     allocation_creator: Option<&CreationEvents>,
     consumed_returns: &ConsumedCellReturns,
     assumptions: &PureFactContext,
@@ -14938,7 +14940,7 @@ fn evaluate_function_return_resources(
         post_state,
         function.name(),
         function.contract_interface(),
-        &[],
+        prepared_outputs,
         ReturnResourceComposition::BodyReturn {
             state: body_state,
             frame: caller_resources_after_requirements,
@@ -23125,6 +23127,7 @@ fn function_outcome_from_body_with_resource_transfer(
     transfer: &FunctionResourceTransfer,
     argument_values: &[impl ContractArgumentValue],
     reestablish_population_invariants: bool,
+    produced_members: &[&ResourceSpec],
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(
     FunctionOutcome,
@@ -23301,6 +23304,48 @@ fn function_outcome_from_body_with_resource_transfer(
     let output_resource_state = with_contract_argument_views(&state, function, argument_values);
     let entry_resource_state =
         with_contract_argument_views(caller_state, function, argument_values);
+    // Share the exact checked occurrence with return construction. In
+    // particular old(...) reads entry memory while result and current
+    // expressions use the published return and contract argument views.
+    let mut prepared_outputs = Vec::new();
+    if !produced_members.is_empty() {
+        prepared_outputs.resize(function.resource_ensures().len(), None);
+        for member in produced_members {
+            let index = function
+                .resource_ensures()
+                .iter()
+                .position(|spec| std::ptr::eq(spec, *member))
+                .expect("produced member is an output clause");
+            let fact = match evaluate_function_resource_spec_with_entry(
+                &entry_resource_state,
+                &output_resource_state,
+                member,
+                assumptions,
+                budget,
+            )? {
+                Ok(fact) => fact,
+                Err(error) => return Ok((FunctionOutcome::RuntimeError(error), obligations, None)),
+            };
+            if !matches_member_exchange(
+                &entry_resource_state,
+                &state,
+                &fact,
+                true,
+                false,
+                assumptions,
+            ) {
+                return Ok((
+                    FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
+                        "Requires produces {}",
+                        population_member_requirement(member)
+                    ))),
+                    obligations,
+                    None,
+                ));
+            }
+            prepared_outputs[index] = Some(fact);
+        }
+    }
     let mut transfer = transfer.clone();
     let ContractReturnResources {
         output_resources,
@@ -23324,6 +23369,7 @@ fn function_outcome_from_body_with_resource_transfer(
                 &output_resource_state,
                 &state,
                 function,
+                &prepared_outputs,
                 transfer.allocation_creator.as_ref(),
                 &transfer.consumed_cell_returns,
                 assumptions,
@@ -23606,6 +23652,87 @@ pub(crate) fn check_acquired_control_member_effects(
     Ok(Ok(()))
 }
 
+fn matches_member_exchange(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    expected_member: &ResourceFact,
+    produce: bool,
+    final_release: bool,
+    assumptions: &PureFactContext,
+) -> bool {
+    let expected_quantity = expected_member.owned_quantity_term().cloned();
+    let expected_description = match expected_member.resource() {
+        Resource::Composite { name, arguments } => Some(ResourceDescription::new(
+            name.clone(),
+            arguments.clone(),
+            ResourceFieldSchema::new(vec![]).expect("empty schema"),
+        )),
+        _ => None,
+    };
+    entry
+        .population_effects
+        .creation
+        .as_ref()
+        .zip(exit.population_effects.creation.as_ref())
+        .is_some_and(|(before, after)| {
+            if final_release {
+                expected_description.as_ref().is_some_and(|description| {
+                    let consumed =
+                        if expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1) {
+                            after.spent_imported_member_since(before, description)
+                        } else {
+                            expected_quantity.as_ref().is_some_and(|expected| {
+                                after
+                                    .imported_member_delta_since_entry(description)
+                                    .is_some_and(|(produce, actual)| {
+                                        (!produce
+                                            || crate::kernel::quantity_comparison_holds(
+                                                assumptions,
+                                                MachineIntegerType::Int32,
+                                                CompareRelation::Equal,
+                                                &actual,
+                                                &OldMachineTerm::constant(0),
+                                            ))
+                                            && crate::kernel::quantity_comparison_holds(
+                                                assumptions,
+                                                MachineIntegerType::Int32,
+                                                CompareRelation::Equal,
+                                                &actual,
+                                                expected,
+                                            )
+                                    })
+                            })
+                        };
+                    consumed && after.retired_imported_authority_since(before, description)
+                })
+            } else if let (Some(description), Some(expected_quantity)) =
+                (expected_description.as_ref(), expected_quantity.as_ref())
+            {
+                after
+                    .imported_member_delta_since_entry(description)
+                    .is_some_and(|(actual_produce, actual_quantity)| {
+                        (actual_produce == produce
+                            || crate::kernel::quantity_comparison_holds(
+                                assumptions,
+                                MachineIntegerType::Int32,
+                                CompareRelation::Equal,
+                                &actual_quantity,
+                                &OldMachineTerm::constant(0),
+                            ))
+                            && crate::kernel::quantity_comparison_holds(
+                                assumptions,
+                                MachineIntegerType::Int32,
+                                CompareRelation::Equal,
+                                &actual_quantity,
+                                expected_quantity,
+                            )
+                    })
+            } else {
+                false
+            }
+        })
+}
+
 fn contract_exit_outcome_with_boundary_transfer(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -23672,6 +23799,7 @@ fn contract_exit_outcome_with_boundary_transfer(
         };
         callee
     };
+    let mut produced_members = Vec::new();
     if authority_consumes_member_contract(function.contract_interface())
         || authority_produces_member_contract(function.contract_interface())
         || authority_final_release_contract(function.contract_interface())
@@ -23768,22 +23896,24 @@ fn contract_exit_outcome_with_boundary_transfer(
                 .into_iter()
                 .filter(|_| !quantity_exchange)
         {
-            let checked_member = if !produce {
-                checked_transfer.and_then(|receipt| {
-                    let index = function
-                        .resource_requires()
-                        .iter()
-                        .position(|spec| std::ptr::eq(spec, member_spec))?;
-                    receipt
-                        .transfer
-                        .consumed_inputs
-                        .iter()
-                        .find(|checked| checked.section_index == Some(index))
-                        .map(|checked| checked.fact.clone())
-                })
-            } else {
-                None
-            };
+            // A produced member can mention the converted return value.
+            // Check it with the ordinary return resources once that value is bound.
+            if produce {
+                produced_members.push(member_spec);
+                continue;
+            }
+            let checked_member = checked_transfer.and_then(|receipt| {
+                let index = function
+                    .resource_requires()
+                    .iter()
+                    .position(|spec| std::ptr::eq(spec, member_spec))?;
+                receipt
+                    .transfer
+                    .consumed_inputs
+                    .iter()
+                    .find(|checked| checked.section_index == Some(index))
+                    .map(|checked| checked.fact.clone())
+            });
             let expected_member = if let Some(member) = checked_member {
                 member
             } else {
@@ -23798,83 +23928,17 @@ fn contract_exit_outcome_with_boundary_transfer(
                     Err(error) => return Ok(Err(error)),
                 }
             };
-            let expected_quantity = expected_member.owned_quantity_term().cloned();
-            let expected_description = match expected_member.resource() {
-                Resource::Composite { name, arguments } => Some(ResourceDescription::new(
-                    name.clone(),
-                    arguments.clone(),
-                    ResourceFieldSchema::new(vec![]).expect("empty schema"),
-                )),
-                _ => None,
-            };
-            let exchanged = callee_state
-                .population_effects
-                .creation
-                .as_ref()
-                .zip(state.population_effects.creation.as_ref())
-                .is_some_and(|(before, after)| {
-                    if final_release {
-                        expected_description.as_ref().is_some_and(|description| {
-                            let consumed = if expected_quantity.as_ref().and_then(|q| q.as_const())
-                                == Some(1)
-                            {
-                                after.spent_imported_member_since(before, description)
-                            } else {
-                                expected_quantity.as_ref().is_some_and(|expected| {
-                                    after
-                                        .imported_member_delta_since_entry(description)
-                                        .is_some_and(|(produce, actual)| {
-                                            (!produce
-                                                || crate::kernel::quantity_comparison_holds(
-                                                    assumptions,
-                                                    MachineIntegerType::Int32,
-                                                    CompareRelation::Equal,
-                                                    &actual,
-                                                    &OldMachineTerm::constant(0),
-                                                ))
-                                                && crate::kernel::quantity_comparison_holds(
-                                                    assumptions,
-                                                    MachineIntegerType::Int32,
-                                                    CompareRelation::Equal,
-                                                    &actual,
-                                                    expected,
-                                                )
-                                        })
-                                })
-                            };
-                            consumed && after.retired_imported_authority_since(before, description)
-                        })
-                    } else if let (Some(description), Some(expected_quantity)) =
-                        (expected_description.as_ref(), expected_quantity.as_ref())
-                    {
-                        after
-                            .imported_member_delta_since_entry(description)
-                            .is_some_and(|(actual_produce, actual_quantity)| {
-                                (actual_produce == produce
-                                    || crate::kernel::quantity_comparison_holds(
-                                        assumptions,
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::Equal,
-                                        &actual_quantity,
-                                        &OldMachineTerm::constant(0),
-                                    ))
-                                    && crate::kernel::quantity_comparison_holds(
-                                        assumptions,
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::Equal,
-                                        &actual_quantity,
-                                        expected_quantity,
-                                    )
-                            })
-                    } else {
-                        false
-                    }
-                });
-            if !exchanged {
-                let requirement = population_member_requirement(member_spec);
+            if !matches_member_exchange(
+                &callee_state,
+                state,
+                &expected_member,
+                false,
+                final_release,
+                assumptions,
+            ) {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
-                    "Requires {} {requirement}",
-                    if produce { "produces" } else { "consumes" }
+                    "Requires consumes {}",
+                    population_member_requirement(member_spec)
                 ))));
             }
         }
@@ -23911,7 +23975,8 @@ fn contract_exit_outcome_with_boundary_transfer(
     // A quantity change that reaches a population
     // crosses the checked resource transfer; any other contract keeps the
     // ordinary exit, which returns the body's own resources.
-    if function_needs_outcome_resource_transfer(function)
+    if !produced_members.is_empty()
+        || function_needs_outcome_resource_transfer(function)
         || function_changes_declared_resource_quantities(function)
             && contract_reaches_population(function.contract_interface())
     {
@@ -23924,6 +23989,7 @@ fn contract_exit_outcome_with_boundary_transfer(
             transfer,
             &argument_values,
             true,
+            &produced_members,
             budget,
         )
         .map(Ok)
@@ -24139,6 +24205,7 @@ pub(super) fn apply_verified_contract_resource_transition(
                 &transfer,
                 &argument_values,
                 false,
+                &[],
                 budget,
             )
         },

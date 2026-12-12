@@ -156,6 +156,7 @@ fn body_returns_use_actual_joint_custody_for_their_output_partition() {
             &actual,
             &actual,
             &function,
+            &[],
             None,
             &ConsumedCellReturns::default(),
             &facts,
