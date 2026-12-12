@@ -4172,20 +4172,26 @@ fn fold_composite_resources_on_outcome_with_facts(
         let body_assumptions = pure_facts.assumptions().clone();
         let mut body_borrow_dependency = None;
         let mut temporary_unbound_views = Vec::new();
-        for contained in contained_clauses {
-            let contained = instantiate_resource_clause(contained, &substitutions).map_err(|message| {
+        let guard_children = if contained_clauses.is_empty() {
+            Vec::new()
+        } else {
+            crate::kernel::lower_composite_resource_contained(
+                guard_target.resource(),
+                crate::surface::verification::compiled_composite_resource_definitions(
+                    resource_environment,
+                    spec_definitions,
+                )?,
+                &guard_state,
+                pure_facts.assumptions(),
+            )
+            .map_err(|message| {
                 ClickError::new(format!(
-                    "`{claim_label}` path {path_index}: could not instantiate `fold({})` body view: {message}",
+                    "`{claim_label}` path {path_index}: could not lower `fold({})` body: {message}",
                     describe_resource_clause(resource)
                 ))
-            })?;
-            let lowered = lower_resource_clause_at_state_with_assumptions(
-                &contained,
-                parameter_binding,
-                &guard_state,
-                Some(FixedStateResult::Retained(&guard_result)),
-                pure_facts.assumptions(),
-            )?;
+            })?
+        };
+        for lowered in guard_children {
             if lowered.is_view()
                 && guard_state.fold_view_dependency(&lowered, &body_assumptions)
                     .map_err(|message| {
