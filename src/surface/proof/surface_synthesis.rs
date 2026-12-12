@@ -15098,6 +15098,24 @@ fn synthesize_pointer_equality_operand(
             _ => (bits.written_read_point(), MachineIntegerType::UInt64, None),
         };
         let read_origin = value.complete_word_read_origin();
+        // A nominal cast can keep a proof binder's domain while its numeric
+        // word still names the entry read.
+        if pointee_struct.is_some()
+            && mask_on_left.is_none()
+            && read
+                .as_ref()
+                .is_some_and(|(numeric, _, _)| numeric.is_entry_read())
+            && !value.bounds_are_known()
+            && value.shared().node().array.owner() == Some(value.provenance().shared())
+            && let Some(BinderAddressed::Own(pointer)) =
+                binder_addressed_pointer_at_address(value.provenance(), || true, bound_variables)
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![SyntaxTerm::ProgramExpression(pointer), word],
+            });
+        }
         let cast_reads = read.as_ref().and_then(|(numeric, cell, kind)| {
             let origin = read_origin.as_ref()?;
             (matches!(origin.displacement.view(), OffsetView::Constant(0))
