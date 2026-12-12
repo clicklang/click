@@ -6169,6 +6169,26 @@ impl<'a> TermRewrite<'a> {
                     self.changed = true;
                     mapped = mapped.with_address(address);
                 }
+                // Rewriting a word to a direct address projection gives
+                // the retained pointer that address with its original domain.
+                if mapped.address() != v.address()
+                    && !v.is_wide()
+                    && v.shared().node().qualifiers.is_none()
+                    && v.complete_word_read_origin().is_some_and(|origin| {
+                        matches!(origin.displacement.view(), OffsetView::Constant(0))
+                    })
+                    && let AddressBase::PureFunctionApplication(application) =
+                        &mapped.address().base
+                    && let Some(address) = application
+                        .integer_address_word()
+                        .and_then(MachineOperandView::integer_address)
+                        .and_then(|address| address.borrow_written_address())
+                    && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
+                    && matches!(address.offset.view(), OffsetView::Constant(0))
+                {
+                    let address = address.with_offset(mapped.address().offset.clone());
+                    mapped = mapped.with_address(address);
+                }
                 if retain_view && let Some((from, _)) = shifted_source {
                     // The numeric consequence cannot identify the base's own
                     // domain with a different view's domain. Nested reads still
