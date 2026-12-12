@@ -2743,6 +2743,39 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
         || bitvector_terms_proven_equal_for_memory_resolution(&left, &right, assumptions)
 }
 
+/// [`program_values_proven_equal_for_memory_resolution`] over retained
+/// values: one field identity, integer words through their operand views and
+/// pointers through their written pointers. Only a carrier with no root view
+/// here (`void`, floats) is compared in its native form.
+pub(in crate::kernel) fn retained_program_values_proven_equal_for_memory_resolution(
+    left: &crate::kernel::RetainedProgramValue,
+    right: &crate::kernel::RetainedProgramValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    if left.storage_key() == right.storage_key() {
+        return true;
+    }
+    // A resource index observes an integer's numeric value, as the native
+    // comparison of `numeric_value()`s does.
+    let (left, right) = (left.numeric_value(), right.numeric_value());
+    let (left, right) = (left.value(), right.value());
+    if let (Some((left_format, left)), Some((right_format, right))) =
+        (left.written_machine(), right.written_machine())
+    {
+        return left_format == right_format
+            && machine_values_equal_for_memory_resolution(left_format, left, right, assumptions);
+    }
+    if let (Some(left), Some(right)) = (left.pointer(), right.pointer()) {
+        return assumptions.pointer_provenance_match(left, right)
+            && pointers_proven_equal_for_memory_resolution(
+                left.address(),
+                right.address(),
+                assumptions,
+            );
+    }
+    program_values_proven_equal_for_memory_resolution(&left.native(), &right.native(), assumptions)
+}
+
 pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     left: &ProgramValue,
     right: &ProgramValue,

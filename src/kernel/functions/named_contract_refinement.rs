@@ -802,10 +802,10 @@ pub(super) fn forced_refinement_instance_bindings(
             || target.arguments.len() != implementation.arguments.len()
             || !target
                 .arguments
-                .iter()
-                .zip(implementation.arguments.iter())
+                .roots()
+                .zip(implementation.arguments.roots())
                 .all(|(left, right)| {
-                    crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                 })
         {
             return Ok(None);
@@ -925,10 +925,10 @@ pub(super) fn refinement_bindings_at_post(
             (Some(target), Some(implementation)) => {
                 if target.len() != implementation.len()
                     || !target
-                        .iter()
-                        .zip(implementation.iter())
+                        .roots()
+                        .zip(implementation.roots())
                         .all(|(left, right)| {
-                            crate::kernel::resource_field_values_proven_equal(
+                            crate::kernel::resource_field_roots_proven_equal(
                                 left,
                                 right,
                                 assumptions,

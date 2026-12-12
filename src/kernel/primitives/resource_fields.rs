@@ -105,8 +105,35 @@ impl StoredResourceField {
     }
 
     fn native(&self) -> ResourceFieldValue<'_> {
+        self.root().native()
+    }
+
+    fn root(&self) -> ResourceFieldRoot<'_> {
         match self {
-            Self::Input(value) => value.into(),
+            Self::Input(value) => ResourceFieldRoot::Input(value.into()),
+            Self::Program(value) => ResourceFieldRoot::Program(value),
+            Self::Integer(root) => ResourceFieldRoot::Integer(root),
+            Self::Algebraic(root) => ResourceFieldRoot::Algebraic(root),
+        }
+    }
+}
+
+/// One field as it is stored: a native input as written, or the root its
+/// producer retained. Reading it builds no native form.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ResourceFieldRoot<'a> {
+    Input(ResourceFieldValue<'a>),
+    Program(&'a RetainedProgramValue),
+    Integer(&'a KernelTerm),
+    Algebraic(&'a KernelTerm),
+}
+
+impl<'a> ResourceFieldRoot<'a> {
+    /// The native view of this field, for a reader not yet moved to roots:
+    /// a retained field builds its native form.
+    pub(crate) fn native(self) -> ResourceFieldValue<'a> {
+        match self {
+            Self::Input(value) => value,
             Self::Program(value) => ResourceFieldValue::Program(value.old_form()),
             Self::Integer(root) => {
                 ResourceFieldValue::Integer(root.integer_native_compat().expect("Integer field"))
@@ -194,6 +221,19 @@ impl ResourceFieldValues {
             values: self,
             range: 0..self.len(),
         }
+    }
+    /// Field `index` as it is stored, borrowed; see [`ResourceFieldRoot`].
+    pub(crate) fn root(&self, index: usize) -> Option<ResourceFieldRoot<'_>> {
+        match &self.0.values {
+            FieldStorage::Input(values) => values
+                .get(index)
+                .map(|value| ResourceFieldRoot::Input(value.into())),
+            FieldStorage::Retained(values) => values.get(index).map(StoredResourceField::root),
+        }
+    }
+    /// Every field as it is stored, in order.
+    pub(crate) fn roots(&self) -> impl ExactSizeIterator<Item = ResourceFieldRoot<'_>> {
+        (0..self.len()).map(|index| self.root(index).expect("field index in range"))
     }
     pub(crate) fn program_value(&self, index: usize) -> Option<ExecutionValue> {
         match &self.0.values {

@@ -6590,10 +6590,10 @@ fn rebind_one_loop_binder_instance(
             && instance.arguments.len() == arguments.len()
             && instance
                 .arguments
-                .iter()
-                .zip(arguments.iter())
+                .roots()
+                .zip(arguments.roots())
                 .all(|(held, declared)| {
-                    crate::kernel::resource_field_values_proven_equal(held, declared, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(held, declared, assumptions)
                 })
     };
     let selected = if let Some(instance) = state
