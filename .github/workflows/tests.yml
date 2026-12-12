@@ -96,6 +96,36 @@ jobs:
       - name: Check formatting and documentation
         run: scripts/check.sh --ci-quality
 
+  default_tests:
+    needs: scope
+    if: needs.scope.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Keep this cache separate from the fast-gate executable. Only master
+      # publishes build state for subsequent PRs and merge groups.
+      - uses: actions/cache/restore@v4
+        id: check_cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-
+      - name: Type-check test targets without fast-gate
+        run: cargo check --locked --tests -j 2
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && steps.check_cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ steps.check_cache.outputs.cache-primary-key }}
+
   prepare:
     needs: scope
     if: needs.scope.outputs.docs_only != 'true'
@@ -318,7 +348,7 @@ jobs:
     # Keep one stable required check named `test` while the test suite runs
     # in parallel and docs-only changes continue to use their focused gate.
     if: always()
-    needs: [scope, quality, prepare, test_shards, docs]
+    needs: [scope, quality, default_tests, prepare, test_shards, docs]
     runs-on: ubuntu-24.04
     steps:
       - name: Require the selected gate to pass
@@ -327,6 +357,7 @@ jobs:
           SCOPE_RESULT: ${{ needs.scope.result }}
           PREPARE_RESULT: ${{ needs.prepare.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
+          DEFAULT_TESTS_RESULT: ${{ needs.default_tests.result }}
           SHARDS_RESULT: ${{ needs.test_shards.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           EVENT_NAME: ${{ github.event_name }}
@@ -335,9 +366,11 @@ jobs:
             echo "check scope failed"
             exit 1
           fi
-          # A push to `master` only builds, to save the build cache that
-          # pull requests and the merge queue restore; the queue ran the gate
-          # on this exact tree before merging it.
+          if [[ "$DOCS_ONLY" != true && "$DEFAULT_TESTS_RESULT" != success ]]; then
+            echo "default-feature test targets did not type-check"
+            exit 1
+          fi
+          # A push to master warms both Cargo caches after the queue passes.
           if [[ "$EVENT_NAME" == push ]]; then
             [[ "$PREPARE_RESULT" == success || "$PREPARE_RESULT" == skipped ]] || { echo "post-merge build did not pass"; exit 1; }
             exit 0

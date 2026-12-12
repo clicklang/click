@@ -678,8 +678,8 @@ API and proof-fixture harnesses in that same `cfg(test)` executable. Tests
 that launch the real `click` binary, including command dispatch and installation
 checks, remain in their standalone targets for `scripts/check.sh --nightly`.
 The nightly also compiles and lints the normal production configuration.
-The fast gate is a test-configuration verdict; production/CLI coverage is a
-nightly policy rather than an extra build on every edit.
+CI also type-checks the default-feature test targets on a separate runner.
+Full production builds and CLI execution remain in nightly.
 
 `scripts/fast-gate-build.sh` uses the ordinary Rust compiler. Clippy runs with
 production checks in nightly: its driver changes MIR optimization and compiler
@@ -1028,6 +1028,13 @@ the intended proof operation.
 
 ### CI preparation and test partitions
 
+For code PRs and merge groups, `default_tests` runs
+`cargo check --locked --tests -j 2` alongside preparation. Cargo uses the
+pinned toolchain and default features, so it checks test bodies excluded by
+`fast-gate`, including ignored tests. It does not link or run the tests.
+The shards can start as soon as preparation finishes. Docs-only PRs skip
+this job.
+
 CI uses these internal modes for code-affecting changes:
 
 - `--ci-quality` runs formatting, setup/build regressions, and documentation
@@ -1056,16 +1063,14 @@ CI uses these internal modes for code-affecting changes:
   run in the nightly gate. `scripts/check.sh --charon-live` runs them alone,
   building pinned Charon first.
 
-A push to `master` runs the build job alone, to save the build state that
-pull requests and the merge queue restore. The merge queue already ran the
-whole gate on that exact tree, and repeating it after every merge took a dozen
-runners that gating runs then waited for. The post-merge job compiles the same
-targets with `scripts/check.sh --ci-warm-cache` and skips packaging and
-uploading test artifacts.
+A code push to `master` warms separate Cargo caches for `default_tests` and
+`prepare`. Only these pushes publish cache entries. The merge queue already
+ran the gate on that tree, so `prepare` uses `scripts/check.sh --ci-warm-cache`
+and skips packaging and uploading test artifacts.
 
-The final required `test` check requires quality, preparation, and every
-partition to pass. A failed or cancelled quality job fails this gate even
-when every test succeeds.
+For code PRs and merge groups, the final required `test` check requires
+quality, default-feature type checking, preparation and every partition to
+pass. A failed, cancelled or skipped required job fails this gate.
 
 `scripts/setup-environment.sh` installs pinned nextest release binaries and
 reuses matching installed versions, including source builds without commit
