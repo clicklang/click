@@ -1883,14 +1883,10 @@ impl EqualityGraph {
         };
         let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
         pending.extend(algebraic.into_iter().map(Work::Algebraic));
-        // A mathematical root is walked from its root, one item per node as
-        // the native walk does; every other root takes its native reading.
+        // Every Integer root is walked from its root, one item per node as
+        // the native walk does, never through a native reading.
         fn integer_child(root: &crate::kernel::KernelTerm) -> Work<'_> {
-            if root.is_mathematical_integer() {
-                Work::IntegerRoot(root)
-            } else {
-                Work::Integer(root.integer_native_compat().expect("Integer root"))
-            }
+            Work::IntegerRoot(root)
         }
         pending.extend(integer.into_iter().map(|operand| match operand {
             IntegerOperand::Native(term) => Work::Integer(term),
@@ -1904,19 +1900,32 @@ impl EqualityGraph {
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
-                // A mathematical root holds only literals, Integer
-                // variables, arithmetic and Integer-indexed folds. As in the
-                // native walk, only arithmetic has children to visit.
+                // As in the native walk, arithmetic visits its arguments, an
+                // observation its machine word and a call its arguments;
+                // literals, variables, conditionals, folds and matches have
+                // nothing to register.
                 Work::IntegerRoot(root) => {
+                    use crate::kernel::KernelTermNode as N;
                     if !integer_seen
                         .insert(crate::kernel::SharedIntegerTerm::from_root(root.clone()))
                     {
                         continue;
                     }
-                    if let crate::kernel::KernelTermNode::IntegerOperation { arguments, .. } =
-                        root.node()
-                    {
-                        pending.extend(arguments.iter().map(integer_child));
+                    match root.node() {
+                        N::IntegerOperation { arguments, .. } => {
+                            pending.extend(arguments.iter().map(integer_child))
+                        }
+                        N::MachineObservation { operand, .. } => {
+                            pending.push(Work::SharedMachine(operand))
+                        }
+                        N::Call { .. } => {
+                            if root.integer_application().is_some()
+                                && let Some(application) = root.captured_machine_application()
+                            {
+                                pending.extend(application.arguments().iter().map(Work::Argument))
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 Work::Integer(term) => {
@@ -2086,11 +2095,7 @@ impl EqualityGraph {
                             {
                                 pending.push(Work::SharedMachine(word));
                             } else if !integer.is_mathematical_integer() {
-                                pending.push(Work::Integer(
-                                    integer
-                                        .integer_native_compat()
-                                        .expect("written Integer operand"),
-                                ));
+                                pending.push(integer_child(integer));
                             }
                         }
                         N::MachineObservationInput { .. }

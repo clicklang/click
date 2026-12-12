@@ -70,7 +70,7 @@ for path in glob.glob(os.path.join(report, "omt-*.tsv")):
             sites[(kind, site)] += int(count)
             kinds[kind] += int(count)
 # Route calls are counted per call site, not as conversions.
-ROUTES = {"surface_bitvector"}
+ROUTES = {"raise_old_word"}
 total = sum(count for kind, count in kinds.items() if kind not in ROUTES)
 print(f"old-format conversions: {total} over {processes} processes (corpus run {elapsed}s wall)")
 print("\nby kind:")

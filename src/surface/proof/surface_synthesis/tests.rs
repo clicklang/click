@@ -15592,3 +15592,47 @@ fn a_written_slot_raises_its_old_word_without_reentering_itself() {
         );
     }
 }
+
+/// An unbound boolean variable is spelled only by a holding of its byte.
+/// Its byte cast imports to the kernel cast of the same variable, which
+/// raises back through the boolean branch; with no holding, both routes
+/// refuse instead of re-entering each other.
+#[test]
+fn an_unbound_boolean_variable_without_a_holding_is_refused_without_reentering() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = SurfaceSynthesisScope::enter();
+    let variable = Variable(0);
+    let condition = StoredConditionTerm::variable(variable);
+    let state = ExecutionState::new();
+    let unbound = BTreeMap::new();
+    assert_eq!(
+        synthesize_surface_bool(
+            condition.operand_view(),
+            ParameterBinding::default(),
+            &state,
+            &unbound
+        ),
+        None
+    );
+    let byte = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition.clone());
+    assert_eq!(
+        raise_old_word(
+            Some(MachineIntegerType::UInt8),
+            &byte,
+            ParameterBinding::default(),
+            &state,
+            &unbound
+        ),
+        None
+    );
+    let bound = BTreeMap::from([(variable, SurfaceBinder::from("flag"))]);
+    assert!(
+        synthesize_surface_bool(
+            condition.operand_view(),
+            ParameterBinding::default(),
+            &state,
+            &bound
+        )
+        .is_some()
+    );
+}
