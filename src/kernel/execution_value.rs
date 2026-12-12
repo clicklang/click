@@ -211,22 +211,29 @@ impl ExecutionValue {
         }
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         match self {
             Self::Native(value) => Some(value),
-            Self::Shared(root) => root
-                .old_pointer_value()
-                .or_else(|| root.old_boolean_value())
-                .or_else(|| {
-                    matches!(root.node(), KernelTermNode::ImportedScalar(_))
-                        .then(|| root.float_native_value())
-                        .flatten()
-                })
-                .or_else(|| {
-                    matches!(root.node(), KernelTermNode::Variable(_))
-                        .then(|| root.algebraic_native_value())
-                        .flatten()
-                }),
+            Self::Shared(root) => {
+                if let Some(value) = root
+                    .old_pointer_value()
+                    .or_else(|| root.old_boolean_value())
+                    .or_else(|| {
+                        matches!(root.node(), KernelTermNode::ImportedScalar(_))
+                            .then(|| root.float_native_value())
+                            .flatten()
+                    })
+                {
+                    return Some(value);
+                }
+                // Outside a closure, so the census names this view's caller.
+                if matches!(root.node(), KernelTermNode::Variable(_)) {
+                    root.algebraic_native_value()
+                } else {
+                    None
+                }
+            }
         }
     }
     /// Store a borrowed output that refers to its root on the owning cell or

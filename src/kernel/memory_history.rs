@@ -6985,10 +6985,10 @@ fn collect_condition_operand_read_points(
                     collect_operand_read_points(operand.operand_view(), points, &mut seen);
                 }
             }
-        } else if let Some(operands) = leaf.written_algebraic_equality() {
+        } else if let Some(operands) = leaf.algebraic_equality_operands() {
             let mut seen = BTreeSet::new();
             for term in operands {
-                term.for_each_machine_operand(|view| {
+                term.for_each_algebraic_machine_operand(|view| {
                     collect_operand_read_points(view, points, &mut seen)
                 });
             }

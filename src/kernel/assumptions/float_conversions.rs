@@ -249,10 +249,10 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             }
             KernelTermNode::AlgebraicEqual { .. } => {
                 for side in BooleanOperandView::Shared(root)
-                    .written_algebraic_equality()
+                    .algebraic_equality_operands()
                     .expect("algebraic equality operands")
                 {
-                    side.for_each_machine_operand(|view| {
+                    side.for_each_algebraic_machine_operand(|view| {
                         visit_machine_operand_scoped_leaves(view, |term| {
                             collect_scoped_leaf_memory_load_keys(term, keys)
                         })

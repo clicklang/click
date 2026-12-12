@@ -1602,9 +1602,14 @@ impl KernelTerm {
         if let Some(value) = self
             .old_pointer_value()
             .or_else(|| self.old_boolean_value())
-            .or_else(|| self.algebraic_native_value())
-            .or_else(|| self.float_native_value())
         {
+            return Some(value);
+        }
+        // Outside a closure, so the census names this view's caller.
+        if let Some(value) = self.algebraic_native_value() {
+            return Some(value);
+        }
+        if let Some(value) = self.float_native_value() {
             return Some(value);
         }
         // A retained UInt64 result can own this very root. Its enclosing

@@ -152,6 +152,7 @@ impl KernelTermImport {
 
 impl KernelTerm {
     /// Borrow the explicit native output of an algebraic root.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn algebraic_native_term(&self) -> Option<&AlgebraicTerm> {
         let ProgramValue::Parameter(value) = self.algebraic_native_value()? else {
             unreachable!("algebraic value descriptor");
@@ -161,15 +162,21 @@ impl KernelTerm {
 
     /// Explicit selected-value compatibility view for native storage keys and
     /// APIs. Ordinary handoffs keep the common root and do not request it.
+    ///
+    /// The census counts the first build at the requester's location.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn algebraic_native_value(&self) -> Option<&ProgramValue> {
         if !matches!(self.ty(), KernelType::Algebraic(_)) {
             return None;
         }
+        let _conversion = crate::omt_census::enter_if(
+            self.0.argument_leaf.get().is_none(),
+            "algebraic_native_value",
+        );
         let PureFunctionArgument::Value(value) = self
             .0
             .argument_leaf
             .get_or_init(|| {
-                let _conversion = crate::omt_census::enter("algebraic_native_value");
                 Box::new(PureFunctionArgument::Value(ProgramValue::Parameter(
                     Box::new(
                         if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
@@ -554,5 +561,195 @@ impl KernelTerm {
             KernelType::Program(ProgramType::Parameter(TypeParameterName::of(ty))),
             KernelTermNode::ProgramParameter { operand },
         )
+    }
+}
+
+impl KernelTerm {
+    /// [`AlgebraicTerm::for_each_machine_operand`] of this algebraic root,
+    /// read from its kernel nodes without building the native term: each
+    /// scalar payload root is visited as its own operand, a pointer field by
+    /// the index roots of its address offset, and an algebraic conditional's
+    /// guard by the machine conditional that carries it.
+    pub(crate) fn for_each_algebraic_machine_operand(
+        &self,
+        mut visit: impl FnMut(MachineOperandView<'_>),
+    ) {
+        let mut pending = vec![self];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(root) = pending.pop() {
+            if !seen.insert(root.id()) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            // A stored algebraic argument is read as the argument it stores,
+            // whatever its node kind.
+            if matches!(
+                root.ty(),
+                KernelType::Algebraic(_) | KernelType::ArrayRef(_)
+            ) && let Some(argument) = root.written_argument()
+            {
+                AlgebraicTerm::for_each_argument_machine_operand(argument, &mut visit);
+                continue;
+            }
+            match (root.ty(), root.node()) {
+                (KernelType::Integer, _) => {}
+                (KernelType::Algebraic(_), KernelTermNode::Variable(_)) => {}
+                (KernelType::Algebraic(_), KernelTermNode::Constructor(constructor)) => {
+                    pending.extend(constructor.fields.iter().rev());
+                }
+                (KernelType::Algebraic(_), KernelTermNode::Match(matched)) => {
+                    pending.extend(matched.arguments.iter().rev());
+                    for arm in matched.arms.iter().rev() {
+                        pending.extend(arm.bindings.iter().rev());
+                    }
+                }
+                (KernelType::Algebraic(_), KernelTermNode::AlgebraicCall(call)) => {
+                    for (argument, shared) in
+                        call.arguments.iter().zip(&call.shared_machine_arguments)
+                    {
+                        match shared {
+                            Some(value) => {
+                                visit(value.operand_view());
+                            }
+                            None => pending.push(argument),
+                        }
+                    }
+                }
+                (KernelType::Algebraic(_), KernelTermNode::AlgebraicIf { arguments }) => {
+                    let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+                    let carrier = KernelTerm::machine_if_shared(
+                        MachineIntegerType::Int32,
+                        [arguments[0].clone(), zero.clone(), zero],
+                    );
+                    visit(MachineOperandView::Shared(&carrier));
+                    pending.push(&arguments[2]);
+                    pending.push(&arguments[1]);
+                }
+                (KernelType::Algebraic(ty), KernelTermNode::AlgebraicRead(read)) => {
+                    // TODO(M5): a visitor reads an algebraic load through its
+                    // written load word; give it the read root once every
+                    // visitor reads a load root.
+                    let _carrier = crate::omt_census::enter("algebraic_read_carrier");
+                    let (point, address) = read.parts();
+                    let carrier = AlgebraicTermNode::memory_load_carrier(
+                        point,
+                        address.written().expect("retained read address"),
+                        ty,
+                    );
+                    visit(MachineOperandView::Old(&carrier));
+                }
+                (_, KernelTermNode::ProgramParameter { operand }) => pending.push(operand),
+                (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { pointer, .. }) => {
+                    pending.push(pointer)
+                }
+                (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
+                    // A pointer without a checked payload (a symbolic pointer)
+                    // has no scaled offset operand.
+                    if let Some(pointer) = root.pointer_payload() {
+                        pointer.node().address.offset().visit_root_while(|node| {
+                            if let Some(index) = node.index() {
+                                visit(MachineOperandView::Shared(index));
+                            }
+                            true
+                        });
+                    }
+                }
+                (KernelType::Program(ProgramType::Void), _) => {}
+                // A Bool field is visited as its byte word, as its stored
+                // value's operand is.
+                (KernelType::Bool, _) => {
+                    let word = KernelTerm::boolean_cast(MachineIntegerType::UInt8, root.clone());
+                    visit(MachineOperandView::Shared(&word));
+                }
+                (KernelType::Program(_), _) => {
+                    visit(MachineOperandView::Shared(root));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod algebraic_root_walk_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn constructor() -> AlgebraicTerm {
+        let mut term = KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+            AlgebraicValueType::Program(ProgramType::Bool),
+        ]);
+        term.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(997_600)),
+                AlgebraicValue::Program(
+                    KernelTerm::variable(KernelType::Bool, Variable(997_601))
+                        .boolean_value()
+                        .expect("Bool field"),
+                ),
+            ],
+        };
+        term
+    }
+
+    fn written(view: MachineOperandView<'_>) -> String {
+        match view {
+            MachineOperandView::Old(term) => format!("{term:?}"),
+            MachineOperandView::Shared(root) => {
+                format!(
+                    "{:?}",
+                    KernelTermExport::condition_machine_operand(root).ok()
+                )
+            }
+        }
+    }
+
+    fn visited(walk: impl FnOnce(&mut dyn FnMut(MachineOperandView<'_>))) -> BTreeSet<String> {
+        let mut views = BTreeSet::new();
+        walk(&mut |view| {
+            views.insert(written(view));
+        });
+        views
+    }
+
+    fn root_variables(root: &KernelTerm) -> BTreeSet<Variable> {
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::variable_collection::collect_algebraic_root_bitvector_variables(
+            root,
+            &mut variables,
+        );
+        variables
+    }
+
+    /// An imported algebraic root and a stored algebraic argument (whose
+    /// node kind is a descriptor, not a constructor) are walked from their
+    /// roots to the operands and variables of the native term.
+    #[test]
+    fn algebraic_roots_and_stored_arguments_walk_as_their_native_terms() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let native = constructor();
+        let expected = visited(|visit| native.for_each_machine_operand(visit));
+        let mut expected_variables = BTreeSet::new();
+        crate::kernel::reasoning::variable_collection::collect_term_bitvector_variables(
+            &Term::Algebraic(native.clone().into()),
+            &mut expected_variables,
+        );
+        assert!(expected_variables.contains(&Variable(997_600)));
+        let imported = KernelTermImport::for_exact_field_inputs().algebraic(&native);
+        let descriptor =
+            KernelTerm::native_descriptor(PureFunctionArgument::algebraic(native.clone()));
+        assert!(matches!(
+            descriptor.node(),
+            KernelTermNode::NativeDescriptor(_)
+        ));
+        for root in [&imported, &descriptor] {
+            assert_eq!(
+                visited(|visit| root.for_each_algebraic_machine_operand(visit)),
+                expected
+            );
+            assert_eq!(root_variables(root), expected_variables);
+        }
     }
 }

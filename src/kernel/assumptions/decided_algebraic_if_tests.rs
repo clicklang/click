@@ -145,6 +145,35 @@ fn decided_overflow_guard_reads_its_selected_branch_without_export() {
     );
 }
 
+/// The same equality decides alike from written inputs and from shared
+/// roots: the conditional and the constructor are read from their top nodes.
+#[test]
+fn shared_conditional_constructor_equalities_decide_like_written_ones() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let shared = |term: &AlgebraicTerm| {
+        Term::Algebraic(
+            crate::kernel::StoredAlgebraicTerm::from_root(
+                KernelTermImport::for_exact_field_inputs().algebraic(term),
+            )
+            .expect("algebraic root"),
+        )
+    };
+    let (conditional, constructor) = (view(985_220, 985_221), some(985_222));
+    let written = decided_algebraic_if(&equal(conditional.clone(), constructor.clone()))
+        .expect("decided from written inputs");
+    let rooted = decided_algebraic_if(&Proposition::Equal(
+        shared(&conditional),
+        shared(&constructor),
+    ))
+    .expect("decided from shared roots");
+    assert_eq!(written, rooted);
+    assert!(!rooted.1);
+    assert_eq!(
+        decided_algebraic_if(&Proposition::Equal(shared(&constructor), shared(&none()))),
+        None
+    );
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/assumptions/decided_algebraic_if_tests.rs");

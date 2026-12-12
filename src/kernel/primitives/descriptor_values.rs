@@ -2233,6 +2233,54 @@ impl StoredAlgebraicTerm {
             StoredAlgebraic::Shared(root) => algebraic_for_root(root),
         }
     }
+    /// The variant this term constructs, read from its top node.
+    pub(in crate::kernel) fn constructor_variant(&self) -> Option<&str> {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => match &value.term.node {
+                AlgebraicTermNode::Constructor { variant, .. } => Some(variant),
+                _ => None,
+            },
+            StoredAlgebraic::Shared(root) => match root.node() {
+                KernelTermNode::Constructor(constructor) => Some(&constructor.variant),
+                _ => None,
+            },
+        }
+    }
+
+    /// The guard and arms of a conditional term, read from its top node.
+    pub(in crate::kernel) fn conditional_parts(
+        &self,
+    ) -> Option<(
+        StoredConditionTerm,
+        StoredAlgebraicTerm,
+        StoredAlgebraicTerm,
+    )> {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => match &value.term.node {
+                AlgebraicTermNode::If {
+                    condition,
+                    then_term,
+                    else_term,
+                } => Some((
+                    condition.clone(),
+                    then_term.as_ref().clone().into(),
+                    else_term.as_ref().clone().into(),
+                )),
+                _ => None,
+            },
+            StoredAlgebraic::Shared(root) => match root.node() {
+                KernelTermNode::AlgebraicIf {
+                    arguments: [condition, then_term, else_term],
+                } => Some((
+                    StoredConditionTerm::from_root(condition.clone())?,
+                    Self::from_root(then_term.clone())?,
+                    Self::from_root(else_term.clone())?,
+                )),
+                _ => None,
+            },
+        }
+    }
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_form(&self) -> &AlgebraicTerm {
         match &self.0 {
             StoredAlgebraic::Input(value) => &value.term,

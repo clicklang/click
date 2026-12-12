@@ -3297,9 +3297,9 @@ fn collect_condition_atoms(
             for operand in predicate.operands() {
                 collect_bitvector_atoms(operand.written_operand().expect("float operand"), atoms);
             }
-        } else if let Some(sides) = leaf.written_algebraic_equality() {
+        } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                side.for_each_machine_operand(|view| match view {
+                side.for_each_algebraic_machine_operand(|view| match view {
                     MachineOperandView::Old(term) => collect_bitvector_atoms(term, atoms),
                     MachineOperandView::Shared(_) => {
                         selected_atoms::collect(&view.retain(MachineIntegerType::Int32), atoms)
