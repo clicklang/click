@@ -12,7 +12,7 @@
 # this script adds them up. Fixture verdicts do not affect the count.
 #
 # It also counts every call of a retiring route (`omt_census::count_call`),
-# such as `synthesize_surface_bitvector`, by call site, and lists the route's
+# such as `raise_old_word`, by call site, and lists the route's
 # written call sites, so a route's remaining callers and how often the corpus
 # reaches each are one report.
 set -euo pipefail
@@ -89,6 +89,6 @@ PY
 
 # The written call sites of each retiring route, reached or not.
 echo
-echo "synthesize_surface_bitvector written call sites (definition and recursion included):"
-git grep -n -w synthesize_surface_bitvector -- 'src/*.rs' ':!*tests.rs' ':!src/scaling_tests' \
+echo "raise_old_word written call sites (definition and recursion included):"
+git grep -n -w raise_old_word -- 'src/*.rs' ':!*tests.rs' ':!src/scaling_tests' \
     | awk -F: '{print "  " $1 ":" $2}'

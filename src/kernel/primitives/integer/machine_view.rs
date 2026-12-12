@@ -474,17 +474,23 @@ pub(crate) enum MachineOperandView<'a> {
 }
 
 impl OldMachineTerm {
-    /// The exact literal format and payload in a still-native word field.
     /// The format a word's own head writes, when it writes one: a literal's,
-    /// an operator's or a cast's, a read's kind, or a choice's or fold's
-    /// result. A bare variable or an opaque application writes none. Linear in
-    /// the head chain, never in the whole term.
+    /// an operator's or a cast's, a read's kind, an element count's `usize`,
+    /// or a choice's or fold's result. Any other bare variable or an opaque
+    /// application writes none. Linear in the head chain, never in the whole
+    /// term.
     pub(crate) fn written_format_hint(&self) -> Option<MachineIntegerType> {
         let mut term = self;
         loop {
             crate::instrumentation::record_deterministic_work(1);
             if let Some((format, _)) = term.written_literal_bits() {
                 return Some(format);
+            }
+            if term
+                .written_variable()
+                .is_some_and(|variable| variable.counted_slice().is_some())
+            {
+                return Some(MachineIntegerType::UInt64);
             }
             return match term {
                 Self::RetainedBinary { format, .. } => Some(*format),
@@ -505,6 +511,7 @@ impl OldMachineTerm {
         }
     }
 
+    /// The exact literal format and payload in a still-native word field.
     pub(crate) fn written_literal_bits(&self) -> Option<(MachineIntegerType, u128)> {
         MachineOperandView::from(self).written_literal_bits()
     }

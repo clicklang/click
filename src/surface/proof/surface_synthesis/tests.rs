@@ -15542,3 +15542,53 @@ mod wide_written_holdings {
         );
     }
 }
+
+/// The written-slot arm's last fallback raises the slot's old word through
+/// `raise_old_word`, which imports it again. That import never yields a
+/// written slot, so raising ends instead of re-entering the same arm.
+#[test]
+fn a_written_slot_raises_its_old_word_without_reentering_itself() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = SurfaceSynthesisScope::enter();
+    let variable = Variable(1_017_301);
+    let bound = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
+    let format = MachineIntegerType::Int64;
+    for word in [OldMachineTerm::PureFunctionApplication {
+        name: "opaque_word".into(),
+        arguments: vec![OldMachineTerm::var(variable)],
+    }] {
+        let slot = crate::kernel::KernelTerm::written_machine_operand_view(
+            format,
+            MachineOperandView::Old(&word),
+        );
+        assert!(
+            matches!(
+                slot.node(),
+                crate::kernel::KernelTermNode::WrittenMachine(_)
+            ),
+            "{word:?} is held in a written slot"
+        );
+        let imported = crate::kernel::KernelTermImport::default().machine(format, &word);
+        assert!(!matches!(
+            imported.node(),
+            crate::kernel::KernelTermNode::WrittenMachine(_)
+        ));
+        let raised = raise_kernel_term(
+            &slot,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &bound,
+        );
+        assert!(raised.is_some(), "{word:?} raises from its written slot");
+        assert_eq!(
+            raise_old_word(
+                Some(format),
+                &word,
+                ParameterBinding::default(),
+                &ExecutionState::new(),
+                &bound
+            ),
+            raised
+        );
+    }
+}

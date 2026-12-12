@@ -4894,7 +4894,7 @@ fn synthesize_surface_atomic_proposition(
     // spelling is the operand an unsigned equality writes.
     let named = [left, right].map(|term| {
         wide_equality
-            .then(|| named_wide_variable(term, parameter_binding, state, bound_variables))
+            .then(|| named_wide_variable(format, term, parameter_binding, state, bound_variables))
             .flatten()
     });
     let unsigned_equality = wide_equality
@@ -8134,7 +8134,7 @@ fn raise_kernel_term_dispatch(
                 recurse(&compound)?
             } else {
                 raise_old_word(
-                    None,
+                    Some(input.format()),
                     input.value(),
                     parameter_binding,
                     state,
@@ -8212,7 +8212,13 @@ fn raise_kernel_term_dispatch(
             (
                 KernelType::Program(ProgramType::Int32),
                 read @ OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Int32),
-            ) => raise_old_word(None, read, parameter_binding, state, bound_variables)?,
+            ) => raise_old_word(
+                Some(MachineIntegerType::Int32),
+                read,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?,
             (ty, _) => {
                 return None.or_declined(|| format!("imported {ty:?} scalar: no kernel spelling"));
             }
@@ -8721,6 +8727,7 @@ fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<Pro
 /// resolves to, as lowering resolves it. A logical binder or an unnamed
 /// variable is left to `wide_operand_sign`.
 fn named_wide_variable(
+    format: MachineIntegerType,
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -8733,7 +8740,13 @@ fn named_wide_variable(
     {
         return None;
     }
-    let spelled = raise_old_word(None, term, parameter_binding, state, bound_variables)?;
+    let spelled = raise_old_word(
+        Some(format),
+        term,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
     let sign = match spelled_declared_type(&spelled, parameter_binding, state)? {
         ProgramType::UInt64 => WideOperandSign::Unsigned,
         _ => WideOperandSign::Signed,
@@ -8869,9 +8882,13 @@ fn synthesize_unsigned_wide_operand(
         )),
         // A call's `uint64` result is spelled as the call result it is,
         // already at the equality's unsigned format.
-        term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
-            raise_old_word(None, term, parameter_binding, state, bound_variables)
-        }
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => raise_old_word(
+            Some(MachineIntegerType::UInt64),
+            term,
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
         term => {
             let root =
                 crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
@@ -11963,21 +11980,16 @@ fn raise_integer_address_pointer(
     )
 }
 
-/// Raises an old-format word as the kernel term it imports to. The format
-/// is the caller's when it has one, else the format the word's own head
-/// writes, else `int64` (a bare variable is named by its identity, whatever
-/// its format). A word that imports to a written slot again is refused, so
-/// the written-slot arm's remaining fallback cannot re-enter itself. The
+/// Raises an old-format word: a result, binder or 32-bit literal as itself,
+/// a holding by its name, and otherwise as the kernel term it imports to.
+/// The import's format is the caller's slot type when it has one, else the
+/// format the word's own head writes; with neither, the word is refused
+/// rather than given a guessed format. A word that imports to a written
+/// slot again is refused, so the written-slot arm's remaining fallback
+/// cannot re-enter itself. The
 /// `omt-census` build counts each call at its call site
 /// (`scripts/omt-census.sh`): these callers still hold an old word.
-fn dbg_log(line: String) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/claude-0/s/418398925590/scratchpad/dbg.log") {
-        let _ = writeln!(f, "{line}");
-    }
-}
-
-#[track_caller]
+#[cfg_attr(feature = "omt-census", track_caller)]
 fn raise_old_word(
     format: Option<MachineIntegerType>,
     term: &OldMachineTerm,
@@ -11986,7 +11998,36 @@ fn raise_old_word(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     crate::omt_census::count_call("raise_old_word");
-    // A holding names the word first, as the retired old-word chain did.
+    // A result, a binder or a 32-bit literal is spelled as itself before any
+    // holding can name it, in the retired old-word chain's order.
+    if let Some(variable) = term.written_variable() {
+        if let Some(result) = synthesis_result_variable(*variable) {
+            return Some(result);
+        }
+        if let Some(name) =
+            folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
+        {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name.into(),
+            )));
+        }
+    }
+    match term.written_literal_bits() {
+        Some((MachineIntegerType::Int32, _)) => {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::int32(term.clone()),
+            )));
+        }
+        Some((MachineIntegerType::UInt32, _)) => {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    term.clone(),
+                )),
+            )));
+        }
+        _ => {}
+    }
+    // A holding names the word next.
     if let Some(held) = synthesize_bitvector_holding(
         MachineOperandView::Old(term),
         parameter_binding,
@@ -11995,20 +12036,15 @@ fn raise_old_word(
     ) {
         return held;
     }
-    let format = format
-        .or_else(|| term.written_format_hint())
-        .unwrap_or(MachineIntegerType::Int64);
+    let format = format.or_else(|| term.written_format_hint())?;
     let root = crate::kernel::KernelTermImport::default().machine(format, term);
     if matches!(
         root.node(),
         crate::kernel::KernelTermNode::WrittenMachine(_)
     ) {
-        dbg_log(format!("DBG {} {} fmt={format:?} WRITTEN-REFUSED", std::thread::current().name().unwrap_or("?").rsplit("::").next().unwrap_or("?"), std::panic::Location::caller()));
         return None;
     }
-    let out = raise_kernel_term(&root, parameter_binding, state, bound_variables);
-    dbg_log(format!("DBG {} {} fmt={format:?} -> {:?}", std::thread::current().name().unwrap_or("?").rsplit("::").next().unwrap_or("?"), std::panic::Location::caller(), out.as_ref().map(crate::surface::diagnostics::describe_contract_expression)));
-    out
+    raise_kernel_term(&root, parameter_binding, state, bound_variables)
 }
 
 /// The holding that names a machine integer before its structure is
@@ -12277,7 +12313,7 @@ fn synthesize_legacy_call_argument(
             if value.ty().format().bits() >= 32 =>
         {
             raise_old_word(
-                None,
+                Some(MachineIntegerType::of_format(value.ty().format())),
                 value.value(),
                 parameter_binding,
                 state,
