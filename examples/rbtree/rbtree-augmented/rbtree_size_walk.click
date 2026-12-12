@@ -57,13 +57,14 @@ resource sized_walk_at(rb: struct rb_node*, stop: struct rb_node*) {
     }
 }
 
+// A removed leaf leaves an empty focus. The ancestor path still records
+// its previous size until propagation repairs the parent.
 // Move the repaired focus into its parent, retaining the parent's old cache
 // and the untouched sibling. At the top frame, the whole tree is repaired.
 tactic advance_sized_path(child: struct rb_node*, parent_node: struct rb_node*,
                          stop: struct rb_node*, previous: int32) {
     consumes sub: sized_at(child);
     consumes path: sized_path_at(child, stop, previous);
-    requires child != 0;
     requires parent_node == sized_context_parent(sized_path_context(path.model), stop);
     requires sized_parent_is(sub.model, parent_node) == 1;
     produces next: sized_walk_at(parent_node, stop);

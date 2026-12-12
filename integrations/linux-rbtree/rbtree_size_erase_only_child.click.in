@@ -1,0 +1,286 @@
+// Erase a non-root black node whose only child is a red leaf.
+// Its replacement inherits the black tag and keeps its own size of one.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_propagate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_propagate_tree.click";
+import "rbtree_size_change_child.click";
+
+resource leaf_callbacks(augment: const struct rb_augment_callbacks*) {
+    views *augment;
+    fact PropagateTree(augment->propagate);
+}
+
+resource leaf_root(root: struct rb_root*) {
+    field identity: int32*;
+    owns root->rb_node;
+    fact root->rb_node == identity;
+}
+
+resource empty_links(c: struct rb_node*) {
+    owns c->rb_left;
+    owns c->rb_right;
+    fact c->rb_left == 0;
+    fact c->rb_right == 0;
+}
+
+spec enum OnlyChild {
+    Left(struct rb_node*),
+    Right(struct rb_node*),
+}
+
+function surviving_child(kids: OnlyChild) -> struct rb_node* {
+    match kids {
+        OnlyChild::Left(c) => c,
+        OnlyChild::Right(c) => c,
+    }
+}
+
+function promoted_leaf(kids: OnlyChild, context: SizedContext) -> SizedTree {
+    SizedTree::Node(surviving_child(kids), sized_context_parent(context, 0),
+                    Color::Black, 1, SizedTree::Empty, SizedTree::Empty)
+}
+
+resource only_child_at(node: struct rb_node*) {
+    field kids: OnlyChild;
+    field model: SizedTree;
+    match kids {
+        OnlyChild::Left(c) => {
+            owns node->rb_left;
+            owns node->rb_right;
+            owns subtree: sized_at(c);
+            fact c != 0;
+            fact node->rb_right == 0;
+            fact node->rb_left == c;
+            fact subtree.model == model;
+            fact model == SizedTree::Node(c, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty);
+        },
+        OnlyChild::Right(c) => {
+            owns node->rb_left;
+            owns node->rb_right;
+            owns subtree: sized_at(c);
+            fact c != 0;
+            fact node->rb_left == 0;
+            fact node->rb_right == c;
+            fact subtree.model == model;
+            fact model == SizedTree::Node(c, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty);
+        },
+    }
+}
+
+struct rb_node* insert::__rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                              const struct rb_augment_callbacks* augment) {
+    consumes before: sized_path_at(node, 0, 2);
+    consumes family: only_child_at(node);
+    owns root->rb_node;
+    requires root->rb_node == sized_path_root(before.model);
+    requires sized_context_parent(sized_path_context(before.model), 0) != 0;
+    requires surviving_child(family.kids) != sized_context_parent(sized_path_context(before.model), 0);
+    views leaf_callbacks(augment);
+    owns node->__rb_parent_color;
+    owns victim: size_metadata(node);
+    requires node != 0;
+    requires victim.value == 2;
+    requires node->__rb_parent_color == address(sized_context_parent(sized_path_context(before.model), 0)) + 1;
+    requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(sized_path_context(before.model), 0);
+    requires (node->__rb_parent_color & 1) == 1;
+    requires aligned(((node->__rb_parent_color & ~3) as (struct rb_node *)), 8);
+    requires rb_subtree_size(sized_shape(sized_plug(sized_path_context(before.model),
+        promoted_leaf(family.kids, sized_path_context(before.model))))) <= 2147483647;
+    produces node->rb_left;
+    produces node->rb_right;
+    produces whole: sized_result_at(0);
+    ensures root->rb_node == old(root->rb_node);
+    ensures victim.value == 2;
+    ensures sized_result_root(whole.model) == root->rb_node;
+    ensures sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_plug(sized_path_context(old(before.model)),
+        promoted_leaf(old(family.kids), sized_path_context(old(before.model)))));
+    ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
+    ensures result == 0;
+} by {
+    match before.model {
+        SizedPath::Path(top, ctx) => {
+            reveal(sized_path_context(SizedPath::Path(top, ctx)));
+            reveal(sized_path_root(SizedPath::Path(top, ctx)));
+            let { frames: ancestors } = unfold(before);
+            let slot = fold(leaf_root(root), { identity: top });
+            match family.kids {
+                OnlyChild::Left(c) => {
+                    reveal(surviving_child(OnlyChild::Left(c)));
+                    have c != sized_context_parent(sized_path_context(old(before.model)), 0) by {
+                        rewrite(c, surviving_child(OnlyChild::Left(c)));
+                        rewrite(OnlyChild::Left(c), family.kids); close();
+                    }
+                    let { subtree: subtree } = unfold(family);
+                    let { metadata: kept, left: l, right: r } = unfold(subtree);
+                    unfold(l); unfold(r);
+                    fold(empty_links(c));
+                    step_until(statement(4).statement(5).statement(2).entry);
+                    have parent == sized_context_parent(sized_path_context(old(before.model)), 0);
+                    have parent != 0 by close();
+                    have tmp == c;
+                    have tmp != parent;
+                    have c->__rb_parent_color == address(parent) + 1;
+                    have ((c->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
+                    have (c->__rb_parent_color & 1) == 1;
+                    reveal(color_bit(Color::Black));
+                    reveal(sized_value(SizedTree::Empty));
+                    reveal(sized_parent_is(SizedTree::Empty, c));
+                    unfold(empty_links(c));
+                    have c->rb_left != c;
+                    have c->rb_right != c;
+                    let l = fold(sized_at(c->rb_left), { model: SizedTree::Empty });
+                    let r = fold(sized_at(c->rb_right), { model: SizedTree::Empty });
+                    let sub = fold(sized_at(c), {
+                        model: SizedTree::Node(c, parent, Color::Black, 1, SizedTree::Empty, SizedTree::Empty),
+                        metadata: kept, left: l, right: r
+                    });
+                    // The child tag changed before the helper read the root.
+                    unfold(slot);
+                    have root->rb_node == old(root->rb_node);
+                    let link_before = fold(sized_link_at(node, root, 2), {
+                        model: sized_path_context(old(before.model)), frames: ancestors
+                    });
+                    unfold(victim);
+                    let { after: link } = step(insert::__rb_change_child, { before: link_before });
+                    let victim = fold(size_metadata(node), { value: 2 });
+                    step_until(statement(5).entry);
+                    have rebalance == 0;
+                    have tmp == sized_context_parent(sized_path_context(old(before.model)), 0);
+                    let { frames: frames } = unfold(link);
+                    have root->rb_node == at(statement(4).statement(5).statement(2).entry, root->rb_node) by {
+                        deduce(parent != 0, parent != 0 implies root->rb_node == at(statement(4).statement(5).statement(2).entry, root->rb_node));
+                    }
+                    have root->rb_node == old(root->rb_node);
+                    let path = fold(sized_path_at(c, 0, 2), { model: old(before.model), frames: frames });
+                    reveal(sized_parent_is(SizedTree::Node(c, parent, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), tmp));
+                    let { next: walk } = advance_sized_path(c, tmp, 0, 2, { sub: sub, path: path });
+                    have sized_walk_root(walk.model) == root->rb_node;
+                    reveal(promoted_leaf(old(family.kids), sized_path_context(old(before.model))));
+                    have sized_walk_tree(walk.model) == sized_plug(sized_path_context(old(before.model)),
+                        promoted_leaf(old(family.kids), sized_path_context(old(before.model)))) by close();
+                    have rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) <= 2147483647 by {
+                        rewrite(sized_walk_tree(walk.model), sized_plug(sized_path_context(old(before.model)),
+                            promoted_leaf(old(family.kids), sized_path_context(old(before.model))))); close();
+                    }
+                    let slot = fold(leaf_root(root), { identity: root->rb_node });
+                    with(leaf_callbacks(augment)) {
+                        have separate(walk, memory(*augment)) by close();
+                        let { whole: whole } = step(PropagateTree, { walk: walk });
+                    }
+                    unfold(slot);
+                    step_until(function.exit);
+                    close();
+                },
+                OnlyChild::Right(c) => {
+                    reveal(surviving_child(OnlyChild::Right(c)));
+                    have c != sized_context_parent(sized_path_context(old(before.model)), 0) by {
+                        rewrite(c, surviving_child(OnlyChild::Right(c)));
+                        rewrite(OnlyChild::Right(c), family.kids); close();
+                    }
+                    let { subtree: subtree } = unfold(family);
+                    let { metadata: kept, left: l, right: r } = unfold(subtree);
+                    unfold(l); unfold(r);
+                    fold(empty_links(c));
+                    step_until(statement(4).statement(2).entry);
+                    have parent == sized_context_parent(sized_path_context(old(before.model)), 0);
+                    have parent != 0 by close();
+                    have child == c;
+                    have child != parent;
+                    unfold(slot);
+                    let link_before = fold(sized_link_at(node, root, 2), {
+                        model: sized_path_context(old(before.model)), frames: ancestors
+                    });
+                    unfold(victim);
+                    let { after: link } = step(insert::__rb_change_child, { before: link_before });
+                    let victim = fold(size_metadata(node), { value: 2 });
+                    let { frames: frames } = unfold(link);
+                    have root->rb_node == old(root->rb_node) by {
+                        deduce(parent != 0, parent != 0 implies root->rb_node == old(root->rb_node));
+                    }
+                    let slot = fold(leaf_root(root), { identity: top });
+                    step_until(statement(5).entry);
+                    have c->__rb_parent_color == address(parent) + 1;
+                    have ((c->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
+                    have (c->__rb_parent_color & 1) == 1;
+                    reveal(color_bit(Color::Black));
+                    reveal(sized_value(SizedTree::Empty));
+                    reveal(sized_parent_is(SizedTree::Empty, c));
+                    unfold(empty_links(c));
+                    have c->rb_left != c;
+                    have c->rb_right != c;
+                    let l = fold(sized_at(c->rb_left), { model: SizedTree::Empty });
+                    let r = fold(sized_at(c->rb_right), { model: SizedTree::Empty });
+                    let sub = fold(sized_at(c), {
+                        model: SizedTree::Node(c, parent, Color::Black, 1, SizedTree::Empty, SizedTree::Empty),
+                        metadata: kept, left: l, right: r
+                    });
+                    have rebalance == 0;
+                    have tmp == sized_context_parent(sized_path_context(old(before.model)), 0);
+                    unfold(slot);
+                    have root->rb_node == old(root->rb_node);
+                    let path = fold(sized_path_at(c, 0, 2), { model: old(before.model), frames: frames });
+                    reveal(sized_parent_is(SizedTree::Node(c, parent, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), tmp));
+                    let { next: walk } = advance_sized_path(c, tmp, 0, 2, { sub: sub, path: path });
+                    have sized_walk_root(walk.model) == root->rb_node;
+                    reveal(promoted_leaf(old(family.kids), sized_path_context(old(before.model))));
+                    have sized_walk_tree(walk.model) == sized_plug(sized_path_context(old(before.model)),
+                        promoted_leaf(old(family.kids), sized_path_context(old(before.model)))) by close();
+                    have rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) <= 2147483647 by {
+                        rewrite(sized_walk_tree(walk.model), sized_plug(sized_path_context(old(before.model)),
+                            promoted_leaf(old(family.kids), sized_path_context(old(before.model))))); close();
+                    }
+                    let slot = fold(leaf_root(root), { identity: root->rb_node });
+                    with(leaf_callbacks(augment)) {
+                        have separate(walk, memory(*augment)) by close();
+                        let { whole: whole } = step(PropagateTree, { walk: walk });
+                    }
+                    unfold(slot);
+                    step_until(function.exit);
+                    close();
+                },
+            }
+        },
+    }
+}
+
+void insert::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                const struct rb_augment_callbacks* augment) {
+    consumes before: sized_path_at(node, 0, 2);
+    consumes family: only_child_at(node);
+    owns root->rb_node;
+    requires root->rb_node == sized_path_root(before.model);
+    requires sized_context_parent(sized_path_context(before.model), 0) != 0;
+    requires surviving_child(family.kids) != sized_context_parent(sized_path_context(before.model), 0);
+    views leaf_callbacks(augment);
+    owns node->__rb_parent_color;
+    owns victim: size_metadata(node);
+    requires node != 0;
+    requires victim.value == 2;
+    requires node->__rb_parent_color == address(sized_context_parent(sized_path_context(before.model), 0)) + 1;
+    requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(sized_path_context(before.model), 0);
+    requires (node->__rb_parent_color & 1) == 1;
+    requires aligned(((node->__rb_parent_color & ~3) as (struct rb_node *)), 8);
+    requires rb_subtree_size(sized_shape(sized_plug(sized_path_context(before.model),
+        promoted_leaf(family.kids, sized_path_context(before.model))))) <= 2147483647;
+    produces node->rb_left;
+    produces node->rb_right;
+    produces whole: sized_result_at(0);
+    ensures root->rb_node == old(root->rb_node);
+    ensures victim.value == 2;
+    ensures sized_result_root(whole.model) == root->rb_node;
+    ensures sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_plug(sized_path_context(old(before.model)),
+        promoted_leaf(old(family.kids), sized_path_context(old(before.model)))));
+    ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
+} by {
+    step();
+    with(leaf_callbacks(augment)) {
+        have separate(before, memory(*augment)) by close();
+        have separate(family, memory(*augment)) by close();
+        have separate(victim, memory(*augment)) by close();
+    }
+    let { whole: whole } = step(insert::__rb_erase_augmented, { before: before, family: family, victim: victim });
+    step_until(function.exit);
+    close();
+}

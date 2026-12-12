@@ -228,7 +228,11 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     reveal(sized_value(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Node(t, node, Color::Black, tv, tr, tl), SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))));
                     reveal(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Node(t, node, Color::Black, tv, tr, tl), SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), far)));
                     let { checked: n_left } = certify_size(node->rb_left, { tree: n_left });
-                    have to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))) + to_integer(sized_value(SizedTree::Node(t, node, Color::Black, tv, tr, tl))) by close();
+                    // Read the cache equation in child order before exchanging the summands.
+                    have to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Node(t, node, Color::Black, tv, tr, tl))) + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))) by close();
+                    have to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))) + to_integer(sized_value(SizedTree::Node(t, node, Color::Black, tv, tr, tl))) by {
+                        deduce(to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Node(t, node, Color::Black, tv, tr, tl))) + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))));
+                    }
 
                     have to_integer(pv) == 1 + to_integer(sized_value(far)) + to_integer(nv) by {
                         close();
