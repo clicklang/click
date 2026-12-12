@@ -80,13 +80,15 @@ pub(crate) fn admit_declared_entry_resources(
             continue;
         }
         let multiple = inherited_multiple
-            || fact.owned_quantity_term().is_some_and(|quantity| {
-                quantity_comparison_holds(
+            || fact.owned_quantity_stored().is_some_and(|quantity| {
+                crate::kernel::quantity_comparison_holds_views(
                     assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterThan,
-                    quantity,
-                    &OldMachineTerm::constant(1),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    ],
                 )
             });
         let name = match fact.resource() {

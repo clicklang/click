@@ -147,9 +147,9 @@ pub(super) fn read_span(fact: &ResourceFact) -> Option<u64> {
     // Native constant bounds can supply a physical interval only when both
     // scaled endpoints fit the pointer coordinate domain. Symbolic native
     // bounds remain unsupported; their low words never supply a span.
-    if let Some((start, end)) = range.wide_bounds() {
-        let start = start.uint64_as_const()?;
-        let end = end.uint64_as_const()?;
+    if let Some((start, end)) = range.wide_bound_operands() {
+        let start = start.uint64_constant()?;
+        let end = end.uint64_constant()?;
         let width = u64::from(range.element_width());
         if start >= end || end > i64::MAX as u64 / width {
             return None;
@@ -176,8 +176,13 @@ fn start_access_span(fact: &ResourceFact) -> Option<u64> {
             return None;
         }
         let range = fact.memory_range()?;
-        let (start, end) = range.int32_bounds()?;
-        let count = crate::kernel::assumptions::affine_bitvector_difference_constant(end, start)?;
+        if range.has_wide_bounds() {
+            return None;
+        }
+        let count = crate::kernel::assumptions::affine_bitvector_difference_constant_views(
+            range.end_operand(),
+            range.start_operand(),
+        )?;
         let count = u64::try_from(count).ok()?;
         (count > 0 && count <= i32::MAX as u64)
             .then_some(count.checked_mul(u64::from(range.element_width()))?)
@@ -1079,7 +1084,7 @@ pub(super) struct MemoryFactCandidates {
 /// selected original footprints. No alternative resource spelling is tried.
 fn memory_candidate_coordinate(
     range: &MemoryRange,
-    bound: &OldMachineTerm,
+    bound: MachineOperandView<'_>,
 ) -> Option<(Address, SharedMachineIntegerTerm)> {
     let base = range.base().object_base();
     let delta = range
@@ -1093,7 +1098,7 @@ fn memory_candidate_coordinate(
             crate::kernel::assumptions::index_binary(
                 MachineBinaryOp::Add,
                 delta.index.operand_view(),
-                MachineOperandView::Old(bound),
+                bound,
             )
             .operand_view(),
             MachineOperandView::Old(&OldMachineTerm::constant(constant)),
@@ -1383,16 +1388,19 @@ impl MemoryFactEntries {
             // Fragments are chained from the request's start address to its
             // end: in 32-bit element coordinates for an `Int32` range, and at
             // the range's own start and end pointers for a wide one.
-            let (mut cursor, target) = match range.int32_bounds() {
-                Some((start, end)) => (
-                    memory_candidate_coordinate(range, start).map(|(base, start)| {
-                        base.offset_by_shared_elements(start, range.element_width())
-                    }),
-                    memory_candidate_coordinate(range, end).map(|(base, end)| {
+            let (mut cursor, target) = if range.has_wide_bounds() {
+                (Some(range.start_pointer()), Some(range.end_pointer()))
+            } else {
+                (
+                    memory_candidate_coordinate(range, range.start_operand()).map(
+                        |(base, start)| {
+                            base.offset_by_shared_elements(start, range.element_width())
+                        },
+                    ),
+                    memory_candidate_coordinate(range, range.end_operand()).map(|(base, end)| {
                         base.offset_by_shared_elements(end, range.element_width())
                     }),
-                ),
-                None => (Some(range.start_pointer()), Some(range.end_pointer())),
+                )
             };
             let mut visited = BTreeSet::new();
             streams.push(Box::new(std::iter::from_fn(move || {
@@ -1445,7 +1453,7 @@ impl MemoryFactEntries {
                             ),
                         )))
                     } else {
-                        memory_candidate_coordinate(available, available.end()).map(
+                        memory_candidate_coordinate(available, available.end_operand()).map(
                             |(base, end)| {
                                 base.offset_by_shared_elements(end, available.element_width())
                             },
@@ -2991,9 +2999,9 @@ impl ResourceContext {
             self.pair_memory_equalities_in_graph(graph, false, Some(MemoryQuery::Footprint(range)));
         // A wide range is found by its footprint and addresses; it has no
         // 32-bit element coordinate.
-        let bound_coordinates = range
-            .int32_bounds()
-            .and_then(|(start, _)| memory_candidate_coordinate(range, start));
+        let bound_coordinates = (!range.has_wide_bounds())
+            .then(|| memory_candidate_coordinate(range, range.start_operand()))
+            .flatten();
         MemoryFactCandidates {
             entries: MemoryFactEntries {
                 index: index.clone(),

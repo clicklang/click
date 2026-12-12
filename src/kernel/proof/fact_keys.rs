@@ -434,8 +434,8 @@ fn memory_erased_memory_range_key(range: &MemoryRange) -> Box<MemoryErasedMemory
     Box::new(MemoryErasedMemoryRangeKey {
         block: range.base().base.clone(),
         offset: memory_erased_address_offset_key(&range.base().offset),
-        start: memory_erased_bitvector_key(range.bound_terms().0),
-        end: memory_erased_bitvector_key(range.bound_terms().1),
+        start: memory_operands::operand(range.retained_bounds().0.operand_view()),
+        end: memory_operands::operand(range.retained_bounds().1.operand_view()),
         // One untyped term can bound a range of either kind, and the two
         // are different ranges.
         wide: range.has_wide_bounds(),
