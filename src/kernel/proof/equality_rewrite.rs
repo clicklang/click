@@ -1189,8 +1189,7 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
         if left == right {
             return true;
         }
-        let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) =
-            (left.as_ref(), right.as_ref())
+        let (IntegerNode::Machine(left), IntegerNode::Machine(right)) = (left.node(), right.node())
         else {
             return false;
         };
@@ -3042,28 +3041,35 @@ fn rewrite_atomic_proposition_by_exact_equality(
         walk: &mut IntegerObservationRewrite<'_>,
     ) -> Option<SharedIntegerTerm> {
         let mut operand = |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, walk);
-        let rewritten = match term.as_ref() {
-            IntegerTerm::Negate(value) => IntegerTerm::Negate(operand(value)),
-            IntegerTerm::Add(left, right) => IntegerTerm::Add(operand(left), operand(right)),
-            IntegerTerm::Subtract(left, right) => {
-                IntegerTerm::Subtract(operand(left), operand(right))
+        use KernelIntegerOperator as Op;
+        // Unchanged operands keep the term's own handle.
+        let rewritten = match term.node() {
+            IntegerNode::Negate(value) => {
+                let rewritten = operand(&value);
+                if rewritten == value {
+                    return Some(term.clone());
+                }
+                IntegerTerm::Negate(rewritten)
             }
-            IntegerTerm::Multiply(left, right) => {
-                IntegerTerm::Multiply(operand(left), operand(right))
-            }
-            IntegerTerm::TruncatingQuotient(left, right) => {
-                IntegerTerm::TruncatingQuotient(operand(left), operand(right))
-            }
-            IntegerTerm::TruncatingRemainder(left, right) => {
-                IntegerTerm::TruncatingRemainder(operand(left), operand(right))
+            IntegerNode::Binary(operator, left, right) => {
+                let (new_left, new_right) = (operand(&left), operand(&right));
+                if new_left == left && new_right == right {
+                    return Some(term.clone());
+                }
+                match operator {
+                    Op::Add => IntegerTerm::Add(new_left, new_right),
+                    Op::Subtract => IntegerTerm::Subtract(new_left, new_right),
+                    Op::Multiply => IntegerTerm::Multiply(new_left, new_right),
+                    Op::TruncatingQuotient => IntegerTerm::TruncatingQuotient(new_left, new_right),
+                    Op::TruncatingRemainder => {
+                        IntegerTerm::TruncatingRemainder(new_left, new_right)
+                    }
+                    Op::Negate => unreachable!("a binary Integer node is never Negate"),
+                }
             }
             _ => return None,
         };
-        Some(if rewritten == *term.as_ref() {
-            term.clone()
-        } else {
-            rewritten.into()
-        })
+        Some(rewritten.into())
     }
 
     fn rewrite_integer_observation(
@@ -3093,8 +3099,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
     ) -> SharedIntegerTerm {
         let [from, to] = walk.operands;
         let rewrite_leaf = written_leaf_rewrite(from, to);
-        match term.as_ref() {
-            IntegerTerm::Machine(machine) => {
+        let node = term.node();
+        match &node {
+            IntegerNode::Machine(machine) => {
                 if let Some(root) = machine.shared_operand()
                     && let Some(value) = shared::rewrite(root, from, to, &rewrite_leaf)
                 {
@@ -3124,7 +3131,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     })
                     .into()
             }
-            IntegerTerm::PureFunctionApplication(application) => {
+            IntegerNode::Application(application) => {
                 // Rewrite scalar arguments, preserving captured array memory
                 // and its element type. No state contents are traversed.
                 let arguments = application
@@ -3168,16 +3175,23 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 ))
                 .into()
             }
-            IntegerTerm::RangeFold {
-                index:
-                    index @ (IntegerRangeFoldIndex::Int32 { start, end }
-                    | IntegerRangeFoldIndex::UInt64 { start, end }),
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let endpoint_format = match index {
+            IntegerNode::Fold(fold)
+                if let Ok(IntegerFoldNode {
+                    index:
+                        index @ (IntegerRangeFoldIndex::Int32 { .. }
+                        | IntegerRangeFoldIndex::UInt64 { .. }),
+                    initial,
+                    accumulator,
+                    item,
+                    body,
+                }) = fold.integer_parts() =>
+            {
+                let (IntegerRangeFoldIndex::Int32 { start, end }
+                | IntegerRangeFoldIndex::UInt64 { start, end }) = &index
+                else {
+                    unreachable!("matched endpoint index")
+                };
+                let endpoint_format = match &index {
                     IntegerRangeFoldIndex::Int32 { .. } => MachineIntegerType::Int32,
                     _ => MachineIntegerType::UInt64,
                 };
@@ -3203,7 +3217,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     return term.clone();
                 }
                 IntegerTerm::RangeFold {
-                    index: match index {
+                    index: match &index {
                         IntegerRangeFoldIndex::Int32 { .. } => IntegerRangeFoldIndex::Int32 {
                             start: rewritten_start,
                             end: rewritten_end,
@@ -3214,10 +3228,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         },
                         _ => unreachable!(),
                     },
-                    initial: initial.clone(),
-                    accumulator: *accumulator,
-                    item: *item,
-                    body: body.clone(),
+                    initial,
+                    accumulator,
+                    item,
+                    body,
                 }
                 .into()
             }
