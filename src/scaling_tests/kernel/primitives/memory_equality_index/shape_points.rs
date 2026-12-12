@@ -73,3 +73,38 @@ fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
         "iterated class lookup scanned held clauses: {samples:?}"
     );
 }
+
+#[test]
+fn equal_pointer_view_lookup_is_independent_of_other_views() {
+    let pointer = |base| Pointer::new(Address::symbolic(Variable(base)), ProgramType::UInt8Pointer);
+    let view = |base| {
+        ResourceFact::view_composite("text".into(), vec![ProgramValue::Pointer(pointer(base))])
+    };
+    let mut samples = Vec::new();
+    for size in [1_u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&pointer(1), &pointer(2)),
+            true,
+        ));
+        let mut resources =
+            ResourceContext::new_with_equalities(&facts).unchecked_with_fact(view(1));
+        for i in 0..size {
+            resources = resources.unchecked_with_fact(view(10 + i));
+        }
+        resources.synchronize_memory_equalities(&facts);
+        let expected = resources.indexed_view_witness(&view(1), &facts).unwrap();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                resources.indexed_view_witness(&view(2), &facts),
+                Some(expected)
+            );
+            assert_eq!(resources.indexed_view_witness(&view(3), &facts), None);
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work <= samples[0] + 64),
+        "{samples:?}"
+    );
+}

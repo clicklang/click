@@ -130,6 +130,23 @@ impl ResourceContext {
         fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<ResourceEntryIds> {
+        self.indexed_shape_candidates(fact, assumptions, true)
+    }
+
+    pub(in crate::kernel::primitives) fn class_view_candidates(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceEntryIds> {
+        self.indexed_shape_candidates(fact, assumptions, false)
+    }
+
+    fn indexed_shape_candidates(
+        &self,
+        fact: &ResourceFact,
+        assumptions: &PureFactContext,
+        include_owners: bool,
+    ) -> Option<ResourceEntryIds> {
         let (shape, pointer) = shape_pointer(fact)?;
         let index = self.pair_memory_equalities_in_graph(
             graph_for_memory_query(assumptions, pointer),
@@ -149,7 +166,7 @@ impl ResourceContext {
         };
         // An owner supplies a view too, so a view looks in both buckets.
         let mut found = entries(&shape);
-        if !fact.is_own() {
+        if include_owners && !fact.is_own() {
             let (family, name, arity, _) = shape;
             for entry in entries(&(family, name, arity, true)).iter() {
                 crate::instrumentation::record_deterministic_work(1);
