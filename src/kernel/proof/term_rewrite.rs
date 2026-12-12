@@ -5955,9 +5955,10 @@ impl<'a> TermRewrite<'a> {
                     MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
                         .ok()
                         .map(ProgramValue::UInt64),
-                    MachineIntegerType::Int16 | MachineIntegerType::UInt16 => {
-                        ProgramValue::from_narrow_root(&root)
-                    }
+                    MachineIntegerType::Int8
+                    | MachineIntegerType::UInt8
+                    | MachineIntegerType::Int16
+                    | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&root),
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                         ProgramValue::from_word32_root(&root)
                     }
@@ -15647,6 +15648,58 @@ mod pointer_integer_rewrite_tests {
         };
         assert_eq!(left, &replacement);
         assert_eq!(right.id(), sibling.operand_root().id());
+    }
+
+    #[test]
+    fn byte_values_keep_their_shared_rewritten_root() {
+        let _session = VerificationSession::enter();
+        for (format, id) in [
+            (MachineIntegerType::Int8, 1_007_600),
+            (MachineIntegerType::UInt8, 1_007_610),
+        ] {
+            let word = |id| {
+                KernelTerm::variable(
+                    KernelType::Program(MachineIntegerType::Int32.program_type()),
+                    Variable(id),
+                )
+            };
+            let (source, other) = (word(id), word(id + 1));
+            let replacement = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 7);
+            let narrowed = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::Int32,
+                format,
+                source.clone(),
+            );
+            let value = ProgramValue::from_narrow_root(&narrowed).unwrap();
+            let mut absent = TermRewrite::for_bits(
+                MachineOperandView::Shared(&other),
+                MachineOperandView::Shared(&replacement),
+            );
+            assert_eq!(absent.value(&value), value);
+            assert!(!absent.replaced_anything());
+            assert_eq!(absent.refusal(), None);
+
+            let mut rewrite = TermRewrite::for_bits(
+                MachineOperandView::Shared(&source),
+                MachineOperandView::Shared(&replacement),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let rewritten = rewrite.value(&value);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(rewrite.replaced_anything());
+            assert_eq!(rewrite.refusal(), None);
+            let (actual, MachineOperandView::Shared(root)) =
+                rewritten.written_integer_operand().unwrap()
+            else {
+                panic!("expected a retained byte root");
+            };
+            assert_eq!(actual, format);
+            assert_eq!(
+                MachineOperandView::Shared(root).written_literal_bits(),
+                Some((format, 7))
+            );
+        }
     }
 
     #[test]
