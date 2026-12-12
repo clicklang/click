@@ -852,9 +852,11 @@ default label, or the point immediately after the switch when C has no
 default label. A later `step()` follows the ordinary C case body, including
 fallthrough and `break`. To join, advance the continuing arms to the same
 program point. The join keeps their common facts and checks any written
-`ensuring` interface. A switch with several cases can still fail to join
-when a returning arm and a continuing arm share an internal proof split.
-Expansion writes checked proof splits and explicit dispatch steps.
+`ensuring` interface. A case that returns proves the function's claims
+in its arm. The continuing cases rejoin even when a returning case is
+written between them. See [the mixed switch example](https://github.com/clicklang/click/blob/master/mdtests/switch_joins_continuing_cases.md).
+Expansion keeps the labeled `branch` and expands the proof in each arm.
+An arm that the checked selector rules out needs no proof.
 
 See [fallthrough and a shared continuation](https://github.com/clicklang/click/blob/master/mdtests/branch_switch_dispatch_and_rejoin.md)
 and [an unsigned label with no C default](https://github.com/clicklang/click/blob/master/mdtests/branch_switch_no_default.md).
@@ -1450,9 +1452,11 @@ the resource is restored. In a function's named resource scope, one outcome
 can leave through function exit while the other continues. The scope restores
 the resource on each path, and only the continuing arm owes the interface.
 See `mdtests/outcomes_one_arm_leaves_with.md`.
-Inside `maintain`, a call caught within the iteration can use `outcomes`
-when both arms reach the same live point in the loop. The rest of
-`maintain` is checked once with their common facts.
+Inside `maintain`, the continuing arms meet at the same live point in
+the iteration. The rest of `maintain` is checked once with their common
+facts. An arm that leaves the function proves its ordinary or exceptional
+postconditions. Only continuing arms owe the `ensuring` interface.
+See [a throw that leaves the loop](https://github.com/clicklang/click/blob/master/mdtests/outcomes_leave_maintenance.md).
 See [the checked loop example](https://github.com/clicklang/click/blob/master/mdtests/outcomes_inside_maintain.md).
 
 Outside any `try` the `threw` arm ends at function exit with that throw.
@@ -2837,8 +2841,9 @@ establishes the interface. The continuation runs once
 
 Arms that reach function exit can close their claims separately. A direct
 function-proof arm can use `finish()` to take its own path to function exit.
-Any continuing constructors meet before the shared continuation. In a
-loop's `maintain` proof, a bare `match` can also rejoin arms that take
+Any continuing constructors meet before the shared continuation, even if
+[the middle constructor returns](https://github.com/clicklang/click/blob/master/mdtests/match_middle_constructor_returns.md).
+In a loop's `maintain` proof, a bare `match` can also rejoin arms that take
 ordinary steps to the same program point. A direct finishing arm owes the invariants or exit
 conditions for its path. The continuing constructors join before the shared
 proof. See `mdtests/a_maintenance_match_joins_multiple_continuing_constructors.md`.
@@ -3191,7 +3196,10 @@ can prove facts over the shared returned or thrown state, as with `if ... ensuri
 
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
-establish an interface and continue. After execution, proof-only arms can rejoin
+establish an interface and continue. The grouping of the disjunction does
+not constrain which arms can rejoin. For example, [the first and third
+cases can continue together](https://github.com/clicklang/click/blob/master/mdtests/cases_middle_arm_returns.md).
+After execution, proof-only arms can rejoin
 over the shared outcome state (`mdtests/cases_after_execution_rejoins.md`). A finishing
 arm can leave this join to prove the function's own claims. Several
 fact-producing arms can share one continuation after a sibling finishes.

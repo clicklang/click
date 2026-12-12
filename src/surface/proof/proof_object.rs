@@ -587,6 +587,7 @@ struct MaintenanceResourceScope {
 /// frontier state, certificate-construction metadata, and persistent branch evidence.
 #[derive(Clone)]
 pub(in crate::surface::proof) struct ExecutionProofPresentation {
+    pub(in crate::surface::proof) call_exit: Option<MaintenanceCallExit>,
     maintenance_scope: Option<Arc<MaintenanceResourceScope>>,
     pub(in crate::surface::proof) loop_return_proofs: PersistentMap<usize, PlannedLoopReturns>,
     /// The immutable states recorded under program points or proof marks,
@@ -907,6 +908,7 @@ impl ExecutionProofState {
         Self::new(
             core,
             ExecutionProofPresentation {
+                call_exit: None,
                 loop_return_proofs: PersistentMap::default(),
                 maintenance_scope: None,
                 recorded_states,
@@ -4454,8 +4456,16 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::Have { .. } => "have",
         ProofStep::Open { .. } => "with",
         ProofStep::If { .. } => "if",
-        ProofStep::Cases { .. } => "cases",
-        ProofStep::Branch { .. } | ProofStep::SwitchBranch { .. } => "branch",
+        ProofStep::Cases { .. }
+        | ProofStep::Dispatch {
+            labels: DispatchLabels::Cases(_),
+            ..
+        } => "cases",
+        ProofStep::Branch { .. }
+        | ProofStep::Dispatch {
+            labels: DispatchLabels::Switch(_),
+            ..
+        } => "branch",
         ProofStep::CallOutcomes { .. } => "outcomes",
         ProofStep::Loop(_) => "loop",
         ProofStep::Rewrite(_) => "rewrite",
