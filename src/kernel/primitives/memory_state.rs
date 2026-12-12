@@ -2563,11 +2563,10 @@ fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
-    if let Some(root) = value.shared() {
+    if value.shared().is_some() {
         MachineIntegerType::from_program_type(value.program_type())?;
-        return RecordedInteger::from_operand(MachineOperandView::Shared(root));
     }
-    RecordedInteger::from_operand(recorded_integer_operand(value.native_payload()?)?)
+    stored_value_integer(value)
 }
 
 /// The specification value a local of an abstract type holds, when it is a
@@ -13130,6 +13129,41 @@ pub(crate) fn clear_never_address_taken_locals() {
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| *key.borrow_mut() = std::sync::Arc::new(()));
     NEVER_ADDRESS_TAKEN_LOCALS.with(|registry| registry.borrow_mut().clear());
     advance_never_address_taken_generation();
+}
+
+#[cfg(test)]
+mod recorded_integer_index_tests {
+    use super::*;
+
+    /// A local holding a 32-bit read is indexed by the read's load, the key
+    /// a lookup of that read builds, whichever route stored the value.
+    #[test]
+    fn a_local_holding_a_32_bit_read_is_indexed_by_its_load() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let state = ExecutionState::new()
+            .with_local(
+                "value",
+                ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer),
+            )
+            .begin_function_entry_memory();
+        let point = state
+            .program_point()
+            .point_for_read(&cell, LoadKind::Int32)
+            .expect("the entry read");
+        let word = crate::kernel::canonical_read_at(&point, &cell, LoadKind::Int32).into_word();
+        let key = recorded_integer_of(MachineOperandView::Old(&word)).expect("a read key");
+        assert!(matches!(key, RecordedInteger::Read(_, LoadKind::Int32)));
+        let held = state.with_local("saved", crate::kernel::int32(word.clone()));
+        let locals = held.locals();
+        assert!(locals.holds_integer("saved", key));
+        assert!(
+            locals
+                .changed_integer_holdings(None)
+                .iter()
+                .any(|(name, indexed)| name.to_string() == "saved" && *indexed == key)
+        );
+    }
 }
 
 #[cfg(test)]

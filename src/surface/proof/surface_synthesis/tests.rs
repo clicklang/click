@@ -15473,21 +15473,26 @@ mod wide_written_holdings {
         assert_eq!(raise_at(&root, &state).as_deref(), Some("copy"));
     }
 
-    /// A recorded local is found by the read's recorded-local key: the
-    /// kernel term and the word it was written from query the index with
-    /// one key, the read's load, so both routes find the same local.
+    /// A local that held the read at a recorded point names it there.
     #[test]
-    fn a_wide_read_queries_the_recorded_locals_by_its_load() {
+    fn a_wide_read_held_by_a_recorded_local_is_named_at_its_point() {
         let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
         let cell = argument_cell();
         let state = entry_with("wide-recorded-local");
         let (word, root) = wide_read(&state, &cell);
-        let shared = crate::kernel::recorded_integer_of(MachineOperandView::Shared(&root));
-        assert!(matches!(
-            shared,
-            Some(crate::kernel::RecordedInteger::Read(_, LoadKind::Int32))
-        ));
-        assert!(shared == crate::kernel::recorded_integer_of(MachineOperandView::Old(&word)));
+        let mut recorded = RecordedStates::new();
+        recorded.insert(
+            region_exit(1),
+            state
+                .clone()
+                .with_local("saved", crate::kernel::int32(word)),
+        );
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(
+            raise_at(&root, &state).as_deref(),
+            Some("at(region(1).exit, saved)")
+        );
     }
 
     /// The reference state's local holding the read names it at that state.
