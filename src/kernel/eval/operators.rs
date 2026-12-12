@@ -5539,101 +5539,35 @@ pub(in crate::kernel) fn apply_program_shift_left(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if let ProgramValue::UInt64(word) = left.numeric_value() {
-        return apply_retained_uint64_shift(
-            word.clone(),
-            right,
-            MachineBinaryOp::ShiftLeft,
-            facts,
-            obligations,
-            assumptions,
-        );
-    }
-    if let ProgramValue::UInt64(count) = right.numeric_value() {
-        return apply_program_shift_with_retained_count(
-            MachineBinaryOp::ShiftLeft,
-            &left,
-            count,
-            facts,
-            obligations,
-            assumptions,
-        );
-    }
-    if retains_written_statement_domains(assumptions)
-        || left.numeric_value().program_type() == ProgramType::Int64
-        || right.numeric_value().program_type() == ProgramType::Int64
-    {
-        let Some(operands) = shift_operands_with_signed_word(&left, &right) else {
-            return vec![program_type_mismatch_expression_path(facts, obligations)];
-        };
-        return apply_typed_program_shift(
-            MachineBinaryOp::ShiftLeft,
-            operands,
-            facts,
-            obligations,
-            assumptions,
-        );
-    }
-    let facts = facts;
-    let Some((right, unsigned_count, right_is_64_bit)) = promote_program_shift_count(right) else {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    };
-    // C promotes a narrow shifted operand to `int32` first: its widening,
-    // or a `Bool`'s cast (rule C1).
-    let left = match left.numeric_value().clone() {
-        narrow @ (ProgramValue::Bool(_)
-        | ProgramValue::Int8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_)) => {
-            match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => int32(word),
-                None => return vec![program_type_mismatch_expression_path(facts, obligations)],
-            }
-        }
-        left => left,
-    };
-    let Some((format, operand)) = left.written_integer_operand() else {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    };
-    let Ok(left) = operand.try_written_predicate_operand() else {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    };
-    let left = left.into_owned();
-    match format {
-        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            unsigned_count,
-            right_is_64_bit,
-            |left, right, facts, obligations, _, _| {
-                vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::uint32_shift_left(
-                        left, right,
-                    ))),
-                    facts,
-                    obligations,
-                }]
-            },
-        ),
-        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            unsigned_count,
-            right_is_64_bit,
-            apply_program_int32_shift_left_valid_count,
-        ),
-        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
-    }
+    apply_program_shift(
+        MachineBinaryOp::ShiftLeft,
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+    )
 }
 
 pub(in crate::kernel) fn apply_program_shift_right(
+    left: ProgramValue,
+    right: ProgramValue,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    apply_program_shift(
+        MachineBinaryOp::ShiftRight,
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+    )
+}
+
+fn apply_program_shift(
+    op: MachineBinaryOp,
     left: ProgramValue,
     right: ProgramValue,
     facts: ExecutionFacts,
@@ -5644,7 +5578,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
         return apply_retained_uint64_shift(
             word.clone(),
             right,
-            MachineBinaryOp::ShiftRight,
+            op,
             facts,
             obligations,
             assumptions,
@@ -5652,7 +5586,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
     }
     if let ProgramValue::UInt64(count) = right.numeric_value() {
         return apply_program_shift_with_retained_count(
-            MachineBinaryOp::ShiftRight,
+            op,
             &left,
             count,
             facts,
@@ -5667,15 +5601,8 @@ pub(in crate::kernel) fn apply_program_shift_right(
         let Some(operands) = shift_operands_with_signed_word(&left, &right) else {
             return vec![program_type_mismatch_expression_path(facts, obligations)];
         };
-        return apply_typed_program_shift(
-            MachineBinaryOp::ShiftRight,
-            operands,
-            facts,
-            obligations,
-            assumptions,
-        );
+        return apply_typed_program_shift(op, operands, facts, obligations, assumptions);
     }
-    let facts = facts;
     let Some((right, unsigned_count, right_is_64_bit)) = promote_program_shift_count(right) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
@@ -5701,33 +5628,11 @@ pub(in crate::kernel) fn apply_program_shift_right(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     let left = left.into_owned();
-    match format {
-        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            unsigned_count,
-            right_is_64_bit,
-            |left, right, facts, obligations, _, _| {
-                vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::logical_shift_right(
-                        left, right,
-                    ))),
-                    facts,
-                    obligations,
-                }]
-            },
-        ),
-        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            unsigned_count,
-            right_is_64_bit,
+    let apply: ValidShiftCountEvaluator = match (format, op) {
+        (MachineIntegerType::Int32, MachineBinaryOp::ShiftLeft) => {
+            apply_program_int32_shift_left_valid_count
+        }
+        (MachineIntegerType::Int32, MachineBinaryOp::ShiftRight) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
                     outcome: ExpressionOutcome::Value(int32(
@@ -5736,10 +5641,42 @@ pub(in crate::kernel) fn apply_program_shift_right(
                     facts,
                     obligations,
                 }]
-            },
-        ),
-        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
-    }
+            }
+        }
+        (MachineIntegerType::UInt32, MachineBinaryOp::ShiftLeft) => {
+            |left, right, facts, obligations, _, _| {
+                vec![ExpressionPath {
+                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::uint32_shift_left(
+                        left, right,
+                    ))),
+                    facts,
+                    obligations,
+                }]
+            }
+        }
+        (MachineIntegerType::UInt32, MachineBinaryOp::ShiftRight) => {
+            |left, right, facts, obligations, _, _| {
+                vec![ExpressionPath {
+                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::logical_shift_right(
+                        left, right,
+                    ))),
+                    facts,
+                    obligations,
+                }]
+            }
+        }
+        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
+    };
+    apply_program_int32_with_valid_shift_count(
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+        unsigned_count,
+        right_is_64_bit,
+        apply,
+    )
 }
 
 fn shift_operands_with_signed_word(
