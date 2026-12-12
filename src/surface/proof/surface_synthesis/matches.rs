@@ -1,7 +1,7 @@
 //! Match spelling uses the same scoped names as nested folds. Only arm bodies
 //! see their declarations; scrutinees are raised in the enclosing scope.
 use super::*;
-use crate::kernel::proof::term_rewrite::{BindingCarrier, typed_declaration_variable};
+use crate::kernel::proof::term_rewrite::BindingCarrier;
 use crate::kernel::{KernelMatch, KernelTerm, KernelType};
 
 pub(super) fn raise_match(
@@ -204,45 +204,6 @@ fn raise_arms<'a, T: 'a, D: 'a>(
     Some(arms)
 }
 
-pub(super) fn raise_machine_match(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxTerm> {
-    let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
-        return None;
-    };
-    folds::scope(|| {
-        let expression =
-            synthesize_surface_algebraic(scrutinee, parameter_binding, state, bound_variables)?;
-        let arms = raise_arms(
-            &scrutinee.algebraic_type.name,
-            arms.iter().map(|arm| {
-                (
-                    arm.variant.as_str(),
-                    &arm.binding_names,
-                    arm.bindings.as_slice(),
-                    &arm.body,
-                )
-            }),
-            typed_declaration_variable,
-            |binding: &crate::kernel::AlgebraicValue| match binding {
-                crate::kernel::AlgebraicValue::Program(ProgramValue::Pointer(pointer)) => {
-                    slice_element_of(pointer.program_type())
-                }
-                _ => None,
-            },
-            |body| synthesize_surface_bitvector(body, parameter_binding, state, bound_variables),
-            |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
-        )?;
-        Some(SyntaxTerm::AlgebraicMatch {
-            scrutinee: Box::new(expression),
-            arms,
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,7 +272,7 @@ mod tests {
             let exports = crate::kernel::KernelTermExport::machine_export_count();
             assert_eq!(
                 carrier(shared_declaration_variable(&root)),
-                carrier(typed_declaration_variable(&native)),
+                carrier(crate::kernel::proof::term_rewrite::typed_declaration_variable(&native)),
                 "{root:?}"
             );
             assert_eq!(

@@ -475,6 +475,36 @@ pub(crate) enum MachineOperandView<'a> {
 
 impl OldMachineTerm {
     /// The exact literal format and payload in a still-native word field.
+    /// The format a word's own head writes, when it writes one: a literal's,
+    /// an operator's or a cast's, a read's kind, or a choice's or fold's
+    /// result. A bare variable or an opaque application writes none. Linear in
+    /// the head chain, never in the whole term.
+    pub(crate) fn written_format_hint(&self) -> Option<MachineIntegerType> {
+        let mut term = self;
+        loop {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some((format, _)) = term.written_literal_bits() {
+                return Some(format);
+            }
+            return match term {
+                Self::RetainedBinary { format, .. } => Some(*format),
+                Self::Cast { to, .. } => Some(*to),
+                Self::IntegerToMachine { destination, .. } => Some(*destination),
+                Self::MemoryLoad(_, _, kind) => kind.written_integer_format(),
+                Self::IntegerAddress(..) => Some(MachineIntegerType::UInt64),
+                Self::If { then_term, .. } => {
+                    term = then_term;
+                    continue;
+                }
+                Self::RangeFold { initial, .. } => {
+                    term = initial;
+                    continue;
+                }
+                _ => None,
+            };
+        }
+    }
+
     pub(crate) fn written_literal_bits(&self) -> Option<(MachineIntegerType, u128)> {
         MachineOperandView::from(self).written_literal_bits()
     }

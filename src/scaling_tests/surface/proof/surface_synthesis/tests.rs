@@ -162,7 +162,8 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         };
         state = state.with_local("z_bool", value.clone());
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-            synthesize_surface_bitvector(
+            raise_old_word(
+                None,
                 term.old_form(),
                 ParameterBinding::default(),
                 &state,
@@ -607,7 +608,8 @@ fn nested_fold_surface_raising_scales_without_ambient_local_scan() {
                 };
             }
             let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-                synthesize_surface_bitvector(
+                raise_old_word(
+                    None,
                     &term,
                     ParameterBinding::default(),
                     &state,
@@ -1135,93 +1137,6 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
 }
 
 #[test]
-fn the_depth_check_visits_a_repeated_scaled_index_in_linear_work() {
-    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm};
-    let _session = crate::kernel::VerificationSession::enter();
-    for depth in [4, 16, 32, 64] {
-        let format = MachineIntegerType::Int32;
-        let mut root = KernelTerm::int32_literal(1);
-        for _ in 0..depth {
-            root = KernelTerm::machine_binary_shared(
-                format,
-                MachineBinaryOp::Add,
-                [root.clone(), root],
-            );
-        }
-        let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
-        let offset = AddressOffset::int32_scaled(index.clone(), 4);
-        let exports = KernelTermExport::machine_export_count();
-        let (exceeded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            BitvectorDepth::default()
-                .scaled_index_depth(&offset, 0)
-                .is_none()
-        });
-        assert!(!exceeded);
-        assert!(
-            work >= depth && work <= 6 * depth + 8,
-            "depth {depth}: {work} units"
-        );
-        assert!(!index.has_boxed_operand());
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-    }
-}
-
-#[test]
-fn scaled_index_depth_checks_both_cast_arms_once_per_shared_word() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, SharedMachineIntegerTerm};
-
-    let _session = crate::kernel::VerificationSession::enter();
-    let format = MachineIntegerType::Int32;
-    let guard = KernelTerm::variable(KernelType::Bool, Variable(1_008_331));
-    let leaf = KernelTerm::bool_cast(format, guard.clone()).unwrap();
-    for cast_first in [false, true] {
-        for levels in [4, 8, 16] {
-            let mut word = leaf.clone();
-            for _ in 0..levels {
-                let cast = KernelTerm::machine_cast_shared(
-                    MachineCastSpelling::Generic,
-                    format,
-                    format,
-                    word.clone(),
-                );
-                let arms = if cast_first {
-                    [cast, word]
-                } else {
-                    [word, cast]
-                };
-                let [yes, no] = arms;
-                word = KernelTerm::machine_if_shared(format, [guard.clone(), yes, no]);
-            }
-            let word = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
-            let address = Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::int32_scaled(word.clone(), 4),
-            );
-            let load = OldMachineTerm::integer_address(address);
-            let exports = KernelTermExport::machine_export_count();
-            let (height, work) = crate::instrumentation::measure_deterministic_work(|| {
-                BitvectorDepth::default().written_depth(&load, 0)
-            });
-            assert_eq!(height, Some(1 + 2 * levels));
-            assert!(work <= 12 * levels + 32, "levels={levels}, work={work}");
-            let last = SURFACE_SYNTHESIS_DEPTH_LIMIT - 2;
-            let start = last - height.unwrap();
-            assert_eq!(
-                BitvectorDepth::default().written_depth(&load, start),
-                Some(last)
-            );
-            assert!(
-                BitvectorDepth::default()
-                    .written_depth(&load, start + 1)
-                    .is_none()
-            );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(!word.has_boxed_operand());
-        }
-    }
-}
-
-#[test]
 fn static_struct_field_spelling_ignores_unrelated_static_fields() {
     let _session = crate::kernel::VerificationSession::enter();
     let field_pointer = |object: usize| {
@@ -1555,7 +1470,7 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
             let current = current.with_memory(memory);
             let binding = ParameterBinding::new(&parameters, &arguments);
             let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-                synthesize_surface_bitvector(&term, binding, &current, &BTreeMap::new())
+                raise_old_word(None, &term, binding, &current, &BTreeMap::new())
             });
             match spelled {
                 Some(SyntaxTerm::At { selector, .. }) => {

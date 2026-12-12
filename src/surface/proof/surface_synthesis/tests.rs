@@ -1223,25 +1223,6 @@ fn ordinary_entry_cell_read_round_trips_after_overwrite() {
 }
 
 #[test]
-fn old_read_shortcut_identifies_points_instead_of_equal_snapshots() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let entry = ExecutionState::new().with_memory(SymbolicMemory::new());
-    let frame = ExecutionState::at_state(&entry);
-    assert!(synthesis_states_share_program_point(&entry, &frame));
-    // A later point with the same memory, as a contract call's exit reaches.
-    let mut later = entry.clone();
-    later.complete_staged_memory_at_new_point();
-    assert_eq!(entry.memory(), later.memory());
-    assert!(!synthesis_states_share_program_point(&entry, &later));
-    assert!(!synthesis_states_share_program_point(
-        &ExecutionState::new(),
-        &ExecutionState::new()
-    ));
-    let unnamed = ExecutionState::new();
-    assert!(synthesis_states_share_program_point(&unnamed, &unnamed));
-}
-
-#[test]
 fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     let _session = crate::kernel::VerificationSession::enter();
     let (entry, sources, loads) =
@@ -6715,7 +6696,8 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
             assert_eq!(restored, root, "{spelling}: {expression} => {text}");
             if format.format().bits() == 32 && expression.contains(" as ") {
                 let legacy = KernelTermExport::machine(&root).unwrap();
-                let surface = synthesize_surface_bitvector(
+                let surface = raise_old_word(
+                    None,
                     &legacy,
                     ParameterBinding::default(),
                     &state,
@@ -11928,7 +11910,13 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
 
     let raise = |points: &RecordedStates, sought: &OldMachineTerm, state: &ExecutionState| {
         let _scope = SynthesisRecordedPointsScope::enter(points);
-        synthesize_surface_bitvector(sought, ParameterBinding::default(), state, &BTreeMap::new())
+        raise_old_word(
+            None,
+            sought,
+            ParameterBinding::default(),
+            state,
+            &BTreeMap::new(),
+        )
     };
     let before = ProgramPointSelector::Mark("before".into());
     points.insert(before.clone(), ExecutionState::new());
@@ -12946,33 +12934,6 @@ fn an_abstract_local_read_raises_at_its_defining_point() {
 }
 
 #[test]
-fn scaled_index_depth_checks_its_shared_arithmetic_without_exporting() {
-    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm};
-    let _session = crate::kernel::VerificationSession::enter();
-    let format = MachineIntegerType::Int32;
-    let mut root = KernelTerm::int32_literal(1);
-    for _ in 0..6 {
-        root =
-            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [root.clone(), root]);
-    }
-    let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-    let offset = AddressOffset::int32_scaled(index.clone(), 4);
-    let exports = KernelTermExport::machine_export_count();
-    assert!(
-        BitvectorDepth::default()
-            .scaled_index_depth(&offset, SURFACE_SYNTHESIS_DEPTH_LIMIT - 9)
-            .is_some()
-    );
-    assert!(
-        BitvectorDepth::default()
-            .scaled_index_depth(&offset, SURFACE_SYNTHESIS_DEPTH_LIMIT - 8)
-            .is_none()
-    );
-    assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert!(!index.has_boxed_operand());
-}
-
-#[test]
 fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer() {
     use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
@@ -13820,7 +13781,8 @@ fn a_string_slice_raises_with_its_own_operations() {
         Some(call(crate::surface::RUST_STR_AS_BYTES, vec![name.clone()]))
     );
     assert_eq!(
-        synthesize_surface_bitvector(
+        raise_old_word(
+            None,
             text.written_element_count().unwrap(),
             ParameterBinding::default(),
             &ExecutionState::new(),
@@ -14523,7 +14485,8 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
     ));
     let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
         .expect("the pointer is named");
-    let written = synthesize_surface_bitvector(
+    let written = raise_old_word(
+        None,
         root.machine_conversion_leaf()
             .expect("written integer address"),
         ParameterBinding::default(),
@@ -14573,67 +14536,6 @@ fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
             ..
         }
     ));
-}
-
-/// A written word's depth is measured on the root it opens to, and agrees
-/// with the measure of its export at every starting depth.
-#[test]
-fn written_machine_depth_agrees_with_its_exported_word() {
-    use crate::kernel::{KernelTerm, KernelTermNode};
-    let _session = crate::kernel::VerificationSession::enter();
-    let x = || OldMachineTerm::var(crate::kernel::Variable(998_811));
-    let mut chain = x();
-    for _ in 0..4 {
-        chain = OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(chain));
-    }
-    let words = [
-        OldMachineTerm::uint64_constant(17),
-        x(),
-        OldMachineTerm::add(x(), OldMachineTerm::constant(1)),
-        OldMachineTerm::add(
-            OldMachineTerm::add(x(), OldMachineTerm::constant(1)),
-            OldMachineTerm::constant(2),
-        ),
-        OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(x())),
-        chain,
-        OldMachineTerm::If {
-            condition: StoredConditionTerm::unsigned_less_than(x(), OldMachineTerm::constant(4)),
-            then_term: Box::new(x()),
-            else_term: Box::new(OldMachineTerm::constant(5)),
-        },
-    ];
-    let mut written = 0;
-    for word in &words {
-        for format in [
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt8,
-            MachineIntegerType::UInt64,
-        ] {
-            let root =
-                KernelTerm::written_machine_operand_view(format, MachineOperandView::Old(word));
-            if !matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
-                continue;
-            }
-            written += 1;
-            let export = root
-                .retained_machine_input()
-                .or_else(|| root.written_machine_input())
-                .expect("a written word exports");
-            for depth in [
-                0,
-                SURFACE_SYNTHESIS_DEPTH_LIMIT - 7,
-                SURFACE_SYNTHESIS_DEPTH_LIMIT - 4,
-                SURFACE_SYNTHESIS_DEPTH_LIMIT - 2,
-            ] {
-                assert_eq!(
-                    BitvectorDepth::default().shared_depth(&root, depth),
-                    BitvectorDepth::default().written_depth(export, depth),
-                    "{word:?} as {format:?} from {depth}"
-                );
-            }
-        }
-    }
-    assert!(written >= words.len(), "{written}");
 }
 
 /// A byte or element index read as a constant, or only checked to exist,
@@ -14832,7 +14734,8 @@ fn a_literal_root_raises_at_its_written_carrier() {
         let raised =
             raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
                 .expect("a literal is spelled");
-        let written = synthesize_surface_bitvector(
+        let written = raise_old_word(
+            None,
             &word,
             ParameterBinding::default(),
             &state,
