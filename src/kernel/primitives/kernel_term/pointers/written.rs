@@ -697,6 +697,15 @@ impl Pointer {
         self.with_count_component(MachineComponent::element_count(count))
     }
 
+    /// A wide pointer whose count is the `uint64` variable `count`, retained
+    /// as that variable's kernel root.
+    pub(crate) fn with_element_count_variable(self, count: Variable) -> Self {
+        self.with_count_component(MachineComponent::kernel(
+            MachineIntegerType::UInt64,
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), count),
+        ))
+    }
+
     pub(in crate::kernel) fn with_retained_element_count(self, count: RetainedUInt64) -> Self {
         self.with_count_component(MachineComponent::kernel(
             MachineIntegerType::UInt64,

@@ -700,7 +700,7 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         // variable's count, so the one name gives both components.
         ProgramType::SlicePointer(element) => ProgramValue::Pointer(
             Pointer::new(Address::symbolic(variable), element.thin_pointer_type())
-                .with_element_count(OldMachineTerm::var(variable.element_count()))
+                .with_element_count_variable(variable.element_count())
                 .with_type(program_type),
         ),
         ProgramType::Int8Array(_) => {

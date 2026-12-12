@@ -296,7 +296,7 @@ fn input_arguments(
                 ) else {
                     unreachable!("a typed pointer is a pointer")
                 };
-                let slice = data.with_element_count(OldMachineTerm::var(variable.element_count()));
+                let slice = data.with_element_count_variable(variable.element_count());
                 let slice = if element == crate::kernel::SliceElement::Str {
                     slice.with_type(crate::kernel::ProgramType::SlicePointer(element))
                 } else {

@@ -793,6 +793,26 @@ mod tests {
         assert!(!built.same_source_payload(thin.shared()));
     }
 
+    /// A count named by a variable is stored as that variable's kernel root:
+    /// the walkers see a shared operand, and the term is the one importing
+    /// the written variable gives.
+    #[test]
+    fn a_variable_count_is_retained_as_its_kernel_root() {
+        let variable = Variable(1_000_108);
+        let wide = element_source().with_element_count_variable(variable);
+        let Some(MachineOperandView::Shared(root)) = wide.shared().selected_element_count_operand()
+        else {
+            panic!("a variable count is retained as a kernel root");
+        };
+        assert_eq!(
+            root,
+            &KernelTerm::retained_machine_operand(
+                MachineIntegerType::UInt64,
+                MachineOperandView::Old(&OldMachineTerm::var(variable)),
+            )
+        );
+    }
+
     #[test]
     #[should_panic(expected = "a wide pointer is built from a thin pointer")]
     fn a_wide_pointer_is_not_widened_again() {
