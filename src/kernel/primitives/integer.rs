@@ -2883,6 +2883,7 @@ impl SharedIntegerTerm {
             .expect("Integer identity")
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn as_ref(&self) -> &IntegerTerm {
         self.0.integer_native_compat().expect("Integer operand")
     }
@@ -2990,6 +2991,7 @@ impl From<IntegerTerm> for SharedIntegerTerm {
 impl std::ops::Deref for SharedIntegerTerm {
     type Target = IntegerTerm;
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn deref(&self) -> &Self::Target {
         self.as_ref()
     }
