@@ -8692,11 +8692,12 @@ fn advance_checked_open_scope<'a>(
     )
 }
 
-/// Introduces one arm's case assumption: `Ok(Some(fact))` is the kernel fact
-/// the arm adds (`Ok(Some(None))` when the arm adds none yet), and `Ok(None)`
-/// says the arm is infeasible because `available` holds the fact's exact
-/// negation.
-///
+pub(in crate::surface::proof) enum CaseAssumptionResult {
+    Infeasible,
+    Deferred,
+    Established(Proposition),
+}
+
 /// The condition is lowered against `available`'s own indexed context, and
 /// the negation is looked up by its spellings, so a split costs its condition
 /// and not the proof facts that precede it.
@@ -8708,23 +8709,19 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
     condition: &SyntaxProposition,
     lowering_condition: &SyntaxProposition,
     value: bool,
-) -> Result<Option<Option<Proposition>>, ClickError> {
+) -> Result<CaseAssumptionResult, ClickError> {
     let tactic_index = proof_context.tactic_index;
     let parameters = proof_context.parsed_function.parameters();
     let arguments = proof_context.arguments;
     let claim_label = proof_context.claim_label;
 
-    if execution.core.frontier.is_at_function_exit()
-        && structured_branch_history
-        && proof_case_is_stable_program_point_condition(condition)
+    let at_exit = execution.core.frontier.is_at_function_exit();
+    // At exit only a stable condition on a selected C path can be decided
+    // without choosing an outcome. Defer the rest to each return state.
+    let proposition = if !at_exit
+        || (structured_branch_history && proof_case_is_stable_program_point_condition(condition))
     {
-        // A source-qualified condition can still be lowered without choosing
-        // one return outcome. Use it immediately when possible so a logical
-        // certificate nested under an already selected C path does not
-        // manufacture its contradictory sibling at function exit. Conditions
-        // involving `result` or the post-state retain the deferred per-outcome
-        // handling below.
-        if let Ok(proposition) = lower_fixed_state_proposition(
+        match lower_fixed_state_proposition(
             lowering_condition,
             available,
             ParameterBinding::new(parameters, arguments),
@@ -8736,99 +8733,45 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
             ),
             proof_context.spec_definitions.without_termination(),
         ) {
-            let surface_fact = if value {
-                condition.clone()
-            } else {
-                negate_click_proposition(condition)
-            };
-            let kernel_fact = if value {
-                proposition
-            } else {
-                match proposition {
-                    Proposition::ConditionIs(condition, value) => {
-                        Proposition::condition_is(condition, !value)
-                    }
-                    Proposition::Not(body) => *body,
-                    proposition => Proposition::Not(Box::new(proposition)),
-                }
-            };
-            if holds_exact_negation(available, &kernel_fact) {
-                return Ok(None);
+            Ok(fact) => Some(fact),
+            Err(_) if at_exit => None,
+            Err(message) => {
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` tactic {tactic_index}: could not lower `if` condition: {message}"
+                )));
             }
-            execution
-                .presentation
-                .surface_propositions
-                .record_lowering(&surface_fact, &kernel_fact)?;
-            execution
-                .presentation
-                .case_assumptions
-                .push(CaseAssumption {
-                    loop_guard: None,
-                    disjunction_arm: None,
-                    tactic_index,
-                    condition: condition.clone(),
-                    value,
-                    fact: Some(kernel_fact.clone()),
-                    match_arm: None,
-                });
-            return Ok(Some(Some(kernel_fact)));
         }
-    }
-    if execution.core.frontier.is_at_function_exit() {
+    } else {
+        None
+    };
+    let fact = if let Some(proposition) = proposition {
+        let surface_fact = if value {
+            condition.clone()
+        } else {
+            negate_click_proposition(condition)
+        };
+        let kernel_fact = if value {
+            proposition
+        } else {
+            match proposition {
+                Proposition::ConditionIs(condition, value) => {
+                    Proposition::condition_is(condition, !value)
+                }
+                Proposition::Not(body) => *body,
+                proposition => Proposition::Not(Box::new(proposition)),
+            }
+        };
+        if holds_exact_negation(available, &kernel_fact) {
+            return Ok(CaseAssumptionResult::Infeasible);
+        }
         execution
             .presentation
-            .case_assumptions
-            .push(CaseAssumption {
-                loop_guard: None,
-                disjunction_arm: None,
-                tactic_index,
-                condition: condition.clone(),
-                value,
-                fact: None,
-                match_arm: None,
-            });
-        return Ok(Some(None));
-    }
-    let proposition = lower_fixed_state_proposition(
-        lowering_condition,
-        available,
-        ParameterBinding::new(parameters, arguments),
-        FixedStateFrame::new(
-            proof_context.old_reference_state(&execution.core.frontier, &execution.core.state),
-            &execution.core.state,
-            None,
-            &execution.presentation.recorded_states,
-        ),
-        proof_context.spec_definitions.without_termination(),
-    )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`{claim_label}` tactic {tactic_index}: could not lower `if` condition: {message}"
-        ))
-    })?;
-    let surface_fact = if value {
-        condition.clone()
+            .surface_propositions
+            .record_lowering(&surface_fact, &kernel_fact)?;
+        Some(kernel_fact)
     } else {
-        negate_click_proposition(condition)
+        None
     };
-    let kernel_fact = if value {
-        proposition
-    } else {
-        match proposition {
-            Proposition::ConditionIs(condition, value) => {
-                Proposition::condition_is(condition, !value)
-            }
-            Proposition::Not(body) => *body,
-            proposition => Proposition::Not(Box::new(proposition)),
-        }
-    };
-    if holds_exact_negation(available, &kernel_fact) {
-        return Ok(None);
-    }
-    execution
-        .presentation
-        .surface_propositions
-        .record_lowering(&surface_fact, &kernel_fact)?;
     execution
         .presentation
         .case_assumptions
@@ -8838,10 +8781,13 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
             tactic_index,
             condition: condition.clone(),
             value,
-            fact: Some(kernel_fact.clone()),
+            fact: fact.clone(),
             match_arm: None,
         });
-    Ok(Some(Some(kernel_fact)))
+    Ok(match fact {
+        Some(fact) => CaseAssumptionResult::Established(fact),
+        None => CaseAssumptionResult::Deferred,
+    })
 }
 
 /// Whether `available` holds a fact that `propositions_are_exact_negations`
