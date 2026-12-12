@@ -8059,7 +8059,10 @@ fn raise_kernel_term_dispatch(
             )?
         }
         Node::WrittenMachine(input) => {
-            if input.format().format().bits() < 32 {
+            // A retained call keeps its arguments even when its result is a byte.
+            if input.format().format().bits() < 32
+                && term.node().written_word_mixed_call().is_none()
+            {
                 if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
                     synthesize_observation_operand(
                         recurse(guard.root()?)?,

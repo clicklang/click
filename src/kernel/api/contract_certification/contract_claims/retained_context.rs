@@ -19,6 +19,29 @@ pub(crate) struct RetainedClosingEntry {
     pub(super) exit: std::sync::Mutex<Option<Box<RetainedExitProjection>>>,
 }
 
+impl RetainedClosingEntry {
+    /// Entry resources have already been evaluated under entry premises alone.
+    /// A completed proof contributes its persistent body context. Otherwise
+    /// import the body's public facts and private effects after the entry
+    /// facts, in the same order as SymbolicExecutionPath::execution_facts.
+    pub(super) fn closing_assumptions(&self, path: &SymbolicExecutionPath) -> PureFactContext {
+        let base = path.post_assumptions.as_ref().unwrap_or(&self.assumptions);
+        let mut context = assumptions_with_propositions(base, &self.facts);
+        if path.post_assumptions.is_none() {
+            let effects = path
+                .effect_facts
+                .iter()
+                .filter(|fact| !path.facts.contains(fact));
+            for fact in path.facts.iter().chain(effects) {
+                crate::kernel::reasoning::path_facts::count_context_rebuild_entries(1);
+                context = context.assume_execution_pure_fact(fact);
+            }
+        }
+        // Only the shared obligation policy can admit a path condition.
+        assumptions_with_path_context(&context, &[], path.obligations())
+    }
+}
+
 impl std::fmt::Debug for RetainedClosingEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RetainedClosingEntry")
@@ -406,6 +429,38 @@ mod tests {
             "the fixture must return"
         );
         (function, entry, path, outcome)
+    }
+
+    #[test]
+    fn closing_imports_only_unretained_path_evidence() {
+        let (_, entry, mut path, _) = fixture(1, 0);
+        let entry = &entry.closing_entry;
+        let fact = |index| {
+            Proposition::condition_is(
+                StoredConditionTerm::int32_equal(
+                    crate::kernel::OldMachineTerm::var(crate::kernel::Variable(index)),
+                    crate::kernel::OldMachineTerm::constant(0),
+                ),
+                true,
+            )
+        };
+        let public = ExecutionPureFact::new(fact(1));
+        let effect = ExecutionPureFact::internal(fact(2));
+        path.facts = vec![public.clone()].into();
+        path.effect_facts = vec![public, effect].into();
+        path.post_assumptions = None;
+        let expected = assumptions_with_path_context(
+            &assumptions_with_propositions(&entry.assumptions, &entry.facts),
+            &path.execution_facts(),
+            path.obligations(),
+        );
+        let context = entry.closing_assumptions(&path);
+        assert_eq!(context, expected);
+        assert!(context.contains_assumed_exact(&fact(2)));
+        path.post_assumptions = Some(context);
+        crate::kernel::execution_facts::take_fact_reads();
+        assert_eq!(entry.closing_assumptions(&path), expected);
+        assert_eq!(crate::kernel::execution_facts::take_fact_reads(), 0);
     }
 
     #[test]
