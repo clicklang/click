@@ -1,11 +1,8 @@
-# A tactic's instance is named at the author's mark after it
+# The next statement records the instance a tactic produced
 
-`retag` owns `b` and gives it back, so the call consumes `b` and produces a
-new instance of it. A tactic call runs no statement, so no program point
-names that instance. The author's `mark before;` after the call does: its
-state still holds the instance `retag` made. After `touch` consumes it, a
-fact about it raises as `at(before, b)`, the form the author writes, and
-lowers back to the same fact.
+`retag` consumes and replaces `b` without running C. The entry to the call
+of `touch` records that replacement. After the call consumes it,
+`at(statement(0).entry, b)` still names the instance that `retag` produced.
 
 ```c filename=named.c
 struct node { struct node *next; };
@@ -39,10 +36,9 @@ void caller(struct node* child, int32* slot) {
     produces c: box(child);
 } by {
     retag(child, { b: b });
-    mark before;
     have separate(b, memory(*slot)) by { close(); }
     let { c: c } = step(touch, { b: b });
-    have separate(at(before, b), memory(*slot)) by { close(); }
+    have separate(at(statement(0).entry, b), memory(*slot)) by { close(); }
 }
 ```
 

@@ -85,12 +85,11 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 have ctx_node_is(up.model, parent) == 1;
                 let { links: incoming, frame: outer_frame } = detach_erase_links(node, parent, root, { before: up });
                 observe(erase_callbacks(augment));
-                mark incoming_link_state;
                 let { sibling_ptr: sibling_ptr, root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above } = unfold(incoming);
                 have separate(memory(root[0..root_count]), memory(*augment)) by close();
                 have separate(memory(parent[0..parent_count]), memory(*augment)) by close();
                 let incoming = fold(erase_change_links(node, parent, root), {
-                    model: at(incoming_link_state, incoming.model), sibling_ptr: sibling_ptr,
+                    model: incoming.model, sibling_ptr: sibling_ptr,
                     root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above
                 });
                 let { updated: linked } = step(__rb_change_child, { links: incoming });
@@ -192,12 +191,11 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 have ctx_node_is(up.model, parent) == 1;
                 let { links: incoming, frame: outer_frame } = detach_erase_links(node, parent, root, { before: up });
                 observe(erase_callbacks(augment));
-                mark incoming_link_state;
                 let { sibling_ptr: sibling_ptr, root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above } = unfold(incoming);
                 have separate(memory(root[0..root_count]), memory(*augment)) by close();
                 have separate(memory(parent[0..parent_count]), memory(*augment)) by close();
                 let incoming = fold(erase_change_links(node, parent, root), {
-                    model: at(incoming_link_state, incoming.model), sibling_ptr: sibling_ptr,
+                    model: incoming.model, sibling_ptr: sibling_ptr,
                     root_count: root_count, parent_count: parent_count, tag: parent_tag, above: above
                 });
                 let { updated: linked } = step(__rb_change_child, { links: incoming });

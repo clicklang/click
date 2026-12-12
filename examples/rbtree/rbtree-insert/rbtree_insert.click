@@ -1833,7 +1833,6 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     mark triangle_old_parent;
                                                                     have at(triangle_old_parent, node->rb_right == parent) by { close(); }
                                                                     step();
-                                                                    mark before_triangle_parent_assignment;
 
                                                                     step();
 
@@ -2765,7 +2764,6 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     mark triangle_old_parent;
                                                                     have at(triangle_old_parent, node->rb_left == parent) by { close(); }
                                                                     step();
-                                                                    mark before_triangle_parent_assignment;
 
                                                                     step();
 
@@ -3727,18 +3725,17 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 rewrite(old(t.model), RbTree::Node(identity, node_parent, color, left_model, right_model));
                 close();
             }
-            mark refold;
             let { whole: tree } = refold_to_root(node, root, { c: c, t: t });
             have rb_inorder(tree.model) == rb_inorder(plug(old(c.model), old(t.model))) by {
-                rewrite(tree.model, at(refold, plug(c.model, t.model)));
+                rewrite(tree.model, plug(c.model, t.model));
                 close();
             }
             have is_rb_root(tree.model) == 1 by {
-                rewrite(tree.model, at(refold, plug(c.model, t.model)));
+                rewrite(tree.model, plug(c.model, t.model));
                 close();
             }
             have rb_tree_parent_consistent(tree.model) == 1 by {
-                rewrite(tree.model, at(refold, plug(c.model, t.model)));
+                rewrite(tree.model, plug(c.model, t.model));
                 close();
             }
             step();

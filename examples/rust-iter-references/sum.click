@@ -105,7 +105,6 @@ fn sum(bytes: &[u8]) -> i32 {
                 }
                 mark before_byte_read;
                 let { result: loaded_byte } = step();
-                mark loaded;
                 have at(before_byte_read, *byte) == loaded_byte;
                 have at(iteration, bytes[(bytes.len() - iter.len())]) == loaded_byte by {
                     close();

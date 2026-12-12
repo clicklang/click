@@ -347,7 +347,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     });
                     have separate(memory(g->__rb_parent_color), memory(node->rb_right));
                     let kept_right = fold(mirrored_link(&node->rb_right), { child: p });
-                    mark before_outer_rotation;
                     step(); step(); step();
                     have gparent->rb_right == 0 by { close(); }
                     have separate(memory(gparent->rb_right), memory(node->rb_left));

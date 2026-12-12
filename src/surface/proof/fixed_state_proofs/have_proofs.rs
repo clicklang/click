@@ -950,13 +950,15 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         state,
         result,
     );
+    // Fold fields and tactic arguments read the same proof-local values
+    // as a have, including the last fields of a consumed instance.
     match ty {
         crate::kernel::ResourceFieldType::Program(expected) => {
             let spec = crate::surface::lowering::elaborate_fixed_state_expression(
                 expression,
                 states.element_types,
                 &states.entry_state,
-                None,
+                Some(state),
                 states.entry_values,
                 states.current_values,
                 result,
@@ -985,7 +987,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 expression,
                 states.element_types,
                 &states.entry_state,
-                None,
+                Some(state),
                 states.entry_values,
                 states.current_values,
                 result,
@@ -1016,7 +1018,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 expression,
                 states.element_types,
                 &states.entry_state,
-                None,
+                Some(state),
                 states.entry_values,
                 states.current_values,
                 Default::default(),

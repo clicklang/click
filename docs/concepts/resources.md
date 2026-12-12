@@ -1498,11 +1498,12 @@ has the same repair: say what you want kept.
   exchange; it does not become writable inside the loop. See
   `mdtests/do_while_returns_rebound_resources.md` for returning a reconstructed
   path and an empty list while retaining a caller-owned cell.
-- **`unfold` and the `fold` that answers it.** `unfold(c)` gives the instance up,
-  so at the `fold` below it a bare `c.rank` names no held model. Name the value
-  it had where it still existed: `let c = fold(Cell(), { rank: old(c.rank) });`,
-  bind it at the unfold, `let { rank: r } = unfold(c);`, and write `r`, or read
-  the value it last held at a point after the unfold, `at(point, c.rank)`.
+- **`unfold` and the `fold` that answers it.** After `unfold(c)`, the field
+  `c.rank` still names the captured value. In
+  `let c = fold(cell(p), { rank: c.rank });` the initializer reads the
+  previous binding before the new one takes its place. Use `old(c.rank)`
+  for the entry value. Reading either value grants no ownership
+  (`mdtests/fold_field_names_the_opened_model.md`).
 
 The same holds for a population count. A contract's `produces` or `consumes`
 moves `count(R(a))`, and the transition relates the two counts, so an `ensures`
