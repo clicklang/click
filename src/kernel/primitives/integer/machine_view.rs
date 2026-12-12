@@ -1774,23 +1774,6 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// The unsigned operand of an exact `uint8` to `int8` conversion, in
-    /// either form: the written cast's operand or the typed cast's.
-    pub(crate) fn signed_byte_operand(self) -> Option<Self> {
-        match self {
-            Self::Old(value) => value.signed_byte_operand().map(Self::Old),
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::MachineCast {
-                    encoding: MachineCastSpelling::Generic,
-                    source: MachineIntegerType::UInt8,
-                    destination: MachineIntegerType::Int8,
-                    operand,
-                } => Some(Self::Shared(operand)),
-                _ => None,
-            },
-        }
-    }
-
     pub(crate) fn uint64_constant(self) -> Option<u64> {
         match self {
             Self::Old(value) => value.uint64_as_const(),
