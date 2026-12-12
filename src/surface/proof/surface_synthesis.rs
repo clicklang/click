@@ -15139,21 +15139,32 @@ fn synthesize_pointer_equality_operand(
             }
             _ => (bits.written_read_point(), MachineIntegerType::UInt64, None),
         };
-        // The value's complete-word read fixes where the cast takes place.
-        // The numeric read can name bytes from an earlier cell version.
         let read_origin = value.complete_word_read_origin();
-        let split_origin = read.as_ref().and_then(|(numeric, cell, kind)| {
+        let cast_reads = read.as_ref().and_then(|(numeric, cell, kind)| {
             let origin = read_origin.as_ref()?;
-            (origin.defining_address == *cell
-                && matches!(origin.displacement.view(), OffsetView::Constant(0))
-                && (!numeric.is_exact_read() || numeric.is_cell_version())
+            (matches!(origin.displacement.view(), OffsetView::Constant(0))
                 && matches!(
                     format,
                     MachineIntegerType::Int64 | MachineIntegerType::UInt64
                 )
-                && Some(*kind) == crate::kernel::LoadKind::of_type(format.program_type())
-                && origin.point != **numeric)
+                && Some(*kind) == crate::kernel::LoadKind::of_type(format.program_type()))
+            .then_some((origin, *numeric, cell))
+        });
+        // The numeric read can name bytes from a different version of the
+        // cell whose complete pointer representation the cast uses.
+        let split_origin = cast_reads.and_then(|(origin, numeric, cell)| {
+            (origin.defining_address == *cell
+                && (!numeric.is_exact_read() || numeric.is_cell_version())
+                && origin.point != *numeric)
                 .then_some(origin)
+        });
+        // An exact numeric read can also come from a separate cell at the
+        // same program point as the complete pointer read.
+        let distinct_cell_origin = cast_reads.and_then(|(origin, numeric, cell)| {
+            (origin.defining_address != *cell
+                && numeric.is_exact_read()
+                && origin.point.id().is_some_and(|id| numeric.id() == Some(id)))
+            .then_some(origin)
         });
         let cast_at = |selected: &ExecutionState, cell: Option<(&Address, bool)>| {
             let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
@@ -15206,10 +15217,9 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(cast);
         }
-        // A numeric rewrite can leave the cast's provenance and bounds
-        // attached to a different read of the same cell. Spell the source
-        // pointer and the rewritten word at their own recorded points.
-        if let Some(origin) = &split_origin
+        // Spell the cast's provenance and bounds from the complete read,
+        // and its rewritten address from the numeric read.
+        if let Some(origin) = split_origin.or(distinct_cell_origin)
             && let Some(source) = synthesize_at_read_origin(&origin.point, state, |selected| {
                 cast_at(selected, Some((&origin.defining_address, false)))
             })
