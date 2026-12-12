@@ -29,7 +29,7 @@ fn nested(bytes: &[u8]) -> usize {
                 );
                 have to_integer(8u64 - iter.v.len()) < 8;
                 have (bytes.as_ptr() + (8u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((8u64 - iter.v.len()) + 4u64);
-                mark taken;
+                let taken = loop(0).head;
                 step_until(loop(1).entry);
                 have chunk.as_ptr() == bytes.as_ptr() + (8u64 - at(taken, iter.v.len()));
                 have chunk.len() == 4u64;
@@ -60,7 +60,7 @@ fn nested(bytes: &[u8]) -> usize {
                             have to_integer(((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1u64) < 8;
                             have to_integer((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1 <= 18446744073709551615;
                             have (bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()))) + 1u64 == bytes.as_ptr() + (((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len())) + 1u64);
-                            mark took;
+                            let took = loop(1).head;
                             step_until(loop(1).back_edge);
                             have 2u64 <= at(took, iter.v.len());
                             have to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2;

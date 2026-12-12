@@ -115,7 +115,7 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures kid->payload == old(kid->payload);
 } by {
     step();
-    mark linked;
+    let linked = statement(0).exit;
     have separate(statement(0).footprint, memory(kid->payload)) by close();
     have kid->payload == old(kid->payload) by {
         preserve(memory(kid->payload), statement(0));
@@ -189,7 +189,7 @@ void parent_detach(struct parent* p) {
                     apply(click::separation::contains_refl(memory(p->kid)));
                     apply(click::separation::separate_restrict(memory(p->kid), memory(*kid),
                         memory(p->kid), memory(kid->payload)));
-                    mark before_clear;
+                    let before_clear = statement(2).entry;
                     step();
                     have separate(statement(2).footprint, memory(kid->payload)) by {
                         deduce(at(before_clear, separate(memory(p->kid), memory(kid->payload))));
@@ -242,7 +242,7 @@ int32 run_first_destroyed(int32 payload) {
     branch { true => { step(); step(); step(); close(); } false => {} }
     let { link: first_link } = step(parent_attach);
     let { link: second_link } = step(parent_attach);
-    mark before_release;
+    let before_release = statement(9).entry;
     have kid->refs > 1 by { close(); }
     step(child_release);
     have at(before_release, kid->refs) > 1 by { close(); }
@@ -258,7 +258,7 @@ int32 run_first_destroyed(int32 payload) {
     have first->kid->refs > 1 by { rewrite(first->kid->refs, 2); close(); }
     have kid->payload == payload;
     have first->kid->payload == payload by { rewrite(first->kid, kid); close(); }
-    mark detaching;
+    let detaching = statement(10).entry;
     step(parent_detach, { link: first_link });
     have at(detaching, first->kid) == kid by close();
     have at(detaching, first->kid->refs) > 1 by { close(); }
@@ -281,12 +281,12 @@ int32 run_first_destroyed(int32 payload) {
     step();
     have second->kid == kid;
     have second->kid->payload == payload by { rewrite(second->kid, kid); close(); }
-    mark reading;
+    let reading = statement(11).call(0).entry;
     let { result: observed } = step(parent_read_payload, { link: second_link });
     have observed == at(reading, second->kid->payload) by { close(); }
     have at(reading, second->kid->payload) == payload by { close(); }
     have observed == payload by { close(); }
-    mark after_read;
+    let after_read = statement(11).call(0).exit;
     step();
     have second->kid == kid by { close(); }
     have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
@@ -340,7 +340,7 @@ int32 run_second_destroyed(int32 payload) {
     branch { true => { step(); step(); step(); close(); } false => {} }
     let { link: first_link } = step(parent_attach);
     let { link: second_link } = step(parent_attach);
-    mark before_release;
+    let before_release = statement(9).entry;
     have kid->refs > 1 by { close(); }
     step(child_release);
     have at(before_release, kid->refs) > 1 by { close(); }
@@ -356,7 +356,7 @@ int32 run_second_destroyed(int32 payload) {
     have second->kid->refs > 1 by { rewrite(second->kid->refs, 2); close(); }
     have kid->payload == payload;
     have second->kid->payload == payload by { rewrite(second->kid, kid); close(); }
-    mark detaching;
+    let detaching = statement(10).entry;
     step(parent_detach, { link: second_link });
     have at(detaching, second->kid) == kid by close();
     have at(detaching, second->kid->refs) > 1 by { close(); }
@@ -379,12 +379,12 @@ int32 run_second_destroyed(int32 payload) {
     step();
     have first->kid == kid;
     have first->kid->payload == payload by { rewrite(first->kid, kid); close(); }
-    mark reading;
+    let reading = statement(11).call(0).entry;
     let { result: observed } = step(parent_read_payload, { link: first_link });
     have observed == at(reading, first->kid->payload) by { close(); }
     have at(reading, first->kid->payload) == payload by { close(); }
     have observed == payload by { close(); }
-    mark after_read;
+    let after_read = statement(11).call(0).exit;
     step();
     have first->kid == kid by { close(); }
     have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
