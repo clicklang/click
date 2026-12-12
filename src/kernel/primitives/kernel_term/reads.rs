@@ -222,7 +222,7 @@ impl KernelTerm {
 
     /// The registered read this root owns, without creating a load or a
     /// compatibility word: the read beside a `Slot` root, or, for an owned
-    /// UInt64 read interned as its typed descriptor, its read-site load.
+    /// read of a descriptor format interned as its typed descriptor, its read-site load.
     ///
     /// Ownership is a registered load at the descriptor's point and cell. The
     /// descriptor and that read name one load by construction, so the lookup
@@ -237,8 +237,11 @@ impl KernelTerm {
                 address,
                 kind,
             } => {
-                let format = MachineIntegerType::UInt64;
-                if self.ty() != &KernelType::Program(format.program_type())
+                let KernelType::Program(program_type) = self.ty() else {
+                    return None;
+                };
+                let format = MachineIntegerType::from_program_type(*program_type)?;
+                if !Self::owns_reads_as_descriptor(format)
                     || LoadKind::of_type(format.program_type()) != Some(kind)
                 {
                     return None;

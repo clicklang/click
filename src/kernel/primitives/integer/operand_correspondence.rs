@@ -730,11 +730,18 @@ mod tests {
                     expected,
                 );
             }
-            let Some(crate::kernel::IntegerReadForm::Slot(_, output)) = root.integer_read_form()
-            else {
-                panic!("registered read");
-            };
-            assert!(output.get().is_none());
+            // An owned Int64 read is its typed descriptor; the 32-bit
+            // decoding of the cell keeps its written slot.
+            match root.integer_read_form() {
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. }) => assert!(i < 3),
+                Some(crate::kernel::IntegerReadForm::Slot(_, output)) => {
+                    assert_eq!(i, 3);
+                    assert!(output.get().is_none());
+                }
+                None => panic!("registered read"),
+            }
+            assert!(root.owned_integer_read().is_some());
+            assert!(!root.has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

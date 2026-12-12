@@ -4671,6 +4671,7 @@ fn synthesize_surface_atomic_proposition(
     if let Proposition::MemoryReadDefined {
         at,
         memory,
+        point,
         pointer,
         value_type,
         ..
@@ -4707,7 +4708,8 @@ fn synthesize_surface_atomic_proposition(
                         SYNTHESIS_RECORDED_POINTS.with(|slot| {
                             let slot = slot.borrow();
                             let points = slot.as_ref()?;
-                            let selector = points.point_name((*at)?)?;
+                            // An implicit read still retains its execution point.
+                            let selector = points.point_name(at.or_else(|| point.id())?)?;
                             let recorded = points.get_exact(selector)?;
                             matches_point(recorded).then(|| (selector.clone(), recorded.clone()))
                         })
@@ -6846,6 +6848,17 @@ fn raise_constructor_field(
         }
         let expression =
             raise_constructor_pointer(pointer, parameter_binding, state, bound_variables)?;
+        // A byte pointer field can hold a plain char pointer converted
+        // from a signed-char target. Its source address alone loses the
+        // byte view when the constructor is read back.
+        if matches!(
+            field_type,
+            Some(crate::kernel::AlgebraicValueType::Program(
+                ProgramType::UInt8Pointer
+            ))
+        ) {
+            return synthesize_observation_operand(expression, ProgramType::UInt8Pointer);
+        }
         if let Some(crate::kernel::AlgebraicValueType::ObjectPointer(
             ProgramType::Int32Pointer,
             crate::kernel::effective_type::CAccessClass::Struct(record),
@@ -11204,7 +11217,10 @@ fn synthesize_cell_place(
     } else {
         value_type
     };
-    let address = if value_type == ProgramType::UInt8 {
+    // A direct pure call already names the pointer used by the typed
+    // load. A C byte-view cast would require a C object expression here.
+    let address = if value_type == ProgramType::UInt8 && !matches!(address, SyntaxTerm::Call { .. })
+    {
         // Static storage can be named by an aggregate declaration rather
         // than a scalar pointer. Take its byte view through `void *`.
         let address = if pointer.base.is_static_storage_block() {
@@ -14992,6 +15008,14 @@ fn synthesize_pointer_equality_operand(
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
     }
+    let with_root_bounds = |expression| {
+        spelled_with_checked_root_bounds(
+            expression,
+            value.address(),
+            value.program_type(),
+            value.bounds_are_known() && value.bounds().is_none(),
+        )
+    };
     if let Some(name) = pointer_names::native_name(&ProgramValue::Pointer(value.clone())) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -15008,7 +15032,7 @@ fn synthesize_pointer_equality_operand(
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return Some(SyntaxTerm::ProgramExpression(binder));
+            return with_root_bounds(SyntaxTerm::ProgramExpression(binder));
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -15186,7 +15210,7 @@ fn synthesize_pointer_equality_operand(
                 "integer-converted pointer: its word is not a C expression at one point".into()
             });
         }
-        return cast;
+        return cast.and_then(with_root_bounds);
     }
     let address_read = value
         .address()
@@ -15258,12 +15282,7 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
-    expression = spelled_with_checked_root_bounds(
-        expression,
-        value.address(),
-        value.program_type(),
-        value.bounds_are_known() && value.bounds().is_none(),
-    )?;
+    expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression

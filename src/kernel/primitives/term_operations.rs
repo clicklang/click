@@ -4709,6 +4709,16 @@ impl Address {
         Self::from_integer_address(crate::kernel::spec::program_value_bitvector_term(value)?)
     }
 
+    /// The address a `uint64` word names, valid by construction: null for
+    /// the literal 0, otherwise the word's integer address. No admission
+    /// rule and no fact selects the form.
+    pub(in crate::kernel) fn from_word_address(bits: RetainedUInt64) -> Self {
+        if written_uint64_constant(MachineOperandView::Shared(bits.operand_root())) == Some(0) {
+            return Self::null();
+        }
+        Self::from_nonzero_word_address(bits)
+    }
+
     pub(in crate::kernel) fn from_registered_word_address(bits: RetainedUInt64) -> Self {
         debug_assert!(bits.written_read().is_some());
         Self::from_nonzero_word_address(bits)

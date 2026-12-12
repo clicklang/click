@@ -4545,6 +4545,18 @@ impl<'a> TermRewrite<'a> {
         self.reserve_source_variables(variables);
     }
 
+    /// Reserves a lone program variable leaf, as the leaf's own carriers.
+    fn reserve_machine_variable_once(&mut self, variable: Variable) {
+        if self.source_variables_reserved {
+            return;
+        }
+        let mut variables = self.new_carrier_variables();
+        if variables.visit() {
+            collect_machine_variable_carriers(variable, &mut variables);
+        }
+        self.reserve_source_variables(variables);
+    }
+
     fn reserve_condition_variables_once(&mut self, condition: &StoredConditionTerm) {
         if self.source_variables_reserved {
             return;
@@ -9965,8 +9977,9 @@ impl<'a> TermRewrite<'a> {
     /// word because its producers still build words (renamed and sliced
     /// variables, typed `Bitvector` and machine replacements, comparison read
     /// slots, registered loads). It becomes a root when they build roots.
+    ///
+    /// The caller reserves the rewrite's source variables first.
     fn rewrite_leaf(&mut self, v: &OldMachineTerm) -> Option<OldMachineTerm> {
-        self.reserve_bitvector_variables_once(v);
         if self.checked_work_exhausted() {
             return Some(OldMachineTerm::constant(0));
         }
@@ -10073,6 +10086,7 @@ impl<'a> TermRewrite<'a> {
         v: &OldMachineTerm,
         reduce_match: bool,
     ) -> OldMachineTerm {
+        self.reserve_bitvector_variables_once(v);
         if let Some(word) = self.rewrite_leaf(v) {
             return word;
         }

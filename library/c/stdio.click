@@ -1347,6 +1347,7 @@ function argument_negative(arg: VarArg) -> Bool {
         VarArg::Int(value) => value < 0,
         VarArg::UInt(value) => false,
         VarArg::Long(value) => value < 0i64,
+        VarArg::CharPtr(p) => false,
         VarArg::ULong(value) => false,
     }
 }
@@ -1357,6 +1358,7 @@ function argument_magnitude(arg: VarArg) -> uint64 {
         VarArg::UInt(value) => value as uint64,
         VarArg::Long(value) =>
             if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
+        VarArg::CharPtr(p) => 0u64,
         VarArg::ULong(value) => value,
     }
 }
@@ -1507,6 +1509,7 @@ function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarA
                                             } else {
                                                 false
                                             },
+                                        VarArg::CharPtr(p) => false,
                                         VarArg::ULong(value) =>
                                             if s[k] == 117u8 and longs > 0u64 {
                                                 stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)

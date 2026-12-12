@@ -153,6 +153,7 @@ documentation inventory keep the following accepted words synchronized.
 | `shadowed` | Binder-history [special form](index.md#special-forms), in a proof: `shadowed(k, name).field` reads the value `name` named before its `k`-th latest binding ([`shadowed(...)`](index.md#shadowed)). |
 | `float32_from_bits`, `float64_from_bits` | Literal-only IEEE bit-pattern expressions; see [exact float bit literals](#exact-float-bit-literals). |
 | `sizeof`, `byte_offset`, `address` | Supported scalar, pointer, and struct-layout sizes, byte-granularity pointer-offset expressions, and the LP64 integer representation of an object pointer. |
+| `with_address` | Pointer expression `with_address(p, word)`: the pointer with `p`'s provenance, bounds, and type at the `uint64` address `word`, the value a C conversion `(T *)word` of a word computed from `p` takes. It claims nothing about bounds or alignment. |
 | `is_a` | Type-evidence proposition `is_a<T>(p)`: the object `p` points to is a `T`, a struct type `struct S` or a pointer to one `struct S*`. It holds where the proof has that evidence, such as an opened resource body's typed call. See [Type evidence](#type-evidence). |
 | `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, or function pointer `R (*)(A, ...)`; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
 | `by` | Introduces a proof. |

@@ -9,4 +9,5 @@ spec enum VarArg {
     UInt(uint32),
     Long(int64),
     ULong(uint64),
+    CharPtr(uint8*),
 }

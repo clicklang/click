@@ -5290,6 +5290,10 @@ void outer(uint64 **box, uint64 *q) {
 } by {
     step();
     have ((load<uint64>(*box) & ~3u64) as (uint64 *)) == q by close();
+    have ((((load<uint64>(*box) & ~3u64) as (uint64 *)) as (uint8 *)) as (uint64 *)) == ((q as (uint8 *)) as (uint64 *)) by {
+        rewrite(((load<uint64>(*box) & ~3u64) as (uint64 *)), q);
+        close();
+    }
     step_until(function.exit);
     close();
 }
@@ -5308,6 +5312,7 @@ pass
             cast[7].contains(".effect, ((exact(load<uint64>"),
             "{cast:#?}"
         );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -5770,6 +5775,21 @@ int32 drain(uint32 x) {
             !lines.iter().any(|line| line.starts_with("unraised\t")),
             "{lines:#?}"
         );
+    }
+
+    #[test]
+    fn an_implicit_copy_read_uses_its_retained_point() {
+        let lines = round_trips(
+            "const_pointer_fields.md",
+            include_str!("../../../mdtests/const_pointer_fields.md"),
+        );
+        for source in ["h", "original"] {
+            let fact = format!("defined(at(statement(1).region(0).exit, {source}))");
+            assert!(
+                lines.contains(&("same".to_string(), fact)),
+                "{source}: {lines:#?}"
+            );
+        }
     }
 
     #[test]

@@ -160,22 +160,22 @@ struct StaticAddress {
 /// `bytes` includes the required terminating NUL byte.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CStringLiteral {
-    identity: Option<crate::kernel::StringLiteralId>,
-    bytes: Vec<u8>,
+    identity: crate::kernel::StringLiteralId,
+    bytes: std::sync::Arc<[u8]>,
     /// The target's plain `char`, the literal's element type (C11 6.4.5p6).
     plain_char: PlainChar,
 }
 
 impl CStringLiteral {
     fn new(
-        identity: Option<crate::kernel::StringLiteralId>,
+        identity: crate::kernel::StringLiteralId,
         mut bytes: Vec<u8>,
         plain_char: PlainChar,
     ) -> Self {
         bytes.push(0);
         Self {
             identity,
-            bytes,
+            bytes: bytes.into(),
             plain_char,
         }
     }
@@ -187,17 +187,12 @@ impl CStringLiteral {
     /// The kernel literal: its bytes stored as cells of the target's plain
     /// `char` representation.
     pub fn to_kernel(&self) -> crate::kernel::StringLiteral {
-        crate::kernel::StringLiteral::new(
-            self.identity
-                .clone()
-                .expect("literal metadata has a function owner"),
-            self.bytes.clone(),
-        )
-        .with_element_type(self.plain_char.byte_type().to_kernel_type())
+        crate::kernel::StringLiteral::new(self.identity.clone(), self.bytes.to_vec())
+            .with_element_type(self.plain_char.byte_type().to_kernel_type())
     }
 
     pub fn identity(&self) -> Option<&crate::kernel::StringLiteralId> {
-        self.identity.as_ref()
+        Some(&self.identity)
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -3194,6 +3189,11 @@ pub struct CSyntaxError {
 }
 
 impl ImportedFunction {
+    pub(crate) fn with_file_literals(mut self, literals: std::sync::Arc<[CStringLiteral]>) -> Self {
+        self.file_literals = literals;
+        self
+    }
+
     pub fn static_locals(&self) -> &BTreeMap<BindingName, CStaticLocal> {
         &self.static_locals
     }
@@ -3325,7 +3325,7 @@ impl ImportedFunction {
         match expression {
             CExpression::StringLiteral(literal) => Some(StaticAddress {
                 pointer: crate::kernel::SymbolicMemory::string_literal_pointer(
-                    literal.identity()?,
+                    &literal.identity,
                     literal.bytes(),
                 ),
                 interface_type: InterfaceType::CharArray(
@@ -3765,6 +3765,11 @@ impl ImportedFunction {
             .with_string_literals(
                 self.string_literals
                     .iter()
+                    .chain(if include_globals {
+                        self.file_literals.as_ref()
+                    } else {
+                        &[]
+                    })
                     .map(CStringLiteral::to_kernel)
                     .collect(),
             )
@@ -4547,12 +4552,9 @@ impl CExpression {
 
     fn lower_expression(&self) -> crate::kernel::ProgramExpression {
         match self {
-            Self::StringLiteral(literal) => crate::kernel::ProgramExpression::StringLiteral(
-                literal
-                    .identity
-                    .clone()
-                    .expect("runtime string literal belongs to a function"),
-            ),
+            Self::StringLiteral(literal) => {
+                crate::kernel::ProgramExpression::StringLiteral(literal.identity.clone())
+            }
             Self::StepResult { step, origin, .. } => crate::kernel::ProgramExpression::StepResult {
                 step: *step,
                 origin: origin.clone(),
@@ -4895,6 +4897,7 @@ pub fn parse_functions(source: &str) -> Result<Vec<ImportedFunction>, CSyntaxErr
 
 #[derive(Clone)]
 pub(crate) struct CTranslationUnit {
+    pub file_literals: Vec<CStringLiteral>,
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
     pub function_declaration_lines: BTreeMap<String, Vec<usize>>,
@@ -7620,6 +7623,7 @@ struct Parser {
     static_arrays: BTreeMap<BindingName, CStaticArray>,
     static_aggregates: BTreeMap<BindingName, CStaticAggregate>,
     static_aggregate_arrays: BTreeMap<BindingName, CStaticAggregateArray>,
+    file_literals: Vec<CStringLiteral>,
     string_literals: Vec<CStringLiteral>,
     header_mode: bool,
     source_identity: Option<String>,
@@ -8282,6 +8286,7 @@ impl Parser {
             static_arrays: BTreeMap::new(),
             static_aggregates: BTreeMap::new(),
             static_aggregate_arrays: BTreeMap::new(),
+            file_literals: Vec::new(),
             string_literals: Vec::new(),
             header_mode: false,
             source_identity: source_identity.map(str::to_string),
@@ -8870,7 +8875,7 @@ impl Parser {
 
     fn static_address_expression(&self, expression: &CExpression) -> Option<(InterfaceType, bool)> {
         match expression {
-            CExpression::StringLiteral(literal) if literal.identity.is_some() => Some((
+            CExpression::StringLiteral(literal) => Some((
                 InterfaceType::CharArray(
                     literal.plain_char(),
                     u32::try_from(literal.bytes().len()).expect("literal length fits u32"),
@@ -8966,11 +8971,6 @@ impl Parser {
         }
         let Some((target_type, target_is_constant)) = self.static_address_target(initializer)
         else {
-            if matches!(initializer, CExpression::StringLiteral(_)) {
-                return Err(self.error_here(
-                    "file-scope pointer initializers do not support string literals yet",
-                ));
-            }
             return Err(self.error_here(
                 "static pointer initializers currently support only null or the address of a declared object or subobject",
             ));
@@ -8993,11 +8993,30 @@ impl Parser {
         Ok(())
     }
 
-    /// Whether the `static` declaration at the cursor declares a function:
-    /// its first parenthesis outside an attribute directly follows the
-    /// declared name. `static int (*callback)(int);` declares an object, and
-    /// so does anything that reaches `=`, `[`, `;`, or `{` first.
+    /// A function typedef followed by a bare name declares a prototype.
+    /// A star instead declares a pointer object, handled by the type parser.
+    fn function_alias_prototype(&self, offset: usize) -> Option<&CallbackInterface> {
+        let Token::Ident(alias) = self.peek_n(offset)? else {
+            return None;
+        };
+        let CTypeAlias::Function(ty) = self.typedefs.get(alias)? else {
+            return None;
+        };
+        if !matches!(self.peek_n(offset + 1), Some(Token::Ident(_)))
+            || self.peek_n(offset + 2) != Some(&Token::Semicolon)
+        {
+            return None;
+        }
+        ty.function_pointer_signature.as_ref()
+    }
+
+    /// Apart from a function typedef, a static function declarator's first
+    /// parenthesis outside an attribute directly follows the declared name.
+    /// `static int (*callback)(int);` declares an object.
     fn static_function_declarator_ahead(&self) -> bool {
+        if self.function_alias_prototype(1).is_some() {
+            return true;
+        }
         let mut offset = 1;
         loop {
             match self.peek_n(offset) {
@@ -9486,10 +9505,11 @@ impl Parser {
 
     fn parse_function(mut self) -> Result<ImportedFunction, CSyntaxError> {
         self.parse_declarations()?;
-        let function = self.parse_function_definition(false)?;
+        let mut function = self.parse_function_definition(false)?;
         self.parse_declarations()?;
         self.expect_end(function.name())?;
         self.prepare_file_static_bindings();
+        function.file_literals = std::mem::take(&mut self.file_literals).into();
         self.link_function_global_objects(function)
     }
 
@@ -9500,7 +9520,12 @@ impl Parser {
                 "C source must define at least one function",
             ));
         }
-        Ok(unit.functions)
+        let file_literals: std::sync::Arc<[_]> = unit.file_literals.into();
+        Ok(unit
+            .functions
+            .into_iter()
+            .map(|function| function.with_file_literals(file_literals.clone()))
+            .collect())
     }
 
     fn parse_translation_unit(mut self) -> Result<CTranslationUnit, CSyntaxError> {
@@ -9601,6 +9626,7 @@ impl Parser {
             .map(|function| self.link_function_global_objects(function))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(CTranslationUnit {
+            file_literals: self.file_literals,
             functions,
             function_declarations: self.function_declarations,
             function_declaration_lines: self.function_declaration_lines,
@@ -9929,6 +9955,7 @@ impl Parser {
             step_pointee_layouts: BTreeMap::new(),
             local_references: BTreeSet::new(),
             local_pointers,
+            file_literals: Default::default(),
             string_literals,
             loop_iterators: Vec::new(),
             body_end_scope: Some(body_end_scope),
@@ -9977,14 +10004,10 @@ impl Parser {
             && self.peek_n(3) == Some(&Token::LBrace)
     }
 
-    fn parse_function_header(
+    fn parse_function_return_type(
         &mut self,
         internal_linkage: bool,
-    ) -> Result<CFunctionHeader, CSyntaxError> {
-        let declaration_line = self.positions[self.position].line;
-        self.parsing_function_header = true;
-        self.opaque_function_signature = false;
-        self.opaque_signature_types.clear();
+    ) -> Result<(InterfaceType, bool, Option<String>, Option<String>), CSyntaxError> {
         let parsed_return_type = if self.legacy_main_ahead(internal_linkage) {
             self.parse_named_type("int".to_string())?
         } else {
@@ -10035,12 +10058,44 @@ impl Parser {
         } else {
             parsed_return_type.interface_type
         };
+        Ok((
+            return_type,
+            parsed_return_type.pointee_constant,
+            return_struct_name,
+            return_pointer_struct_name,
+        ))
+    }
+
+    fn parse_function_header(
+        &mut self,
+        internal_linkage: bool,
+    ) -> Result<CFunctionHeader, CSyntaxError> {
+        let declaration_line = self.positions[self.position].line;
+        self.parsing_function_header = true;
+        self.opaque_function_signature = false;
+        self.opaque_signature_types.clear();
+        let prototype = self.function_alias_prototype(0).cloned();
+        let (return_type, return_pointee_constant, return_struct_name, return_pointer_struct_name) =
+            if let Some(signature) = &prototype {
+                self.position += 1;
+                // Callback signatures permit struct pointers but no by-value records.
+                (
+                    signature.return_type,
+                    signature.return_pointee_constant,
+                    None,
+                    signature.return_struct_name.clone(),
+                )
+            } else {
+                self.parse_function_return_type(internal_linkage)?
+            };
         if self.peek() == Some(&Token::LParen) {
             return Err(self.error_here("function-pointer declarations are not supported by Click"));
         }
         let name_position = self.here();
         let source_name = self.expect_ident("function name")?;
-        self.expect(Token::LParen)?;
+        if prototype.is_none() {
+            self.expect(Token::LParen)?;
+        }
         self.push_scope();
         let empty_parameter_list = self.peek() == Some(&Token::RParen);
         let local_function =
@@ -10051,14 +10106,36 @@ impl Parser {
         self.next_local_binding = 0;
         self.compound_literal_bindings.clear();
         let unnamed_before = self.unnamed_parameters;
-        let parameters = self.parse_parameters()?;
+        let parameters = if let Some(signature) = &prototype {
+            signature
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let mut imported = ImportedParameter::from_binding(
+                        parameter.interface_type,
+                        self.unnamed_parameter_binding(),
+                        parameter.struct_name.clone(),
+                    )
+                    .with_pointee_constant(parameter.pointee_constant);
+                    imported.pointee_struct_layout = parameter
+                        .struct_name
+                        .as_ref()
+                        .and_then(|name| self.structs.get(name).cloned());
+                    imported
+                })
+                .collect()
+        } else {
+            self.parse_parameters()?
+        };
         self.parsing_binding_parameters = false;
         let has_unnamed_parameter = self.unnamed_parameters != unnamed_before;
         let variadic = self.peek() == Some(&Token::Ellipsis);
         if variadic {
             self.position += 1;
         }
-        self.expect(Token::RParen)?;
+        if prototype.is_none() {
+            self.expect(Token::RParen)?;
+        }
         let name = if internal_linkage {
             FunctionName::translation_unit(local_function)
         } else {
@@ -10079,7 +10156,7 @@ impl Parser {
             opaque_signature_types: std::mem::take(&mut self.opaque_signature_types),
             opaque_attributes: false,
             return_type,
-            return_pointee_constant: parsed_return_type.pointee_constant,
+            return_pointee_constant,
             return_struct_name,
             return_pointer_struct_name,
             source_name,
@@ -10532,6 +10609,21 @@ impl Parser {
         Ok(())
     }
 
+    fn unnamed_parameter_binding(&mut self) -> BindingName {
+        self.unnamed_parameters += 1;
+        let binding = self.new_automatic_binding(None);
+        self.scopes
+            .last_mut()
+            .expect("parameter scope")
+            .push(ScopeBinding {
+                source_name: None,
+                kernel_name: binding.clone(),
+                shadowed: None,
+                previous_visible: None,
+            });
+        binding
+    }
+
     fn parse_parameters(&mut self) -> Result<Vec<ImportedParameter>, CSyntaxError> {
         let mut parameters = Vec::new();
         if self.peek() == Some(&Token::RParen) {
@@ -10606,18 +10698,7 @@ impl Parser {
             // An unnamed prototype parameter still has its own declaration
             // identity. Definitions must spell every parameter's source name.
             let kernel_name = if matches!(self.peek(), Some(Token::Comma | Token::RParen)) {
-                self.unnamed_parameters += 1;
-                let binding = self.new_automatic_binding(None);
-                self.scopes
-                    .last_mut()
-                    .expect("parameter scope")
-                    .push(ScopeBinding {
-                        source_name: None,
-                        kernel_name: binding.clone(),
-                        shadowed: None,
-                        previous_visible: None,
-                    });
-                binding
+                self.unnamed_parameter_binding()
             } else {
                 let name = self.expect_ident("parameter name")?;
 
@@ -15005,18 +15086,19 @@ impl Parser {
     }
 
     fn string_literal_expression(&mut self, bytes: Vec<u8>) -> CExpression {
-        let ordinal = u32::try_from(self.string_literals.len()).expect("literal count fits u32");
-        let identity = self.current_function_source_name.as_ref().map(|function| {
-            let mut id = crate::kernel::StringLiteralId::new(function.clone(), ordinal);
-            if let Some(source) = &self.source_identity {
-                id = id.with_source(source);
-            }
-            id
-        });
-        let literal = std::sync::Arc::new(CStringLiteral::new(identity, bytes, self.plain_char));
-        if literal.identity.is_some() {
-            self.string_literals.push(literal.as_ref().clone());
+        // The C keyword `static` cannot collide with a function name. File
+        // literals have a separate ordinal sequence, even across definitions.
+        let (owner, literals) = match self.current_function_source_name.as_deref() {
+            Some(function) => (function, &mut self.string_literals),
+            None => ("static", &mut self.file_literals),
+        };
+        let ordinal = u32::try_from(literals.len()).expect("literal count fits u32");
+        let mut id = crate::kernel::StringLiteralId::new(owner, ordinal);
+        if let Some(source) = &self.source_identity {
+            id = id.with_source(source);
         }
+        let literal = std::sync::Arc::new(CStringLiteral::new(id, bytes, self.plain_char));
+        literals.push(literal.as_ref().clone());
         CExpression::StringLiteral(literal)
     }
 
@@ -17819,7 +17901,7 @@ impl Parser {
     /// one `List<VarArg>` of the rest, each after the default argument
     /// promotions (C11 6.5.2.2p6-7). A narrower integer is promoted to
     /// `int`; Click models `int`, `unsigned int`, `long` and `unsigned long`
-    /// arguments (`crate::languages::c::variadic`).
+    /// and plain character pointers (`crate::languages::c::variadic`).
     fn variable_call_arguments(
         &mut self,
         source_name: &str,
@@ -17844,15 +17926,22 @@ impl Parser {
                     | InterfaceType::Int16
                     | InterfaceType::UInt16,
                 ) => Some(InterfaceType::Int32),
-                Some(interface_type) => Some(interface_type),
-                None => None,
+                // Preserve the address on either plain-char ABI. Only a plain
+                // char pointer (including array decay) selects the byte view.
+                Some(InterfaceType::CharPointer(_) | InterfaceType::CharArray(..))
+                    if !self.expression_pointee_is_volatile(&argument) =>
+                {
+                    Some(InterfaceType::UInt8Pointer)
+                }
+                Some(ty) if is_integer_type(ty) => Some(ty),
+                _ => None,
             };
             let Some((promoted, variant)) = promoted.and_then(|promoted| {
                 super::variadic::variant_for_promoted_type(promoted)
                     .map(|variant| (promoted, variant))
             }) else {
                 return Err(self.error_at_previous(format!(
-                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`, and of narrower integers, which C promotes to `int`",
+                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`, narrower integers promoted to `int`, and plain `char` pointers",
                     fixed + offset + 1,
                     source_type.map_or_else(
                         || "is an unmodeled value".to_string(),
@@ -17864,13 +17953,15 @@ impl Parser {
                 )));
             };
             if source_type != Some(promoted) {
+                let pointee_constant =
+                    promoted.is_pointer() && self.expression_pointee_is_constant(&argument);
                 argument = CExpression::Cast {
                     expression: Box::new(argument),
                     interface_type: promoted,
                     struct_name: None,
                     struct_size: None,
                     pointee_volatile: false,
-                    pointee_constant: false,
+                    pointee_constant,
                     explicit_qualification: false,
                 };
             }

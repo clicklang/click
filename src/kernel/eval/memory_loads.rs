@@ -9493,17 +9493,19 @@ mod tests {
             let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = path.outcome else {
                 panic!("retained signed entry read");
             };
-            let Some(crate::kernel::IntegerReadForm::Slot(read, output)) = root.integer_read_form()
-            else {
-                panic!("held read producer");
-            };
+            // An owned Int64 read is its typed descriptor.
+            assert!(matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
+            let read = root.owned_integer_read().expect("held read producer");
             assert_eq!(root.ty(), &KernelType::Program(ty));
             let (point, cell, actual_kind) = read.written_read_parts();
             assert!(point.written_read_key() == selected.written_read_key());
             assert_eq!((cell, actual_kind), (&address, kind));
             assert_eq!(read.identity(), expected.identity());
             assert_eq!(read_access_width(point, cell, kind), Some(8));
-            assert!(output.get().is_none());
+            assert!(!root.has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 

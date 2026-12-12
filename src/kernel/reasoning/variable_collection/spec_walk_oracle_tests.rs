@@ -59,6 +59,10 @@ fn old_collect_spec_expression_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(data, variables);
             old_collect_spec_expression_bitvector_variables(count, variables);
         }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_spec_expression_bitvector_variables(pointer, variables);
+            old_collect_spec_expression_bitvector_variables(address, variables);
+        }
         SpecExpression::If {
             condition,
             then_branch,
@@ -461,6 +465,10 @@ fn old_collect_spec_integer_bound_expression(
         SpecExpression::SliceFromRawParts { data, count } => {
             old_collect_spec_integer_bound_expression(data, variables, integer_seen);
             old_collect_spec_integer_bound_expression(count, variables, integer_seen);
+        }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_spec_integer_bound_expression(pointer, variables, integer_seen);
+            old_collect_spec_integer_bound_expression(address, variables, integer_seen);
         }
         SpecExpression::If {
             condition,

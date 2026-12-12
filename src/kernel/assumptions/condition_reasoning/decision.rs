@@ -801,13 +801,10 @@ impl PureFactContext {
         if let Some(value) = simplified.producer_view().constant() {
             return Some(value);
         }
+        let held_views = predicate_operand_views(operands, &held);
         let direct_value = || {
             self.condition_facts
-                .retained_comparison_fact(
-                    format,
-                    relation,
-                    [left, right].map(MachineOperandView::Old),
-                )
+                .retained_comparison_fact(format, relation, held_views)
                 .map(|(_, truth)| truth)
         };
         let view_of_simplified = simplified.producer_view();
@@ -826,14 +823,7 @@ impl PureFactContext {
             }
         }
         direct_value()
-            .or_else(|| {
-                self.exact_machine_comparison_value(
-                    view,
-                    format,
-                    relation,
-                    [left, right].map(MachineOperandView::Old),
-                )
-            })
+            .or_else(|| self.exact_machine_comparison_value(view, format, relation, held_views))
             .or_else(|| self.decide_positive_decrement(view))
             .or_else(|| {
                 self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
@@ -5329,6 +5319,81 @@ mod promotion_lookup_tests {
             }
         }
         assert!(decided > 0);
+    }
+
+    /// A typed promotion finds the same retained comparison fact as its
+    /// written cast word, with the same truth and consulted premises, without
+    /// export: the direct lookup of `decide_machine_as_written`.
+    #[test]
+    fn a_typed_promotion_finds_retained_comparison_facts_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::Equal,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ];
+        let mut found = 0;
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_046_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = V::Shared(&root).written_predicate_operand().into_owned();
+            for fact_relation in relations {
+                for truth in [true, false] {
+                    let fact = condition_for_operand_views(
+                        destination,
+                        fact_relation,
+                        [V::Old(&word), V::Old(&OldMachineTerm::constant(7))],
+                    );
+                    let context = PureFactContext::new().assume_condition_field(fact, truth);
+                    for relation in relations {
+                        for bound in [7, 8] {
+                            let constant = OldMachineTerm::constant(bound);
+                            let lookup = |operand| {
+                                collect_consulted_premises(|| {
+                                    capture_implicit_consulted_premises(|| {
+                                        context
+                                            .condition_facts
+                                            .retained_comparison_fact(
+                                                destination,
+                                                relation,
+                                                [operand, V::Old(&constant)],
+                                            )
+                                            .map(|(_, truth)| truth)
+                                    })
+                                })
+                            };
+                            let expected = lookup(V::Old(&word));
+                            let exports = KernelTermExport::machine_export_count();
+                            assert_eq!(
+                                lookup(V::Shared(&root)),
+                                expected,
+                                "{source:?} to {destination:?}: {fact_relation:?} is {truth}, \
+                                 query {relation:?} {bound}"
+                            );
+                            assert_eq!(KernelTermExport::machine_export_count(), exports);
+                            found += usize::from(expected.0.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 0);
     }
 }
 

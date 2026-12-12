@@ -145,6 +145,10 @@ fn old_collect_speprogram_expression_program_variables(
             old_collect_speprogram_expression_program_variables(data, reads)?;
             old_collect_speprogram_expression_program_variables(count, reads)
         }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_speprogram_expression_program_variables(pointer, reads)?;
+            old_collect_speprogram_expression_program_variables(address, reads)
+        }
         SpecExpression::MemoryLoad { pointer, .. } => {
             reads.memory = true;
             old_collect_speprogram_expression_program_variables(pointer, reads)

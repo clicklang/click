@@ -241,6 +241,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "outcomes",
     "by",
     "byte_offset",
+    "with_address",
     "call",
     "cases",
     "close",
@@ -3596,6 +3597,11 @@ fn collect_current_proposition_variables(
 mod binders;
 pub use binders::SurfaceBinder;
 use binders::{BinderMap, BinderSet, PersistentBinderMap, ScopedBinders};
+
+/// `with_address(p, word)`: the pointer with `p`'s provenance, bounds and
+/// type at address `word`, a `uint64`. It claims nothing about bounds or
+/// alignment; `address(with_address(p, word)) == word`.
+pub(crate) const WITH_ADDRESS: &str = "with_address";
 
 /// The name-table entries of the built-in slice type
 /// (`design/rust-slice-values.md`): `slice::len(s)` and `slice::as_ptr(s)`

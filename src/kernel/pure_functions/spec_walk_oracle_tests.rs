@@ -55,6 +55,10 @@ fn old_collect_body_reads(
             old_collect_body_reads(data, bound, reads)?;
             old_collect_body_reads(count, bound, reads)
         }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            old_collect_body_reads(pointer, bound, reads)?;
+            old_collect_body_reads(address, bound, reads)
+        }
         SpecExpression::If {
             condition,
             then_branch,

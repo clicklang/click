@@ -4949,7 +4949,7 @@ impl parser::ProgramLayouts {
                     .insert(function.source_name().to_string(), function.clone());
             }
             tables.register_local_bindings(function);
-            tables.register_string_literals(function);
+            tables.register_string_literals(function.string_literals());
             let captures = function.closure_captures();
             if !captures.is_empty() {
                 tables.closure_captures.insert(

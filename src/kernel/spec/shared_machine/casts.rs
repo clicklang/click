@@ -394,11 +394,13 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
         panic!("a signed read keeps its own producer in the unsigned conversion");
     };
     assert_eq!(operand.ty(), &KernelType::Program(ProgramType::Int64));
+    // The signed read is an owned Int64 read: its typed descriptor.
     assert!(matches!(
         operand.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(held, output))
-            if held.identity() == read.identity() && output.get().is_none()
+        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
     ));
+    assert!(operand.owned_integer_read().unwrap().identity() == read.identity());
+    assert!(!operand.has_cached_machine_leaf());
     assert!(matches!(
         root.integer_read_form(),
         Some(crate::kernel::IntegerReadForm::Slot(held, output))
