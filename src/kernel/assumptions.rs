@@ -10949,7 +10949,13 @@ pub(super) fn memory_range_contained_for_memory_resolution(
     }
 
     if affine_bitvector_difference_constant(range.end(), range.start()) == Some(1) {
-        let pointer = range.base().offset_by_int32_elements(range.start().clone());
+        // The range's one element, at the range's own element width.
+        let pointer = range_element_address(
+            range.base(),
+            range.start_operand(),
+            range.element_width(),
+            crate::kernel::RangeIndexKind::Int32,
+        );
         if pointer_in_memory_range_for_memory_resolution(&pointer, parent, assumptions) {
             return true;
         }
@@ -11079,6 +11085,40 @@ mod contained_range_endpoint_graph_tests {
             &other_base,
             &parent,
             &branch,
+        ));
+    }
+
+    #[test]
+    fn one_element_containment_places_the_element_at_its_own_width() {
+        // A one-byte range at a different base than its parent: its element
+        // `p[1]` is one byte past `p`, not four, so it is not the parent's
+        // single byte at `p + 4`, and `p[4]` is.
+        let block = Address::symbolic(Variable(9_330_020));
+        let parent = MemoryRange::new_with_element_width(
+            block.offset_by_bytes(4),
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(1),
+            1,
+        );
+        let byte = |index: u32| {
+            MemoryRange::new_with_element_width(
+                block.clone(),
+                OldMachineTerm::constant(index),
+                OldMachineTerm::constant(index + 1),
+                1,
+            )
+        };
+        let facts = PureFactContext::new();
+        let _scope = facts.enter_id_scope();
+        assert!(!memory_range_contained_for_memory_resolution(
+            &byte(1),
+            &parent,
+            &facts,
+        ));
+        assert!(memory_range_contained_for_memory_resolution(
+            &byte(4),
+            &parent,
+            &facts,
         ));
     }
 
