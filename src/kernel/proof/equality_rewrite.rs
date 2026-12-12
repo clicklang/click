@@ -872,8 +872,8 @@ fn rewrite_with_admitted_equality_reading(
             .and_then(|(operator, [from, _])| {
                 (operator == IntegerComparisonOperator::Equal
                     && matches!(
-                        from.as_ref(),
-                        IntegerTerm::Machine(_) | IntegerTerm::Constant(_)
+                        from.node(),
+                        IntegerNode::Machine(_) | IntegerNode::Constant(_)
                     ))
                 .then_some(from)
             })
