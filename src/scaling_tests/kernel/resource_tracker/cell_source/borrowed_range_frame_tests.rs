@@ -51,6 +51,25 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
                 hold: None,
             },
         );
+        // The automatic store path must use the same borrow authority.
+        // Choose a fixed-size owner beside the borrowed two-word descriptor.
+        let write = Address::symbolic(Variable(9_898_000));
+        let keeps = |resources: &ResourceContext, read: &Address, bytes: u32| {
+            let facts = PureFactContext::new().with_store_owner(Some(resources.clone()));
+            let footprint = facts.owned_store_footprint(&write, 4);
+            facts.access_owned_apart_from_store(&footprint, &write, read, bytes)
+        };
+        assert!(!keeps(&bare, &field, 8));
+        assert!(!keeps(&partition, &field, 12));
+        assert!(!keeps(&partition, &write, 4));
+        let facts = PureFactContext::new().with_store_owner(Some(partition.clone()));
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let footprint = facts.owned_store_footprint(&write, 4);
+            facts.access_owned_apart_from_store(&footprint, &write, &field, 8)
+        });
+        assert!(kept);
+        assert!(work < 200, "borrowed store read: size={size}, work={work}");
+
         let authority = Proposition::ResourceComposition(partition);
         let context = PureFactContext::new()
             .assume_proposition(authority.clone())
