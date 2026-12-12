@@ -2349,8 +2349,16 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> Vec<SharedMachineIntegerTerm> {
-        self.equality_graph
-            .scalar_evidence_class_view(MachineOperandView::Old(term))
+        self.bitvector_equality_class_of(MachineOperandView::Old(term))
+    }
+
+    /// [`Self::bitvector_equality_class_view`] for an operand that already
+    /// has a producer, such as a retained range bound.
+    pub(in crate::kernel) fn bitvector_equality_class_of(
+        &self,
+        operand: MachineOperandView<'_>,
+    ) -> Vec<SharedMachineIntegerTerm> {
+        self.equality_graph.scalar_evidence_class_view(operand)
     }
 
     /// Retain one deterministic path made only from exact int32 equality

@@ -3775,6 +3775,22 @@ impl MemoryRange {
         &self.base
     }
 
+    /// The signed 32-bit start bound in its stored producer form, without
+    /// requesting its old word.
+    #[track_caller]
+    pub(crate) fn start_operand(&self) -> MachineOperandView<'_> {
+        self.assert_int32();
+        self.start_bound.operand_view()
+    }
+
+    /// The signed 32-bit end bound in its stored producer form, without
+    /// requesting its old word.
+    #[track_caller]
+    pub(crate) fn end_operand(&self) -> MachineOperandView<'_> {
+        self.assert_int32();
+        self.end_bound.operand_view()
+    }
+
     #[track_caller]
     pub fn start(&self) -> &OldMachineTerm {
         self.assert_int32();
@@ -4250,11 +4266,8 @@ pub(crate) fn memory_range_span_guards(range: &MemoryRange) -> Vec<Proposition> 
     if let Some(guards) = wide_memory_range_span_guards(range) {
         return guards;
     }
-    match memory_range_byte_count_span(
-        range.start().clone(),
-        range.end().clone(),
-        range.element_width(),
-    ) {
+    let (start, end) = (range.start_operand(), range.end_operand());
+    match memory_range_byte_count_span_views(start, end, range.element_width()) {
         MemoryRangeSpan::ConstantValid => Vec::new(),
         MemoryRangeSpan::ConstantInvalid { .. } => vec![Proposition::condition_is(
             crate::kernel::StoredConditionTerm::constant(false),
@@ -4263,11 +4276,16 @@ pub(crate) fn memory_range_span_guards(range: &MemoryRange) -> Vec<Proposition> 
         MemoryRangeSpan::Guards(guards) if range.element_width() == 1 => guards,
         MemoryRangeSpan::Guards(_) => {
             let mut guards = vec![Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
+                StoredConditionTerm::machine_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [start, end],
+                ),
                 true,
             )];
-            for guard in memory_range_element_count_guards(
-                memory_range_element_count(range),
+            let count = canonical_span_difference(end, start);
+            for guard in memory_range_element_count_guard_views(
+                MachineOperandView::Shared(&count),
                 range.element_width(),
             ) {
                 if !guards.contains(&guard) {
@@ -4485,9 +4503,9 @@ pub(crate) fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Prop
     if let Some(guards) = wide_memory_range_span_guards(range) {
         return guards;
     }
-    let mut guards = memory_range_byte_count_guards(
-        range.start().clone(),
-        range.end().clone(),
+    let mut guards = memory_range_byte_count_guard_views(
+        range.start_operand(),
+        range.end_operand(),
         range.element_width(),
     );
     for guard in memory_range_span_guards(range) {
@@ -4519,7 +4537,17 @@ pub(crate) fn memory_range_byte_count_guards(
     end: OldMachineTerm,
     element_width: u32,
 ) -> Vec<Proposition> {
-    match memory_range_byte_count_span(start, end, element_width) {
+    memory_range_byte_count_guard_views((&start).into(), (&end).into(), element_width)
+}
+
+/// [`memory_range_byte_count_guards`] over endpoints that already have a
+/// producer, so a retained range bound is read without an old-format word.
+pub(in crate::kernel) fn memory_range_byte_count_guard_views(
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
+    element_width: u32,
+) -> Vec<Proposition> {
+    match memory_range_byte_count_span_views(start, end, element_width) {
         MemoryRangeSpan::ConstantValid => Vec::new(),
         MemoryRangeSpan::ConstantInvalid { .. } => vec![Proposition::condition_is(
             crate::kernel::StoredConditionTerm::constant(false),

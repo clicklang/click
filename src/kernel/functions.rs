@@ -1552,17 +1552,17 @@ fn candidate_memory_ranges_proven_separate(
         let other_start = crate::kernel::assumptions::index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(other.start()),
+            other.start_operand(),
         );
         let other_end = crate::kernel::assumptions::index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(other.end()),
+            other.end_operand(),
         );
         assumptions.decide_boolean_operand(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(anchor.end()),
+                anchor.end_operand(),
                 other_start.operand_view(),
             )
             .producer_view(),
@@ -1571,7 +1571,7 @@ fn candidate_memory_ranges_proven_separate(
                 crate::kernel::assumptions::index_comparison(
                     CompareRelation::LessEqual,
                     other_end.operand_view(),
-                    MachineOperandView::Old(anchor.start()),
+                    anchor.start_operand(),
                 )
                 .producer_view(),
             ) == Some(true)
@@ -9071,7 +9071,7 @@ fn storage_write_within_owned_elements(
             delta.constant == 0
                 && holds(crate::kernel::assumptions::index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(range.start()),
+                    range.start_operand(),
                     index.operand_view(),
                 ))
         }
@@ -9089,7 +9089,7 @@ fn storage_write_within_owned_elements(
             holds(crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(range.end()),
+                range.end_operand(),
             ))
         }
         None if delta.constant == 0 => {
@@ -9110,7 +9110,7 @@ fn storage_write_within_owned_elements(
                         MachineOperandView::Old(&last),
                     )
                     .operand_view(),
-                    MachineOperandView::Old(range.end()),
+                    range.end_operand(),
                 ))
         }
         None => false,

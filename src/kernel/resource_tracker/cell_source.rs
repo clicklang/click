@@ -729,13 +729,13 @@ impl PointerInRangeEvidence {
             .shared_element_index_from_base_with_width(range.base(), range.element_width())?;
         let lower_condition = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(range.start()),
+            range.start_operand(),
             index.operand_view(),
         );
         let upper_condition = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(range.end()),
+            range.end_operand(),
         );
         Some(Self::Indexed {
             index,

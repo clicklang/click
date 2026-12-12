@@ -2684,12 +2684,12 @@ impl PureFactContext {
                 }
                 self.proves_range_bound(index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(range.start()),
+                    range.start_operand(),
                     index.operand_view(),
                 )) && self.proves_range_bound(index_comparison(
                     CompareRelation::LessThan,
                     index.operand_view(),
-                    MachineOperandView::Old(range.end()),
+                    range.end_operand(),
                 ))
             })
         };
@@ -2862,13 +2862,13 @@ impl PureFactContext {
         };
         self.selected_stored_comparison_value(&index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(range.start()),
+            range.start_operand(),
             index.operand_view(),
         )) == Some(true)
             && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(range.end()),
+                range.end_operand(),
             )) == Some(true)
     }
 
@@ -5766,8 +5766,8 @@ impl PureFactContext {
         }
         bitvector_index_in_range_shallow_views(
             index.operand_view(),
-            MachineOperandView::Old(range.start()),
-            MachineOperandView::Old(range.end()),
+            range.start_operand(),
+            range.end_operand(),
             self,
         )
     }
@@ -5880,8 +5880,8 @@ impl PureFactContext {
             let byte_width = access_byte_width_for_separation(pointer);
             if let (Some(index), Some(start), Some(end)) = (
                 resolve(index.operand_view()),
-                resolve(MachineOperandView::Old(range.start())),
-                resolve(MachineOperandView::Old(range.end())),
+                resolve(range.start_operand()),
+                resolve(range.end_operand()),
             ) && Self::constant_access_outside_range(
                 index,
                 start,
@@ -5908,14 +5908,14 @@ impl PureFactContext {
                     index_comparison(
                         CompareRelation::LessThan,
                         index.operand_view(),
-                        MachineOperandView::Old(range.start()),
+                        range.start_operand(),
                     )
                     .producer_view(),
                 ) == Some(true)
                 || self.decide_boolean_operand(
                     index_comparison(
                         CompareRelation::LessEqual,
-                        MachineOperandView::Old(range.end()),
+                        range.end_operand(),
                         index.operand_view(),
                     )
                     .producer_view(),
@@ -5956,7 +5956,7 @@ impl PureFactContext {
                 let range_start = index_binary(
                     MachineBinaryOp::Add,
                     forward_offset.operand_view(),
-                    MachineOperandView::Old(range.start()),
+                    range.start_operand(),
                 );
                 if self.decide_boolean_operand(
                     index_comparison(
@@ -6108,12 +6108,12 @@ impl PureFactContext {
         let range_start = index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(range.start()),
+            range.start_operand(),
         );
         let range_end = index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(range.end()),
+            range.end_operand(),
         );
 
         crate::instrumentation::measure_operation(

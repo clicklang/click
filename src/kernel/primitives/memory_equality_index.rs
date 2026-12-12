@@ -1467,8 +1467,8 @@ impl MemoryFactEntries {
             seen.insert(*entry)
                 && (!owned
                     || index.resources.facts.get(entry).is_some_and(|fact| {
-                        fact.owned_quantity_term().is_some_and(|quantity| {
-                            super::resource_algebra::resource_quantity_is_positive(
+                        fact.owned_quantity_stored().is_some_and(|quantity| {
+                            super::resource_algebra::stored_quantity_is_positive(
                                 quantity,
                                 &self.assumptions,
                             )
@@ -1709,9 +1709,9 @@ impl ResourceContext {
                 .facts
                 .get(&entry)
                 .expect("selected constant owner")
-                .owned_quantity_term()
+                .owned_quantity_stored()
                 .is_some_and(|quantity| {
-                    super::resource_algebra::resource_quantity_is_positive(quantity, assumptions)
+                    super::resource_algebra::stored_quantity_is_positive(quantity, assumptions)
                 }) {
                 Overlap(entry)
             } else {
@@ -2117,8 +2117,8 @@ impl ResourceContext {
             } else {
                 fact.memory_own_range()
             })?;
-            if fact.owned_quantity_term().is_some_and(|quantity| {
-                !super::resource_algebra::resource_quantity_is_positive(quantity, assumptions)
+            if fact.owned_quantity_stored().is_some_and(|quantity| {
+                !super::resource_algebra::stored_quantity_is_positive(quantity, assumptions)
             }) {
                 return None;
             }

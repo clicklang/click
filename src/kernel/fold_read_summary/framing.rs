@@ -700,12 +700,12 @@ fn range_misses_interval(
         // because nothing here decides what bytes such a write set covers.
         if proven_signed_le(written.start(), written.end(), assumptions)
             && (proven_signed_le_views(
-                MachineOperandView::Old(written.end()),
+                written.end_operand(),
                 interval.start.operand_view(),
                 assumptions,
             ) || proven_signed_le_views(
                 interval.end.operand_view(),
-                MachineOperandView::Old(written.start()),
+                written.start_operand(),
                 assumptions,
             ))
         {
@@ -761,13 +761,13 @@ fn range_contains_interval(
             |(index, rest)| rest == 0 && index.operand_view().word32_constant() == Some(0),
         )
         && proven_signed_le_views(
-            MachineOperandView::Old(range.start()),
+            range.start_operand(),
             interval.start.operand_view(),
             assumptions,
         )
         && proven_signed_le_views(
             interval.end.operand_view(),
-            MachineOperandView::Old(range.end()),
+            range.end_operand(),
             assumptions,
         )
 }
@@ -789,16 +789,8 @@ fn range_contains_access(
     };
     constant >= 0
         && constant + i128::from(bytes) <= i128::from(width)
-        && proven_signed_le_views(
-            MachineOperandView::Old(range.start()),
-            index.operand_view(),
-            assumptions,
-        )
-        && proven_signed_lt_views(
-            index.operand_view(),
-            MachineOperandView::Old(range.end()),
-            assumptions,
-        )
+        && proven_signed_le_views(range.start_operand(), index.operand_view(), assumptions)
+        && proven_signed_lt_views(index.operand_view(), range.end_operand(), assumptions)
 }
 
 /// `inner` lies inside `outer`: the same base and element width and nested
