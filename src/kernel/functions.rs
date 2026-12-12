@@ -1771,12 +1771,24 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
         .with_offset(crate::kernel::eval::canonical_offset_term(
             &range.base().offset,
         ));
-    let (start, end) = range.bound_terms();
-    range.with_bounds(
-        base,
-        crate::kernel::eval::canonical_term(start),
-        crate::kernel::eval::canonical_term(end),
-    )
+    // A literal bound selects no read and is already canonical; keep its
+    // stored form rather than canonicalizing its written word.
+    let format = range.bound_format();
+    let canonical = |bound: &StoredMachineTerm| {
+        if bound
+            .root()
+            .is_some_and(|root| matches!(root.node(), KernelTermNode::MachineLiteral(_)))
+        {
+            bound.clone()
+        } else {
+            StoredMachineTerm::new(
+                format,
+                crate::kernel::eval::canonical_term(bound.old_form()),
+            )
+        }
+    };
+    let (start, end) = range.retained_bounds();
+    range.with_stored_bounds(base, canonical(start), canonical(end))
 }
 
 fn function_needs_outcome_resource_transfer(function: &ProgramFunction) -> bool {
@@ -15197,7 +15209,7 @@ fn evaluate_contract_return_resources(
         // reading rather than an escaping borrow.
         let is_population = match support.resource() {
             Resource::Composite { name, .. } => {
-                support.owned_quantity_term() != Some(&OldMachineTerm::constant(1))
+                !support.owned_quantity_is_unit()
                     || post_state.observes_population_family(name)
                     || entry_state.observes_population_family(name)
             }
@@ -15356,7 +15368,7 @@ fn requirement_is_population_quantity(requirement: &CheckedResourceFact) -> bool
         requirement.fact.resource(),
         Resource::Composite { .. } | Resource::Token { .. }
     ) && requirement.fact.is_own()
-        && requirement.fact.owned_quantity_term() != Some(&OldMachineTerm::constant(1))
+        && !requirement.fact.owned_quantity_is_unit()
 }
 
 fn resource_fact_composite_head(fact: &ResourceFact) -> Option<(bool, &str)> {
