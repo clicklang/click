@@ -1815,8 +1815,17 @@ enum IntegerTermBinaryOp {
     TruncatingRemainder,
 }
 
+#[cfg(test)]
 fn alpha_integer_key(
     term: &IntegerTerm,
+    bindings: &mut BTreeMap<Variable, usize>,
+) -> Option<AlphaIntegerKey> {
+    alpha_shared_integer_key(&term.clone().into(), bindings)
+}
+
+/// [`alpha_integer_key`] for a shared term, keyed from its root.
+fn alpha_shared_integer_key(
+    term: &crate::kernel::SharedIntegerTerm,
     bindings: &mut BTreeMap<Variable, usize>,
 ) -> Option<AlphaIntegerKey> {
     let mut environment = AlphaBindings {
@@ -1843,7 +1852,7 @@ fn alpha_integer_key(
         .copied()
         .max()
         .map_or(0, |ordinal| ordinal.saturating_add(1));
-    alpha_integer_key_with_bindings(term, &mut environment, &mut next_binder)
+    alpha_shared_integer_key_with_bindings(term, &mut environment, &mut next_binder)
 }
 
 /// Compare two Integer terms modulo the binders introduced by range folds.
@@ -1857,15 +1866,15 @@ pub(crate) fn integer_terms_alpha_equivalent(
     left: &SharedIntegerTerm,
     right: &SharedIntegerTerm,
 ) -> Option<bool> {
-    if matches!(left.as_ref(), IntegerTerm::RangeFold { .. })
-        || matches!(right.as_ref(), IntegerTerm::RangeFold { .. })
+    if matches!(left.node(), crate::kernel::IntegerNode::Fold(_))
+        || matches!(right.node(), crate::kernel::IntegerNode::Fold(_))
     {
         let left_key = integer_fold_alpha_key(left)?;
         let right_key = integer_fold_alpha_key(right)?;
         return left_key.checked_eq(&right_key);
     }
-    let left_key = alpha_integer_key(left.as_ref(), &mut BTreeMap::new())?;
-    let right_key = alpha_integer_key(right.as_ref(), &mut BTreeMap::new())?;
+    let left_key = alpha_shared_integer_key(left, &mut BTreeMap::new())?;
+    let right_key = alpha_shared_integer_key(right, &mut BTreeMap::new())?;
     Some(left_key == right_key)
 }
 

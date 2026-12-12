@@ -14,6 +14,7 @@ use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comp
 use crate::kernel::{
     CompareRelation, MachineOperandView as View, OffsetTree, OffsetView, OverflowOperation,
 };
+use crate::kernel::{IntegerNode, KernelIntegerOperator, SharedIntegerTerm};
 use crate::kernel::{IntegerTerm, MachineIntegerConstant, MachineIntegerType, PureFactContext};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, cast_term};
@@ -3626,11 +3627,11 @@ fn signed_product_guard_requirements(
         Op::GreaterEqual if a.as_const().is_some() => (b, a, true),
         _ => return None,
     };
-    let IntegerTerm::Multiply(a, b) = product.as_ref() else {
+    let IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) = product.node() else {
         return None;
     };
     let (a, b) = if swap { (b, a) } else { (a, b) };
-    let (IntegerTerm::Machine(x), IntegerTerm::Machine(y)) = (a.as_ref(), b.as_ref()) else {
+    let (IntegerNode::Machine(x), IntegerNode::Machine(y)) = (a.node(), b.node()) else {
         return None;
     };
     let width = x.ty();
@@ -3644,18 +3645,18 @@ fn signed_product_guard_requirements(
         return None;
     }
     use SignedProductSigns::*;
-    let zero = || IntegerTerm::constant_i64(0);
+    let zero = || SharedIntegerTerm::from(IntegerTerm::constant_i64(0));
     let y_sign = match signs {
         PositiveRight | Nonnegative | NonpositiveLeft => {
             crate::kernel::IntegerComparisonOperator::GreaterThan
-                .condition(b.as_ref().clone(), zero())
+                .shared_condition(b.clone(), zero())
         }
         NegativeRight | BothNegativeStrictDivisor => {
             crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(b.as_ref().clone(), IntegerTerm::constant_i64(-1))
+                .shared_condition(b.clone(), IntegerTerm::constant_i64(-1).into())
         }
         BothNegative => {
-            crate::kernel::IntegerComparisonOperator::LessThan.condition(b.as_ref().clone(), zero())
+            crate::kernel::IntegerComparisonOperator::LessThan.shared_condition(b.clone(), zero())
         }
     };
     let mut premises = vec![Proposition::condition_is(y_sign, true)];
@@ -3663,15 +3664,13 @@ fn signed_product_guard_requirements(
         PositiveRight => None,
         Nonnegative | NegativeRight => Some(
             crate::kernel::IntegerComparisonOperator::GreaterEqual
-                .condition(a.as_ref().clone(), zero()),
+                .shared_condition(a.clone(), zero()),
         ),
         NonpositiveLeft => Some(
-            crate::kernel::IntegerComparisonOperator::LessEqual
-                .condition(a.as_ref().clone(), zero()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.shared_condition(a.clone(), zero()),
         ),
         BothNegative | BothNegativeStrictDivisor => Some(
-            crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(a.as_ref().clone(), zero()),
+            crate::kernel::IntegerComparisonOperator::LessThan.shared_condition(a.clone(), zero()),
         ),
     };
     if let Some(x_sign) = x_sign {

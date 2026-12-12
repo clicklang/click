@@ -4123,11 +4123,7 @@ fn collect_integer_memory_loads_with_width(
     if !seen_integers.insert(term.id()) {
         return Ok(());
     }
-    if matches!(term.as_ref(), IntegerTerm::AlgebraicMatch { .. }) {
-        let root = KernelTermImport::default().integer(term);
-        let KernelTermNode::Match(matched) = root.node() else {
-            unreachable!("Integer match")
-        };
+    if let crate::kernel::IntegerNode::Match(matched) = term.node() {
         return retained_matches::collect_match_memory_loads(
             matched,
             current_memory,
@@ -4136,11 +4132,7 @@ fn collect_integer_memory_loads_with_width(
             seen_integers,
         );
     }
-    if matches!(term.as_ref(), IntegerTerm::RangeFold { .. }) {
-        let root = KernelTermImport::default().integer(term);
-        let KernelTermNode::Fold(fold) = root.node() else {
-            unreachable!("migrated Integer fold");
-        };
+    if let crate::kernel::IntegerNode::Fold(fold) = term.node() {
         return retained_folds::collect_fold_memory_loads(
             fold,
             current_memory,
@@ -4149,7 +4141,97 @@ fn collect_integer_memory_loads_with_width(
             seen_integers,
         );
     }
-    collect_integer_node_memory_loads(term.as_ref(), current_memory, loads, width, seen_integers)
+    collect_shared_integer_node_memory_loads(term, current_memory, loads, width, seen_integers)
+}
+
+/// The byte width of a machine Integer observation's loads.
+fn machine_load_width(ty: MachineIntegerType) -> u32 {
+    match ty {
+        MachineIntegerType::UInt8 | MachineIntegerType::Int8 => 1,
+        MachineIntegerType::Int16 | MachineIntegerType::UInt16 => 2,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => 4,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => 8,
+        MachineIntegerType::Int128 | MachineIntegerType::UInt128 => 16,
+    }
+}
+
+/// [`collect_integer_node_memory_loads`] over a shared term's node, for the
+/// shapes other than matches and folds, which the caller reads first.
+fn collect_shared_integer_node_memory_loads(
+    term: &SharedIntegerTerm,
+    current_memory: &SymbolicMemory,
+    loads: &mut Vec<(Address, u32)>,
+    width: Option<u32>,
+    seen_integers: &mut BTreeSet<u64>,
+) -> Result<(), String> {
+    use crate::kernel::IntegerNode;
+    match term.node() {
+        IntegerNode::Constant(_) | IntegerNode::Variable(_) => Ok(()),
+        IntegerNode::Machine(value) => collect_shared_machine_memory_loads(
+            &value,
+            current_memory,
+            loads,
+            Some(machine_load_width(value.ty())),
+            seen_integers,
+        ),
+        IntegerNode::Negate(value) => collect_integer_memory_loads_with_width(
+            &value,
+            current_memory,
+            loads,
+            width,
+            seen_integers,
+        ),
+        IntegerNode::Binary(_, left, right) => {
+            collect_integer_memory_loads_with_width(
+                &left,
+                current_memory,
+                loads,
+                width,
+                seen_integers,
+            )?;
+            collect_integer_memory_loads_with_width(
+                &right,
+                current_memory,
+                loads,
+                width,
+                seen_integers,
+            )
+        }
+        IntegerNode::Application(_) => {
+            Err("opaque integer function may hide a current memory load".into())
+        }
+        IntegerNode::If {
+            guard,
+            then_term,
+            else_term,
+        } => {
+            let condition =
+                StoredConditionTerm::from_root(guard.clone()).expect("Integer conditional guard");
+            collect_condition_operand_memory_loads(
+                condition.producer_view(),
+                current_memory,
+                loads,
+                seen_integers,
+            )?;
+            collect_integer_memory_loads_with_width(
+                &then_term,
+                current_memory,
+                loads,
+                width,
+                seen_integers,
+            )?;
+            collect_integer_memory_loads_with_width(
+                &else_term,
+                current_memory,
+                loads,
+                width,
+                seen_integers,
+            )
+        }
+        IntegerNode::Match(_) | IntegerNode::Fold(_) => {
+            unreachable!("the caller reads Integer matches and folds first")
+        }
+    }
 }
 
 /// Shared arithmetic retains read nodes and Integer conversion carriers.
@@ -4281,14 +4363,7 @@ fn collect_integer_node_memory_loads(
             value,
             current_memory,
             loads,
-            Some(match value.ty() {
-                MachineIntegerType::UInt8 => 1,
-                MachineIntegerType::Int8 => 1,
-                MachineIntegerType::Int16 | MachineIntegerType::UInt16 => 2,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => 4,
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64 => 8,
-                MachineIntegerType::Int128 | MachineIntegerType::UInt128 => 16,
-            }),
+            Some(machine_load_width(value.ty())),
             seen_integers,
         ),
         IntegerTerm::Negate(value) => collect_integer_memory_loads_with_width(

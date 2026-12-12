@@ -589,9 +589,13 @@ pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
     if let Some((Op::LessEqual | Op::GreaterEqual, operands, true)) =
         goal.written_integer_comparison()
     {
-        return operands.iter().any(|operand| match operand.as_ref() {
-            IntegerTerm::TruncatingQuotient(..) | IntegerTerm::TruncatingRemainder(..) => true,
-            IntegerTerm::Machine(term) => machine_division(term.operand_view()),
+        return operands.iter().any(|operand| match operand.node() {
+            IntegerNode::Binary(
+                KernelIntegerOperator::TruncatingQuotient
+                | KernelIntegerOperator::TruncatingRemainder,
+                ..,
+            ) => true,
+            IntegerNode::Machine(term) => machine_division(term.operand_view()),
             _ => false,
         });
     }
