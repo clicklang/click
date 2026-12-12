@@ -9965,6 +9965,28 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             ));
             continue;
         }
+        // A thin pointer cast to a thin pointer type reads the retained
+        // handle in place; the result keeps its producer.
+        if !budget.machine_result_production_disabled
+            && let Some(target) = retained_type
+            && target.is_pointer()
+            && !target.is_slice_pointer()
+            && let Some(root) = path.value.shared()
+            && let Some(pointer) = path.value.pointer()
+            && !pointer.is_wide()
+        {
+            let cast = crate::kernel::eval::cast_pointer_value(pointer.clone(), target);
+            let value: SpecValue = root.refined_pointer_argument(&cast).into();
+            paths.extend(spec_execution_value_paths_in(
+                [ExpressionPath {
+                    outcome: ExpressionOutcome::Value(value),
+                    facts: path.facts,
+                    obligations: path.obligations,
+                }],
+                budget,
+            ));
+            continue;
+        }
         // An explicit pointer cast can change bounds metadata even when its
         // type is unchanged. Let the existing cast producer select that payload,
         // then retain its producer and unchanged address children.
