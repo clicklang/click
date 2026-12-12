@@ -5395,6 +5395,10 @@ impl PureFactContext {
             }
         }
 
+        // TODO(M5): this footprint fallback, the strided one and the
+        // exact-length one below run only after the element-index check
+        // declines, and build the range's base and byte count from old words.
+        // Choose them by case and build both from the bounds' views.
         // A held range describes a physical byte footprint even when its
         // public bounds use another logical element width. This matters for
         // ABI structs: the allocation's complete int32-indexed access can
@@ -5434,6 +5438,7 @@ impl PureFactContext {
         }
         // The same footprint holding a struct-array element's field: the
         // element index and the field are bounded separately.
+        // TODO(M5): a retry after the element-index check; see above.
         if self.proves_cell_within_strided_region(
             &range_base,
             (&range_bytes).into(),
@@ -5444,6 +5449,7 @@ impl PureFactContext {
             return true;
         }
 
+        // TODO(M5): a retry after the element-index check; see above.
         if element_width > 0 && byte_width.is_multiple_of(element_width) {
             let range_base = base.offset_by_elements(start.old().clone(), element_width);
             let access_length = OldMachineTerm::constant(byte_width / element_width);
