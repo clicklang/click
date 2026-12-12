@@ -218,9 +218,13 @@ fn integer_disequality(
     // The written constant may be literal arithmetic, such as INT_MIN spelled
     // `-2147483647 - 1`. Read its value from this selected premise; do not rely
     // on admission having filed a folded native copy of the disequality.
-    match (left.as_ref(), right.as_ref()) {
-        (IntegerTerm::Machine(value), _) => Some((value.clone(), literal_integer_value(&right)?)),
-        (_, IntegerTerm::Machine(value)) => Some((value.clone(), literal_integer_value(&left)?)),
+    match (left.node(), right.node()) {
+        (crate::kernel::IntegerNode::Machine(value), _) => {
+            Some((value, literal_integer_value(&right)?))
+        }
+        (_, crate::kernel::IntegerNode::Machine(value)) => {
+            Some((value, literal_integer_value(&left)?))
+        }
         _ => None,
     }
 }
