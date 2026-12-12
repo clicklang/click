@@ -26,11 +26,27 @@ pub(crate) fn observation_resource(
     {
         (pointer.clone(), value_type.byte_width())
     } else {
-        let kind = observation_type(read_type(result)?, u32::MAX, result)?;
-        (
-            typed_reads::shared_address(&fp.before_point, &fp.after_point, kind).ok()?,
-            kind.bytes(),
-        )
+        let comparison = read_type(result)?;
+        let kind = observation_type(comparison, u32::MAX, result)?;
+        let address = match typed_reads::shared_address(&fp.before_point, &fp.after_point, kind) {
+            Ok(address) => address,
+            Err(SharedAddressMiss::Ambiguous { .. }) => {
+                // Keep the common single-read check constant. For nested
+                // reads match the equality before consulting separations.
+                typed_reads::goal_addresses(&fp.before_point, kind)
+                    .into_iter()
+                    .find(|address| {
+                        observation_equality(fp, address.clone(), kind, comparison).is_some_and(
+                            |eq| {
+                                &eq == result
+                                    || mirrored_equality_leaf(&eq).as_ref() == Some(result)
+                            },
+                        )
+                    })?
+            }
+            Err(_) => return None,
+        };
+        (address, kind.bytes())
     };
     Some(Resource::Memory(MemoryRange::new_with_element_width(
         address,

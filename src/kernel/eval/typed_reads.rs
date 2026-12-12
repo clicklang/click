@@ -185,6 +185,27 @@ pub(in crate::kernel) fn shared_address(
     })
 }
 
+/// Reads made while lowering just this goal. An index expression can
+/// itself read a value of the same type as the indexed cell.
+pub(in crate::kernel) fn goal_addresses(point: &ProgramPoint, kind: ReadType) -> Vec<Address> {
+    READS.with(|reads| {
+        let slot = reads.borrow();
+        let Some(reads) = slot.as_ref() else {
+            return Vec::new();
+        };
+        let key = point.observation_key();
+        let mut addresses = Vec::new();
+        for (p, address, ty) in reads.values.keys() {
+            crate::instrumentation::record_deterministic_work(1);
+            if *p == key && *ty == kind.key() {
+                addresses.push(address.clone())
+            }
+        }
+        addresses.sort();
+        addresses
+    })
+}
+
 fn get_read(point: ReadKey, address: &Address, kind: ReadType) -> Option<RetainedProgramValue> {
     crate::instrumentation::record_deterministic_work(1);
     READS.with(|reads| {

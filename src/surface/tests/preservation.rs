@@ -370,9 +370,12 @@ fn preserve_refuses_other_or_modified_resource() {
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect::<Vec<_>>();
-    let wrong_instance = source
-        .replace("owns m: model();", "owns m: model(); owns n: model();")
-        .replace("m.value", "n.value");
+    // The goal selects the instance. Naming n at both endpoints is valid
+    // even when we also know a separation about m. Mixing the two is not.
+    let both = source.replace("owns m: model();", "owns m: model(); owns n: model();");
+    without_implicit_solve(|| verify_c_sources(&both.replace("m.value", "n.value"), &sources))
+        .unwrap();
+    let wrong_instance = both.replacen("m.value", "n.value", 1);
     let error = without_implicit_solve(|| verify_c_sources(&wrong_instance, &sources)).unwrap_err();
     assert!(
         error.report().contains("n.value") || error.report().contains("available semantic fact"),
