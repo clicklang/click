@@ -710,9 +710,9 @@ pub(crate) fn is_loop_iterations_spelling(name: &str) -> bool {
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The Click library modules loaded implicitly with every sidecar, as
-/// `(identity, source)` pairs in declaration order. Each module is parsed
-/// with the declarations of the modules before it.
+/// All Click library modules as `(identity, source)` pairs in declaration
+/// order. Each module is parsed with the declarations of the modules before
+/// it. `IMPLICIT_LIBRARY_MODULES` lists the subset every sidecar sees.
 const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/separation.click",
@@ -11688,9 +11688,9 @@ impl ClickFile {
         &self.imports
     }
 
-    /// The `library/` identities of the Click library modules this file
-    /// imports. Every library module is currently loaded implicitly, so an
-    /// import only checks that its module exists.
+    /// The `library/` identities of modules imported explicitly or implied
+    /// by this file's paths and declarations. The verifier adds the implicit
+    /// modules and transitive dependencies when determining visibility.
     pub fn library_imports(&self) -> &[String] {
         &self.library_imports
     }

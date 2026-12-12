@@ -968,23 +968,64 @@ fn library_source(primitives: bool) -> String {
         .join("\n")
 }
 
-#[test]
-fn standard_library_inventory_is_bidirectional() {
-    // A module that has dropped its name prefixes lists its functions,
-    // predicates and theorems by their in-scope paths, `list::append`,
-    // since bare names repeat across modules.
-    let paths = fs::read_to_string(root().join("src/surface/names.rs"))
-        .expect("read library path resolution");
-    let qualified = paths
-        .split_once("const QUALIFIED_MODULES: &[&str] = &[")
+fn library_module_ids(file: &str, constant: &str) -> BTreeSet<String> {
+    let source = fs::read_to_string(root().join(file)).expect("read library module list");
+    source
+        .split_once(&format!("const {constant}: &[&str] = &["))
         .and_then(|(_, rest)| rest.split_once("];"))
-        .expect("QUALIFIED_MODULES is declared")
+        .unwrap_or_else(|| panic!("missing {constant} in {file}"))
         .0
         .split('"')
         .skip(1)
         .step_by(2)
         .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn library_reference_marks_exactly_the_implicit_modules() {
+    let implicit = library_module_ids(
+        "src/surface/validation/declaration_expansion.rs",
+        "IMPLICIT_LIBRARY_MODULES",
+    );
+    let expected = implicit
+        .iter()
+        .map(|id| {
+            let path = id
+                .strip_prefix("library/")
+                .unwrap()
+                .strip_suffix(".click")
+                .unwrap();
+            let module = path.strip_suffix(".interface").unwrap_or(path);
+            format!("click::{}", module.replace('/', "::"))
+        })
         .collect::<BTreeSet<_>>();
+    let reference = fs::read_to_string(root().join("docs/reference/library/index.md"))
+        .expect("read library reference");
+    let documented = reference
+        .lines()
+        .skip_while(|line| *line != "## Modules")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(table_cells)
+        .filter(|cells| cells.get(1) == Some(&"implicit"))
+        .map(|cells| {
+            let name = cells[0].split('`').nth(1).expect("implicit module name");
+            name.to_string()
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        documented, expected,
+        "implicit modules in the library reference"
+    );
+}
+
+#[test]
+fn standard_library_inventory_is_bidirectional() {
+    // A module that has dropped its name prefixes lists its functions,
+    // predicates and theorems by their in-scope paths, `list::append`,
+    // since bare names repeat across modules.
+    let qualified = library_module_ids("src/surface/names.rs", "QUALIFIED_MODULES");
     let mut files = Vec::new();
     files_with_extension(&root().join("library"), "click", &mut files);
     let mut declarations = BTreeSet::new();
