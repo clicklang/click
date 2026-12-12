@@ -5438,17 +5438,11 @@ mod int32_equality_view_tests {
 mod machine_order_view_tests {
     use super::*;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTerm, KernelType, MachineOperandView as V};
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
 
     /// A typed promotion root is ordered from order facts as its written
-    /// cast word is, against constants the fact does not name.
-    ///
-    /// TODO(step 3): assert no export again once the readers of
-    /// `written_comparison_operands` take views. Lowering keeps a promotion
-    /// root in the conditions it builds, so the unsigned order rules' readers
-    /// (`difference_graph_proves_stored` through
-    /// `written_machine_predicate_operands`) still export it once per
-    /// condition.
+    /// cast word is, against constants the fact does not name, without
+    /// export for an order.
     #[test]
     fn a_typed_promotion_is_ordered_from_order_facts_as_its_written_word() {
         use MachineIntegerType as Ty;
@@ -5500,7 +5494,13 @@ mod machine_order_view_tests {
                             )
                         };
                         let expected = decide(V::Old(&word));
+                        let exports = KernelTermExport::machine_export_count();
                         let typed = decide(V::Shared(&root));
+                        assert_eq!(
+                            KernelTermExport::machine_export_count(),
+                            exports,
+                            "{source:?} to {destination:?} {relation:?} {bound}"
+                        );
                         assert_eq!(
                             typed, expected,
                             "{source:?} to {destination:?}: {fact_relation:?} 7, \

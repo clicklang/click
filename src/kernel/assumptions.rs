@@ -910,8 +910,7 @@ fn machine_comparison_match_key(
     // so a folded result has no word comparison key.
     let widened = crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)?;
     let (format, relation, operands) = widened.producer_view().comparison()?;
-    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-    Some(word_comparison_match_key(format, relation, &left, &right))
+    Some(word_comparison_match_key_views(format, relation, operands))
 }
 
 fn overflow_condition_match_key(

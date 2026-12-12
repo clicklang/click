@@ -101,6 +101,10 @@ jobs:
     if: needs.scope.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      # A restored incremental state can make rustc's incremental verifier
+      # ICE on a changed crate. Cache dependencies only; check Click cold.
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v4
       # Keep this cache separate from the fast-gate executable. Only master
@@ -112,9 +116,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/debug
-          key: ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-click-check-tests-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}-
       - name: Type-check test targets without fast-gate
         run: cargo check --locked --tests -j 2
       - uses: actions/cache/save@v4
