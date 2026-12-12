@@ -5266,24 +5266,77 @@ pub enum PureFunctionArgument {
 /// argument value rather than once per key.
 ///
 /// The written old form is transitional: readers still borrow it through
-/// `Deref`, and it is removed once every reader uses the root.
+/// `Deref`, and it is removed once every reader uses the root. An argument
+/// formed from its kernel root exports its old form on first read; the
+/// census counts that export at the reader.
 #[derive(Clone)]
 pub struct AlgebraicArgument(std::sync::Arc<AlgebraicArgumentData>);
 
 struct AlgebraicArgumentData {
-    old_form: AlgebraicTerm,
+    old_form: std::sync::OnceLock<AlgebraicTerm>,
+    /// The kernel root a root-formed argument was formed from.
+    root: Option<crate::kernel::KernelTerm>,
     key_root: std::sync::OnceLock<crate::kernel::KernelTerm>,
 }
 
 impl AlgebraicArgument {
-    pub fn old_form(&self) -> &AlgebraicTerm {
-        &self.0.old_form
+    /// An argument formed from an algebraic root that
+    /// `KernelTermExport::argument` reads as an algebraic argument. Its old
+    /// form is exported only when a reader asks for it.
+    pub(in crate::kernel) fn from_root(root: crate::kernel::KernelTerm) -> Self {
+        debug_assert!(Self::is_root_argument(&root));
+        Self(std::sync::Arc::new(AlgebraicArgumentData {
+            old_form: std::sync::OnceLock::new(),
+            root: Some(root),
+            key_root: std::sync::OnceLock::new(),
+        }))
     }
 
+    /// The kernel root this argument was formed from, or `None` for one
+    /// formed from its old form (whose storage key reads [`Self::key_root`]).
+    pub(in crate::kernel) fn root(&self) -> Option<&crate::kernel::KernelTerm> {
+        self.0.root.as_ref()
+    }
+
+    /// An algebraic root whose typed-argument export is its algebraic old
+    /// form: an algebraic variable, match, call, conditional, read or
+    /// constructor without a retained written argument.
+    pub(in crate::kernel) fn is_root_argument(root: &crate::kernel::KernelTerm) -> bool {
+        use crate::kernel::KernelTermNode as Node;
+        matches!(root.ty(), crate::kernel::KernelType::Algebraic(_))
+            && matches!(
+                root.node(),
+                Node::Match(_)
+                    | Node::AlgebraicCall(_)
+                    | Node::AlgebraicIf { .. }
+                    | Node::AlgebraicRead(_)
+                    | Node::Constructor(_)
+                    | Node::Variable(_)
+            )
+            && root.written_argument().is_none()
+    }
+
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub fn old_form(&self) -> &AlgebraicTerm {
+        if let Some(old_form) = self.0.old_form.get() {
+            return old_form;
+        }
+        let _conversion = crate::omt_census::enter("algebraic_argument");
+        self.0.old_form.get_or_init(|| {
+            let root = self.0.root.as_ref().expect("algebraic argument source");
+            match crate::kernel::KernelTermExport::default().argument(root) {
+                Ok(PureFunctionArgument::Algebraic(argument)) => argument.into_old_form(),
+                _ => panic!("typed call argument"),
+            }
+        })
+    }
+
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn into_old_form(self) -> AlgebraicTerm {
+        self.old_form();
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(data) => data.old_form,
-            Err(shared) => shared.old_form.clone(),
+            Ok(data) => data.old_form.into_inner().expect("exported old form"),
+            Err(shared) => shared.old_form.get().expect("exported old form").clone(),
         }
     }
 
@@ -5291,7 +5344,7 @@ impl AlgebraicArgument {
     /// is built: imported on first use and shared by every clone.
     pub(in crate::kernel) fn key_root(&self) -> &crate::kernel::KernelTerm {
         self.0.key_root.get_or_init(|| {
-            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(&self.0.old_form)
+            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(self.old_form())
         })
     }
 }
@@ -5299,7 +5352,8 @@ impl AlgebraicArgument {
 impl From<AlgebraicTerm> for AlgebraicArgument {
     fn from(old_form: AlgebraicTerm) -> Self {
         Self(std::sync::Arc::new(AlgebraicArgumentData {
-            old_form,
+            old_form: old_form.into(),
+            root: None,
             key_root: std::sync::OnceLock::new(),
         }))
     }
@@ -5307,28 +5361,32 @@ impl From<AlgebraicTerm> for AlgebraicArgument {
 
 impl std::ops::Deref for AlgebraicArgument {
     type Target = AlgebraicTerm;
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn deref(&self) -> &AlgebraicTerm {
-        &self.0.old_form
+        self.old_form()
     }
 }
 
 impl std::fmt::Debug for AlgebraicArgument {
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.old_form.fmt(f)
+        self.old_form().fmt(f)
     }
 }
 
 impl PartialEq for AlgebraicArgument {
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.old_form == other.0.old_form
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.old_form() == other.old_form()
     }
 }
 
 impl Eq for AlgebraicArgument {}
 
 impl std::hash::Hash for AlgebraicArgument {
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.old_form.hash(state)
+        self.old_form().hash(state)
     }
 }
 
@@ -5339,11 +5397,12 @@ impl PartialOrd for AlgebraicArgument {
 }
 
 impl Ord for AlgebraicArgument {
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         if std::sync::Arc::ptr_eq(&self.0, &other.0) {
             return std::cmp::Ordering::Equal;
         }
-        self.0.old_form.cmp(&other.0.old_form)
+        self.old_form().cmp(other.old_form())
     }
 }
 
