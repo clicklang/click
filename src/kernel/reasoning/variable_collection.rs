@@ -1435,16 +1435,10 @@ pub(in crate::kernel) fn collect_algebraic_root_bitvector_variables(
                 pending.push(pointer);
             }
             (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
-                // TODO(M5): walk the pointer root's address and metadata
-                // once a root pointer walk collects every address base's
-                // variables; until then the written pointer is read here,
-                // counted under its own census label.
-                let _pointer_field = crate::omt_census::enter_if(
-                    !root.has_written_pointer_argument(),
-                    "algebraic_pointer_field",
-                );
-                if let Some(ProgramValue::Pointer(pointer)) = root.old_pointer_value() {
-                    collect_written_pointer_bitvector_variables(pointer, variables);
+                // A pointer without a checked payload (a symbolic pointer)
+                // has no address of its own to read.
+                if let Some(pointer) = root.pointer_payload() {
+                    collect_shared_pointer_bitvector_variables(pointer, variables);
                 }
             }
             (KernelType::Program(ProgramType::Void), _) => {}
@@ -8470,6 +8464,42 @@ pub(crate) fn collect_program_value_bitvector_variables(
         ProgramValue::Pointer(pointer) => {
             collect_written_pointer_bitvector_variables(pointer, variables)
         }
+    }
+}
+
+/// [`collect_written_pointer_bitvector_variables`] of a shared pointer, read
+/// from its address handles and element-count operand without building the
+/// written pointer.
+fn collect_shared_pointer_bitvector_variables(
+    pointer: &crate::kernel::SharedPointer,
+    variables: &mut BTreeSet<Variable>,
+) {
+    for address in pointer.addresses() {
+        collect_address_base_bitvector_variables(address.atom(), variables);
+        address.offset().visit_root_while(|node| {
+            match node {
+                crate::kernel::KernelAddressOffset::Variable(variable) => {
+                    if collecting_connection_variables()
+                        || COORDINATE_VARIABLES.with(std::cell::Cell::get)
+                    {
+                        variables.insert(*variable);
+                    }
+                }
+                crate::kernel::KernelAddressOffset::Int32Scaled { value, .. }
+                | crate::kernel::KernelAddressOffset::Int64Scaled { value, .. } => {
+                    collect_machine_bitvector_variables(
+                        &crate::kernel::SharedAddressOffset::exact_index(value),
+                        variables,
+                    );
+                }
+                crate::kernel::KernelAddressOffset::Constant(_)
+                | crate::kernel::KernelAddressOffset::Add(_) => {}
+            }
+            true
+        });
+    }
+    if let Some(count) = pointer.element_count_operand() {
+        collect_machine_term_variables(count, false, variables);
     }
 }
 
