@@ -763,9 +763,19 @@ impl AnnotationLowerer<'_> {
                     };
                     let mut arguments = vec![crate::kernel::SpecPredicateArgument::Value(function)];
                     for value in values {
-                        arguments.push(crate::kernel::SpecPredicateArgument::Value(
-                            self.lower_surface_native(value, environment)?,
-                        ));
+                        arguments.push(match value {
+                            crate::surface::SurfaceArgument::Native(term) => {
+                                crate::kernel::SpecPredicateArgument::Value(
+                                    self.lower_surface_native(term, environment)?,
+                                )
+                            }
+                            crate::surface::SurfaceArgument::Algebraic(term) => {
+                                crate::kernel::SpecPredicateArgument::Algebraic(
+                                    self.lower_surface_algebraic(term, environment)?,
+                                )
+                            }
+                            _ => return Err("invalid contract value argument".into()),
+                        });
                     }
                     lowered.push(SpecProposition::Predicate {
                         resource_state_dependent: false,
@@ -5391,7 +5401,8 @@ impl Elaborator<'_> {
     /// The contract predicate `name` of a function pointer of `signature`
     /// and its value parameters' arguments, as lowering reads it: a written
     /// function resolved to its execution's address, any other function
-    /// pointer and each value a native operand. `None` for the wrong number
+    /// pointer a native operand, and each value at the declared parameter sort.
+    /// `None` for the wrong number
     /// of arguments, which lowering refuses.
     fn contract_predicate(
         &self,
@@ -5400,11 +5411,12 @@ impl Elaborator<'_> {
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition> {
-        let value_count = self
-            .definitions
-            .predicates
-            .contract_definition(name)
-            .map_or(0, |definition| definition.value_parameters().len());
+        let contract = self.definitions.predicates.contract_definition(name);
+        let value_count = contract.map_or(0, |definition| definition.value_parameters().len());
+        let parameters = contract.map_or(&[][..], |definition| {
+            let signature = definition.function_block().signature().parameters();
+            &signature[signature.len() - value_count..]
+        });
         let (function, values) = arguments
             .split_first()
             .filter(|(_, values)| values.len() == value_count)?;
@@ -5429,7 +5441,17 @@ impl Elaborator<'_> {
             function,
             values: values
                 .iter()
-                .map(|value| self.native_operand(value, typing))
+                .zip(parameters)
+                .map(|(value, parameter)| match parameter.interface_type() {
+                    InterfaceType::Parameter(_) => {
+                        Some(crate::surface::SurfaceArgument::Algebraic(
+                            self.algebraic_surface_term(value.clone(), typing),
+                        ))
+                    }
+                    _ => self
+                        .native_operand(value, typing)
+                        .map(crate::surface::SurfaceArgument::Native),
+                })
                 .collect::<Option<Vec<_>>>()?,
         })
     }

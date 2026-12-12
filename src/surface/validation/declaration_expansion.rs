@@ -897,6 +897,62 @@ pub(in crate::surface) fn expand_declared_resource_clauses_for_project(
     expand_declared_resource_clauses_with_rules(file, true)
 }
 
+/// Resolve ghost parameters after imports and forward declarations are
+/// available. Reuse the structural carrier for enum-valued bindings. Only
+/// the trailing proof parameters can acquire a carrier here.
+fn resolve_contract_value_parameters(
+    file: &mut ClickFile,
+    library_types: &[AlgebraicTypeDefinition],
+) -> Result<(), ClickError> {
+    let functions = file
+        .function_blocks
+        .iter_mut()
+        .chain(file.cpp_virtual_interfaces.values_mut())
+        .chain(file.binding_contracts.written.values_mut())
+        .map(|block| (block.witness_count(), block));
+    let contracts = file
+        .contract_definitions
+        .iter_mut()
+        .chain(file.override_contracts.values_mut())
+        .map(|contract| {
+            (
+                contract.value_parameters.len(),
+                &mut contract.function_block,
+            )
+        });
+    let mut parameters = functions
+        .chain(contracts)
+        .flat_map(|(count, block)| block.signature.parameters.iter_mut().rev().take(count))
+        .filter(|parameter| matches!(parameter.click_type, ClickType::Algebraic(_)))
+        .peekable();
+    if parameters.peek().is_none() {
+        return Ok(());
+    }
+    let types = library_types
+        .iter()
+        .chain(&file.algebraic_type_definitions)
+        .cloned()
+        .collect::<Vec<_>>();
+    let definitions = super::algebraic_types::checked_algebraic_declarations(&types)?;
+    let env = ClickFunctionEnvironment::with_algebraic_types(&[], &types);
+    for parameter in parameters {
+        let ClickType::Algebraic(application) = &parameter.click_type else {
+            unreachable!()
+        };
+        super::algebraic_types::validate_type_application(
+            application,
+            &definitions,
+            "contract value parameter",
+        )?;
+        let ty = crate::surface::lowering::algebraic_kernel_type(&env, application)
+            .map_err(ClickError::new)?;
+        parameter.click_type = ClickType::Program(InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::of(&ty),
+        ));
+    }
+    Ok(())
+}
+
 fn expand_declared_resource_clauses_with_rules(
     mut file: ClickFile,
     family_rules: bool,
@@ -917,6 +973,12 @@ fn expand_declared_resource_clauses_with_rules(
     } else {
         &[]
     };
+    let library_types = if family_rules {
+        file_library(&file)?.file.algebraic_type_definitions()
+    } else {
+        &[]
+    };
+    resolve_contract_value_parameters(&mut file, library_types)?;
     let field_environment = if family_rules
         && library_resources
             .iter()

@@ -5807,22 +5807,16 @@ impl Parser {
                                 binding.name
                             )));
                         }
-                        let interface_type = binding
-                            .click_type
-                            .as_ref()
-                            .and_then(ClickType::interface_type)
-                            .filter(|interface_type| {
-                                !interface_type.is_pointer()
-                                    && *interface_type != InterfaceType::Void
-                            })
-                            .ok_or_else(|| {
-                                self.error(format!(
-                                    "contract value parameter `{}` must have a scalar type",
-                                    binding.name
-                                ))
-                            })?;
+                        let click_type = match &binding.click_type {
+                            Some(ClickType::Program(ty)) if !ty.is_pointer() && *ty != InterfaceType::Void => ClickType::Program(*ty),
+                            Some(ty @ ClickType::Algebraic(_)) => ty.clone(),
+                            _ => return Err(self.error(format!(
+                                "contract value parameter `{}` must have a scalar or algebraic type",
+                                binding.name
+                            ))),
+                        };
                         self.contract_value_parameters.push(FunctionParameter {
-                            click_type: ClickType::Program(interface_type),
+                            click_type,
                             name: binding.name.clone(),
                             struct_name: None,
                             function_pointer_signature: None,

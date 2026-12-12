@@ -5965,6 +5965,7 @@ pub enum SpecSequenceExpression {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecPredicateArgument {
+    Algebraic(SpecAlgebraicExpression),
     Value(SpecExpression),
     ArrayRef {
         point: SpecPoint,

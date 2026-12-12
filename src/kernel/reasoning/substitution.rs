@@ -9522,6 +9522,9 @@ fn substitute_pointer_variable_in_spec_proposition(
             arguments: arguments
                 .iter()
                 .map(|argument| match argument {
+                    SpecPredicateArgument::Algebraic(value) => SpecPredicateArgument::Algebraic(
+                        substitute_pointer_variable_in_spec_algebraic_expression(value, from, to),
+                    ),
                     SpecPredicateArgument::Value(expression) => SpecPredicateArgument::Value(
                         substitute_pointer_variable_in_spec_expression(expression, from, to),
                     ),

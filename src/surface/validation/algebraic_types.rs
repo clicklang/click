@@ -755,9 +755,14 @@ pub(in crate::surface) fn resource_unmatched_body_scope<'b>(
 }
 
 pub(super) fn validate_algebraic_type_declarations(file: &ClickFile) -> Result<(), ClickError> {
-    let algebraic_definitions = combined_algebraic_type_definitions(file)?;
+    checked_algebraic_declarations(&combined_algebraic_type_definitions(file)?).map(|_| ())
+}
+
+pub(super) fn checked_algebraic_declarations(
+    algebraic_definitions: &[AlgebraicTypeDefinition],
+) -> Result<BTreeMap<&str, &AlgebraicTypeDefinition>, ClickError> {
     let mut names = BTreeSet::new();
-    for definition in &algebraic_definitions {
+    for definition in algebraic_definitions {
         if !names.insert(definition.name().to_string()) {
             return Err(ClickError::new(format!(
                 "duplicate algebraic datatype definition `{}`",
@@ -775,7 +780,7 @@ pub(super) fn validate_algebraic_type_declarations(file: &ClickFile) -> Result<(
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
-    for definition in &algebraic_definitions {
+    for definition in algebraic_definitions {
         generics::validate_type_parameter_list(
             "algebraic datatype",
             definition.name(),
@@ -806,7 +811,7 @@ pub(super) fn validate_algebraic_type_declarations(file: &ClickFile) -> Result<(
         }
     }
     validate_recursive_algebraic_declarations(&definitions)?;
-    Ok(())
+    Ok(definitions)
 }
 
 fn validate_algebraic_field_declaration(
@@ -4488,7 +4493,7 @@ pub(in crate::surface) fn instantiate_field_type(
     }
 }
 
-fn validate_type_application(
+pub(super) fn validate_type_application(
     application: &AlgebraicTypeApplication,
     definitions: &BTreeMap<&str, &AlgebraicTypeDefinition>,
     context: &str,

@@ -614,6 +614,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'_>,
         expression: &SyntaxTerm,
         what: &str,
+        algebraic: Option<crate::kernel::TypeParameterName>,
     ) -> Result<crate::kernel::ExecutionValue, ClickError> {
         let execution = self
             .execution()
@@ -628,21 +629,54 @@ impl<'a> Proof<'a> {
             &state.program_point(),
         );
         let (values, array_refs) = contract_environment_at_state(&values, &array_refs, state);
-        evaluate_fixed_state_program_value(
-            &expression,
-            self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs)
-                .with_parameters(context.parameter_binding()),
-            Default::default(),
-            FixedStateFrame::new(
-                pre_state,
-                state,
-                None,
-                &execution.presentation.recorded_states,
-            ),
-            context.spec_definitions,
-            &BTreeSet::new(),
-        )
+        let environment = ContractEnvironment::new(&values, &array_refs)
+            .with_parameters(context.parameter_binding());
+        let frame = FixedStateFrame::new(
+            pre_state,
+            state,
+            None,
+            &execution.presentation.recorded_states,
+        );
+        if let Some(expected) = algebraic {
+            capture_fixed_state_algebraic_value(
+                &expression,
+                self.facts().assumptions(),
+                environment,
+                self.local_algebraic_values().clone(),
+                &self.local_integer_values(),
+                frame,
+                context.spec_definitions,
+            )
+            .and_then(|value| {
+                if crate::kernel::TypeParameterName::of(&value.algebraic_type) != expected {
+                    let describe = |ty: &crate::kernel::AlgebraicType| {
+                        super::super::surface_synthesis::surface_algebraic_type(ty)
+                            .map(|application| {
+                                crate::surface::validation::describe_click_type(
+                                    &ClickType::Algebraic(application),
+                                )
+                            })
+                            .unwrap_or_else(|| ty.name.clone())
+                    };
+                    return Err(format!(
+                        "expected {}, got {}",
+                        describe(&expected.algebraic_type()),
+                        describe(&value.algebraic_type)
+                    ));
+                }
+                Ok(crate::kernel::ProgramValue::Parameter(Box::new(value)).into())
+            })
+        } else {
+            evaluate_fixed_state_program_value(
+                &expression,
+                self.facts().assumptions(),
+                environment,
+                Default::default(),
+                frame,
+                context.spec_definitions,
+                &BTreeSet::new(),
+            )
+        }
         .map_err(|message| self.step_error(format!("{what}: {message}")))
     }
 
@@ -894,10 +928,14 @@ impl<'a> Proof<'a> {
             let mut selected_values = Vec::new();
             for (parameter, expression) in transport.value_arguments() {
                 crate::instrumentation::record_deterministic_work(1);
+                let algebraic = frontier_call
+                    .as_ref()
+                    .and_then(|call| call.algebraic_parameters.get(parameter).copied());
                 let value = self.evaluate_at_frontier(
                     context,
                     expression,
                     &format!("call map value `{parameter}`"),
+                    algebraic,
                 )?;
                 selected_values.push((parameter.clone(), value.into()));
             }
@@ -1368,6 +1406,7 @@ impl<'a> Proof<'a> {
                 reference_binding,
                 ..
             } => Some(FrontierCall {
+                algebraic_parameters: BTreeMap::new(),
                 callee: function_name.clone(),
                 arguments: arguments.clone(),
                 dispatch: *dispatch,
@@ -1379,6 +1418,7 @@ impl<'a> Proof<'a> {
                 dispatch,
                 ..
             } => Some(FrontierCall {
+                algebraic_parameters: BTreeMap::new(),
                 callee: function_name.clone(),
                 arguments: arguments.clone(),
                 dispatch: *dispatch,
@@ -1389,6 +1429,7 @@ impl<'a> Proof<'a> {
                 arguments,
                 ..
             } => Some(FrontierCall {
+                algebraic_parameters: BTreeMap::new(),
                 callee: function_name.clone(),
                 arguments: arguments.clone(),
                 dispatch: crate::kernel::CallDispatch::Direct,
@@ -1414,7 +1455,7 @@ impl<'a> Proof<'a> {
                 || crate::languages::c::formatted_output::function_format(callee)
                     .is_some_and(|(function, _)| function.source_name() == written)
         };
-        let Some(call) = call.filter(|call| match (&call.reference_binding, binding_target) {
+        let Some(mut call) = call.filter(|call| match (&call.reference_binding, binding_target) {
             (Some(binding), Some(contract)) => binding.contract == *contract,
             (None, None) => names_written(&call.callee),
             _ => false,
@@ -1442,10 +1483,14 @@ impl<'a> Proof<'a> {
         let parameters = function.contract_interface().value_parameters();
         for (name, _) in transport.value_arguments() {
             crate::instrumentation::record_deterministic_work(1);
-            if !parameters.iter().any(|parameter| parameter.name() == name) {
+            let Some(parameter) = parameters.iter().find(|parameter| parameter.name() == name)
+            else {
                 return Err(
                     self.step_error(format!("{} declares no value parameter `{name}`", named()))
                 );
+            };
+            if let crate::kernel::ProgramType::Parameter(ty) = parameter.program_type() {
+                call.algebraic_parameters.insert(name.clone(), ty);
             }
         }
         Ok(call)
@@ -2621,6 +2666,7 @@ pub fn without_implicit_solve<R>(operation: impl FnOnce() -> R) -> R {
 /// The call a `step(callee, { ... })` runs at the frontier: its execution
 /// name and argument expressions.
 struct FrontierCall {
+    algebraic_parameters: BTreeMap<String, crate::kernel::TypeParameterName>,
     callee: String,
     dispatch: crate::kernel::CallDispatch,
     reference_binding: Option<Arc<crate::kernel::ReferenceBindingOperation>>,

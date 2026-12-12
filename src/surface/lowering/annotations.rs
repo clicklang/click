@@ -9329,7 +9329,7 @@ fn click_type_to_algebraic_value_type(
     }
 }
 
-pub(super) fn algebraic_kernel_type(
+pub(in crate::surface) fn algebraic_kernel_type(
     environment: &ClickFunctionEnvironment,
     application: &AlgebraicTypeApplication,
 ) -> Result<AlgebraicType, String> {
