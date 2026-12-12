@@ -443,7 +443,8 @@ fn assign_local_owners(file: &mut ClickFile, identity: &str) -> Result<(), Click
         {
             return Err(ClickError::new(format!(
                 "duplicate declaration of {declaration} in module `{identity}`"
-            )));
+            ))
+            .with_kind(ClickErrorKind::Type));
         }
     }
     file.entry_module = Some(identity.to_string());
@@ -521,7 +522,8 @@ fn merge_modules(
             {
                 return Err(ClickError::new(format!(
                     "conflicting declarations of {declaration} in modules `{previous}` and `{owner}`"
-                )));
+                ))
+                .with_kind(ClickErrorKind::Type));
             }
         }
         std::sync::Arc::make_mut(&mut merged.program_function_names).extend(
@@ -1709,6 +1711,41 @@ theorem caller(n: int32) {
         let error = resolve_click_project(&builtin_collision, &[])
             .expect_err("a declaration cannot shadow a built-in conversion");
         assert!(error.message().contains("built-in"), "{error}");
+    }
+
+    #[test]
+    fn conflicting_function_specs_report_both_modules_as_a_type_error() {
+        let project = ClickProject::new(
+            "entry.click",
+            [
+                ClickModuleSource::new(
+                    "a.click",
+                    r#"verifying "id.c";
+                    int32 identity(int32 x) { ensures result == x; } by { step_until(function.exit); close(); }"#,
+                    [],
+                ),
+                ClickModuleSource::new(
+                    "b.click",
+                    r#"verifying "id.c";
+                    int32 identity(int32 x) { requires x == 0; ensures result == 0; } by { step_until(function.exit); close(); }"#,
+                    [],
+                ),
+                ClickModuleSource::new(
+                    "entry.click",
+                    r#"verifying "id.c"; import "a.click"; import "b.click";"#,
+                    ["a.click".to_string(), "b.click".to_string()],
+                ),
+            ],
+        );
+        let error =
+            resolve_click_project(&project, &[("id.c", "int identity(int x) { return x; }")])
+                .expect_err("two modules specify the same C function");
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            VerificationOutcome::TypeError
+        );
+        let report = error.report();
+        assert!(report.contains("conflicting declarations of C function `identity` in modules `a.click` and `b.click`"), "{report}");
     }
 
     #[test]
