@@ -2869,18 +2869,16 @@ no continuation or `ensuring` obligation on that path.
 **Form:** `let ih = induct(n)`
 
 **Core.** At a pure theorem's original goal, introduce a strong induction
-hypothesis named `ih` over an `int32` or `uint64` parameter `n`. The signed measure
-requires a nonnegative domain; the unsigned measure has that domain intrinsically.
+hypothesis named `ih` over an `int32` or `uint64` parameter `n`. A theorem
+proof may contain one top-level `let ih = induct(n);`. Other parameters of
+any type, including `Integer`, may sit beside `n`.
 
-**Accepts** a pure theorem `ensures ... by { ... }` script containing one
-top-level `let ih = induct(n)`, when:
-
-- `n` names a theorem parameter of type `int32` or `uint64`. Other parameters
-  of any type, including `Integer`, may sit beside it.
-- For `int32`, a fact on hand bounds `n` itself below by a constant: `n >= c`
-  or `c <= n` with `c >= 0`, or `n > -1`. A requirement stated as a
-  conjunction, such as `requires n >= 0 and n <= 10;`, supplies it. A `uint64`
-  measure needs no domain fact.
+For `int32`, `induct(n)` generates the obligation `n >= 0` before introducing
+`ih`. A known bound can discharge it directly. Otherwise the implicit closer
+tries to prove it from the preceding facts. For example, `0 <= m` and
+`m <= n` suffice. To supply a proof yourself, write
+`have n >= 0 by { ... }` before `induct(n)`. Expansion records any needed
+proof before the induction step. A `uint64` measure is already nonnegative.
 
 It adds one fact, `ih`: for every `m` of the measure's type, `m >= 0` (signed
 only), `m < n`, and every theorem requirement at `m`, together with the span
@@ -2899,8 +2897,6 @@ before its declaration. Use `apply(ih(m))` at the top level and inside nested
 - A parameter of another C width (`uint32`, `int64`, ...), an `Integer`, or an
   algebraic value: induct on an `int32` or `uint64` parameter, or use
   `let ih = induct(xs);` followed by `match xs { ... }` for an algebraic one.
-- A signed domain that only follows from other facts, such as `0 <= m` and
-  `m <= n`: prove `have n >= 0;` before `induct`.
 - `induct` in a C function proof: state the property as a pure theorem and
   apply it.
 
@@ -2918,7 +2914,7 @@ rule during checking and profiling charges the structural setup.
 [`uint64_measure_induction_counts_a_range_fold.md`](https://github.com/clicklang/click/blob/master/mdtests/uint64_measure_induction_counts_a_range_fold.md),
 [`pure_induction_keeps_other_parameters_fixed.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_induction_keeps_other_parameters_fixed.md),
 [`pure_induction_requires_nonnegative_domain.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_induction_requires_nonnegative_domain.md),
-and [`scalar_induction_domain_needs_a_bound_on_the_measure.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_domain_needs_a_bound_on_the_measure.md).
+and [`scalar_induction_domain_follows_from_order_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_domain_follows_from_order_facts.md).
 
 ### Algebraic induction
 

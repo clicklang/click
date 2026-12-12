@@ -3493,6 +3493,8 @@ fn assert_induction_application_expands_missing_premises(source: &str, label: &s
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn induction_application_proves_missing_premises_and_cold_replays() {
+    let (domain, _) = mdtest_sources("mdtests/scalar_induction_domain_follows_from_order_facts.md");
+    assert_induction_application_expands_missing_premises(&domain, "ensures", "let ih = induct(n)");
     let (scalar, _) = mdtest_sources("mdtests/scalar_induction_after_helper_facts.md");
     let scalar = scalar
         .replace("have 0 <= to_integer(n - 1);", "")

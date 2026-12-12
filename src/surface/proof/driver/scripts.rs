@@ -1232,13 +1232,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 ProofTactic::ApplyTheorem(application) => {
                     proof = proof.driver().apply_theorem_application(application)?;
                 }
-                ProofTactic::ApplyInduction {
-                    hypothesis,
-                    arguments,
-                } => {
-                    proof = proof
-                        .driver()
-                        .apply_induction_application(hypothesis, arguments)?;
+                ProofTactic::Induct { .. } | ProofTactic::ApplyInduction { .. } => {
+                    let step = SourceContext::PureGoal
+                        .leaf_step(tactic)
+                        .ok_or_else(|| proof.unsupported_operation_error(tactic_name(tactic)))?;
+                    proof = proof.driver().apply_induction_application(step)?;
                 }
                 ProofTactic::Close => {
                     proof = proof.driver().apply_close().map_err(|error| {

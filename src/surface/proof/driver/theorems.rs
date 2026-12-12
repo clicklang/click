@@ -93,18 +93,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(current)
     }
 
-    /// A written induction application uses ordinary premise proofs when its
-    /// checked step reports a missing prerequisite. Retain those proofs before
-    /// the application. Certificate steps themselves only run the checker.
+    /// Both introducing and applying an induction hypothesis can require
+    /// premises. Prove them in the preceding scope and retain their proofs
+    /// before the checked step. Certificate replay never searches.
     pub(in crate::surface::proof) fn apply_induction_application(
         &self,
-        hypothesis: &str,
-        arguments: &[SyntaxTerm],
+        step: ProofStep,
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::ApplyInduction {
-            hypothesis: hypothesis.to_string(),
-            arguments: arguments.to_vec(),
-        };
         if implicit_solve_disabled() {
             return self.apply_step(step);
         }
