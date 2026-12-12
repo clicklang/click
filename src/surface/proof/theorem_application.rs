@@ -644,19 +644,25 @@ fn instantiate_integer_range_fold_theorem_application(
             "could not capture Integer fold argument: {message}"
         ))
     })?;
-    let crate::kernel::IntegerTerm::RangeFold {
-        index,
-        initial,
-        accumulator,
-        item,
-        body,
-    } = fold
-    else {
+    let node = fold.node();
+    let crate::kernel::IntegerNode::Fold(fold) = &node else {
         return Err(error(format!(
             "theorem `{}` requires one Integer range-fold argument",
             application.name
         )));
     };
+    let crate::kernel::IntegerFoldNode {
+        index,
+        initial,
+        accumulator,
+        item,
+        body,
+    } = fold.integer_parts().map_err(|reason| {
+        error(format!(
+            "theorem `{}` could not read its Integer range-fold argument: {reason}",
+            application.name
+        ))
+    })?;
 
     let theorem = match application.name.as_str() {
         "integer_range_fold_empty" => {

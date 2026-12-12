@@ -26,8 +26,10 @@ fn integer_truncation_capture_requires_domain_even_when_result_cancels() {
             IntegerTerm::truncating_quotient(left.clone(), right.clone())
         };
         assert_eq!(
-            capture_spec_integer_value(&ExecutionState::new(), &term, None, &guarded).unwrap(),
-            expected
+            capture_spec_integer_value(&ExecutionState::new(), &term, None, &guarded)
+                .unwrap()
+                .as_ref(),
+            &expected
         );
         for expression in [
             term.clone(),

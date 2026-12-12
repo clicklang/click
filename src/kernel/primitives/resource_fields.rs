@@ -66,6 +66,12 @@ pub(crate) enum StoredResourceField {
     Algebraic(KernelTerm),
 }
 impl StoredResourceField {
+    /// A captured Integer kept as a native field input, so its field key and
+    /// identity stay the native ones until shared inputs carry their own.
+    // TODO (B): store the shared root once native-keyed inputs are gone.
+    pub(crate) fn integer_input(value: &SharedIntegerTerm) -> Self {
+        Self::Input(AlgebraicValue::Integer(value.as_ref().clone()))
+    }
     pub(crate) fn from_minted(value: AlgebraicValue) -> Self {
         match value {
             AlgebraicValue::Program(value) => {

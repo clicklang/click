@@ -841,7 +841,7 @@ pub(crate) fn capture_spec_integer_value(
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<IntegerTerm, SpecCaptureRefusal> {
+) -> Result<SharedIntegerTerm, SpecCaptureRefusal> {
     capture_spec_integer_value_with_guards(state, expression, entry_state, assumptions)
         .map(|(value, _)| value)
 }
@@ -854,7 +854,7 @@ pub(crate) fn capture_spec_integer_value_with_guards(
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     capture_spec_integer_argument(state, expression, entry_state, assumptions, false)
 }
 
@@ -865,7 +865,7 @@ pub(crate) fn prepare_spec_integer_argument(
     expression: &SpecIntegerExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     capture_spec_integer_argument(state, expression, entry_state, assumptions, true)
 }
 
@@ -875,7 +875,7 @@ fn capture_spec_integer_argument(
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
     retain_obligations: bool,
-) -> Result<(IntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
+) -> Result<(SharedIntegerTerm, Vec<Proposition>), SpecCaptureRefusal> {
     let paths = evaluate_spec_integer_expression_paths_in(
         SpecScope::unbound(state, entry_state),
         expression,
@@ -944,7 +944,7 @@ fn capture_spec_integer_argument(
         .map(|fact| fact.proposition().clone())
         .chain(path.obligations.iter().map(|o| o.proposition().clone()))
         .collect();
-    Ok((path.value.clone().into_native_compat(), guards))
+    Ok((path.value.old_form(), guards))
 }
 
 /// Which written subterm contributed `proposition` to a capture path.
