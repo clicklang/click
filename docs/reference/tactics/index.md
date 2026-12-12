@@ -1036,9 +1036,8 @@ contract inputs, and the `let` pattern names outputs such as
   the chosen values. A string over a local array is assembled from its bytes
   as one over owned bytes is
   ([`a_local_char_array_lends_its_c_string_view.md`](https://github.com/clicklang/click/blob/master/mdtests/a_local_char_array_lends_its_c_string_view.md)).
-  `snprintf` is named without its format; the length of the `%s` that
-  converts argument `N`, counting from zero, is `nN`, checked against the
-  call's format when the step runs
+  The call step takes its C arguments from the call at the frontier, including
+  conditional arguments a proof cannot spell directly
   ([`step_value_map_takes_the_frontier_call.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_takes_the_frontier_call.md)).
 - The `let` pattern names every `produces` binder. A produced instance's
   resource arguments are the values the frontier call took, which the held

@@ -148,9 +148,7 @@ comparison the filed fact makes.
   rule above and may not name the bound variable. Built-in checks that match
   a resource definition's quantified body fact exactly, such as assembling a
   `cstr_at(p, len)` view, then read a fact a specification stated with
-  Integer arithmetic
-  (`mdtests/an_integer_stated_body_fact_assembles_a_c_string_view.md`,
-  `mdtests/an_integer_stated_body_fact_needs_its_range_bound.md`). The work
+  Integer arithmetic. The work
   is the antecedent's conjuncts.
 - A signed `int32`/`int64` definedness fact is filed when this fact is one of
   the two Integer bounds of its exact result (`integer_bounds_of_definedness`)

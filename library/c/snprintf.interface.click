@@ -27,5 +27,4 @@ int32 snprintf(uint8 buffer[], uint64 size, const uint8 *format, ...args) {
     ensures result as uint64 < size implies defined(buffer[result as uint64]);
     ensures size != 0u64 and result as uint64 >= size implies buffer[size - 1u64] == 0u8;
     ensures size != 0u64 and result as uint64 >= size implies defined(buffer[size - 1u64]);
-    ensures forall (k: uint64) { result as uint64 < k and k < size implies buffer[k] == old(buffer[k]) };
 }

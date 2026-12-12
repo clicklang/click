@@ -1,4 +1,4 @@
-# An Integer-stated body fact assembles a C string view
+# An Integer-stated body fact for a C string view
 
 A C string view `cstr_at(p, len)` is assembled from a local buffer's bytes
 when the proof holds each of its body facts, among them
@@ -7,9 +7,10 @@ read with C's `uint64` addition. A sidecar's arithmetic is Integer, so the
 same fact written there reads `to_integer(k) < to_integer(len) + 1`. Below,
 `len` is `n as uint64`, a value the proof knows only through `n == 2`. The
 Integer fact states the C one once `len + 1u64` stays in range, which
-`n as uint64 + 1 <= 18446744073709551615` gives, so the call to `snprintf`
-assembles the view of `tmp` from it. Without that bound the view is refused
-([`an_integer_stated_body_fact_needs_its_range_bound.md`](an_integer_stated_body_fact_needs_its_range_bound.md)).
+`n as uint64 + 1 <= 18446744073709551615` gives. The variadic `snprintf`
+interface also needs to match the iterated view through `string_arg` to the
+local array's bytes; that transition currently fails
+([`a_local_snprintf_string_needs_a_matching_view.md`](a_local_snprintf_string_needs_a_matching_view.md)).
 
 ```c filename=integer_stated_cstr.c
 int snprintf(char *buf, unsigned long size, const char *fmt, ...);

@@ -3818,14 +3818,15 @@ pass
     #[test]
     fn a_defined_byte_read_keeps_its_computed_index() {
         let records = round_trip_records(
-            "a_wrong_snprintf_count_is_refused.md",
-            include_str!("../../../mdtests/a_wrong_snprintf_count_is_refused.md"),
+            "snprintf_counts_the_characters_that_do_not_fit.md",
+            include_str!("../../../mdtests/snprintf_counts_the_characters_that_do_not_fit.md"),
         );
         let indexed = records
             .iter()
             .filter(|row| {
                 row[2] == "implies/MemoryReadDefined"
-                    && row[6].contains("defined(buffer[click::c::stdio::decimal_length(42u64)])")
+                    && row[6]
+                        .contains("defined(buf[(statement(0).call(snprintf, 0).result as uint64)])")
             })
             .collect::<Vec<_>>();
         assert!(!indexed.is_empty(), "{records:#?}");

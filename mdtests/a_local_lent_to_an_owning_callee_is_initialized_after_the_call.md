@@ -11,7 +11,7 @@ it did. A callee that writes caller memory states which bytes it initialized wit
 defined(...)`, which its own proof checks against its body; after the call the
 caller may read those bytes, whether the local is an array (`a[0]` after
 `fill(a)`) or a scalar whose address was passed (`x` after `set(&x)`). The
-generated `snprintf` contract states `defined` for every character it writes.
+Click `snprintf` contract states `defined` for every character it writes.
 
 Without that postcondition the bytes stay unwritten for the caller: see
 [`a_local_no_callee_owned_is_still_uninitialized.md`](a_local_no_callee_owned_is_still_uninitialized.md).

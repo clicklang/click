@@ -8623,11 +8623,8 @@ fn call_value_arguments(
             )?;
         }
         // The step that gives the value names the function as the sidecar
-        // writes it: the C name of a formatted-output function or the
-        // unqualified spelling of a translation-unit-local helper.
-        let written = crate::languages::c::formatted_output::function_format(function)
-            .map(|(output, _)| output.source_name())
-            .unwrap_or_else(|| crate::languages::c::function_names::source_spelling(function));
+        // writes it: the unqualified spelling of the C function.
+        let written = crate::languages::c::function_names::source_spelling(function);
         match found.as_slice() {
             [value] => values.push(value.clone()),
             [] => {

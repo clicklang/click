@@ -5233,8 +5233,7 @@ function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
 ### Decimal formatting
 
 `click::c::stdio` states the characters C's `printf` family writes for an
-integer. The C front end writes the contract of each `snprintf` call with a
-string-literal format with these functions
+integer. The `snprintf` contract uses these functions for numeric fields
 ([formatted output](../language/c.md#formatted-output)). The theorems
 `stdio::decimal_length_n` and `stdio::pow10_e` evaluate them for the
 32-bit values `%u` and `%d` convert.

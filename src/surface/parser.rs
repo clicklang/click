@@ -9045,20 +9045,6 @@ impl Parser {
                 self.position += 1;
                 continue;
             }
-            // `step(snprintf, { ... })` names the formatted-output function
-            // without its format, so the `%s` lengths `nN` it takes are
-            // checked against the call's format when the step runs.
-            if named_function && callee == "snprintf" && !declared.contains_key(&binder) {
-                if !bound.insert(binder.clone()) {
-                    return Err(self.error(format!("duplicate binder `{binder}` in the call map")));
-                }
-                value_arguments.push((binder, self.parse_contract_expression()?));
-                if self.peek() != Some(&Token::Comma) {
-                    break;
-                }
-                self.position += 1;
-                continue;
-            }
             let instance = self.expect_resource_path()?;
             crate::instrumentation::record_deterministic_work(1);
             let Some(declaration) = declared.get(&binder) else {

@@ -1964,7 +1964,7 @@ subject to the ordinary specification restrictions.
 
 A proof names a function body's literal object with `f.string_literal(i)`.
 The zero-based ordinal counts literal objects in source order, after adjacent
-string concatenation, including formats lowered specially for `snprintf`.
+string concatenation, including format strings passed to `snprintf`.
 `"file.c"::f.string_literal(i)` is the fully qualified form; a declared C source
 alias also qualifies the function. Bare `f` requires an unambiguous owner.
 Indexing and pointer casts use the ordinary pointer syntax. A qualified native
@@ -2026,19 +2026,17 @@ A literal is also a C string by construction. A call whose contract views
 string-literal bytes, for a pointer `p` into a literal takes that view from
 the literal: its bytes decide the resource's body facts and fix the
 instance's `len`, and since no path can write them the view is intrinsic read
-authority, as a `views` of read-only memory is, never a borrow. `strlen("abc")`,
-`strlen("abc" + 1)`, and `%s` of a literal a conditional or a table chooses
-take it, in the program entry too
-(`mdtests/a_string_literal_provides_its_c_string_view.md`,
-`mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
+authority, as a `views` of read-only memory is, never a borrow. `strlen("abc")`
+and `strlen("abc" + 1)` take it, in the program entry too
+(`mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
 length the bytes do not give is refused
 (`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer a
 fact states equal to one literal takes the literal's view too, such as a table
-entry at an index the facts fix. Only a directly stated equality counts: for
-`s == t` and `t` equal to the literal, state `s` equal to it with `have`
-before the call
+entry at an index the facts fix. A variadic `snprintf` call that reaches
+the pointer through `stdio::string_arg` needs an explicit `cstr_at` view of
+that pointer; a stated equality alone does not supply the iterated view
 (`mdtests/a_stated_pointer_equality_reaches_a_string_literal_view.md`,
-`mdtests/a_chained_literal_equality_needs_the_direct_one_stated.md`). A
+`mdtests/a_snprintf_string_arg_needs_an_explicit_view.md`). A
 pointer stated equal to two literals takes neither view
 (`mdtests/a_pointer_stated_equal_to_two_literals_views_neither.md`). A pointer chosen
 by a symbolic table index is not a literal pointer on any one path, so a proof
@@ -2147,9 +2145,8 @@ The contract has `...args` exactly when C declares the function with
 variable argument of another type, such as an `int *` or a `double`, is
 refused at the call's line
 (`mdtests/a_variable_argument_of_an_unmodeled_type_is_refused.md`).
-`printf` and `fprintf` have Click contracts over their variable arguments
-([formatted output](#formatted-output)); `snprintf` does not use this yet:
-its calls have per-format contracts.
+`printf`, `fprintf`, and `snprintf` have Click contracts over their variable
+arguments ([formatted output](#formatted-output)).
 
 ## Formatted output
 
@@ -2204,67 +2201,30 @@ are known after any call, since no C function may modify them, so a hosted
 <!-- verified-example: mdtests/printf_and_fprintf_share_the_streams_write_history.md -->
 
 A call to `snprintf`, declared as `int snprintf(char *s, size_t n, const char
-*format, ...)`, is modeled when its format is a string literal. The format
-fixes the call's arity and each argument's type, so the call becomes a call to
-one fixed-arity function for that format, `__click_snprintf_` followed by the
-format's bytes in hexadecimal, and the C front end writes that function's
-`extern` contract from the format. `click verify` lists it among the
-`assumptions:` as `snprintf: "<format>"`. The contract is generated text, and
-trusted as every library interface is
-([trust](../../concepts/trust.md#library-interfaces)).
+*format, ...)`, uses the variadic contract in `library/c/snprintf.interface.click`.
+`click verify` reports it as `C library: snprintf`. The C front end packages
+arguments after the format into `List<VarArg>` using the ordinary promotion
+rules. The caller may pass a variable format if it can prove the format's
+content. The contract accepts ordinary bytes, `%%`, `%u`, `%d`, `%i`, `%c`,
+and `%s`; decimal conversions support zero padding and a field width.
+Unsupported conversions and mismatched argument types or counts create an
+invalid field, whose length exceeds the contract's result bound.
 
-The modeled conversions are `%u` with an optional `0` flag and field width,
-`%d` and `%i`, `%s`, and `%%`; ordinary characters are copied. Each argument
-must have the type its conversion reads: `unsigned int` for `%u` (or an
-integer constant it holds), `int` for `%d`, after the default promotions of
-a narrower integer, and a `char` pointer or array for `%s`. A format that is
-not a string literal, another conversion, flag, precision, or length
-modifier, and an argument count that differs from the format's are refused.
+The call step supplies `n`, the length of the format's C string; `count`,
+the number of `%s` fields; `lengths`, a list of their lengths; and `fields`,
+the parsed output plan. For example, an empty format and no variable
+arguments use `step(snprintf, { n: 0u64, count: 0,
+lengths: List<uint64>::Nil, fields: List<PrintField>::Nil })`.
+The format and argument list come from the C call. A `%s` field requires a
+`click::c::string::cstr_at` view for its pointer and corresponding length.
 
-The contract, for `buffer`, `size`, and the arguments `a0`, `a1`, ...:
-
-- requires `size` and the number of characters the format produces to be at
-  most `INT_MAX`, and owns `uninitialized(buffer[0..size])`, so a caller may
-  pass a buffer no one has written;
-- views each `%s` argument as a C string, `click::c::string::cstr_at`, so a null
-  pointer is refused;
-- ensures the result is the number of characters the format produces, as
-  `int`, whether or not they fit (C11 7.21.6.5p3), and that it is not
-  negative, which follows from the count's `INT_MAX` bound;
-- ensures each character at an index below `size - 1` is the format's
-  character there, stated with the functions of
-  [`click::c::stdio`](../library/index.md#decimal-formatting): `%u` writes
-  `stdio::decimal_digit(a as uint64, k)` for `k < stdio::decimal_length(...)`,
-  a field width `stdio::padded_digit`, and `%d` `stdio::signed_digit`;
-- ensures the terminator follows the output when it fits and is the last byte
-  of the buffer when it does not, stated both at the count and at
-  `result as uint64`, and that the bytes after the terminator are unchanged
-  (`mdtests/snprintf_states_its_result_sign_and_terminator.md`);
-- ensures every character and terminator it writes is `defined`, so a caller
-  may read a buffer `snprintf` filled, such as a local array it passes on as a
-  `%s` argument.
-
-A proof that names these functions imports `click::c::stdio`. The theorems
-`stdio::decimal_length_n` (for 1 to 10 digits), `stdio::pow10_e`, and
-`stdio::decimal_digit_of_length` evaluate them; the last needs `k < n`, and
-`stdio::pow10_e` gives its power `stdio::pow10(n - 1u64 - k)` for known `n`
-and `k`
-(`mdtests/snprintf_with_a_literal_format_states_each_character.md`,
-`mdtests/snprintf_counts_the_characters_that_do_not_fit.md`,
-`mdtests/snprintf_copies_a_c_string_the_caller_views.md`,
-`mdtests/a_wrong_snprintf_count_is_refused.md`,
-`mdtests/snprintf_with_a_variable_format_is_refused.md`). The contract states
-each character as an unsigned byte, which is plain `char` under the Linux
-kernel target. A `%s` argument needs a `cstr_at` view: one the caller holds,
-for a pointer into a string literal the literal's own, or one assembled at the
-call from the caller's bytes, owned or a local array's. A local array has no
-view to take a length from, so the call step gives the length. The length of
-the `%s` that converts argument `N`, counting from zero, is the value
-parameter `nN`: `step(snprintf, { n1: 0u64 })`. The step takes the format
-and the arguments from the call at the frontier, so it works for arguments a
-proof expression cannot write, such as `cond ? "" : " "`
-(`mdtests/snprintf_call_map_names_a_local_c_string.md`,
-`mdtests/step_value_map_takes_the_frontier_call.md`).
+The contract owns `uninitialized(buffer[0..size])`, accepts an unwritten
+buffer, and bounds `size` and the output count by `INT_MAX`. It returns the
+full output count even when the buffer clips it. It states each byte written
+before the terminator through `stdio::output_byte(fields, k)`, and states the
+terminator at the output count if it fits or at `size - 1` otherwise. Each
+written byte is defined. The `PrintField`, `PrintByte`, and formatting helpers
+live in `click::c::stdio`; import that module in proofs that name them.
 
 ## Named function contracts
 
