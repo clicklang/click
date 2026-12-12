@@ -3014,10 +3014,20 @@ fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)>
             return Some((fingerprint, read));
         }
     }
-    let operand = recorded_integer_operand(value.native())?;
-    let fingerprint = recorded_operand_fingerprint(operand)?;
+    match value.value().shared() {
+        // A shared integer is its own recorded operand; any other shared
+        // scalar but a Bool word holds no integer.
+        Some(root) if MachineIntegerType::from_program_type(value.program_type()).is_some() => {
+            recorded_operand_holding(MachineOperandView::Shared(root))
+        }
+        Some(_) if value.program_type() != ProgramType::Bool => None,
+        _ => recorded_operand_holding(recorded_integer_operand(value.native())?),
+    }
+}
+
+fn recorded_operand_holding(operand: MachineOperandView<'_>) -> Option<(u64, Option<u64>)> {
     Some((
-        fingerprint,
+        recorded_operand_fingerprint(operand)?,
         operand
             .held_read_identity()
             .and_then(|(load, kind)| held_load_key_hash((&load, kind))),
@@ -14343,6 +14353,30 @@ mod cell_label_tests {
         assert_eq!(value.shared(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn shared_cell_holdings_match_their_native_operands() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let roots = [
+            machine_literal(MachineIntegerType::Int32, 7),
+            machine_literal(MachineIntegerType::UInt8, 200),
+            machine_variable(MachineIntegerType::Int16, Variable(1_099_401)),
+            machine_variable(MachineIntegerType::Int64, Variable(1_099_402)),
+            crate::kernel::test_terms::int32_add(
+                machine_variable(MachineIntegerType::Int32, Variable(1_099_403)),
+                machine_literal(MachineIntegerType::Int32, 1),
+            ),
+        ];
+        for root in roots {
+            let exported = StoredMemoryValue::from(ExecutionValue::Shared(root.clone()));
+            let expected =
+                recorded_integer_operand(exported.native()).and_then(recorded_operand_holding);
+            assert!(expected.is_some());
+            let cell = StoredMemoryValue::from(ExecutionValue::Shared(root));
+            assert_eq!(cell_integer_holding(&cell), expected);
+        }
     }
 
     #[test]
