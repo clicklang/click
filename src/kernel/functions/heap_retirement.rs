@@ -1,0 +1,155 @@
+//! Check the resources left behind when a heap block loses its identity.
+use super::*;
+
+enum Retirement<'a> {
+    Direct {
+        entry: &'a ResourceContext,
+        element_width: u32,
+    },
+    Call {
+        lent: &'a ResourceContext,
+    },
+}
+
+/// Free and realloc consume the block directly. Use its stored element width
+/// and the facts of the valid composition before consumption.
+pub(in crate::kernel) fn heap_retirement_refusal(
+    entry: &ResourceContext,
+    kept: &ResourceContext,
+    base: &Address,
+    bytes: &AllocationSize,
+    element_width: u32,
+    assumptions: &PureFactContext,
+) -> Option<RuntimeError> {
+    first_stale_resource(
+        kept,
+        base,
+        bytes,
+        assumptions,
+        Retirement::Direct {
+            entry,
+            element_width,
+        },
+    )
+    .map(|resource| RuntimeError::StaleResourceAfterFree {
+        resource: Box::new(resource.clone()),
+    })
+}
+
+/// The resource the caller keeps across a call that could still refer to an
+/// allocation the call retires, or `None` when every kept resource is known
+/// separate from it.
+///
+/// `lent` is what the caller handed the callee and `kept` the residual it
+/// holds across the call, both expanded under one memory. At the call the two
+/// were one valid composition, and owned memory is exclusive: two owned
+/// memory facts held at once are disjoint (`MemoryResourceAlgebra`'s
+/// `pair_validity_error`, the law `observable_facts_assuming_valid` states
+/// for one context). So when an owned memory fact the caller lent covers
+/// every byte of the allocation, each owned memory fact the caller kept is
+/// disjoint from that allocation by construction and cannot refer to it after
+/// the free. A kept view over exactly the bytes of a kept owned memory fact
+/// (the view a caller holds of an object it also owns, such as a descriptor
+/// whose cells a callee published as read authority) names only those owned
+/// bytes, so it is disjoint from the allocation for the same reason. That is
+/// all the partition speaks for: any other kept view, a kept composite, or any
+/// kept fact when the lent owners do not cover the whole allocation, still
+/// needs a separation the path facts prove (a stated `separate(memory(..),
+/// memory(..))` that contains both sides, distinct blocks, disjoint constant
+/// intervals, or one context's own composition).
+///
+/// Only the kept facts that can name the retired block are visited, from the
+/// context's indexes, and the lent coverage is decided at most once from the
+/// lent facts in that block. A view's owner is found by one exact lookup of
+/// the same range owned once, never by a scan, so the work does not grow with
+/// unrelated kept resources.
+pub(in crate::kernel) fn caller_resource_left_stale_by_retirement<'a>(
+    lent: &ResourceContext,
+    kept: &'a ResourceContext,
+    base: &Address,
+    bytes: &AllocationSize,
+    assumptions: &PureFactContext,
+) -> Option<&'a ResourceFact> {
+    first_stale_resource(kept, base, bytes, assumptions, Retirement::Call { lent })
+}
+
+fn first_stale_resource<'a>(
+    kept: &'a ResourceContext,
+    base: &Address,
+    bytes: &AllocationSize,
+    assumptions: &PureFactContext,
+    retirement: Retirement<'_>,
+) -> Option<&'a ResourceFact> {
+    // Most blocks have no remaining dependents. Only project entry facts
+    // after the block index has produced a candidate.
+    let mut candidates = kept.facts_that_may_refer_to_memory_block(&base.base);
+    let first = candidates.next()?;
+    let projected;
+    let (assumptions, element_width, lent) = match retirement {
+        Retirement::Direct {
+            entry,
+            element_width,
+        } => {
+            projected = entry
+                .observable_facts_assuming_valid(assumptions)
+                .into_iter()
+                .fold(assumptions.clone(), |facts, fact| {
+                    facts.assume_proposition(fact)
+                });
+            (&projected, element_width, None)
+        }
+        // Contract separation facts use the default int32 range.
+        Retirement::Call { lent } => (assumptions, ProgramType::Int32.byte_width(), Some(lent)),
+    };
+    let mut lent_owners_cover_allocation = None;
+    for resource in std::iter::once(first).chain(candidates) {
+        if let Some(lent) = lent {
+            let owned_by_the_caller = resource.memory_own_range().is_some()
+                && resource.has_proven_positive_quantity(assumptions)
+                || resource.memory_view_range().is_some_and(|range| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    kept.contains_exact_representation(&ResourceFact::own(Resource::Memory(
+                        range.clone(),
+                    )))
+                });
+            if owned_by_the_caller
+                && *lent_owners_cover_allocation.get_or_insert_with(|| {
+                    lent_owned_memory_covers_allocation(lent, base, bytes, assumptions)
+                })
+            {
+                continue;
+            }
+        }
+        if !resource.is_proven_separate_from_allocation_with_element_width(
+            base,
+            bytes,
+            element_width,
+            assumptions,
+        ) {
+            return Some(resource);
+        }
+    }
+    None
+}
+
+/// Whether one owned memory fact of `lent` covers the allocation's whole
+/// byte range `base[0..bytes]`. Coverage is the ordinary proof-aware
+/// `memory_range_covers`, so the owner may spell the range in another element
+/// width or with provably equal endpoints.
+fn lent_owned_memory_covers_allocation(
+    lent: &ResourceContext,
+    base: &Address,
+    bytes: &AllocationSize,
+    assumptions: &PureFactContext,
+) -> bool {
+    if let Some(constant) = bytes
+        .int32_byte_operand()
+        .and_then(MachineOperandView::word32_constant)
+        && constant > 0
+    {
+        return lent.owns_storage_access(base, constant, assumptions);
+    }
+    let allocation = bytes.byte_range(base.clone());
+    lent.directly_supporting_fact(&ResourceFact::own_memory(allocation), assumptions)
+        .is_some()
+}

@@ -2319,6 +2319,25 @@ fn heap_block_range(
     }
 }
 
+/// A live mutex may hold the missing bytes. Report it first, even when
+/// consumption failed, and refuse retirement if it still occupies the block.
+fn remaining_heap_resources(
+    state: &ExecutionState,
+    range: &MemoryRange,
+    consumed: Option<ResourceContext>,
+    complete_access: ResourceFact,
+    assumptions: &PureFactContext,
+) -> Result<ResourceContext, RuntimeError> {
+    if let Some(error) =
+        super::super::mutexes::storage_retirement_refusal(state, range, assumptions)
+    {
+        return Err(error);
+    }
+    consumed.ok_or_else(|| RuntimeError::MissingResource {
+        resource: Box::new(complete_access),
+    })
+}
+
 #[derive(Clone, Debug)]
 struct RequestedAllocationSize {
     amount: AllocationSize,
@@ -3176,29 +3195,31 @@ fn execute_program_realloc_result_paths(
                 continue;
             };
             let complete_access = ResourceFact::own_memory(old_complete_range.clone());
-            let Some(resources) =
-                resources.without_fact_incrementally(&complete_access, &effective_assumptions)
-            else {
-                // A live mutex consumed ownership of its storage; name it
-                // rather than the bytes it took.
-                let error = super::super::mutexes::storage_retirement_refusal(
-                    state,
-                    &old_allocation_range,
-                    &effective_assumptions,
-                )
-                .unwrap_or(RuntimeError::MissingResource {
-                    resource: Box::new(complete_access),
-                });
-                paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(error),
-                    all_facts,
-                    all_obligations,
-                ));
-                continue;
-            };
-            if let Some(error) = super::super::mutexes::storage_retirement_refusal(
+            let consumed =
+                resources.without_fact_incrementally(&complete_access, &effective_assumptions);
+            let resources = match remaining_heap_resources(
                 state,
                 &old_allocation_range,
+                consumed,
+                complete_access,
+                &effective_assumptions,
+            ) {
+                Ok(resources) => resources,
+                Err(error) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::RuntimeError(error),
+                        all_facts,
+                        all_obligations,
+                    ));
+                    continue;
+                }
+            };
+            if let Some(error) = heap_retirement_refusal(
+                state.resources(),
+                &resources,
+                &old_pointer,
+                &old_bytes,
+                old_range_width,
                 &effective_assumptions,
             ) {
                 paths.push(StatementExecutionPath::new(
@@ -3207,39 +3228,6 @@ fn execute_program_realloc_result_paths(
                     all_obligations,
                 ));
                 continue;
-            }
-            // Reallocation retires the old block under the same conservative
-            // reference check as free. Select that block's dependents before
-            // projecting resource facts; unrelated holdings cannot become stale.
-            {
-                let mut candidates =
-                    resources.facts_that_may_refer_to_memory_block(&old_pointer.base);
-                if let Some(first) = candidates.next() {
-                    let resource_assumptions = state
-                        .resources()
-                        .observable_facts_assuming_valid(&effective_assumptions)
-                        .into_iter()
-                        .fold(effective_assumptions.clone(), |assumptions, fact| {
-                            assumptions.assume_proposition(fact)
-                        });
-                    if let Some(stale) = std::iter::once(first).chain(candidates).find(|resource| {
-                        !resource.is_proven_separate_from_allocation_with_element_width(
-                            &old_pointer,
-                            &old_bytes,
-                            old_range_width,
-                            &resource_assumptions,
-                        )
-                    }) {
-                        paths.push(StatementExecutionPath::new(
-                            StatementOutcome::RuntimeError(RuntimeError::StaleResourceAfterFree {
-                                resource: Box::new(stale.clone()),
-                            }),
-                            all_facts,
-                            all_obligations,
-                        ));
-                        continue;
-                    }
-                }
             }
 
             let old_cells = state
@@ -3582,36 +3570,23 @@ fn execute_program_heap_free_paths(
                     .normalized(&effective_assumptions)
                     .without_fact_delaying_normalization(&complete_access, &effective_assumptions)
             });
-        let Some(resources) = consumed else {
-            // A live mutex consumed ownership of its storage; name it rather
-            // than the bytes it took.
-            let error = super::super::mutexes::storage_retirement_refusal(
-                state,
-                &full_allocation_range,
-                &effective_assumptions,
-            )
-            .unwrap_or(RuntimeError::MissingResource {
-                resource: Box::new(complete_access),
-            });
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(error),
-                facts,
-                obligations,
-            ));
-            continue;
-        };
-        if let Some(error) = super::super::mutexes::storage_retirement_refusal(
+        let resources = match remaining_heap_resources(
             state,
             &full_allocation_range,
+            consumed,
+            complete_access,
             &effective_assumptions,
         ) {
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(error),
-                facts,
-                obligations,
-            ));
-            continue;
-        }
+            Ok(resources) => resources,
+            Err(error) => {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(error),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
+        };
         if let Some(ledger) = state.borrow_ledger() {
             // Check the full allocation at the argument's address, which was
             // resolved to its live base above. Keep the Surface byte carrier
@@ -3625,39 +3600,20 @@ fn execute_program_heap_free_paths(
                 obligations.push(ProofObligation::verification_condition(requirement));
             }
         }
-        // A free can invalidate only resources that refer to this block.
-        // Most frees leave no such facts after consuming the allocation and
-        // its full ownership. Avoid projecting the whole ambient composition
-        // in that common case; the indexed candidates preserve the same
-        // conservative separation checks when a dependent resource remains.
-        {
-            let mut candidates = resources.facts_that_may_refer_to_memory_block(&pointer.base);
-            if let Some(first) = candidates.next() {
-                let resource_assumptions = state
-                    .resources()
-                    .observable_facts_assuming_valid(&effective_assumptions)
-                    .into_iter()
-                    .fold(effective_assumptions.clone(), |assumptions, fact| {
-                        assumptions.assume_proposition(fact)
-                    });
-                if let Some(stale) = std::iter::once(first).chain(candidates).find(|resource| {
-                    !resource.is_proven_separate_from_allocation_with_element_width(
-                        &pointer,
-                        &bytes,
-                        range_width,
-                        &resource_assumptions,
-                    )
-                }) {
-                    paths.push(StatementExecutionPath::new(
-                        StatementOutcome::RuntimeError(RuntimeError::StaleResourceAfterFree {
-                            resource: Box::new(stale.clone()),
-                        }),
-                        facts,
-                        obligations,
-                    ));
-                    continue;
-                }
-            }
+        if let Some(error) = heap_retirement_refusal(
+            state.resources(),
+            &resources,
+            pointer.address(),
+            &bytes,
+            range_width,
+            &effective_assumptions,
+        ) {
+            paths.push(StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(error),
+                facts,
+                obligations,
+            ));
+            continue;
         }
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
