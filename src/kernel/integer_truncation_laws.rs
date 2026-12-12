@@ -17,10 +17,14 @@ pub(crate) fn integer_truncation_law_requirements(name: &str) -> Option<usize> {
 
 pub(crate) fn prove_integer_truncation_law(
     name: &str,
-    n: IntegerTerm,
-    d: IntegerTerm,
+    n: SharedIntegerTerm,
+    d: SharedIntegerTerm,
 ) -> Option<Theorem> {
     integer_truncation_law_requirements(name)?;
+    // TODO((B) SharedIntegerTerm Deref removal): state the laws over the
+    // shared operands once Integer addition, subtraction and truncating
+    // division have shared folding constructors.
+    let (n, d) = (n.as_ref().clone(), d.as_ref().clone());
     let zero = IntegerTerm::constant_i64(0);
     let one = IntegerTerm::constant_i64(1);
     let condition =
@@ -178,8 +182,12 @@ mod tests {
             }
         }
         for name in NAMES {
-            let law = prove_integer_truncation_law(name, IntegerTerm::var(N), IntegerTerm::var(D))
-                .unwrap();
+            let law = prove_integer_truncation_law(
+                name,
+                IntegerTerm::var(N).into(),
+                IntegerTerm::var(D).into(),
+            )
+            .unwrap();
             for n in &samples {
                 for d in &samples {
                     assert!(proposition(law.proposition(), n, d), "{name}: n={n}, d={d}");
@@ -195,8 +203,12 @@ mod tests {
             assert_eq!(Some(count), integer_truncation_law_requirements(name));
         }
         assert!(
-            prove_integer_truncation_law("unknown", IntegerTerm::var(N), IntegerTerm::var(D))
-                .is_none()
+            prove_integer_truncation_law(
+                "unknown",
+                IntegerTerm::var(N).into(),
+                IntegerTerm::var(D).into()
+            )
+            .is_none()
         );
     }
 }

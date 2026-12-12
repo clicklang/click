@@ -380,10 +380,7 @@ pub(crate) fn machine_operation_of_integer_value_shared(
     let (right_word, right_low, right_high) = operand(&right)?;
     let observed = representation::operation_observation(ty, operation, &left_word, &right_word)?;
     let (read_ty, value) = mathematical(&observed)?;
-    // TODO((B) SharedIntegerTerm Deref removal): compare through
-    // `same_exact_value_shared` once it lands; the bounds keep the native
-    // exact value until `IntegerOperationRangeBound` holds a shared one.
-    if read_ty != ty || !same_exact_value(&value, exact.as_ref()) {
+    if read_ty != ty || !same_exact_value_shared(&value.into(), exact) {
         return None;
     }
     let (low, high) = if operation == Operation::Subtract {
@@ -393,6 +390,8 @@ pub(crate) fn machine_operation_of_integer_value_shared(
     };
     let (minimum, maximum) = range::range(ty);
     let mut bounds = Vec::new();
+    // TODO((B) SharedIntegerTerm Deref removal): a bound keeps the native
+    // exact value until `IntegerOperationRangeBound` holds a shared one.
     if low < minimum {
         bounds.push(IntegerOperationRangeBound {
             exact: exact.as_ref().clone(),

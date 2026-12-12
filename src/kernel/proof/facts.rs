@@ -3064,10 +3064,13 @@ fn collect_proposition_algebraic_terms(
                     stored.producer_view(),
                 ) =>
         {
-            for value in [left.as_ref(), right.as_ref()] {
-                if let crate::kernel::IntegerTerm::AlgebraicMatch { scrutinee, .. } = value {
-                    collect_algebraic_term_roots(scrutinee, terms);
-                } else if let crate::kernel::IntegerTerm::Machine(machine) = value
+            for value in [&left, &right] {
+                let node = value.node();
+                if let crate::kernel::IntegerNode::Match(matched) = node {
+                    if let Ok(scrutinee) = matched.integer_scrutinee() {
+                        collect_algebraic_term_roots(&scrutinee, terms);
+                    }
+                } else if let crate::kernel::IntegerNode::Machine(machine) = node
                     && matches!(
                         machine.ty(),
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32
