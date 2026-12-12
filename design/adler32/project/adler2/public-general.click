@@ -45,7 +45,7 @@ fn adler2::adler32_slice(data: &[u8]) -> u32 {
  have h.b == 0 by close();
  have to_integer((h.a as u32)) == 1 by { rewrite(h.a, 1); close(); }
  have to_integer((h.b as u32)) == 0 by { rewrite(h.b, 0); close(); }
- mark canonical_seed;
+ let canonical_seed = statement(1).call(0).entry;
  step_until(statement(2).call(0).entry);
  have forall (k: uint64) { k < data.len() implies data[k] == old(data[k]) } by close();
  have to_integer(h.a) == old(adler_spec_a_u64(data.as_ptr(), data.len(), 1)) by {

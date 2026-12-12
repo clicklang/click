@@ -98,7 +98,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
 
    have viewable(buf[0u64..1u64]) by close();
    have viewable(buf[0u64..len]) by close();
-   mark before_decrement;
+   let before_decrement = loop(0).head;
    step(); step();
    have to_integer(len) == at(before_decrement, to_integer(len)) - 1 by close();
    have to_integer(len) <= 15 by deduce(to_integer(len) == at(before_decrement, to_integer(len)) - 1, at(before_decrement, to_integer(len)) <= 15);
@@ -143,7 +143,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    have to_integer(adler + at(before_decrement, buf)[0] as uint32 as uint64) == to_integer(adler) + to_integer(at(before_decrement, buf)[0] as uint32 as uint64);
    // Carry the original byte range across the two accumulator stores.
    have viewable(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by close();
-   mark before_add;
+   let before_add = region(23).entry;
    step();
    have separate(statement(6).statement(0).statement(0).assignment(adler, 0).footprint, memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by close();
    have viewable(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by {
@@ -177,7 +177,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     to_integer(adler) <= 3826
    );
    have to_integer(sum2 + adler) == to_integer(sum2) + to_integer(adler);
-   mark before_sum;
+   let before_sum = region(24).entry;
    step_until(loop.back_edge);
    have separate(statement(6).statement(0).statement(1).footprint, memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by close();
    have viewable(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by {
@@ -323,7 +323,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  apply(zlib_short_result(old(buf), old(len as uint32 as int32), adler, sum2));
  apply(integer::uint64_remainder_to_integer(sum2, 65521u64));
  apply(integer::positive_divisor_remainder_upper(to_integer(sum2), 65521));
- mark before_reduction;
+ let before_reduction = region(28).entry;
  step();
  have sum2 == at(before_reduction, sum2 % 65521u64) by close();
  have to_integer(sum2) == at(before_reduction, to_integer(sum2 % 65521u64)) by deduce(sum2 == at(before_reduction, sum2 % 65521u64));

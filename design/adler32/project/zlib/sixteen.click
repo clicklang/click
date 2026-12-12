@@ -92,13 +92,13 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    );
    have viewable(buf[0u64..16u64]) by close();
    have to_integer(len) == 16 by deduce(len == 16u64);
-   mark before_block;
+   let before_block = loop(3).head;
    step();
    have len == 0u64 by close();
    step_until(assignment(adler, 22).entry);
    have buf[0] == old(buf)[0] by deduce(buf == old(buf));
    apply(zlib_native_component_step(old(buf), 0, adler, sum2, buf[0]));
-   mark byte_0;
+   let byte_0 = region(106).entry;
    step();
    step_until(assignment(sum2, 22).entry);
    step();
@@ -135,7 +135,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[1] == old(buf)[1] by deduce(buf + 1 == old(buf) + 1);
    apply(zlib_native_component_step(old(buf), 1, adler, sum2, buf[1]));
-   mark byte_1;
+   let byte_1 = region(109).entry;
    step();
    step_until(assignment(sum2, 23).entry);
    step();
@@ -172,7 +172,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[2] == old(buf)[2] by deduce(buf + 2 == old(buf) + 2);
    apply(zlib_native_component_step(old(buf), 2, adler, sum2, buf[2]));
-   mark byte_2;
+   let byte_2 = region(113).entry;
    step();
    step_until(assignment(sum2, 24).entry);
    step();
@@ -209,7 +209,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[3] == old(buf)[3] by deduce(buf + 3 == old(buf) + 3);
    apply(zlib_native_component_step(old(buf), 3, adler, sum2, buf[3]));
-   mark byte_3;
+   let byte_3 = region(116).entry;
    step();
    step_until(assignment(sum2, 25).entry);
    step();
@@ -246,7 +246,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[4] == old(buf)[4] by deduce(buf + 4 == old(buf) + 4);
    apply(zlib_native_component_step(old(buf), 4, adler, sum2, buf[4]));
-   mark byte_4;
+   let byte_4 = region(121).entry;
    step();
    step_until(assignment(sum2, 26).entry);
    step();
@@ -283,7 +283,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[5] == old(buf)[5] by deduce(buf + 5 == old(buf) + 5);
    apply(zlib_native_component_step(old(buf), 5, adler, sum2, buf[5]));
-   mark byte_5;
+   let byte_5 = region(124).entry;
    step();
    step_until(assignment(sum2, 27).entry);
    step();
@@ -320,7 +320,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[6] == old(buf)[6] by deduce(buf + 6 == old(buf) + 6);
    apply(zlib_native_component_step(old(buf), 6, adler, sum2, buf[6]));
-   mark byte_6;
+   let byte_6 = region(128).entry;
    step();
    step_until(assignment(sum2, 28).entry);
    step();
@@ -357,7 +357,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[7] == old(buf)[7] by deduce(buf + 7 == old(buf) + 7);
    apply(zlib_native_component_step(old(buf), 7, adler, sum2, buf[7]));
-   mark byte_7;
+   let byte_7 = region(131).entry;
    step();
    step_until(assignment(sum2, 29).entry);
    step();
@@ -394,7 +394,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[8] == old(buf)[8] by deduce(buf + 8 == old(buf) + 8);
    apply(zlib_native_component_step(old(buf), 8, adler, sum2, buf[8]));
-   mark byte_8;
+   let byte_8 = region(137).entry;
    step();
    step_until(assignment(sum2, 30).entry);
    step();
@@ -431,7 +431,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[9] == old(buf)[9] by deduce(buf + 9 == old(buf) + 9);
    apply(zlib_native_component_step(old(buf), 9, adler, sum2, buf[9]));
-   mark byte_9;
+   let byte_9 = region(140).entry;
    step();
    step_until(assignment(sum2, 31).entry);
    step();
@@ -468,7 +468,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[10] == old(buf)[10] by deduce(buf + 10 == old(buf) + 10);
    apply(zlib_native_component_step(old(buf), 10, adler, sum2, buf[10]));
-   mark byte_10;
+   let byte_10 = region(144).entry;
    step();
    step_until(assignment(sum2, 32).entry);
    step();
@@ -505,7 +505,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[11] == old(buf)[11] by deduce(buf + 11 == old(buf) + 11);
    apply(zlib_native_component_step(old(buf), 11, adler, sum2, buf[11]));
-   mark byte_11;
+   let byte_11 = region(147).entry;
    step();
    step_until(assignment(sum2, 33).entry);
    step();
@@ -542,7 +542,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[12] == old(buf)[12] by deduce(buf + 12 == old(buf) + 12);
    apply(zlib_native_component_step(old(buf), 12, adler, sum2, buf[12]));
-   mark byte_12;
+   let byte_12 = region(152).entry;
    step();
    step_until(assignment(sum2, 34).entry);
    step();
@@ -579,7 +579,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[13] == old(buf)[13] by deduce(buf + 13 == old(buf) + 13);
    apply(zlib_native_component_step(old(buf), 13, adler, sum2, buf[13]));
-   mark byte_13;
+   let byte_13 = region(155).entry;
    step();
    step_until(assignment(sum2, 35).entry);
    step();
@@ -616,7 +616,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[14] == old(buf)[14] by deduce(buf + 14 == old(buf) + 14);
    apply(zlib_native_component_step(old(buf), 14, adler, sum2, buf[14]));
-   mark byte_14;
+   let byte_14 = region(159).entry;
    step();
    step_until(assignment(sum2, 36).entry);
    step();
@@ -653,7 +653,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have buf[15] == old(buf)[15] by deduce(buf + 15 == old(buf) + 15);
    apply(zlib_native_component_step(old(buf), 15, adler, sum2, buf[15]));
-   mark byte_15;
+   let byte_15 = region(162).entry;
    step();
    step_until(assignment(sum2, 37).entry);
    step();

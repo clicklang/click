@@ -273,7 +273,7 @@ impl adler2::Adler32 {
      step();
      have b == 0u32;
      step_until(assignment(b, 4).entry);
-     mark scalar_mod;
+     let scalar_mod = region(357).entry;
      have at(scalar_mod, b) == 0u32;
      step();
      have b == at(scalar_mod, b) % 65521u32;
@@ -318,7 +318,7 @@ impl adler2::Adler32 {
      have b_vec.0[2] == 131042u32;
      have b_vec.0[3] == 196563u32;
      // Read-only array iteration sums all four original lanes in order.
-     mark before_sum_a;
+     let before_sum_a = region(448).exit;
      have at(before_sum_a, a) == 1u32;
      have at(before_sum_a, a_vec.0[0]) == 0u32;
      have at(before_sum_a, a_vec.0[1]) == 0u32;
@@ -335,7 +335,7 @@ impl adler2::Adler32 {
      rewrite(at(before_sum_a, a_vec.0[3]), 0u32);
      close();
      }
-     mark before_sum_b;
+     let before_sum_b = region(489).exit;
      have at(before_sum_b, b) == 0u32;
      have at(before_sum_b, b_vec.0[0]) == 0u32;
      have at(before_sum_b, b_vec.0[1]) == 65521u32;
@@ -361,11 +361,11 @@ impl adler2::Adler32 {
      }
      // The serial tail is empty. Reduce the two sums before narrowing.
      step_until(statement(22).entry);
-     mark output_a;
+     let output_a = statement(22).entry;
      have at(output_a, a) == 1u32;
      step_until(statement(23).entry);
      have self.a == 1;
-     mark output_b;
+     let output_b = statement(23).entry;
      have at(output_b, b) == 393126u32;
      step_until(function.exit);
      have self.b == 0;
