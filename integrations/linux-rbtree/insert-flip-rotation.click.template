@@ -1,0 +1,349 @@
+// Any finite chain of color flips followed by a rotation.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_rotate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+import "rbtree_size_rotate_model.click";
+import "rbtree_size_model_unique.click";
+import "rbtree_size_valid_value.click";
+import "rbtree_size_rotate_set_parents.click";
+$rotation_imports
+import click::integer;
+import "rbtree_size_insert_flips.click";
+import "rbtree_size_context_flip_frames.click";
+
+$rotation_helpers
+
+// The plan names the pivot reached after the last flip, which can differ
+// from the original node. The rest of the context stays above g.
+spec enum TurnPlan {
+    $variant,
+}
+
+// Stop preserves both the recolored focus and the path. Plugging them
+// together here would lose the position of the red-red violation.
+spec enum TurnPoint {
+    At(SizedTree, SizedContext),
+}
+
+function turn_input(plan: TurnPlan) -> TurnPoint {
+    match plan {
+        $plan => TurnPoint::At($focus, $path),
+    }
+}
+
+function turn_shape(plan: TurnPlan) -> RbTree {
+    match plan {
+        $plan => $shape,
+    }
+}
+
+function turn_context(plan: TurnPlan) -> SizedContext {
+    match plan {
+        $plan => rest,
+    }
+}
+
+// Each continuing step needs a red uncle. Only Stop can lead to a rotation.
+function turn_allowed(chain: SizedFlipChain) -> int32
+    decreases chain
+{
+    match chain {
+        SizedFlipChain::Root => 0,
+        SizedFlipChain::Stop(ctx) => 1,
+        SizedFlipChain::LL(p, g, pv, gv, other, uncle, up) => if sized_flip_uncle_red(uncle) == 1 { turn_allowed(up) } else { 0 },
+        SizedFlipChain::LR(p, g, pv, gv, other, uncle, up) => if sized_flip_uncle_red(uncle) == 1 { turn_allowed(up) } else { 0 },
+        SizedFlipChain::RL(p, g, pv, gv, other, uncle, up) => if sized_flip_uncle_red(uncle) == 1 { turn_allowed(up) } else { 0 },
+        SizedFlipChain::RR(p, g, pv, gv, other, uncle, up) => if sized_flip_uncle_red(uncle) == 1 { turn_allowed(up) } else { 0 },
+    }
+}
+
+function turn_point(chain: SizedFlipChain, sub: SizedTree) -> TurnPoint
+    decreases chain
+{
+    match chain {
+        SizedFlipChain::Root => TurnPoint::At(sub, SizedContext::Top),
+        SizedFlipChain::Stop(ctx) => TurnPoint::At(sub, ctx),
+        SizedFlipChain::LL(p, g, pv, gv, other, uncle, up) => turn_point(up, SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, sub, other), sized_recolor(uncle, Color::Black))),
+        SizedFlipChain::LR(p, g, pv, gv, other, uncle, up) => turn_point(up, SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, other, sub), sized_recolor(uncle, Color::Black))),
+        SizedFlipChain::RL(p, g, pv, gv, other, uncle, up) => turn_point(up, SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, sized_recolor(uncle, Color::Black), SizedTree::Node(p, g, Color::Black, pv, sub, other))),
+        SizedFlipChain::RR(p, g, pv, gv, other, uncle, up) => turn_point(up, SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, sized_recolor(uncle, Color::Black), SizedTree::Node(p, g, Color::Black, pv, other, sub))),
+    }
+}
+
+$flip_helpers
+
+// A red focus is nonempty on entry and every back edge. Empty records
+// completion, when the resource owns the entire repaired tree instead.
+resource turn_at(root: struct rb_root*) {
+    field root_node: int32*;
+    field chain: SizedFlipChain;
+    field plan: TurnPlan;
+    field repaired: SizedTree;
+    field whole_model: SizedTree;
+    field model: SizedTree;
+    field context: SizedContext;
+    match model {
+        SizedTree::Empty => {
+            owns root->rb_node;
+            owns whole: sized_at(root->rb_node);
+            fact whole.model == whole_model;
+            fact sized_parent_is(whole.model, 0) == 1;
+        },
+        SizedTree::Node(node, parent, shade, value, entry_left, entry_right) => {
+            owns root->rb_node;
+            owns focus: sized_at(node);
+            owns path: sized_context_at(node, root->rb_node, 0, value);
+            fact focus.model == model;
+            fact path.model == context;
+            fact parent == sized_context_parent(context, 0);
+            fact root->rb_node == root_node;
+        },
+    }
+}
+
+function sized_flip_chain_node(node: struct rb_node*) -> int32 { 1 }
+
+resource sized_flip_chain_grand_word(p: struct rb_node*) {
+    field up: int32*;
+    field word: uint64;
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == word;
+    fact ((p->__rb_parent_color & ~3) as (struct rb_node*)) == up;
+    fact sized_flip_chain_node(up) == 1;
+}
+
+void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
+                  void (*augment_rotate)(struct rb_node*, struct rb_node*)) {
+    requires RotateTreeRight(augment_rotate);
+    requires RotateTreeLeft(augment_rotate);
+    owns state: turn_at(root);
+    requires turn_allowed(state.chain) == 1;
+    requires state.context == sized_flip_context(state.chain);
+    requires node == sized_flip_node(state.model);
+    requires sized_flip_color(state.model) == 0;
+    requires node->rb_left != node;
+    requires node->rb_right != node;
+    requires turn_point(state.chain, state.model) == turn_input(state.plan);
+    ensures state.model == SizedTree::Empty;
+    ensures state.whole_model == sized_plug(turn_context(old(state.plan)), state.repaired);
+    ensures sized_shape(state.repaired) == turn_shape(old(state.plan));
+} by {
+    match state.model {
+        SizedTree::Empty => {
+            reveal(sized_flip_color(SizedTree::Empty));
+            have sized_flip_color(state.model) == 1 by {
+                rewrite(state.model, SizedTree::Empty); close();
+            }
+            have not (sized_flip_color(state.model) == 0) by {
+                rewrite(sized_flip_color(state.model), 1); close();
+            }
+            close();
+        },
+        SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right) => {
+            have node == identity by {
+                rewrite(node, sized_flip_node(state.model));
+                rewrite(state.model, SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right));
+                reveal(sized_flip_node(SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right))); close();
+            }
+            have color_bit(shade) == 0 by {
+                reveal(sized_flip_color(SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right)));
+                rewrite(color_bit(shade), sized_flip_color(SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right)));
+                rewrite(SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right), state.model); close();
+            }
+            let { focus: focus, path: path } = unfold(state);
+            let { metadata: metadata, left: l, right: r } = unfold(focus);
+            have identity->__rb_parent_color == address(ancestor) by {
+                rewrite(identity->__rb_parent_color, address(ancestor) + (identity->__rb_parent_color & 1));
+                rewrite((identity->__rb_parent_color & 1), color_bit(shade));
+                rewrite(color_bit(shade), 0); close();
+            }
+            have node->__rb_parent_color == address(ancestor) by {
+                rewrite(node, identity);
+                close();
+            }
+            have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == ancestor by {
+                rewrite(node, identity);
+                close();
+            }
+            have ancestor == sized_context_parent(old(state.context), 0) by close();
+            let entry_link = fold(sized_flip_chain_root_link(root), { node: old(root->rb_node) });
+            let entry_focus = fold(sized_flip_chain_node_frame(node, ancestor), {
+                color: shade, word: node->__rb_parent_color, left: node->rb_left, right: node->rb_right
+            });
+            step(); step(); step(); step();
+            unfold(entry_focus); unfold(entry_link);
+            have root->rb_node == old(root->rb_node) by close();
+            let focus = fold(sized_at(node), { model: SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right), metadata: metadata, left: l, right: r });
+            let state = fold(turn_at(root), {
+                root_node: old(root->rb_node), plan: old(state.plan),
+                repaired: SizedTree::Empty, whole_model: SizedTree::Empty,
+                chain: old(state.chain), context: old(state.context),
+                model: SizedTree::Node(identity, ancestor, shade, value, entry_left, entry_right),
+                focus: focus, path: path
+            });
+            apply(sized_flip_context_parent(state.chain));
+            apply(sized_flip_depth_nonnegative(state.chain));
+            have parent == sized_flip_parent(state.chain) by {
+                rewrite(parent, ancestor);
+                rewrite(ancestor, sized_context_parent(state.context, 0));
+                rewrite(state.context, sized_flip_context(state.chain)); close();
+            }
+            step(); // Declare tmp before the loop.
+            loop {
+                owns state: turn_at(root);
+                decreases sized_flip_depth(state.chain);
+                invariant state.root_node == old(root->rb_node);
+                invariant turn_allowed(state.chain) == 1;
+                invariant state.context == sized_flip_context(state.chain);
+                invariant node == sized_flip_node(state.model);
+                invariant sized_flip_color(state.model) == 0;
+                invariant parent == sized_flip_parent(state.chain);
+                invariant turn_point(state.chain, state.model) == turn_point(old(state.chain), old(state.model));
+                invariant turn_point(old(state.chain), old(state.model)) == turn_input(old(state.plan));
+                initialize by close();
+                maintain by {
+                    let iteration = statement(1).statement(0).entry;
+                    match state.model {
+                        SizedTree::Empty => {
+                            reveal(sized_flip_color(SizedTree::Empty));
+                            have sized_flip_color(state.model) == 1 by {
+                                rewrite(state.model, SizedTree::Empty); close();
+                            }
+                            have not (sized_flip_color(state.model) == 0) by {
+                                rewrite(sized_flip_color(state.model), 1); close();
+                            }
+                            close();
+                        },
+                        SizedTree::Node(current, above, red, count, lo, hi) => {
+                            have node == current by {
+                                rewrite(node, sized_flip_node(state.model));
+                                rewrite(state.model, SizedTree::Node(current, above, red, count, lo, hi));
+                                reveal(sized_flip_node(SizedTree::Node(current, above, red, count, lo, hi))); close();
+                            }
+                            have color_bit(red) == 0 by {
+                                reveal(sized_flip_color(SizedTree::Node(current, above, red, count, lo, hi)));
+                                rewrite(color_bit(red), sized_flip_color(SizedTree::Node(current, above, red, count, lo, hi)));
+                                rewrite(SizedTree::Node(current, above, red, count, lo, hi), state.model); close();
+                            }
+                            let { focus: focus, path: path } = unfold(state);
+                            have root->rb_node == old(root->rb_node) by close();
+                            apply(sized_flip_context_parent(at(iteration,state.chain)));
+                            have parent == above by {
+                                rewrite(parent, sized_flip_parent(at(iteration,state.chain)));
+                                rewrite(sized_flip_parent(at(iteration,state.chain)), sized_context_parent(sized_flip_context(at(iteration,state.chain)),0));
+                                rewrite(sized_flip_context(at(iteration,state.chain)), at(iteration,state.context)); close();
+                            }
+                            match at(iteration,state.chain) {
+$continuations
+                                SizedFlipChain::Root => {
+                                    have turn_allowed(at(iteration,state.chain)) == 0 by {
+                                        rewrite(at(iteration,state.chain), SizedFlipChain::Root);
+                                        reveal(turn_allowed(SizedFlipChain::Root)); close();
+                                    }
+                                    have not (turn_allowed(at(iteration,state.chain)) == 1) by { rewrite(turn_allowed(at(iteration,state.chain)), 0); close(); }
+                                    close();
+                                },
+                                SizedFlipChain::Stop(ctx) => {
+                                    match old(state.plan) {
+                                        $plan => {
+                                            apply($reparent());
+                                            have turn_point(at(iteration,state.chain), at(iteration,state.model)) == turn_input(old(state.plan)) by close();
+                                            reveal(turn_point(SizedFlipChain::Stop(ctx), at(iteration,state.model)));
+                                            reveal(turn_input($plan));
+                                            have TurnPoint::At(at(iteration,state.model), ctx) == TurnPoint::At($focus, $path) by {
+                                                rewrite(TurnPoint::At(at(iteration,state.model), ctx), turn_point(SizedFlipChain::Stop(ctx), at(iteration,state.model)));
+                                                rewrite(SizedFlipChain::Stop(ctx), at(iteration,state.chain));
+                                                rewrite(TurnPoint::At($focus, $path), turn_input($plan));
+                                                rewrite($plan, old(state.plan)); close();
+                                            }
+                                            have focus.model == $focus by close();
+                                            reveal(sized_flip_context(SizedFlipChain::Stop(ctx)));
+                                            have path.model == $path by {
+                                                rewrite(path.model, at(iteration,state.context));
+                                                rewrite(at(iteration,state.context), sized_flip_context(at(iteration,state.chain)));
+                                                rewrite(at(iteration,state.chain), SizedFlipChain::Stop(ctx)); close();
+                                            }
+                                            let { metadata: p_size, sibling: p_$far_side, up: g_path } = unfold(path);
+                                            let { metadata: g_size, sibling: g_$uncle_side, up: outer_path } = unfold(g_path);
+                                            let link = fold(sized_link_at(g, root, gv), { model: rest, frames: outer_path });
+                                            reveal(sized_context_parent($path, 0));
+                                            have parent == p by close();
+                                            have node == pivot by close();
+                                            have count == nv by close();
+$rotation_steps
+                                            have path.model == rest by { close(); }
+                                            have sized_parent_is($result.model, sized_context_parent(path.model, 0)) == 1 by {
+                                                rewrite(path.model, rest);
+                                                rewrite(sized_context_parent(rest, 0), grand_up); close();
+                                            }
+                                            let { whole: whole } = restore_sized_context($promoted, root->rb_node, 0, gv, { path: path, sub: $result });
+                                            have whole.model == sized_plug(rest, $result.model) by { close(); }
+                                            let state = fold(turn_at(root), {
+                                                model: SizedTree::Empty, whole_model: whole.model, repaired: $result.model,
+                                                plan: old(state.plan), context: rest, chain: SizedFlipChain::Stop(ctx),
+                                                root_node: root->rb_node, whole: whole
+                                            });
+                                            have state.whole_model == sized_plug(turn_context(old(state.plan)), state.repaired) by {
+                                                rewrite(old(state.plan), $plan);
+                                                reveal(turn_context($plan)); close();
+                                            }
+                                            have sized_shape(state.repaired) == turn_shape(old(state.plan)) by {
+                                                rewrite(old(state.plan), $plan);
+                                                reveal(turn_shape($plan));
+                                                rewrite(turn_shape($plan), $shape);
+                                                rewrite(pivot, node); close();
+                                            }
+                                            step();
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                }
+            }
+            step_until(function.exit);
+        },
+    }
+}
+
+void insert::__rb_insert_augmented(struct rb_node* node, struct rb_root* root,
+                  void (*augment_rotate)(struct rb_node*, struct rb_node*)) {
+    requires RotateTreeRight(augment_rotate);
+    requires RotateTreeLeft(augment_rotate);
+    owns state: turn_at(root);
+    requires turn_allowed(state.chain) == 1;
+    requires state.context == sized_flip_context(state.chain);
+    requires node == sized_flip_node(state.model);
+    requires sized_flip_color(state.model) == 0;
+    requires node->rb_left != node;
+    requires node->rb_right != node;
+    requires turn_point(state.chain, state.model) == turn_input(state.plan);
+    ensures state.model == SizedTree::Empty;
+    ensures state.whole_model == sized_plug(turn_context(old(state.plan)), state.repaired);
+    ensures sized_shape(state.repaired) == turn_shape(old(state.plan));
+} by {
+    step(insert::__rb_insert, { state: state });
+}
+
+void insert::rb_insert_augmented(struct rb_node* node, struct rb_root* root,
+                         const struct rb_augment_callbacks* augment) {
+    views augment->rotate;
+    requires RotateTreeRight(augment->rotate);
+    requires RotateTreeLeft(augment->rotate);
+    owns state: turn_at(root);
+    requires turn_allowed(state.chain) == 1;
+    requires state.context == sized_flip_context(state.chain);
+    requires node == sized_flip_node(state.model);
+    requires sized_flip_color(state.model) == 0;
+    requires node->rb_left != node;
+    requires node->rb_right != node;
+    requires turn_point(state.chain, state.model) == turn_input(state.plan);
+    ensures state.model == SizedTree::Empty;
+    ensures state.whole_model == sized_plug(turn_context(old(state.plan)), state.repaired);
+    ensures sized_shape(state.repaired) == turn_shape(old(state.plan));
+} by {
+    have separate(state, memory(augment->rotate)) by close();
+    step(insert::__rb_insert_augmented, { state: state });
+}

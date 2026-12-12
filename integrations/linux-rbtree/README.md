@@ -121,20 +121,38 @@ function bodies.
   with a nonempty first transfer and empty second transfer and uncle, and a
   double rotation with both transfers and the uncle nonempty and black.
   The last case allows arbitrary descendants under all three black nodes.
-  In both orientations, [ReparentSized](rbtree_size_reparent_named.click.in)
+  The [combined proof](insert-flip-rotation.click.template) checks any number
+  of flips followed by either a single or a double rotation in each direction
+  when the uncle and all transferred subtrees have nonempty black roots.
+  Each flip can take any of the four branches. The loop tracks the resulting
+  focus and path separately so the rotation acts on the node reached after
+  the flips. The runner reuses the corresponding proof steps from the
+  standalone cases and checks the complete loop and both wrappers together.
+  [ReparentBlack](rbtree_size_reparent_black.click.in) keeps the transferred
+  subtree's valid size through a single rotation. In both double rotations,
+  [ReparentSized](rbtree_size_reparent_named.click.in)
   derives the subtree contract from the same packed-word specification used
   for color flips. The source alias in `&insert::rb_set_parent_color` selects
   the kernel helper even when a callback unit defines its own copy.
   The double-rotation proof uses the first callback's repaired tree to prepare
   the second call. These cases establish cache and shape properties under
   their individual input conditions.
-- [Erasure](rbtree_size_erase_pair.click.in) checks `__rb_erase_augmented`
-  and `rb_erase_augmented` on a black root with two red leaves. The caller
-  owns a size of three at the victim. Copy writes three to the immediate
-  successor before its left link changes. Propagation returns a valid size of
-  two at the new black root, with the original left leaf reparented to it.
-  The removed node's fields and size return separately. This case needs no
-  color repair.
+- Both `__rb_erase_augmented` and `rb_erase_augmented` cover a black root
+  with [zero or one red leaf](rbtree_size_erase_small.click.in) as well as
+  [two red leaves](rbtree_size_erase_pair.click.in). With zero or one child,
+  the result is empty or the sole child becomes a black root. The proof checks
+  the call to `propagate(NULL, NULL)` with the already valid result.
+  With two children, the victim has size three. Copy writes three to the
+  immediate successor before its left link changes. Propagation returns a
+  valid size of two at the new black root, with the original left leaf
+  reparented to it. The removed node's fields and size return separately.
+- Below the root, erasure covers a [red leaf](rbtree_size_erase_leaf.click.in)
+  and a [black node with one red leaf](rbtree_size_erase_only_child.click.in)
+  on either side, at arbitrary depth. The replacement is empty or a black
+  leaf. The root pointer stays fixed. Propagation starts at the parent and
+  restores valid sizes along the path to the root. These contracts require
+  the resulting size to fit in a signed 32-bit cache. None of the checked
+  writable erasures needs a color repair loop.
 
 The general structural proofs below still use non-writing callbacks.
 The [launch requirements](../../roadmap/rbtree-example.md#augmented) track

@@ -92,17 +92,20 @@ intended obligation.
 ### Augmented
 
 The [writable callback checks](../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
-cover ten rotation cases, insertion stops, chains of color flips ending
-without rotation, and an immediate-successor erasure on the pinned bodies.
-The double rotations include both transfers and the uncle nonempty in
-both directions. Each callback has a modular contract for its size writes.
+cover ten rotation cases, insertion stops and erasure of a black root with
+zero, one or two red leaves on the pinned bodies. Below the root they cover
+removing a red leaf or a black node with one red leaf at arbitrary depth.
+Arbitrary insertion color-flip chains can end at the root, at a black
+parent, or in a single or double rotation in either direction when the
+uncle and all transferred subtrees have nonempty black roots.
+Each callback has a modular contract for its size writes.
 The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 [erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
 contracts still establish structural results with non-writing callbacks.
 
-Extend the writable proofs to arbitrary transferred subtrees in double
-rotations, flip chains ending in rotations, the remaining splice cases and
-color repair after erasure. Return the structural and metadata guarantees
+Cover the remaining empty and mixed subtree cases for rotations, including
+after flips. Extend writable erasure to non-root black leaves, general
+successor splices and color repair. Return the structural and metadata guarantees
 together from each general public contract.
 
 The pinned bodies impose the following obligations on a subtree-size instance.
