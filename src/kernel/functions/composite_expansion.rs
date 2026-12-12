@@ -1034,21 +1034,10 @@ pub(crate) fn lower_composite_resource_contained(
     assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, String> {
     let (definition, mut state) =
-        bind_composite_resource_parameters(composite, definitions, state)?;
-    let Resource::Composite { name, arguments } = composite else {
+        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+    let Resource::Composite { name, .. } = composite else {
         unreachable!("the parameters were bound for a composite");
     };
-    let held = state.resources().clone();
-    bind_composite_witness_values(
-        definition,
-        &arguments.native_values(),
-        &mut state,
-        Some(&held),
-        assumptions,
-        None,
-        None,
-    )
-    .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
     // The kernel's own expansion evaluates a body under the same reading.
     let assumptions = &assumptions
         .clone()
@@ -1090,6 +1079,129 @@ pub(crate) fn lower_composite_resource_contained(
         children.push(child);
     }
     Ok(children)
+}
+
+/// Which written value of a contained clause an evaluation domain belongs
+/// to: a declared resource's argument, or a memory segment's endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContainedValueSlot {
+    Argument(usize),
+    SegmentBase,
+    SegmentStart,
+    SegmentEnd,
+}
+
+/// The evaluation obligations of one written value of a contained clause:
+/// the conditions under which it denotes a value at the instance's
+/// arguments, and the loads it reads.
+#[derive(Clone, Debug)]
+pub(crate) struct ContainedValueDomain {
+    pub(crate) clause: usize,
+    pub(crate) slot: ContainedValueSlot,
+    pub(crate) obligations: Vec<ProofObligation>,
+}
+
+/// The evaluation domains a `fold` of `composite` must establish for its
+/// body's written values, evaluated at `state` from the compiled definition.
+/// A held body's projection assumes these (its fold established them); a
+/// fold owes them. A value with no defined evaluation owes `false`. Only the
+/// domains are computed: the children themselves come from
+/// [`lower_composite_resource_contained`], and no fact changes either.
+pub(crate) fn composite_resource_contained_value_domains(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<Vec<ContainedValueDomain>, String> {
+    let (definition, state) =
+        bind_composite_resource_body(composite, definitions, state, assumptions)?;
+    let assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads()
+        .defer_non_exact_loadability_obligations();
+    let mut budget = ExecutionBudget::beside_live_state();
+    let mut domains = Vec::new();
+    for (clause, contained) in definition.contains().iter().enumerate() {
+        let mut values = Vec::new();
+        match contained.term() {
+            ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
+                for (index, argument) in arguments.iter().enumerate() {
+                    values.push((ContainedValueSlot::Argument(index), argument.clone()));
+                }
+            }
+            ResourceTerm::Memory(segment) => {
+                for (slot, expression) in [
+                    (ContainedValueSlot::SegmentBase, &segment.base),
+                    (ContainedValueSlot::SegmentStart, &segment.start),
+                    (ContainedValueSlot::SegmentEnd, &segment.end),
+                ] {
+                    values.push((slot, SpecExpression::ProgramExpression(expression.clone())));
+                }
+            }
+            _ => {}
+        }
+        for (slot, value) in values {
+            let paths =
+                crate::kernel::spec::evaluate_spec_expression_checked_paths_with_loop_entry(
+                    &state,
+                    &value,
+                    Some(&state),
+                    &assumptions,
+                    &mut budget,
+                )
+                .map_err(|limit| {
+                    format!(
+                        "could not evaluate member {} of composite: {limit:?}",
+                        clause + 1
+                    )
+                })?;
+            let obligations = match paths.as_slice() {
+                [] => vec![ProofObligation::evaluation_domain(
+                    Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(false),
+                        true,
+                    ),
+                )],
+                [path] => path.obligations.clone(),
+                _ => continue,
+            };
+            if !obligations.is_empty() {
+                domains.push(ContainedValueDomain {
+                    clause,
+                    slot,
+                    obligations,
+                });
+            }
+        }
+    }
+    Ok(domains)
+}
+
+/// `state` with `composite`'s compiled parameters and witnesses bound.
+fn bind_composite_resource_body<'d>(
+    composite: &Resource,
+    definitions: &'d [CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<(&'d CompositeResourceDefinition, ExecutionState), String> {
+    let (definition, mut state) =
+        bind_composite_resource_parameters(composite, definitions, state)?;
+    let Resource::Composite { name, arguments } = composite else {
+        unreachable!("the parameters were bound for a composite");
+    };
+    let held = state.resources().clone();
+    bind_composite_witness_values(
+        definition,
+        &arguments.native_values(),
+        &mut state,
+        Some(&held),
+        assumptions,
+        None,
+        None,
+    )
+    .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
+    Ok((definition, state))
 }
 
 /// Private member invariants may read only their own body, even when the

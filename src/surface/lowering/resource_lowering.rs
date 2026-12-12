@@ -4265,7 +4265,7 @@ fn resource_clause_referenced_names(resource: &ResourceClause) -> Option<BTreeSe
 }
 
 /// The parameter values lowering `resource` reads.
-fn resource_clause_parameter_values(
+pub(in crate::surface) fn resource_clause_parameter_values(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<ProgramValueBindings, ClickError> {
