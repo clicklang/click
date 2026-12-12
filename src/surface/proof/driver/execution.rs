@@ -2630,11 +2630,17 @@ fn split_direct_finish(
     (prefix, suffix)
 }
 
+enum FinishRoute<'r, 'a> {
+    Branch(&'r ExecutionSplit<'a>),
+    Dispatch,
+    Scoped,
+}
+
 /// A direct finishing arm runs its own tactics, then uses the ordinary
 /// proof tail to prove the enclosing function's goals.
 fn advance_finishing_function_arm<'a>(
     proof: Proof<'a>,
-    bounded_branch: Option<&ExecutionSplit<'a>>,
+    route: FinishRoute<'_, 'a>,
     region: &InternalProofNode,
     finish: usize,
     skip: usize,
@@ -2646,18 +2652,23 @@ fn advance_finishing_function_arm<'a>(
     let (prefix, suffix) = split_direct_finish(region, finish, skip);
     let proof = driven!(advance_focused_execution_region(
         proof,
-        bounded_branch,
+        match route {
+            FinishRoute::Branch(record) => Some(record),
+            _ => None,
+        },
         &prefix,
         expansion_capture.as_deref_mut(),
         proof_site,
         owning_source_index,
         depth,
     ));
-    let proof = match bounded_branch {
-        Some(record) => proof
+    let proof = match route {
+        FinishRoute::Branch(record) => proof
             .at_source_tactic(finish)
             .finish_source_branch_arm(record)?,
-        None => proof.retain_proposition_arm_finish(),
+        FinishRoute::Dispatch => proof.retain_proposition_arm_finish(),
+        // The resource scope already routes the private continuation.
+        FinishRoute::Scoped => proof,
     };
     let proof = driven!(advance_focused_execution_region(
         proof,
@@ -2770,7 +2781,7 @@ fn advance_case_split_arms<'a>(
         let next = if let Some(finish) = finish {
             advance_finishing_function_arm(
                 focused,
-                None,
+                FinishRoute::Dispatch,
                 branch,
                 finish,
                 usize::from(consumed_leading_steps),
@@ -2972,7 +2983,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
-                    proof.prepare_execution_match(true, *source_index,)?,
+                    proof.prepare_execution_match(proof_match.ensuring.is_some(), *source_index)?,
                     proof_match,
                     arms,
                     Some(continuation),
@@ -5700,10 +5711,7 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<(Proof<'a>, bool)> {
-    let proof = proof.prepare_execution_match(
-        source.ensuring.is_some() || function_continuation.is_some(),
-        source_index,
-    )?;
+    let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
     advance_prepared_execution_match(
         proof,
         source,
@@ -5836,6 +5844,13 @@ fn advance_prepared_execution_match<'a>(
         return Ok(Ok((proof, true)));
     }
     if !starts_at_exit && !require_join {
+        // Only a real split needs a shared entry state. A sole constructor
+        // keeps the lazy entry frontier, including its loop bindings.
+        let proof = if live.len() > 1 {
+            proof.prepare_entry_interface()?
+        } else {
+            proof
+        };
         let mut checked = Vec::with_capacity(live.len());
         let mut finished = Vec::new();
         for &index in &live {
@@ -6040,7 +6055,7 @@ fn advance_execution_match_group<'a>(
             .ok_or_else(|| proof.step_error("finishing match arm lost its goal route"))?;
         driven!(advance_finishing_function_arm(
             proof,
-            None,
+            FinishRoute::Dispatch,
             &arms[index],
             position,
             0,
@@ -6110,7 +6125,7 @@ fn advance_call_outcome_arms<'a>(
         let next = if let Some(site) = direct_finish_site(arm) {
             driven!(advance_finishing_function_arm(
                 focused,
-                None,
+                FinishRoute::Dispatch,
                 arm,
                 site,
                 0,
@@ -7246,7 +7261,7 @@ fn advance_dispatch_arms<'a>(
         let advanced = if let Some(site) = direct_finish_site(body) {
             driven!(advance_finishing_function_arm(
                 entered,
-                None,
+                FinishRoute::Dispatch,
                 body,
                 site,
                 0,
@@ -7445,7 +7460,7 @@ fn advance_checked_branch_arms<'a>(
         } else if let Some(finish) = direct_finish_site(region) {
             advance_finishing_function_arm(
                 advanced.focus_split_arm(record, take_then)?,
-                Some(record),
+                FinishRoute::Branch(record),
                 region,
                 finish,
                 0,
@@ -8093,7 +8108,7 @@ fn advance_named_open_split<'a>(
     let branch = record.execution_branch();
     let private = driven!(advance_finishing_function_arm(
         record.focus(&split, finishing_then)?,
-        branch,
+        branch.map_or(FinishRoute::Scoped, FinishRoute::Branch),
         arms[usize::from(!finishing_then)],
         site,
         0,
