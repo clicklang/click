@@ -1705,9 +1705,8 @@ fn root_formed_algebraic_call_arguments_visit_shared_fields_once_without_export(
             }
             .into_term();
         }
-        let argument = PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(
-            tree,
-        ));
+        let argument =
+            PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(tree));
         let exports = KernelTermExport::algebraic_export_count();
         let conversions = crate::omt_census::conversion_count();
         let mut vars = CarrierVariables::for_rewrite(true);
