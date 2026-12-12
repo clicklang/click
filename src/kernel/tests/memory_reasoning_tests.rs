@@ -813,8 +813,8 @@ fn structural_range_offset_precedes_proof_aware_pointer_resolution() {
     assert!(assumptions.range_covered_by_fact_range(
         &required,
         &base,
-        &OldMachineTerm::constant(0),
-        &OldMachineTerm::constant(8),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(8)),
     ));
     assert_eq!(PureFactContext::proof_aware_pointer_index_queries(), 0);
 }
@@ -4973,7 +4973,7 @@ mod stated_range_guard_derivation {
         );
         assert_eq!(
             crate::kernel::stated_loadable_span_guards(&moved),
-            crate::kernel::memory_range_element_count_guards(moved_count, 4),
+            crate::kernel::memory_range_element_count_guard_views((&moved_count).into(), 4),
             "the moved range's guards are over the moved count"
         );
         assert_ne!(
@@ -5430,12 +5430,20 @@ mod membership_needs_an_unwrapped_difference {
         let end = OldMachineTerm::add(index, OldMachineTerm::constant(4));
         assert!(
             !PureFactContext::new().pointer_in_range_by_shallow_fact_graph_with_width(
-                &pointer, &base, &start, &end, 4,
+                &pointer,
+                &base,
+                crate::kernel::assumptions::RangeBound::Old(&start),
+                crate::kernel::assumptions::RangeBound::Old(&end),
+                4,
             )
         );
         assert!(
             index_is_nonnegative(&bumped).pointer_in_range_by_shallow_fact_graph_with_width(
-                &pointer, &base, &start, &end, 4,
+                &pointer,
+                &base,
+                crate::kernel::assumptions::RangeBound::Old(&start),
+                crate::kernel::assumptions::RangeBound::Old(&end),
+                4,
             )
         );
     }
@@ -5460,16 +5468,16 @@ mod membership_needs_an_unwrapped_difference {
                 OldMachineTerm::subtract(index.clone(), OldMachineTerm::constant(1)),
                 0,
             ),
-            &start,
-            &end,
+            crate::kernel::assumptions::RangeBound::Old(&start),
+            crate::kernel::assumptions::RangeBound::Old(&end),
             &PureFactContext::new(),
         ));
         // The exact `i64` constant beside the index is not a residue and needs
         // no premise of its own.
         assert!(element_delta_in_range_by_affine_arithmetic(
             &delta(index, 3),
-            &start,
-            &end,
+            crate::kernel::assumptions::RangeBound::Old(&start),
+            crate::kernel::assumptions::RangeBound::Old(&end),
             &PureFactContext::new(),
         ));
     }

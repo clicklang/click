@@ -1766,15 +1766,23 @@ impl<'a> MachineOperandView<'a> {
     /// Compare with the written endpoint constructed by the int32 segment
     /// lowering, including its ordinary add-one reductions.
     pub(crate) fn is_int32_successor_of(self, start: Self) -> bool {
+        self.is_int32_sum_of(start, 1)
+    }
+
+    /// Whether this word is `start + length` as an int32 addition writes it.
+    pub(crate) fn is_int32_sum_of(self, start: Self, length: u32) -> bool {
         let format = MachineIntegerType::Int32;
         match start {
             Self::Old(start) => {
-                let end = OldMachineTerm::add(start.clone(), OldMachineTerm::constant(1));
+                let end = OldMachineTerm::add(start.clone(), OldMachineTerm::constant(length));
                 crate::kernel::machine_operand_syntax_cmp(self, MachineOperandView::Old(&end))
                     .is_eq()
             }
             Self::Shared(start) => {
-                let children = [start.clone(), KernelTerm::machine_word(format, 1)];
+                let children = [
+                    start.clone(),
+                    KernelTerm::machine_word(format, u128::from(length)),
+                ];
                 let sum = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Add,

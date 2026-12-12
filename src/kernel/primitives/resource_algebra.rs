@@ -13299,8 +13299,8 @@ fn memory_range_covered_by_some_route(
             assumptions.range_covered_by_fact_range(
                 required,
                 available.base(),
-                available.start(),
-                available.end(),
+                RangeBound::start_of(available),
+                RangeBound::end_of(available),
             )
         },
     )
