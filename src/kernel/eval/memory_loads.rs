@@ -3269,7 +3269,7 @@ fn canonicalized_pointer_value_from_int_cell(
             if let Some((_, address, _)) = word.written_read_parts() {
                 if purpose == LoadPurpose::VolatileProgram {
                     let (fresh, defining) = if let Some(read) = bits.written_read() {
-                        name_written_load(read)
+                        name_written_load(&read)
                     } else {
                         let native = word.try_written_predicate_operand().ok()?;
                         let read = WrittenMachineRead::from_word(native.into_owned()).ok()?;
@@ -6966,6 +6966,15 @@ pub(crate) fn canonical_machine_condition(
         Shared(KernelTerm),
         Written(OldMachineTerm),
     }
+    // A canonical read word of a descriptor format is its owned read, the
+    // one form every producer of that read interns.
+    let written = |word: OldMachineTerm| match WrittenMachineRead::from_word(word) {
+        Ok(read) => match KernelTerm::owned_read_descriptor(operator.format(), &read) {
+            Some(descriptor) => CanonicalOperand::Shared(descriptor),
+            None => CanonicalOperand::Written(read.into_word()),
+        },
+        Err(word) => CanonicalOperand::Written(word),
+    };
     let operands = operands.map(|operand| {
         use crate::kernel::memory_history::CanonicalReadValue;
         let format = operator.format();
@@ -6996,8 +7005,8 @@ pub(crate) fn canonical_machine_condition(
             Some(CanonicalReadValue::RetainedOperand(value)) => CanonicalOperand::Shared(
                 KernelTerm::written_machine_operand_view(format, value.operand_view()),
             ),
-            Some(CanonicalReadValue::Written(word)) => CanonicalOperand::Written(word),
-            None => CanonicalOperand::Written(canonical_term(&operand.written_predicate_operand())),
+            Some(CanonicalReadValue::Written(word)) => written(word),
+            None => written(canonical_term(&operand.written_predicate_operand())),
         }
     });
     Some(
@@ -13988,10 +13997,11 @@ mod structural_read_connective_tests {
             let read = WrittenMachineRead::named(point, Box::new(cell.clone()), LoadKind::Int32);
             assert!(read.is_registered_at_format(format));
             let root = KernelTerm::from_owned_machine_read(format, read.clone());
-            let Some(crate::kernel::IntegerReadForm::Slot(_, legacy)) = root.integer_read_form()
-            else {
-                panic!("expected a held predicate read");
-            };
+            assert!(matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
+            assert!(root.owned_integer_read().is_some());
             for operator in [
                 BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
                 BitvectorComparisonOp::Overflows(format, OverflowOperation::Add),
@@ -14004,15 +14014,23 @@ mod structural_read_connective_tests {
                 let exports = KernelTermExport::machine_export_count();
                 if matches!(operator, BitvectorComparisonOp::Overflows(..)) {
                     assert!(guard_mentions_a_memory_load(field.producer_view()));
-                    assert!(legacy.get().is_none());
+                    assert!(!root.has_cached_machine_leaf());
                 }
                 let actual = canonical_machine_condition(field.producer_view()).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert!(legacy.get().is_none());
+                assert!(!root.has_cached_machine_leaf());
 
+                // The canonical read word: its stored value, or the read
+                // itself, which a descriptor format holds as its descriptor.
                 let expected_read = canonical_term(&read.clone().into_word());
+                let descriptor = WrittenMachineRead::from_word(expected_read.clone())
+                    .ok()
+                    .and_then(|read| KernelTerm::owned_read_descriptor(format, &read));
                 let expected = operator.build_written([
-                    MachineOperandView::Old(&expected_read),
+                    match &descriptor {
+                        Some(descriptor) => MachineOperandView::Shared(descriptor),
+                        None => MachineOperandView::Old(&expected_read),
+                    },
                     MachineOperandView::Shared(&zero),
                 ]);
                 assert_eq!(actual.root(), expected.root());

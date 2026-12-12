@@ -2538,11 +2538,14 @@ impl KernelTerm {
     }
 
     /// The formats whose owned reads are interned as typed descriptors, not
-    /// written slots (P3: UInt64 in step 1, Int64 in step 3).
+    /// written slots (P3: UInt64 in step 1, Int64 in step 3, the 32-bit formats in step 4).
     pub(in crate::kernel) const fn owns_reads_as_descriptor(format: MachineIntegerType) -> bool {
         matches!(
             format,
-            MachineIntegerType::UInt64 | MachineIntegerType::Int64
+            MachineIntegerType::UInt64
+                | MachineIntegerType::Int64
+                | MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
         )
     }
 
@@ -2554,17 +2557,28 @@ impl KernelTerm {
         // its load decodes that format, the form `owned_integer_read` names.
         // Another decoding of the cell, and an inline block whose export
         // re-interns it (`Load::at_shared`), keep the written slot.
-        if Self::owns_reads_as_descriptor(format)
-            && LoadKind::of_type(format.program_type()) == Some(read.written_read_parts().2)
-            && read.written_read_parts().1.shared().export_keeps_handle()
-            && let Some(descriptor) = read.producer(format)
-        {
+        if let Some(descriptor) = Self::owned_read_descriptor(format, &read) {
             return descriptor;
         }
         Self::from_written_word_input(
             format,
             WrittenWordInput::Word(WrittenWordSlot::Read(read, OnceLock::new())),
         )
+    }
+
+    /// The typed descriptor of an owned read, when `format` owns its reads
+    /// as descriptors and the read decodes that format.
+    pub(in crate::kernel) fn owned_read_descriptor(
+        format: MachineIntegerType,
+        read: &WrittenMachineRead,
+    ) -> Option<Self> {
+        if !Self::owns_reads_as_descriptor(format)
+            || LoadKind::of_type(format.program_type()) != Some(read.written_read_parts().2)
+            || !read.written_read_parts().1.shared().export_keeps_handle()
+        {
+            return None;
+        }
+        read.producer(format)
     }
 
     pub(in crate::kernel::primitives) fn exact_written_scalar_atom(

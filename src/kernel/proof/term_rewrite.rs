@@ -13538,11 +13538,13 @@ mod tests {
                 KernelTerm::variable(KernelType::Program(ProgramType::Int32), other),
             ],
         );
+        // An owned 32-bit read is its typed descriptor.
         let output_is_empty = || {
-            let Some(IntegerReadForm::Slot(_, output)) = leaf.integer_read_form() else {
-                panic!("written read slot");
-            };
-            output.get().is_none()
+            assert!(matches!(
+                leaf.integer_read_form(),
+                Some(IntegerReadForm::Descriptor { .. })
+            ));
+            !leaf.has_cached_machine_leaf()
         };
         let [root, sum] = [leaf.clone(), sum]
             .map(|term| SharedMachineIntegerTerm::from_shared(format, term).unwrap());

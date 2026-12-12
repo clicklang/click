@@ -2584,7 +2584,7 @@ impl StoredProgramPayload {
         match word.written_read() {
             Some(read) => Self::from_written_read(
                 crate::kernel::primitives::RetainedWrittenInteger::<SIGNED, BITS>::FORMAT,
-                read.clone(),
+                read.into_owned(),
             ),
             None => Self::Value(ExecutionValue::Shared(word.operand_root().clone())),
         }
@@ -2592,14 +2592,22 @@ impl StoredProgramPayload {
 
     fn from_retained_word(value: ProgramValue) -> Self {
         let (carrier, read) = match &value {
-            ProgramValue::Int32(word) => (MachineIntegerType::Int32, word.written_read()),
-            ProgramValue::UInt32(word) => (MachineIntegerType::UInt32, word.written_read()),
-            ProgramValue::Int64(word) => (MachineIntegerType::Int64, word.written_read()),
-            ProgramValue::UInt64(word) => (MachineIntegerType::UInt64, word.written_read()),
+            ProgramValue::Int32(word) => (
+                MachineIntegerType::Int32,
+                word.written_read().map(std::borrow::Cow::into_owned),
+            ),
+            ProgramValue::UInt32(word) => (
+                MachineIntegerType::UInt32,
+                word.written_read().map(std::borrow::Cow::into_owned),
+            ),
+            ProgramValue::Int64(word) => (MachineIntegerType::Int64, word.written_read().cloned()),
+            ProgramValue::UInt64(word) => {
+                (MachineIntegerType::UInt64, word.written_read().cloned())
+            }
             _ => unreachable!("retained 32- or 64-bit integer"),
         };
         match read {
-            Some(read) => Self::from_written_read(carrier, read.clone()),
+            Some(read) => Self::from_written_read(carrier, read),
             None => Self::Value(value.into()),
         }
     }
