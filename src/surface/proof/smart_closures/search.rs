@@ -376,6 +376,147 @@ fn field_at_two_points<'a>(
 }
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+    /// Reuse the footprint index rather than guessing the protected range
+    /// from the spelling of a read. Each candidate still has to prove the
+    /// focused observation with the ordinary preserve step.
+    fn try_footprint_observation(
+        input: &Proof<'a>,
+        listed: Option<&[CitedPremise]>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_footprint_observation");
+        let Some(goal) = input.goal() else {
+            return Ok(None);
+        };
+        let mut regions = Vec::new();
+        let Some(target) = input.surface_goal() else {
+            return Ok(None);
+        };
+        match target {
+            SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => {
+                for term in [left, right] {
+                    if let SyntaxTerm::At {
+                        selector: ProgramPointSelector::ProgramPoint(point),
+                        ..
+                    } = term
+                    {
+                        regions.push(point.region.clone());
+                    }
+                }
+            }
+            _ if matches!(
+                goal,
+                Proposition::MemoryReadDefined { .. } | Proposition::MemoryLoadable { .. }
+            ) => {}
+            _ => return Ok(None),
+        }
+        let facts = input.facts().implicit_transport_assumptions();
+        if listed.is_none() && !facts.has_nonmemory_separations() {
+            return Ok(None);
+        }
+        let Some(view) = input.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let records = view.fixed_state.recorded_states;
+        let attempt = |surface: &SyntaxProposition| {
+            attempt::candidate_outcome(
+                input
+                    .driver()
+                    .apply_step(ProofStep::Preserve(surface.clone())),
+            )
+        };
+        if let Some(cited) = listed {
+            for premise in cited {
+                let Proposition::ResourceSeparate { left, right } = &premise.kernel else {
+                    continue;
+                };
+                if !matches!(left.as_ref(), Resource::Footprint(_))
+                    && !matches!(right.as_ref(), Resource::Footprint(_))
+                {
+                    continue;
+                }
+                // A preserve step can also consult entry definedness,
+                // viewability or containment. Require every such lookup
+                // to succeed using only the listed premises.
+                let _reads = crate::kernel::TransportReadScope::enter();
+                let fields = crate::kernel::TransportFieldScope::enter();
+                if input
+                    .lower_surface_proposition_direct(target, "preserve goal")
+                    .is_err()
+                {
+                    continue;
+                }
+                let Ok(field) = fields.selected() else {
+                    continue;
+                };
+                if crate::kernel::proof::preservation::apply(
+                    &premise.kernel,
+                    field,
+                    goal,
+                    Some(view.fixed_state.state),
+                    |fact| {
+                        cited
+                            .iter()
+                            .any(|p| p.kernel == *fact && input.facts().contains(fact))
+                    },
+                )
+                .is_ok()
+                    && let Some(closed) = attempt(&premise.spelling)?
+                {
+                    return Ok(Some(closed));
+                }
+            }
+            return Ok(None);
+        }
+        let Some(context) = input.context_surface_propositions() else {
+            return Ok(None);
+        };
+        if let Some(index) = records.latest_statement() {
+            regions.push(CodeRegionRef::Region(index));
+        }
+        if let Some(region) = records.region_writing_memory(&crate::kernel::intern_memory_ref(
+            view.fixed_state.state.memory(),
+        )) {
+            regions.push(region.clone());
+        }
+        let mut seen = BTreeSet::new();
+        for region in regions {
+            let Ok(footprint) = records.footprint(&region) else {
+                continue;
+            };
+            if !seen.insert(footprint.clone()) {
+                continue;
+            }
+            for fact in facts.footprint_separations(&footprint) {
+                crate::instrumentation::record_deterministic_work(1);
+                for surface in input
+                    .local_surface_facts()
+                    .surfaces(fact)
+                    .chain(context.surfaces(fact))
+                {
+                    if matches!(
+                        surface,
+                        SyntaxProposition::Separate {
+                            left: ResourceSubject::Footprint(_),
+                            ..
+                        } | SyntaxProposition::Separate {
+                            right: ResourceSubject::Footprint(_),
+                            ..
+                        }
+                    ) && let Some(closed) = attempt(surface)?
+                    {
+                        return Ok(Some(closed));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Try a goal-local computation or a checked derivation over selected
     /// premises. A missing list permits only goal-local computation.
     /// A read through one pointer of a cited pointer equality, where memory
@@ -3379,6 +3520,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && search_input.facts().refutes_equality_goal(goal)
         {
             return Ok(None);
+        }
+        if let Some(proof) = Self::try_footprint_observation(search_input, None)? {
+            scope.succeed();
+            return Ok(Some(proof));
         }
         if let Some(proof) =
             Self::try_loaded_array_frame(search_input, MAX_TRANSPORT_SOURCE_POINTS)?
@@ -13964,6 +14109,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A spelling that does not lower here cites nothing; the strategies
         // below then have no premises to use.
         if let Some(cited) = cited {
+            if let Ok(Some(closed)) = Self::try_footprint_observation(search_input, Some(cited)) {
+                return Some(closed);
+            }
             if let Ok(Some(closed)) = Self::try_widened_unsigned_sum_using(search_input, cited) {
                 return Some(closed);
             }

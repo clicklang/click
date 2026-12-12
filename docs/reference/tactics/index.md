@@ -1629,6 +1629,14 @@ The design goal is to find a single visible theorem application when its conclus
 and premises directly match the goal and the cited facts. The supported matching
 fragment and search budget are described below.
 
+For a [preservation](#preservation) step, list the footprint separation
+in either order. Include any needed entry definedness, entry viewability
+or symbolic containment fact. For example, after a store to a separate
+cell, prove `defined(*p)` with
+`deduce(separate(statement(0).footprint, memory(*p)), at(statement(0).entry, defined(*p)));`.
+See the [checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_preserves_a_separated_observation.md)
+and [missing entry fact](https://github.com/clicklang/click/blob/master/mdtests/deduce_preservation_requires_listed_definedness.md).
+
 The listed premises must supply the branch condition. The rejection fixture
 `mdtests/deduce_rejects_ambient_condition.md` shows a condition held in
 the surrounding proof and omitted from the list.
@@ -2171,7 +2179,24 @@ planning again.
 
 **Form:** `preserve(resource, region);`
 
-A simple tactic for read equality, read definedness, or range viewability.
+Once the footprint separation is established, try `close()` or the
+implicit closer. For example, after a store to `a[i]`, with the following
+separation proved, the second `have` can use it directly.
+
+<!-- verified-example: mdtests/close_preserves_a_separated_observation.md -->
+```click
+have separate(memory(a[m]), statement(0).footprint);
+have at(statement(0).exit, a[m]) == at(statement(0).entry, a[m]);
+```
+
+Search looks up separations for the regions named by the comparison,
+the latest statement and the region that wrote the current memory.
+It tries the checked rule below for each candidate. Expansion records
+a successful application as `preserve`. You can also select the resource
+and region yourself, including for an earlier transition.
+See [the checked endpoint example](https://github.com/clicklang/click/blob/master/mdtests/close_preserves_a_separated_observation.md).
+
+The simple tactic proves read equality, read definedness, or range viewability.
 Select the resource and the recorded region across which to preserve it. Use
 `have` to establish the exact fact `separate(region.footprint, resource)` in
 either order. For evidence at a saved snapshot, write
