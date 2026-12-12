@@ -742,6 +742,9 @@ struct NodeKeyData {
     machine_folds: bool,
     machine_matches: bool,
     plain_machine_without_binders: bool,
+    /// Whether a quantifier, match arm, fold or algebraic binder variable
+    /// occurs below this node, through its immediate operands only.
+    mentions_binder: bool,
     machine_constant: OnceLock<Option<KernelMachineLiteral>>,
     /// The memory arena an address observation belongs to. A machine
     /// observation of an address is interned per arena
@@ -1298,7 +1301,10 @@ impl NodeKey {
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
             _ => OnceLock::from(machine::constant_reading(&node)),
         };
+        let mentions_binder = matches!(&node, KernelTermNode::Variable(variable) if variable.is_binder())
+            || node_children(&node).iter().any(KernelTerm::mentions_binder);
         Self(Arc::new(NodeKeyData {
+            mentions_binder,
             machine_constant,
             arena,
             declared,
@@ -1344,6 +1350,44 @@ impl NodeKey {
             ty,
             node,
         }))
+    }
+}
+
+/// Immediate expression operands; unmigrated leaves remain opaque.
+fn node_children(node: &KernelTermNode) -> &[KernelTerm] {
+    match node {
+        KernelTermNode::ObservedPointer(value) => std::slice::from_ref(value.source()),
+        KernelTermNode::Fold(fold) => &fold.arguments,
+        KernelTermNode::Match(matched) => &matched.arguments,
+        KernelTermNode::Constructor(constructor) => &constructor.fields,
+        KernelTermNode::AlgebraicCall(call) => &call.arguments,
+        KernelTermNode::FloatCall(call) => &call.arguments,
+        KernelTermNode::IntegerOperation { arguments, .. }
+        | KernelTermNode::MachineWordCall { arguments, .. }
+        | KernelTermNode::Call { arguments, .. } => arguments,
+        KernelTermNode::MachineBinary { arguments, .. }
+        | KernelTermNode::FloatBinary { arguments, .. }
+        | KernelTermNode::FloatIdentity { arguments, .. }
+        | KernelTermNode::FloatCompare { arguments, .. }
+        | KernelTermNode::BoolOverflow { arguments, .. }
+        | KernelTermNode::BoolCompare { arguments, .. }
+        | KernelTermNode::IntegerCompare { arguments, .. }
+        | KernelTermNode::AlgebraicEqual { arguments }
+        | KernelTermNode::BoolEqual { arguments } => arguments,
+        KernelTermNode::BoolIf { arguments }
+        | KernelTermNode::AlgebraicIf { arguments }
+        | KernelTermNode::IntegerIf { arguments }
+        | KernelTermNode::MachineIf { arguments } => arguments,
+        KernelTermNode::BoolCast { operand, .. }
+        | KernelTermNode::ProgramParameter { operand }
+        | KernelTermNode::FloatConvert { operand, .. }
+        | KernelTermNode::FloatNegate { operand }
+        | KernelTermNode::FloatClassify { operand, .. }
+        | KernelTermNode::IntegerToMachine { operand, .. }
+        | KernelTermNode::MachineObservation { operand, .. }
+        | KernelTermNode::MachineUnary { operand, .. }
+        | KernelTermNode::MachineCast { operand, .. } => std::slice::from_ref(operand),
+        _ => &[],
     }
 }
 
@@ -2188,40 +2232,13 @@ impl KernelTerm {
     }
     /// Immediate expression operands; unmigrated leaves remain opaque.
     pub fn children(&self) -> &[Self] {
-        match self.node() {
-            KernelTermNode::ObservedPointer(value) => std::slice::from_ref(value.source()),
-            KernelTermNode::Fold(fold) => &fold.arguments,
-            KernelTermNode::Match(matched) => &matched.arguments,
-            KernelTermNode::Constructor(constructor) => &constructor.fields,
-            KernelTermNode::AlgebraicCall(call) => &call.arguments,
-            KernelTermNode::FloatCall(call) => &call.arguments,
-            KernelTermNode::IntegerOperation { arguments, .. }
-            | KernelTermNode::MachineWordCall { arguments, .. }
-            | KernelTermNode::Call { arguments, .. } => arguments,
-            KernelTermNode::MachineBinary { arguments, .. }
-            | KernelTermNode::FloatBinary { arguments, .. }
-            | KernelTermNode::FloatIdentity { arguments, .. }
-            | KernelTermNode::FloatCompare { arguments, .. }
-            | KernelTermNode::BoolOverflow { arguments, .. }
-            | KernelTermNode::BoolCompare { arguments, .. }
-            | KernelTermNode::IntegerCompare { arguments, .. }
-            | KernelTermNode::AlgebraicEqual { arguments }
-            | KernelTermNode::BoolEqual { arguments } => arguments,
-            KernelTermNode::BoolIf { arguments }
-            | KernelTermNode::AlgebraicIf { arguments }
-            | KernelTermNode::IntegerIf { arguments }
-            | KernelTermNode::MachineIf { arguments } => arguments,
-            KernelTermNode::BoolCast { operand, .. }
-            | KernelTermNode::ProgramParameter { operand }
-            | KernelTermNode::FloatConvert { operand, .. }
-            | KernelTermNode::FloatNegate { operand }
-            | KernelTermNode::FloatClassify { operand, .. }
-            | KernelTermNode::IntegerToMachine { operand, .. }
-            | KernelTermNode::MachineObservation { operand, .. }
-            | KernelTermNode::MachineUnary { operand, .. }
-            | KernelTermNode::MachineCast { operand, .. } => std::slice::from_ref(operand),
-            _ => &[],
-        }
+        node_children(self.node())
+    }
+
+    /// Whether a binder variable occurs among this term's operands
+    /// (see [`Self::children`]); cached on the node.
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.key.0.mentions_binder
     }
 
     pub(crate) fn bool_cast(

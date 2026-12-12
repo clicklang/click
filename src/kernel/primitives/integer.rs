@@ -1495,7 +1495,50 @@ impl SharedMachineIntegerTerm {
             return shared;
         }
         let identity = Self::intern_native_identity(ty, &value);
+        if matches!(value, OldMachineTerm::ClickFunctionApplication { .. }) {
+            // The call operand retains its supplied word (`click_call_operand`).
+            return identity;
+        }
         Self::with_exact_word(identity, value)
+    }
+
+    /// A Click function call keeps its native identity but is stored as its
+    /// shared call root, built once by the common call constructor, with the
+    /// supplied word retained as its spelling. It is never a written operand.
+    fn click_call_operand(
+        ty: MachineIntegerType,
+        value: &OldMachineTerm,
+    ) -> Option<MachineIntegerOperand> {
+        let OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } = value
+        else {
+            return None;
+        };
+        let root = KernelTermImport::default().machine_call(
+            ty,
+            &SharedPureApplication::intern_carried(
+                name.clone(),
+                arguments.clone(),
+                declared.clone(),
+            ),
+        );
+        // TODO(click-call binders): a call whose arguments name a fold, match
+        // or quantifier binder stays written until the stored root can be
+        // raised under its binders' names.
+        if root.mentions_binder() {
+            return None;
+        }
+        let (_, erased) = MachineIntegerSourceKey::shared_with_root(ty, &root);
+        let structural = OnceLock::new();
+        let _ = structural.set(MachineWordSpelling::supplied(value.clone()));
+        Some(MachineIntegerOperand::Shared {
+            root: TypedRoot::new(root, erased),
+            native_source: OnceLock::new(),
+            structural,
+        })
     }
 
     /// Use the same structural index key as a native arithmetic import
@@ -2073,6 +2116,9 @@ impl SharedMachineIntegerTerm {
         }
         let key = MachineIntegerKey::indexed_native(ty, value)
             .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
+        if let Some(operand) = Self::click_call_operand(ty, value) {
+            return Self::intern_key(key, || operand);
+        }
         Self::intern_written(key, || value.clone())
     }
 
@@ -4178,6 +4224,59 @@ impl StoredConditionTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_call_keeps_its_native_identity_and_stores_its_call_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let declared = crate::kernel::DeclaredResultType::int32();
+        let application = SharedPureApplication::intern_declared(
+            "stored_click_call".into(),
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_variable_value(997_731),
+            )],
+            declared.clone(),
+        );
+        let ty = MachineIntegerType::Int32;
+        let expected = SharedMachineIntegerTerm::from_shared(
+            ty,
+            KernelTermImport::default().machine_call(ty, &application),
+        )
+        .expect("call root");
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: application.name().to_owned(),
+            arguments: application.arguments().to_vec(),
+            declared,
+        };
+        let stored_call = SharedMachineIntegerTerm::intern_native_identity(ty, &word);
+        for stored in [
+            stored_call.clone(),
+            SharedMachineIntegerTerm::index(ty, word.clone()),
+            SharedMachineIntegerTerm::intern_native_identity(ty, &word),
+        ] {
+            assert_eq!(stored.id(), stored_call.id());
+            assert_eq!(stored.shared_operand(), expected.shared_operand());
+            assert!(matches!(
+                stored.operand_view(),
+                MachineOperandView::Shared(_)
+            ));
+            assert_eq!(stored.retained_written_operand(), Some(&word));
+        }
+    }
+
+    #[test]
+    fn a_click_call_of_a_fold_binder_stays_written() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "binder_click_call".into(),
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
+                OldMachineTerm::var(Variable::spec_fold_binder(0)),
+            ))],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
+        let stored =
+            SharedMachineIntegerTerm::intern_native_identity(MachineIntegerType::Int32, &word);
+        assert!(matches!(stored.operand_view(), MachineOperandView::Old(_)));
+    }
 
     #[test]
     fn rebuild_mixed_application_slots_preserves_order_carriers_and_producers() {

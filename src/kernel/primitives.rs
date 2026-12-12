@@ -709,6 +709,19 @@ impl Variable {
         !self.element_count && self.origin == VariableOrigin::Witness
     }
 
+    /// Whether a quantifier, match arm, specification fold or algebraic
+    /// pattern binds this variable.
+    pub(in crate::kernel) fn is_binder(&self) -> bool {
+        !self.element_count
+            && matches!(
+                self.origin,
+                VariableOrigin::Bound
+                    | VariableOrigin::MatchBinder
+                    | VariableOrigin::SpecFoldBinder
+                    | VariableOrigin::Produced(Producer::AlgebraicBinder)
+            )
+    }
+
     /// Whether this is a match arm's binder.
     #[cfg(test)]
     pub(in crate::kernel) fn is_match_binder(&self) -> bool {
