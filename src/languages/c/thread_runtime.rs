@@ -1,11 +1,12 @@
 //! Explicit C thread-runtime assumptions. The modeled binding is a conditional
 //! client-verification profile; no native pthread implementation is certified.
 
+use crate::kernel::{
+    CExpression, CFunctionContractInterface, CParameter, CResourceAccessMode, CResourceQuantity,
+    CResourceSnapshot, CResourceSpec, CResourceTerm, CResourceTransferRole, CType, Variable,
+};
 use sha2::{Digest, Sha256};
 
-/// The resource interface planned for the four selected pthread mutex calls.
-/// This describes contract binders; it does not implement a `CFunction`
-/// contract or authorize any resource transfer in the verifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MutexOperation {
     Init,
@@ -17,53 +18,140 @@ pub enum MutexOperation {
 impl MutexOperation {
     pub const ALL: [Self; 4] = [Self::Init, Self::Lock, Self::Unlock, Self::Destroy];
 
-    pub fn for_function_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|operation| operation.descriptor().function_name == name)
+    pub(crate) fn for_function_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.name() == name)
     }
 
-    pub const fn descriptor(self) -> &'static MutexContractDescriptor {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::Init => &MUTEX_INIT_CONTRACT,
-            Self::Lock => &MUTEX_LOCK_CONTRACT,
-            Self::Unlock => &MUTEX_UNLOCK_CONTRACT,
-            Self::Destroy => &MUTEX_DESTROY_CONTRACT,
+            Self::Init => "pthread_mutex_init",
+            Self::Lock => "pthread_mutex_lock",
+            Self::Unlock => "pthread_mutex_unlock",
+            Self::Destroy => "pthread_mutex_destroy",
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MutexResourceRole {
-    Storage,
-    Lifetime,
-    Access,
-    Guard,
-    State,
-}
+    /// The named authority part of the runtime contract. Storage, return
+    /// values and synchronization are still handled by the trusted transition.
+    /// Never apply this partial interface as a standalone extern assumption.
+    pub(crate) fn interface(self) -> &'static CFunctionContractInterface {
+        use std::sync::OnceLock;
+        static INTERFACES: [OnceLock<CFunctionContractInterface>; MutexOperation::ALL.len()] =
+            [const { OnceLock::new() }; MutexOperation::ALL.len()];
+        INTERFACES[self as usize].get_or_init(|| self.build_interface())
+    }
 
-impl MutexResourceRole {
-    pub const fn name(self) -> &'static str {
+    fn build_interface(self) -> CFunctionContractInterface {
+        use CResourceSnapshot::{Current, Entry, Post};
+        use CResourceTransferRole::{Borrow, Consume, Produce};
+        let mut parameters = vec![CParameter::new("mutex", CType::VoidPointer)];
+        if self == Self::Init {
+            parameters.push(
+                CParameter::new("attributes", CType::VoidPointer).with_pointee_constant(true),
+            );
+        }
+        let mut interface = CFunctionContractInterface::new(CType::Int32, parameters);
+        interface.opaque_contract_supported = false;
+        let mutex = || Box::new(CExpression::Variable("mutex".into()));
+        let authority = |term, role, id, name: &str| {
+            CResourceSpec::new(
+                term,
+                CResourceAccessMode::Own,
+                CResourceQuantity::One,
+                role,
+                if role == Produce { Post } else { Entry },
+            )
+            .and_then(|spec| spec.with_mutex_authority_binding(Variable(id), name.into()))
+            .expect("valid modeled mutex authority")
+        };
         match self {
-            Self::Storage => "storage",
-            Self::Lifetime => "lifetime",
-            Self::Access => "access",
-            Self::Guard => "guard",
-            Self::State => "state",
+            Self::Init => interface.resource_ensures.push(authority(
+                CResourceTerm::MutexLive {
+                    mutex: mutex(),
+                    snapshot: Current,
+                },
+                Produce,
+                MUTEX_INIT_LIFETIME_BINDER_ID,
+                "lifetime",
+            )),
+            Self::Destroy => interface.resource_requires.push(authority(
+                CResourceTerm::MutexLive {
+                    mutex: mutex(),
+                    snapshot: Current,
+                },
+                Consume,
+                MUTEX_DESTROY_LIFETIME_BINDER_ID,
+                "lifetime",
+            )),
+            Self::Lock | Self::Unlock => {
+                let acquiring = self == Self::Lock;
+                let access = authority(
+                    CResourceTerm::MutexUse {
+                        mutex: mutex(),
+                        snapshot: Current,
+                        protected: None,
+                    },
+                    Borrow,
+                    if acquiring {
+                        MUTEX_LOCK_ACCESS_BINDER_ID
+                    } else {
+                        MUTEX_UNLOCK_ACCESS_BINDER_ID
+                    },
+                    "access",
+                );
+                interface.resource_requires.push(access.clone());
+                interface.resource_ensures.push(access);
+                let guard = CResourceTerm::MutexGuard {
+                    mutex: mutex(),
+                    snapshot: Current,
+                };
+                if acquiring {
+                    interface.resource_ensures.push(authority(
+                        guard,
+                        Produce,
+                        MUTEX_LOCK_GUARD_BINDER_ID,
+                        "guard",
+                    ));
+                } else {
+                    interface.resource_requires.push(authority(
+                        guard,
+                        Consume,
+                        MUTEX_UNLOCK_GUARD_BINDER_ID,
+                        "guard",
+                    ));
+                }
+            }
+        }
+        interface
+    }
+
+    /// A borrowed ensure returns the input, without declaring another binder.
+    pub(crate) fn authorities(self) -> impl Iterator<Item = &'static CResourceSpec> {
+        let interface = self.interface();
+        interface.resource_requires().iter().chain(
+            interface
+                .resource_ensures()
+                .iter()
+                .filter(|spec| spec.role() == CResourceTransferRole::Produce),
+        )
+    }
+
+    /// The protected resource has no concrete schema until the caller
+    /// supplies it. Keep its binder separate until contracts can quantify
+    /// over resource types.
+    pub(crate) fn state_binding(self) -> Option<(Variable, CResourceTransferRole)> {
+        use CResourceTransferRole::{Consume, Produce};
+        match self {
+            Self::Init => Some((Variable(MUTEX_INIT_STATE_BINDER_ID), Consume)),
+            Self::Lock => Some((Variable(MUTEX_LOCK_STATE_BINDER_ID), Produce)),
+            Self::Unlock => Some((Variable(MUTEX_UNLOCK_STATE_BINDER_ID), Consume)),
+            Self::Destroy => None,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MutexBinderMode {
-    Own,
-    Consume,
-    Produce,
 }
 
 /// Stable identities for contract-local binders. The init state identity
 /// preserves the binder already used by the current publication transport.
-pub const MUTEX_INIT_STORAGE_BINDER_ID: u64 = u64::MAX - 2;
 pub const MUTEX_INIT_STATE_BINDER_ID: u64 = u64::MAX - 1;
 pub const MUTEX_INIT_LIFETIME_BINDER_ID: u64 = u64::MAX - 3;
 pub const MUTEX_LOCK_ACCESS_BINDER_ID: u64 = u64::MAX - 4;
@@ -73,8 +161,6 @@ pub const MUTEX_UNLOCK_ACCESS_BINDER_ID: u64 = u64::MAX - 7;
 pub const MUTEX_UNLOCK_GUARD_BINDER_ID: u64 = u64::MAX - 8;
 pub const MUTEX_UNLOCK_STATE_BINDER_ID: u64 = u64::MAX - 9;
 pub const MUTEX_DESTROY_LIFETIME_BINDER_ID: u64 = u64::MAX - 10;
-pub const MUTEX_DESTROY_STORAGE_BINDER_ID: u64 = u64::MAX - 11;
-pub const MUTEX_DESTROY_STATE_BINDER_ID: u64 = u64::MAX - 12;
 /// The resource type an `atomic_init` call publishes through its flag.
 pub const ATOMIC_INIT_PAYLOAD_BINDER_ID: u64 = u64::MAX - 13;
 
@@ -92,10 +178,10 @@ pub const PUBLICATION_OPERATIONS: [&str; 3] =
 pub const MODELED_PTHREAD_FUNCTIONS: [&str; 6] = [
     "pthread_create",
     "pthread_join",
-    MUTEX_INIT_CONTRACT.function_name,
-    MUTEX_LOCK_CONTRACT.function_name,
-    MUTEX_UNLOCK_CONTRACT.function_name,
-    MUTEX_DESTROY_CONTRACT.function_name,
+    MutexOperation::Init.name(),
+    MutexOperation::Lock.name(),
+    MutexOperation::Unlock.name(),
+    MutexOperation::Destroy.name(),
 ];
 
 pub fn is_modeled_pthread_function(name: &str) -> bool {
@@ -108,162 +194,6 @@ pub fn is_publication_operation(name: &str) -> bool {
         ATOMIC_INIT_NAME | ATOMIC_STORE_NAME | ATOMIC_LOAD_NAME
     )
 }
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MutexResourceBinder {
-    pub identity: u64,
-    pub role: MutexResourceRole,
-    pub mode: MutexBinderMode,
-    /// Only implemented binders may participate in current named transport.
-    /// Other entries describe the planned contract without enabling it.
-    pub implemented: bool,
-}
-
-impl MutexResourceBinder {
-    pub const fn name(self) -> &'static str {
-        self.role.name()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MutexContractDescriptor {
-    pub function_name: &'static str,
-    pub arity: usize,
-    pub binders: &'static [MutexResourceBinder],
-}
-
-impl MutexContractDescriptor {
-    pub fn binder_by_name(&self, name: &str) -> Option<&MutexResourceBinder> {
-        self.binders.iter().find(|binder| binder.name() == name)
-    }
-
-    pub fn binder_by_id(&self, identity: u64) -> Option<&MutexResourceBinder> {
-        self.binders
-            .iter()
-            .find(|binder| binder.identity == identity)
-    }
-
-    pub fn binder_by_role(&self, role: MutexResourceRole) -> Option<&MutexResourceBinder> {
-        self.binders.iter().find(|binder| binder.role == role)
-    }
-
-    /// The staged projection accepted by ordinary named-binder validation.
-    /// Currently initialization's consumed `state` and produced `lifetime`,
-    /// and destruction's consumed `lifetime`, are implemented.
-    pub fn implemented_binders(&self) -> impl Iterator<Item = &MutexResourceBinder> {
-        self.binders.iter().filter(|binder| binder.implemented)
-    }
-
-    pub fn implemented_binder_by_name(&self, name: &str) -> Option<&MutexResourceBinder> {
-        self.binder_by_name(name)
-            .filter(|binder| binder.implemented)
-    }
-}
-
-const INIT_BINDERS: [MutexResourceBinder; 3] = [
-    MutexResourceBinder {
-        identity: MUTEX_INIT_STORAGE_BINDER_ID,
-        role: MutexResourceRole::Storage,
-        mode: MutexBinderMode::Consume,
-        implemented: false,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_INIT_STATE_BINDER_ID,
-        role: MutexResourceRole::State,
-        mode: MutexBinderMode::Consume,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_INIT_LIFETIME_BINDER_ID,
-        role: MutexResourceRole::Lifetime,
-        mode: MutexBinderMode::Produce,
-        implemented: true,
-    },
-];
-
-const LOCK_BINDERS: [MutexResourceBinder; 3] = [
-    MutexResourceBinder {
-        identity: MUTEX_LOCK_ACCESS_BINDER_ID,
-        role: MutexResourceRole::Access,
-        mode: MutexBinderMode::Own,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_LOCK_GUARD_BINDER_ID,
-        role: MutexResourceRole::Guard,
-        mode: MutexBinderMode::Produce,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_LOCK_STATE_BINDER_ID,
-        role: MutexResourceRole::State,
-        mode: MutexBinderMode::Produce,
-        implemented: true,
-    },
-];
-
-const UNLOCK_BINDERS: [MutexResourceBinder; 3] = [
-    MutexResourceBinder {
-        identity: MUTEX_UNLOCK_ACCESS_BINDER_ID,
-        role: MutexResourceRole::Access,
-        mode: MutexBinderMode::Own,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_UNLOCK_GUARD_BINDER_ID,
-        role: MutexResourceRole::Guard,
-        mode: MutexBinderMode::Consume,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_UNLOCK_STATE_BINDER_ID,
-        role: MutexResourceRole::State,
-        mode: MutexBinderMode::Consume,
-        implemented: true,
-    },
-];
-
-const DESTROY_BINDERS: [MutexResourceBinder; 3] = [
-    MutexResourceBinder {
-        identity: MUTEX_DESTROY_LIFETIME_BINDER_ID,
-        role: MutexResourceRole::Lifetime,
-        mode: MutexBinderMode::Consume,
-        implemented: true,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_DESTROY_STORAGE_BINDER_ID,
-        role: MutexResourceRole::Storage,
-        mode: MutexBinderMode::Produce,
-        implemented: false,
-    },
-    MutexResourceBinder {
-        identity: MUTEX_DESTROY_STATE_BINDER_ID,
-        role: MutexResourceRole::State,
-        mode: MutexBinderMode::Produce,
-        implemented: false,
-    },
-];
-
-pub const MUTEX_INIT_CONTRACT: MutexContractDescriptor = MutexContractDescriptor {
-    function_name: "pthread_mutex_init",
-    arity: 2,
-    binders: &INIT_BINDERS,
-};
-pub const MUTEX_LOCK_CONTRACT: MutexContractDescriptor = MutexContractDescriptor {
-    function_name: "pthread_mutex_lock",
-    arity: 1,
-    binders: &LOCK_BINDERS,
-};
-pub const MUTEX_UNLOCK_CONTRACT: MutexContractDescriptor = MutexContractDescriptor {
-    function_name: "pthread_mutex_unlock",
-    arity: 1,
-    binders: &UNLOCK_BINDERS,
-};
-pub const MUTEX_DESTROY_CONTRACT: MutexContractDescriptor = MutexContractDescriptor {
-    function_name: "pthread_mutex_destroy",
-    arity: 1,
-    binders: &DESTROY_BINDERS,
-};
 
 /// Retained identity of the selected pthread declarations and trusted
 /// modeled specification. A verifier attaches this only after checking
@@ -305,12 +235,12 @@ impl ModeledPthreadBinding {
             .into(),
             create_name: "pthread_create",
             join_name: "pthread_join",
-            mutex_init_name: "pthread_mutex_init",
-            mutex_lock_name: "pthread_mutex_lock",
-            mutex_unlock_name: "pthread_mutex_unlock",
+            mutex_init_name: MutexOperation::Init.name(),
+            mutex_lock_name: MutexOperation::Lock.name(),
+            mutex_unlock_name: MutexOperation::Unlock.name(),
             mutex_storage_bytes: 40,
             mutex_storage_alignment: 8,
-            mutex_destroy_name: "pthread_mutex_destroy",
+            mutex_destroy_name: MutexOperation::Destroy.name(),
             requires_null_attributes: true,
             requires_direct_worker: true,
             requires_null_join_result: true,
@@ -408,109 +338,89 @@ mod assumption_tests {
 
 #[cfg(test)]
 mod mutex_contract_tests {
-    use super::{MutexBinderMode as Mode, MutexOperation as Op, MutexResourceRole as Role, *};
-    use std::collections::BTreeSet;
+    use super::*;
+    use CResourceTransferRole::{Borrow, Consume, Produce};
+    use MutexOperation::{Destroy, Init, Lock, Unlock};
 
     #[test]
-    fn planned_contracts_have_stable_distinct_binders() {
-        let expected: [(Op, &str, usize, &[(Role, Mode, u64)]); 4] = [
-            (
-                Op::Init,
-                "pthread_mutex_init",
-                2,
-                &[
-                    (Role::Storage, Mode::Consume, u64::MAX - 2),
-                    (Role::State, Mode::Consume, MUTEX_INIT_STATE_BINDER_ID),
-                    (Role::Lifetime, Mode::Produce, u64::MAX - 3),
-                ],
-            ),
-            (
-                Op::Lock,
-                "pthread_mutex_lock",
-                1,
-                &[
-                    (Role::Access, Mode::Own, u64::MAX - 4),
-                    (Role::Guard, Mode::Produce, u64::MAX - 5),
-                    (Role::State, Mode::Produce, u64::MAX - 6),
-                ],
-            ),
-            (
-                Op::Unlock,
-                "pthread_mutex_unlock",
-                1,
-                &[
-                    (Role::Access, Mode::Own, u64::MAX - 7),
-                    (Role::Guard, Mode::Consume, u64::MAX - 8),
-                    (Role::State, Mode::Consume, u64::MAX - 9),
-                ],
-            ),
-            (
-                Op::Destroy,
-                "pthread_mutex_destroy",
-                1,
-                &[
-                    (Role::Lifetime, Mode::Consume, u64::MAX - 10),
-                    (Role::Storage, Mode::Produce, u64::MAX - 11),
-                    (Role::State, Mode::Produce, u64::MAX - 12),
-                ],
-            ),
-        ];
-        let mut identities = BTreeSet::new();
-        for (operation, function_name, arity, binders) in expected {
-            let descriptor = operation.descriptor();
-            assert_eq!(Op::for_function_name(function_name), Some(operation));
-            assert_eq!(descriptor.function_name, function_name);
-            assert_eq!(descriptor.arity, arity);
-            assert_eq!(descriptor.binders.len(), binders.len());
-            for &(role, mode, identity) in binders {
-                let binder = descriptor.binder_by_role(role).unwrap();
-                assert_eq!(
-                    (binder.role, binder.mode, binder.identity),
-                    (role, mode, identity)
-                );
-                assert_eq!(descriptor.binder_by_name(role.name()), Some(binder));
-                assert_eq!(descriptor.binder_by_id(identity), Some(binder));
-                assert!(identities.insert(identity));
-            }
+    fn mutex_contracts_borrow_access_and_transfer_lifetimes_and_guards() {
+        use crate::kernel::ResourceFamily::{MutexGuard, MutexLive, MutexUse};
+        let clauses = |specs: &[CResourceSpec]| {
+            specs
+                .iter()
+                .map(|spec| (spec.family(), spec.role()))
+                .collect::<Vec<_>>()
+        };
+        assert!(Init.interface().resource_requires().is_empty());
+        assert_eq!(
+            clauses(Init.interface().resource_ensures()),
+            [(MutexLive, Produce)]
+        );
+        assert_eq!(
+            clauses(Destroy.interface().resource_requires()),
+            [(MutexLive, Consume)]
+        );
+        assert!(Destroy.interface().resource_ensures().is_empty());
+        assert_eq!(
+            clauses(Lock.interface().resource_requires()),
+            [(MutexUse, Borrow)]
+        );
+        assert_eq!(
+            clauses(Lock.interface().resource_ensures()),
+            [(MutexUse, Borrow), (MutexGuard, Produce)]
+        );
+        assert_eq!(
+            clauses(Unlock.interface().resource_requires()),
+            [(MutexUse, Borrow), (MutexGuard, Consume)]
+        );
+        assert_eq!(
+            clauses(Unlock.interface().resource_ensures()),
+            [(MutexUse, Borrow)]
+        );
+        for op in [Lock, Unlock] {
+            assert_eq!(
+                op.interface().resource_requires()[0],
+                op.interface().resource_ensures()[0]
+            );
         }
-        assert_eq!(Op::for_function_name("pthread_create"), None);
     }
 
     #[test]
-    fn staged_named_transport_exposes_supported_lifecycle_and_use_binders() {
-        for operation in Op::ALL {
-            let descriptor = operation.descriptor();
-            let implemented = descriptor
-                .implemented_binders()
-                .map(|binder| (binder.role, binder.mode, binder.identity))
+    fn call_maps_keep_the_existing_binder_identities() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (op, name, arity, expected) in [
+            (
+                Init,
+                "pthread_mutex_init",
+                2,
+                &[("lifetime", 3), ("state", 1)][..],
+            ),
+            (
+                Lock,
+                "pthread_mutex_lock",
+                1,
+                &[("access", 4), ("guard", 5), ("state", 6)],
+            ),
+            (
+                Unlock,
+                "pthread_mutex_unlock",
+                1,
+                &[("access", 7), ("guard", 8), ("state", 9)],
+            ),
+            (Destroy, "pthread_mutex_destroy", 1, &[("lifetime", 10)]),
+        ] {
+            assert_eq!(MutexOperation::for_function_name(name), Some(op));
+            assert_eq!(op.interface().parameters().len(), arity);
+            assert!(!op.interface().opaque_contract_supported());
+            let actual = op
+                .authorities()
+                .map(|spec| spec.mutex_authority_binding().unwrap())
+                .chain(op.state_binding().map(|(id, _)| (id, "state")))
                 .collect::<Vec<_>>();
-            let expected = match operation {
-                Op::Init => vec![
-                    (Role::State, Mode::Consume, MUTEX_INIT_STATE_BINDER_ID),
-                    (Role::Lifetime, Mode::Produce, MUTEX_INIT_LIFETIME_BINDER_ID),
-                ],
-                Op::Destroy => vec![(
-                    Role::Lifetime,
-                    Mode::Consume,
-                    MUTEX_DESTROY_LIFETIME_BINDER_ID,
-                )],
-                Op::Lock => vec![
-                    (Role::Access, Mode::Own, MUTEX_LOCK_ACCESS_BINDER_ID),
-                    (Role::Guard, Mode::Produce, MUTEX_LOCK_GUARD_BINDER_ID),
-                    (Role::State, Mode::Produce, MUTEX_LOCK_STATE_BINDER_ID),
-                ],
-                Op::Unlock => vec![
-                    (Role::Access, Mode::Own, MUTEX_UNLOCK_ACCESS_BINDER_ID),
-                    (Role::Guard, Mode::Consume, MUTEX_UNLOCK_GUARD_BINDER_ID),
-                    (Role::State, Mode::Consume, MUTEX_UNLOCK_STATE_BINDER_ID),
-                ],
-            };
-            assert_eq!(implemented, expected);
-            for binder in descriptor.binders {
-                assert_eq!(
-                    descriptor.implemented_binder_by_name(binder.name()),
-                    binder.implemented.then_some(binder)
-                );
+            assert_eq!(actual.len(), expected.len());
+            for ((id, binder), &(expected_name, offset)) in actual.into_iter().zip(expected) {
+                assert_eq!((id, binder), (Variable(u64::MAX - offset), expected_name));
+                assert!(seen.insert(id));
             }
         }
     }

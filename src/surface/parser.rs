@@ -6702,36 +6702,44 @@ impl Parser {
         })
     }
 
-    /// Runtime specifications supply their binders to the same call-map
-    /// checker as sidecar declarations. Unsupported schema entries are not
-    /// installed until their ordinary authority transport is implemented.
+    /// Register the runtime's authority clauses through the same named
+    /// resource path as imported functions.
     fn record_runtime_resource_binders(
         &mut self,
         runtime: crate::languages::c::thread_runtime::CThreadRuntime,
     ) {
-        use crate::languages::c::thread_runtime::{
-            CThreadRuntime, MutexBinderMode, MutexOperation, MutexResourceRole,
-        };
+        use crate::kernel::{CResourceTerm, CResourceTransferRole};
+        use crate::languages::c::thread_runtime::{CThreadRuntime, MutexOperation};
         if runtime != CThreadRuntime::ModeledPthread {
             return;
         }
+        let kind = |role| match role {
+            CResourceTransferRole::Borrow | CResourceTransferRole::Consume => {
+                CalleeResourceBinderKind::Supplied
+            }
+            CResourceTransferRole::Produce => CalleeResourceBinderKind::Produced,
+        };
         for operation in MutexOperation::ALL {
-            let contract = operation.descriptor();
-            let binders = self
-                .callee_resource_binders
-                .entry(contract.function_name.to_string())
-                .or_default();
-            for binder in contract.implemented_binders() {
-                let family = match binder.role {
-                    MutexResourceRole::Lifetime => Some("mutex_live"),
-                    MutexResourceRole::Access => Some("mutex_use"),
-                    MutexResourceRole::Guard => Some("mutex_guard"),
-                    MutexResourceRole::State | MutexResourceRole::Storage => None,
+            let parameters = operation
+                .interface()
+                .parameters()
+                .iter()
+                .map(|p| p.name().to_owned())
+                .collect::<Vec<_>>();
+            for spec in operation.authorities() {
+                let (identity, name) = spec
+                    .mutex_authority_binding()
+                    .expect("named runtime authority");
+                let (family, mutex) = match spec.term() {
+                    CResourceTerm::MutexLive { mutex, .. } => ("mutex_live", mutex),
+                    CResourceTerm::MutexUse { mutex, .. } => ("mutex_use", mutex),
+                    CResourceTerm::MutexGuard { mutex, .. } => ("mutex_guard", mutex),
+                    _ => unreachable!("mutex authority"),
                 };
-                let resource = family.map(|family| ResourceClause::Named {
+                let resource = ResourceClause::Named {
                     binding: ResourceInstanceBinding {
-                        name: binder.name().to_string(),
-                        identity: Variable(binder.identity),
+                        name: name.to_owned(),
+                        identity,
                         children: vec![],
                         schema: None,
                         fields: None,
@@ -6745,28 +6753,32 @@ impl Parser {
                         resource_arguments: Vec::new(),
                         access: ResourceAccessMode::Own,
                         kind: ResourceKind::Token,
-                        name: family.to_string(),
-                        arguments: vec![ContractExpression::CFragment(CExpression::Variable(
-                            "mutex".to_string(),
-                        ))],
+                        name: family.to_owned(),
+                        arguments: vec![ContractExpression::CFragment((**mutex).clone())],
                         parameter_types: vec![C0Type::VoidPointer],
                     }),
-                });
-                binders.insert(
-                    binder.name().to_string(),
-                    CalleeResourceBinder {
-                        identity: Variable(binder.identity),
-                        family: family.map(str::to_string),
-                        resource,
-                        parameter_names: vec!["mutex".to_string(), "attributes".to_string()],
-                        kind: match binder.mode {
-                            MutexBinderMode::Own | MutexBinderMode::Consume => {
-                                CalleeResourceBinderKind::Supplied
-                            }
-                            MutexBinderMode::Produce => CalleeResourceBinderKind::Produced,
-                        },
-                    },
+                };
+                self.record_callee_resource_binder(
+                    operation.name(),
+                    &resource,
+                    &parameters,
+                    kind(spec.role()),
                 );
+            }
+            if let Some((identity, role)) = operation.state_binding() {
+                self.callee_resource_binders
+                    .entry(operation.name().to_owned())
+                    .or_default()
+                    .insert(
+                        "state".into(),
+                        CalleeResourceBinder {
+                            identity,
+                            family: None,
+                            resource: None,
+                            parameter_names: parameters,
+                            kind: kind(role),
+                        },
+                    );
             }
         }
         use crate::languages::c::thread_runtime::{

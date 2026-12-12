@@ -760,52 +760,53 @@ fn execute_modeled_pthread_mutex_paths(
         .as_ref()
         .expect("selected runtime");
     let initializing = function_name == binding.mutex_init_name;
-    let expected_arity = if initializing { 2 } else { 1 };
-    use crate::languages::c::thread_runtime::{MutexOperation, MutexResourceRole};
+    use super::ResourceFamily;
+    use crate::languages::c::thread_runtime::MutexOperation;
+    let operation = MutexOperation::for_function_name(function_name);
     let selected = environment.selected_call_binders.as_ref();
-    let selected_contract = selected.and_then(|_| {
-        MutexOperation::for_function_name(function_name).map(MutexOperation::descriptor)
-    });
-    let selected_is_valid = match (selected, selected_contract) {
-        (None, _) => true,
-        (Some(transport), Some(contract))
-            if matches!(
-                MutexOperation::for_function_name(function_name),
-                Some(
-                    MutexOperation::Init
-                        | MutexOperation::Destroy
-                        | MutexOperation::Lock
-                        | MutexOperation::Unlock
-                )
-            ) =>
-        {
-            transport.function.as_ref() == contract.function_name
-                && transport.arity == contract.arity
-                && transport.bindings.keys().all(|identity| {
-                    contract
-                        .implemented_binders()
-                        .any(|binder| *identity == Variable(binder.identity))
-                })
-                && contract.implemented_binders().all(|binder| {
-                    transport.bindings.contains_key(&Variable(binder.identity))
-                        || (initializing && binder.role == MutexResourceRole::State)
-                })
-                && transport
-                    .bindings
-                    .values()
-                    .copied()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    == transport.bindings.len()
+    let selected_is_valid = operation.is_some_and(|op| {
+        let arity = op.interface().parameters().len();
+        if arguments.len() != arity {
+            return false;
         }
-        _ => false,
+        let Some(transport) = selected else {
+            return true;
+        };
+        let state = op.state_binding().map(|(id, _)| id);
+        let has_state = state.is_some_and(|id| transport.bindings.contains_key(&id));
+        transport.function.as_ref() == function_name
+            && transport.arity == arity
+            && (initializing || state.is_none() || has_state)
+            && transport.bindings.len() == op.authorities().count() + usize::from(has_state)
+            && op.authorities().all(|spec| {
+                spec.binding_identity()
+                    .is_some_and(|id| transport.bindings.contains_key(&id))
+            })
+            && transport
+                .bindings
+                .values()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == transport.bindings.len()
+    });
+    let selected_authority = |family| {
+        let transport = selected?;
+        let id = operation?
+            .authorities()
+            .find(|spec| spec.family() == family)?
+            .binding_identity()?;
+        transport.bindings.get(&id).copied()
+    };
+    let selected_state = || {
+        let (id, _) = operation?.state_binding()?;
+        selected?.bindings.get(&id).copied()
     };
     let refusal = |message: &str| {
         CStatementOutcome::RuntimeError(CRuntimeError::FunctionContract(message.to_string()))
     };
     if state.pending_thread_create.is_some()
         || environment.selected_call_contract.is_some()
-        || arguments.len() != expected_arity
         || !selected_is_valid
     {
         return Ok(vec![CStatementExecutionPath::new(
@@ -882,17 +883,11 @@ fn execute_modeled_pthread_mutex_paths(
             let transition = if let Some(error) = storage_refusal {
                 Err(error)
             } else if initializing {
-                let state_binder = MutexOperation::Init
-                    .descriptor()
-                    .binder_by_role(MutexResourceRole::State)
-                    .expect("initialization declares its optional state input");
-                let state_identity = selected
-                    .and_then(|transport| transport.bindings.get(&Variable(state_binder.identity)));
-                let context = if let Some(identity) = state_identity {
+                let context = if let Some(identity) = selected_state() {
                     super::mutexes::MutexContext::new(state.clone())
                         .publish_declared(
                             mutex.pointer(),
-                            *identity,
+                            identity,
                             &environment.modeled_mutex_definitions,
                             &current,
                             binding.mutex_storage_bytes,
@@ -914,14 +909,9 @@ fn execute_modeled_pthread_mutex_paths(
                 });
                 context.and_then(|context| {
                     let (next, evidence) = context.into_runtime_transition();
-                    let Some(transport) = selected else {
+                    let Some(output) = selected_authority(ResourceFamily::MutexLive) else {
                         return Ok((next, evidence));
                     };
-                    let lifetime = MutexOperation::Init
-                        .descriptor()
-                        .binder_by_role(MutexResourceRole::Lifetime)
-                        .expect("initialization declares its lifetime output");
-                    let output = transport.bindings[&Variable(lifetime.identity)];
                     let live = super::mutexes::live_resource(&next, mutex.pointer(), false)
                         .expect("successful initialization establishes lifetime authority");
                     next.bind_named_mutex_authority(output, &live)
@@ -943,27 +933,13 @@ fn execute_modeled_pthread_mutex_paths(
                     || state.opaque_mutex_acquisitions.is_some())
             {
                 let acquiring = function_name == binding.mutex_lock_name;
-                let operation = if acquiring {
-                    MutexOperation::Lock
-                } else {
-                    MutexOperation::Unlock
-                };
-                let selected_role = |role| {
-                    selected.map(|transport| {
-                        let binder = operation
-                            .descriptor()
-                            .binder_by_role(role)
-                            .expect("runtime binder role");
-                        transport.bindings[&Variable(binder.identity)]
-                    })
-                };
                 let usage = state.resources.mutex_use_candidate_at(mutex.pointer());
                 let access_matches =
-                    selected_role(MutexResourceRole::Access).is_none_or(|identity| {
+                    selected_authority(ResourceFamily::MutexUse).is_none_or(|identity| {
                         state.resolve_named_mutex_authority(identity) == usage && usage.is_some()
                     });
                 let guard_matches = acquiring
-                    || selected_role(MutexResourceRole::Guard).is_none_or(|identity| {
+                    || selected_authority(ResourceFamily::MutexGuard).is_none_or(|identity| {
                         matches!((state.resolve_named_mutex_authority(identity),
                         super::mutexes::guard_resource(state, mutex.pointer(), false)),
                         (Some(actual), Some(expected)) if actual == &expected)
@@ -994,7 +970,7 @@ fn execute_modeled_pthread_mutex_paths(
                         &current,
                         definition,
                         &environment.modeled_mutex_definition_list,
-                        selected_role(MutexResourceRole::State),
+                        selected_state(),
                         budget,
                     )
                     .map_err(|error| error.into_runtime_error(mutex.pointer()))
@@ -1002,7 +978,7 @@ fn execute_modeled_pthread_mutex_paths(
                         if !acquiring {
                             return Ok((next, evidence));
                         }
-                        let Some(output) = selected_role(MutexResourceRole::Guard) else {
+                        let Some(output) = selected_authority(ResourceFamily::MutexGuard) else {
                             return Ok((next, evidence));
                         };
                         let guard = super::mutexes::guard_resource(&next, mutex.pointer(), false)
@@ -1056,13 +1032,7 @@ fn execute_modeled_pthread_mutex_paths(
                         .release_current(mutex.pointer(), &current)
                         .map_err(|error| error.into_runtime_error(mutex.pointer()))
                 } else {
-                    let selected_live = selected.map(|transport| {
-                        let lifetime = MutexOperation::Destroy
-                            .descriptor()
-                            .binder_by_role(MutexResourceRole::Lifetime)
-                            .expect("destruction declares its lifetime input");
-                        transport.bindings[&Variable(lifetime.identity)]
-                    });
+                    let selected_live = selected_authority(ResourceFamily::MutexLive);
                     if selected_live.is_some_and(|identity| {
                         !matches!(
                             (
