@@ -1517,14 +1517,12 @@ fn memory_footprint_for_fact(fact: &ResourceFact) -> ResourceMemoryFootprint {
             &mut uncertain,
             &mut source_memory_state,
         );
-        collect_memory_load_ranges_from_term(
-            range.bound_terms().0,
-            &mut ranges,
-            &mut uncertain,
-            &mut source_memory_state,
-        );
-        collect_memory_load_ranges_from_term(
-            range.bound_terms().1,
+        let (start, end) = range.retained_bounds();
+        collect_memory_load_work(
+            [start, end].map(|bound| match bound.operand_view() {
+                MachineOperandView::Shared(root) => MemoryLoadFootprintWork::Shared(root, 0),
+                MachineOperandView::Old(word) => MemoryLoadFootprintWork::Term(word, 0),
+            }),
             &mut ranges,
             &mut uncertain,
             &mut source_memory_state,
@@ -1575,20 +1573,6 @@ enum MemoryLoadFootprintWork<'a> {
     /// A scaled index, held by value because an offset view owns it.
     Index(SharedMachineIntegerTerm, usize),
     Term(&'a OldMachineTerm, usize),
-}
-
-fn collect_memory_load_ranges_from_term(
-    term: &OldMachineTerm,
-    ranges: &mut Vec<MemoryRange>,
-    uncertain: &mut bool,
-    source_memory_state: &mut Option<MemoryStateIdentity>,
-) {
-    collect_memory_load_work(
-        [MemoryLoadFootprintWork::Term(term, 0)],
-        ranges,
-        uncertain,
-        source_memory_state,
-    );
 }
 
 fn collect_memory_load_work<'a>(
@@ -4392,8 +4376,8 @@ impl ResourceContext {
         }
         if let Some(range) = required.memory_own_range()
             && (memory_range_is_proven_empty(range, assumptions)
-                || required.owned_quantity_term().is_some_and(|quantity| {
-                    resource_quantity_resolves_to_zero(quantity, assumptions)
+                || required.owned_quantity_stored().is_some_and(|quantity| {
+                    stored_quantity_resolves_to_zero(quantity, assumptions)
                 }))
         {
             return true;
@@ -7882,8 +7866,8 @@ impl ResourceContext {
         // resource lookup misses, so ordinary positive-resource queries keep
         // their direct fast path.
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_resolves_to_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_resolves_to_zero(quantity, assumptions))
         {
             return true;
         }
@@ -8543,8 +8527,8 @@ impl ResourceContext {
             return self.without_fact_from_local_indexes(fact, assumptions);
         };
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
             || memory_range_is_proven_empty(range, assumptions)
         {
             return Some(self);
@@ -9113,8 +9097,8 @@ impl ResourceContext {
         {
             return true;
         }
-        fact.owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_resolves_to_zero(quantity, assumptions))
+        fact.owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_resolves_to_zero(quantity, assumptions))
     }
 
     /// Consume a constant owned quantity no single held unit covers from
@@ -10083,10 +10067,8 @@ impl ResourceNormalizationIndex {
                     ));
                 }
                 if self.byte_endpoints
-                    && let Some(start) = memory_normalization_relative_byte_position(
-                        range,
-                        MachineOperandView::Old(range.start()),
-                    )
+                    && let Some(start) =
+                        memory_normalization_relative_byte_position(range, range.start_operand())
                 {
                     keys.push(ResourceNormalizationKey::MemoryByteStart(
                         memory_base_root(range.base()),
@@ -10095,10 +10077,8 @@ impl ResourceNormalizationIndex {
                     ));
                 }
                 if self.byte_endpoints
-                    && let Some(end) = memory_normalization_relative_byte_position(
-                        range,
-                        MachineOperandView::Old(range.end()),
-                    )
+                    && let Some(end) =
+                        memory_normalization_relative_byte_position(range, range.end_operand())
                 {
                     keys.push(ResourceNormalizationKey::MemoryByteEnd(
                         memory_base_root(range.base()),
@@ -10109,12 +10089,12 @@ impl ResourceNormalizationIndex {
                 keys.push(ResourceNormalizationKey::MemoryStart(
                     memory_base_root(range.base()),
                     fact.is_own(),
-                    memory_normalization_position(range, MachineOperandView::Old(range.start())),
+                    memory_normalization_position(range, range.start_operand()),
                 ));
                 keys.push(ResourceNormalizationKey::MemoryEnd(
                     memory_base_root(range.base()),
                     fact.is_own(),
-                    memory_normalization_position(range, MachineOperandView::Old(range.end())),
+                    memory_normalization_position(range, range.end_operand()),
                 ));
             }
             Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
@@ -10209,15 +10189,12 @@ impl ResourceNormalizationIndex {
                     keys.push(ResourceNormalizationKey::MemoryEnd(
                         memory_base_root(range.base()),
                         fact.is_own(),
-                        memory_normalization_position(
-                            range,
-                            MachineOperandView::Old(range.start()),
-                        ),
+                        memory_normalization_position(range, range.start_operand()),
                     ));
                     keys.push(ResourceNormalizationKey::MemoryStart(
                         memory_base_root(range.base()),
                         fact.is_own(),
-                        memory_normalization_position(range, MachineOperandView::Old(range.end())),
+                        memory_normalization_position(range, range.end_operand()),
                     ));
                 }
             }
@@ -10269,15 +10246,15 @@ impl ResourceNormalizationIndex {
                 }
                 let roots = related_pointer_roots(range.base(), assumptions);
                 let owned = fact.is_own();
-                let start_members = assumptions.bitvector_equality_class_view(range.start());
-                for start in std::iter::once(MachineOperandView::Old(range.start())).chain(
-                    start_members.iter().map(|member| {
+                let start_members = assumptions.bitvector_equality_class_of(range.start_operand());
+                for start in std::iter::once(range.start_operand()).chain(start_members.iter().map(
+                    |member| {
                         member
                             .retained_written_operand()
                             .map(MachineOperandView::Old)
                             .unwrap_or_else(|| member.operand_view())
-                    }),
-                ) {
+                    },
+                )) {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =
@@ -10296,15 +10273,15 @@ impl ResourceNormalizationIndex {
                         ));
                     }
                 }
-                let end_members = assumptions.bitvector_equality_class_view(range.end());
-                for end in std::iter::once(MachineOperandView::Old(range.end())).chain(
-                    end_members.iter().map(|member| {
+                let end_members = assumptions.bitvector_equality_class_of(range.end_operand());
+                for end in
+                    std::iter::once(range.end_operand()).chain(end_members.iter().map(|member| {
                         member
                             .retained_written_operand()
                             .map(MachineOperandView::Old)
                             .unwrap_or_else(|| member.operand_view())
-                    }),
-                ) {
+                    }))
+                {
                     for root in &roots {
                         if self.byte_endpoints
                             && let Some(byte) =
@@ -10913,14 +10890,11 @@ fn exact_resource_fact_entails(
             ResourceFact::Own(available, available_quantity),
             ResourceFact::Own(required, required_quantity),
         ) => {
-            resource_quantity_at_least(
-                available_quantity.old_form(),
-                required_quantity.old_form(),
-                assumptions,
-            ) && exact_resources_proven_equal(available, required, assumptions)
+            resource_quantity_at_least(available_quantity, required_quantity, assumptions)
+                && exact_resources_proven_equal(available, required, assumptions)
         }
         (ResourceFact::Own(available, available_quantity), ResourceFact::View(required)) => {
-            resource_quantity_is_positive(available_quantity.old_form(), assumptions)
+            stored_quantity_is_positive(available_quantity, assumptions)
                 && exact_resources_proven_equal(available, required, assumptions)
         }
         (ResourceFact::View(available), ResourceFact::View(required)) => {
@@ -10942,7 +10916,7 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
                 StoredConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
             ) == Some(true);
     }
-    assumptions.int32_values_known_equal(range.start(), range.end())
+    assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
 }
 
 /// Compare the two quantity operands as written, including literal pairs.
@@ -10999,17 +10973,16 @@ pub(in crate::kernel) fn quantity_condition_holds(
 }
 
 fn resource_quantity_at_least(
-    available: &OldMachineTerm,
-    required: &OldMachineTerm,
+    available: &StoredMachineTerm,
+    required: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     available == required
-        || quantity_comparison_holds(
+        || quantity_comparison_holds_views(
             assumptions,
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            available,
-            required,
+            [available.operand_view(), required.operand_view()],
         )
 }
 
@@ -11021,22 +10994,8 @@ fn resource_quantity_at_least(
 /// `-1` was the largest quantity there is. `a98a05e4` is the same confusion at
 /// the surface `fold`, and this is the kernel's own copy of it — the one that
 /// decides whether an owned population exposes a viewed description of itself.
-fn constant_quantity_is_positive(quantity: &OldMachineTerm) -> bool {
-    signed_bitvector_constant(quantity).is_some_and(|value| value > 0)
-}
-
-pub(super) fn resource_quantity_is_positive(
-    quantity: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    constant_quantity_is_positive(quantity)
-        || quantity_comparison_holds(
-            assumptions,
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterThan,
-            quantity,
-            &OldMachineTerm::constant(0),
-        )
+fn constant_quantity_is_positive(quantity: &StoredMachineTerm) -> bool {
+    quantity.as_const().is_some_and(|value| value as i32 > 0)
 }
 
 /// The total of two population quantities, as the natural number a count is.
@@ -11046,7 +11005,7 @@ pub(super) fn resource_quantity_is_positive(
 /// `2000000000 + 2000000000` is `-294967296`: four billion units reading as a
 /// negative population. Every quantity rule beneath this one is signed —
 /// [`resource_quantity_at_least`], [`constant_quantity_is_positive`],
-/// [`resource_quantity_is_positive`] — so a wrapped total is not an
+/// [`stored_quantity_is_positive`] — so a wrapped total is not an
 /// imprecision, it is a different and smaller number. Two `produces k of
 /// tok(o)` clauses at `k == 2000000000` composed to `k + k` this way, and
 /// `ensures count(tok(o)) < 0` verified on the result.
@@ -11150,51 +11109,50 @@ fn numeric_population_owned_units(fact: &ResourceFact) -> Option<u32> {
         .filter(|q| *q > 0 && *q <= i32::MAX as u32)
 }
 
-fn resource_quantity_is_zero(quantity: &OldMachineTerm, assumptions: &PureFactContext) -> bool {
+/// A stored quantity is zero. A constant quantity is decided from its stored
+/// constant; any other quantity is compared with `0` through its retained
+/// root, so no old-format word is exported for it.
+fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+    let zero = OldMachineTerm::constant(0);
     quantity.as_const() == Some(0)
         || assumptions.proves_exact(&Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [quantity, &OldMachineTerm::constant(0)],
+                [quantity.operand_view(), MachineOperandView::Old(&zero)],
             ),
             true,
         ))
 }
 
-/// A stored quantity is zero. A constant quantity is decided from its stored
-/// constant without building its old form; any other quantity takes the
-/// unchanged old-form route.
-fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
-    quantity.as_const() == Some(0) || resource_quantity_is_zero(quantity.old_form(), assumptions)
-}
-
 /// A stored quantity is positive. A positive constant is decided from its
-/// stored constant; every other quantity takes the unchanged old-form route.
-fn stored_quantity_is_positive(
+/// stored constant; any other quantity is compared with `0` through its
+/// retained root.
+pub(super) fn stored_quantity_is_positive(
     quantity: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    quantity.as_const().is_some_and(|value| value as i32 > 0)
-        || resource_quantity_is_positive(quantity.old_form(), assumptions)
+    let zero = OldMachineTerm::constant(0);
+    constant_quantity_is_positive(quantity)
+        || quantity_comparison_holds_views(
+            assumptions,
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [quantity.operand_view(), MachineOperandView::Old(&zero)],
+        )
 }
 
 fn stored_quantity_resolves_to_zero(
     quantity: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    quantity.as_const() == Some(0)
-        || resource_quantity_resolves_to_zero(quantity.old_form(), assumptions)
-}
-
-fn resource_quantity_resolves_to_zero(
-    quantity: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    resource_quantity_is_zero(quantity, assumptions)
-        || crate::kernel::reasoning::int32_values_proven_equal_for_memory_resolution(
-            quantity,
-            &OldMachineTerm::constant(0),
+    let zero = OldMachineTerm::constant(0);
+    let zero = MachineOperandView::Old(&zero);
+    stored_quantity_is_zero(quantity, assumptions)
+        || assumptions.int32_values_known_equal_views(quantity.operand_view(), zero)
+        || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+            quantity.operand_view(),
+            zero,
             assumptions,
         )
 }
@@ -11401,9 +11359,7 @@ fn combine_exact_resource_facts(
 /// context.
 fn owner_observation_core(resource: &ResourceFact) -> Option<ResourceFact> {
     match resource {
-        ResourceFact::Own(resource, quantity)
-            if constant_quantity_is_positive(quantity.old_form()) =>
-        {
+        ResourceFact::Own(resource, quantity) if constant_quantity_is_positive(quantity) => {
             Some(ResourceFact::View(resource.clone()))
         }
         ResourceFact::Own(_, _) => None,
@@ -12002,13 +11958,13 @@ pub(in crate::kernel) fn iterated_memories_proven_equal(
     if left == right {
         return true;
     }
-    let term_equal = |a: &OldMachineTerm, b: &OldMachineTerm| {
+    let term_equal = |a: &StoredMachineTerm, b: &StoredMachineTerm| {
         a == b
             || assumptions.decide_boolean_operand(
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [a, b],
+                    [a.operand_view(), b.operand_view()],
                 )
                 .producer_view(),
             ) == Some(true)
@@ -12026,14 +11982,14 @@ pub(in crate::kernel) fn iterated_memories_proven_equal(
         && left.holes.len() == right.holes.len()
         && address_equal(&left.element_base, &right.element_base)
         && address_equal(&left.guard.base, &right.guard.base)
-        && term_equal(left.lower.old_form(), right.lower.old_form())
-        && term_equal(left.upper.old_form(), right.upper.old_form())
-        && term_equal(left.guard.value.old_form(), right.guard.value.old_form())
+        && term_equal(&left.lower, &right.lower)
+        && term_equal(&left.upper, &right.upper)
+        && term_equal(&left.guard.value, &right.guard.value)
         && left
             .holes
             .iter()
             .zip(right.holes.iter())
-            .all(|(a, b)| term_equal(a.old_form(), b.old_form()))
+            .all(|(a, b)| term_equal(a, b))
 }
 
 pub(super) fn resource_fact_read_core_range(resource: &ResourceFact) -> Option<MemoryRange> {
@@ -12091,11 +12047,11 @@ fn memory_resource_fact_permits_write(
             _,
         ) => false,
         ResourceFact::Own(Resource::Memory(range), quantity) if range.has_wide_bounds() => {
-            resource_quantity_is_positive(quantity.old_form(), assumptions)
+            stored_quantity_is_positive(quantity, assumptions)
                 && assumptions.pointer_access_in_wide_range(pointer, byte_width, range)
         }
         ResourceFact::Own(Resource::Memory(range), quantity) => {
-            resource_quantity_is_positive(quantity.old_form(), assumptions)
+            stored_quantity_is_positive(quantity, assumptions)
                 && assumptions.pointer_access_in_range(
                     pointer,
                     byte_width,
@@ -12864,8 +12820,8 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
     }
     crate::kernel::assumptions::bitvector_index_in_range_shallow_views(
         index.operand_view(),
-        MachineOperandView::Old(available.start()),
-        MachineOperandView::Old(available.end()),
+        available.start_operand(),
+        available.end_operand(),
         assumptions,
     )
 }
@@ -13530,7 +13486,7 @@ fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) 
         crate::kernel::assumptions::index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(right.start()),
+            right.start_operand(),
         )
         .operand_view()
         .word32_constant()
@@ -13538,7 +13494,7 @@ fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) 
         crate::kernel::assumptions::index_binary(
             MachineBinaryOp::Add,
             base_delta.operand_view(),
-            MachineOperandView::Old(right.end()),
+            right.end_operand(),
         )
         .operand_view()
         .word32_constant()
@@ -13940,7 +13896,7 @@ pub(in crate::kernel) fn split_memory_range(
         &available_start_pointer,
         assumptions,
     ) {
-        Some(MachineOperandView::Old(available.start()).retain(MachineIntegerType::Int32))
+        Some(available.start_operand().retain(MachineIntegerType::Int32))
     } else {
         required
             .base()
@@ -13960,23 +13916,23 @@ pub(in crate::kernel) fn split_memory_range(
     let required_start = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_delta.operand_view(),
-        MachineOperandView::Old(required.start()),
+        required.start_operand(),
     );
     let required_end = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_delta.operand_view(),
-        MachineOperandView::Old(required.end()),
+        required.end_operand(),
     );
     let keeps_prefix = assumptions.decide_boolean_operand(
         crate::kernel::assumptions::index_comparison(
             CompareRelation::Equal,
-            MachineOperandView::Old(available.start()),
+            available.start_operand(),
             required_start.operand_view(),
         )
         .producer_view(),
     ) != Some(true)
         && !range_endpoint_views_equal(
-            MachineOperandView::Old(available.start()),
+            available.start_operand(),
             required_start.operand_view(),
             assumptions,
         );
@@ -13984,13 +13940,13 @@ pub(in crate::kernel) fn split_memory_range(
         crate::kernel::assumptions::index_comparison(
             CompareRelation::Equal,
             required_end.operand_view(),
-            MachineOperandView::Old(available.end()),
+            available.end_operand(),
         )
         .producer_view(),
     ) != Some(true)
         && !range_endpoint_views_equal(
             required_end.operand_view(),
-            MachineOperandView::Old(available.end()),
+            available.end_operand(),
             assumptions,
         );
     // A join that becomes a residue's own bound has to be the sum and not its
@@ -14000,7 +13956,7 @@ pub(in crate::kernel) fn split_memory_range(
     if keeps_prefix
         && !exact_shifted_endpoint(
             base_delta.operand_view(),
-            MachineOperandView::Old(required.start()),
+            required.start_operand(),
             assumptions,
         )
     {
@@ -14009,7 +13965,7 @@ pub(in crate::kernel) fn split_memory_range(
     if keeps_suffix
         && !exact_shifted_endpoint(
             base_delta.operand_view(),
-            MachineOperandView::Old(required.end()),
+            required.end_operand(),
             assumptions,
         )
     {
@@ -14226,12 +14182,12 @@ fn memory_ranges_proven_overlapping_without_aliases(
     let right_start = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_delta.operand_view(),
-        MachineOperandView::Old(right.start()),
+        right.start_operand(),
     );
     let right_end = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         base_delta.operand_view(),
-        MachineOperandView::Old(right.end()),
+        right.end_operand(),
     );
 
     // An explicit separation only vetoes an overlap the endpoints prove, and
@@ -14240,7 +14196,7 @@ fn memory_ranges_proven_overlapping_without_aliases(
     assumptions.decide_boolean_operand(
         crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
-            MachineOperandView::Old(left.start()),
+            left.start_operand(),
             right_end.operand_view(),
         )
         .producer_view(),
@@ -14249,7 +14205,7 @@ fn memory_ranges_proven_overlapping_without_aliases(
             crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessThan,
                 right_start.operand_view(),
-                MachineOperandView::Old(left.end()),
+                left.end_operand(),
             )
             .producer_view(),
         ) == Some(true)
@@ -14564,9 +14520,7 @@ impl ResourceFact {
             return None;
         }
         match self {
-            Self::Own(resource, quantity)
-                if resource_quantity_is_positive(quantity.old_form(), assumptions) =>
-            {
+            Self::Own(resource, quantity) if stored_quantity_is_positive(quantity, assumptions) => {
                 Some(Self::View(resource.clone()))
             }
             Self::Own(_, _) => None,

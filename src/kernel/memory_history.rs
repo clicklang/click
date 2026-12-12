@@ -2483,7 +2483,7 @@ pub(in crate::kernel) fn typed_range_disjoint_from_pointer_evidence(
     let range_start = crate::kernel::assumptions::index_binary(
         MachineBinaryOp::Add,
         offset.operand_view(),
-        MachineOperandView::Old(range.start()),
+        range.start_operand(),
     );
     let positive = PositiveTermEvidence::for_view(range_start.operand_view(), assumptions)?;
     Some(RangeDisjointFromPointerEvidence::ForwardOffset { offset, positive })

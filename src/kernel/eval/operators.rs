@@ -4762,9 +4762,9 @@ fn held_range_membership(
             if survey.consider(
                 assumptions,
                 facts,
-                MachineOperandView::Old(range.start()),
+                range.start_operand(),
                 index.operand_view(),
-                MachineOperandView::Old(range.end()),
+                range.end_operand(),
                 range.base().object_base() == object,
                 range.base() == operand,
                 true,

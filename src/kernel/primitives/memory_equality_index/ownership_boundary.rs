@@ -390,10 +390,10 @@ fn checked_pair(
     if le(ae, as_) || le(be, bs) || le(ae, bs) || le(be, as_) {
         return Some(true);
     }
-    if !left.owned_quantity_term().is_some_and(|quantity| {
-        super::super::resource_algebra::resource_quantity_is_positive(quantity, facts)
-    }) || !right.owned_quantity_term().is_some_and(|quantity| {
-        super::super::resource_algebra::resource_quantity_is_positive(quantity, facts)
+    if !left.owned_quantity_stored().is_some_and(|quantity| {
+        super::super::resource_algebra::stored_quantity_is_positive(quantity, facts)
+    }) || !right.owned_quantity_stored().is_some_and(|quantity| {
+        super::super::resource_algebra::stored_quantity_is_positive(quantity, facts)
     }) {
         return None;
     }

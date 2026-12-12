@@ -1,7 +1,7 @@
 //! Bounded symbolic supplier selection inside the trusted kernel.
 //! Footprint congruence selects occurrences, never authority or arithmetic.
 use super::super::resource_algebra::{
-    memory_range_covers, resource_fact_read_core_range, resource_quantity_is_positive,
+    memory_range_covers, resource_fact_read_core_range, stored_quantity_is_positive,
 };
 use super::*;
 
@@ -429,8 +429,8 @@ impl ResourceContext {
         let fact = paired.resources.facts.get(&entry)?;
         if owned
             && !fact
-                .owned_quantity_term()
-                .is_some_and(|quantity| resource_quantity_is_positive(quantity, assumptions))
+                .owned_quantity_stored()
+                .is_some_and(|quantity| stored_quantity_is_positive(quantity, assumptions))
         {
             return Some(false);
         }

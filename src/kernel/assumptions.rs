@@ -10848,7 +10848,7 @@ fn memory_range_contained_by_exact_arithmetic(
     };
     let Some(offset) = exact_affine_index_difference_views(
         start_term.operand_view(),
-        MachineOperandView::Old(parent.start()),
+        parent.start_operand(),
         assumptions,
     )
     .and_then(|difference| difference.checked_add(start_constant)) else {
@@ -10870,7 +10870,7 @@ fn memory_range_contained_by_exact_arithmetic(
         return false;
     };
     let Some(slack) = exact_affine_index_difference_views(
-        MachineOperandView::Old(parent.end()),
+        parent.end_operand(),
         end_term.operand_view(),
         assumptions,
     )
