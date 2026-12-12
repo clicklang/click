@@ -494,14 +494,14 @@ at a symbolic length. `<` on the nonnegative Integers is well founded for the
 same reason `<` on the nonnegative int32s is, so nothing about the argument
 changes — only the carrier the two obligations are stated in. The
 `click::integer` library module's
-`integer::int32_less_equal_to_integer` and `integer::int32_subtract_to_integer` carry the int32
+`integer::int32_to_integer_le` and `integer::int32_subtract_to_integer` carry the int32
 the C counts into the Integer the measure names. See
 `mdtests/c_decreases_integer_measure_recursion.md`.
 
 A bare parameter of another numeric type uses the same call obligations:
 `decreases b` on a `uint32` parameter is ranked by the descent obligations
 above. Euclid's `gcd(b, a % b)` discharges `a % b < b` with
-`click::integer`'s `integer::uint32_remainder_less_than_divisor`
+`click::integer`'s `integer::uint32_rem_lt_of_ne_zero`
 (`mdtests/c_decreases_unsigned_parameter_recursion.md`, and the negative
 `mdtests/c_decreases_unsigned_parameter_recursion_must_descend.md`).
 
@@ -1184,7 +1184,7 @@ C-arithmetic twin
 `mdtests/machine_specification_addition_needs_its_overflow_bound.md`. The
 standard library's own modules, under `library/`, read specification
 arithmetic the same way; a library statement that means the C operation
-observes its result exactly, as `integer::int32_increment_upper_bound`'s
+observes its result exactly, as `integer::int32_add_one_le_of_lt`'s
 `ensures to_integer(value + 1) <= to_integer(upper);` does, which is the
 native comparison its kernel axiom states. The former migration directive
 `arithmetic "integer";` is refused. A
@@ -2217,8 +2217,15 @@ not assume the control's facts on return: closing the block proves them from
 what the caller knows
 (`mdtests/call_inside_open_population_does_not_assume_its_body.md`).
 
-Every other family keeps its ordinary definition law: `fold` consumes the
-body's resources and `unfold` exposes them, with no population accounting.
+Establish or retire authority before function exit. An owned authority
+can still govern member creation or destruction on a normal return path,
+including an exchange at `result` (see
+`mdtests/authority_member_exchange_after_return.md`).
+
+`unfold` exposes a composite body and `fold` restores it. For an authorized
+member these operations preserve membership, require no population
+authority, and must restore the same member. An ordinary composite can
+also be folded directly from its body.
 `docs/concepts/resources.md` describes populations, controls, and worker and
 mutex custody in more detail.
 
@@ -2850,21 +2857,19 @@ When active, they expose or consume exactly one body layer, leaving a recursive
 child such as `list(node->next)` folded. This makes proof cost depend on the
 number of explicit list operations, not the unknown length of the list.
 
-Holding the folded abstract token exposes its immediate pure facts and viewed
+Holding the folded composite exposes its immediate pure facts and viewed
 resource facts, but not its owned contained resource facts. Hidden contained
 owned resources also expose direct `contains(...)` and `separate(...)` pure
 facts. In an explicit proof script,
 `observe(uncalled(flag));` non-destructively records this projection while
 keeping owned contained resources hidden. `unfold(uncalled(flag));` consumes the
-abstract token resource fact and exposes its contained resource facts for
+composite resource fact and exposes its contained resource facts for
 mutation. Composite bodies can bundle built-in memory resources and other
 declared resources. Declared `fact` clauses are pure facts.
-Before `fold(uncalled(flag));`, the declared pure body facts must be exact facts
-in the current proof context (or normalize to true without context). `fold`
-then consumes the contained resource facts and returns the abstract token
-resource fact. It does not invoke `close()`; use an explicit `have` first when a
-body fact needs derivation. The end of the `by { ... }` block checks the overall
-claim.
+`fold(uncalled(flag));` requires each declared body fact at the current
+state. Supply a proof at the fold, establish the fact earlier with `have`,
+or let the implicit closer prove it. Once checked, the fold consumes the
+contained resources and returns the composite resource.
 
 A function block may be resource-only when it consumes a resource:
 
@@ -3473,7 +3478,7 @@ The seven resources are declared as
 [abstract resources](#read-and-write-resources), so none has a Click body
 and none grants memory access by itself. The kernel rules described under
 each entry govern how it is created, consumed, transferred, and counted.
-Those rules cover mutex operations, atomic publication, population folds,
+Those rules cover mutex operations, atomic publication, population changes,
 and heap allocation.
 
 ### Mutex acquisition authority

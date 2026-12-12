@@ -298,7 +298,11 @@ project mode and proof artifacts carry the semantics choice. Checked source
 `create` and `destroy` establish and retire authority. Direct `create(R(p))` and
 `destroy(R(p))` create and consume one field-free member, exchanging its private
 owned-memory body. The exchange requires matching owned authority and is
-rechecked by the certificate checker. `unfold(R(p))` and `fold(R(p))` open and restore the body.
+rechecked by the certificate checker. A normal return can exchange a named
+or field-free member with the authority it still holds. The checked
+return producer retains the ownership change, body facts and count change
+on that path. Authority establishment and retirement require live execution.
+`unfold(R(p))` and `fold(R(p))` open and restore the body.
 `with(R(p))` exposes that body while
 preserving membership, and its close restores the body. Current exact
 `count(R(p))` reads the ledger. A verified

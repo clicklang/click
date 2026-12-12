@@ -53,8 +53,9 @@ work expands into simple tactics:
   facts do not decide into paths that each run to function exit, then closes
   every open goal on every path with the implicit closer: direct closure, then
   bounded proof search, and on a returned path that holds the body of a resource
-  the contract `produces`, a fold of that resource. It has no syntax of its
-  own. The same closer proves a requirement that a bare `step()`, `fold`, or
+  the contract `produces`, a fold of that resource. The closer can also
+  supply an owed abstract token with `create` under a matching `constructs`
+  clause. The same closer proves a requirement that a bare `step()`, `fold`, `create`, or
   `apply(theorem(args))` left open, and is reported as `implicit closer`
   there. An expanded theorem application keeps any needed antecedent proof
   in a preceding `have` and checks the resulting facts directly.
@@ -87,9 +88,9 @@ three parts:
 
 **State tactics** change the program state or the resource context: the
 execution tactics (`step`, `step_until`, `branch`, `loop`) and the resource
-tactics (`fold`, `unfold`, `observe`, `with`). Only stepping changes
-the memory history; a resource tactic moves ownership, and at most names more
-cells of the state at the current point. **Logical tactics** change only the
+tactics (`fold`, `unfold`, `create`, `destroy`, `observe`, `with`). Only stepping
+changes the memory history. A resource tactic can move ownership, change
+membership or name cells at the current point. **Logical tactics** change only the
 fact context (`have`, `apply`, `close()`, `intro`, `witness`, `obtain`, and the
 other proposition tactics). They may read the program state and resource
 context but never change them.

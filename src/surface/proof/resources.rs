@@ -2714,17 +2714,16 @@ fn materialize_composite_resource_memory(
     // All cells exposed by this body are named from its starting view.
     // Later clauses can read the cells exposed by earlier clauses.
     let naming_point = state.program_point();
-    for contained in composite_body.contains() {
+    for source in composite_body.contains() {
         if !matches!(
-            contained,
+            source,
             ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
         ) {
             continue;
         }
-        let contained =
-            instantiate_resource_clause(contained, substitutions).map_err(|message| {
-                format!("could not instantiate composite resource `{name}` body: {message}")
-            })?;
+        let contained = instantiate_resource_clause(source, substitutions).map_err(|message| {
+            format!("could not instantiate composite resource `{name}` body: {message}")
+        })?;
         let lowered = lower_resource_clause_at_state_with_assumptions(
             &contained,
             parameter_binding,
@@ -2741,7 +2740,7 @@ fn materialize_composite_resource_memory(
         let memory = materialize_composite_resource_cells_from_state(
             state.memory().clone(),
             &naming_point,
-            &contained,
+            source,
             &lowered,
             composite_body.names_plain_scalar_body_at_entry(),
         )
@@ -2776,11 +2775,10 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
     // independently validates every added cell against this same entry
     // state.
     let naming_point = state.program_point();
-    for contained in composite_body.contains() {
-        let contained =
-            instantiate_resource_clause(contained, substitutions).map_err(|message| {
-                format!("could not instantiate composite resource `{name}` body: {message}")
-            })?;
+    for source in composite_body.contains() {
+        let contained = instantiate_resource_clause(source, substitutions).map_err(|message| {
+            format!("could not instantiate composite resource `{name}` body: {message}")
+        })?;
         let clause_state = clause_base
             .clone()
             .with_materialized_memory_at_current_point(memory.clone())
@@ -2803,7 +2801,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
         memory = materialize_composite_resource_cells_from_state(
             memory,
             &naming_point,
-            &contained,
+            source,
             &lowered,
             composite_body.names_plain_scalar_body_at_entry(),
         )
@@ -3452,7 +3450,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             let memory = materialize_composite_resource_cells_from_state(
                 state.memory().clone(),
                 &naming_point,
-                &contained,
+                contained_source,
                 &lowered,
                 composite_body.names_plain_scalar_body_at_entry(),
             )?;
@@ -5408,6 +5406,10 @@ fn instantiate_contract_segment(
     })
 }
 
+/// Names the cells `lowered` exposes, laid out as `resource_clause` declares
+/// them. Callers pass the definition's own clause, not the instance's
+/// instantiated copy: its layout is the one the compiled definition carries,
+/// so the cells do not depend on how the instance spells its arguments.
 fn materialize_composite_resource_cells_from_state(
     memory: SymbolicMemory,
     naming_point: &crate::kernel::ProgramPoint,

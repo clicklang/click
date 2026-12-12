@@ -171,7 +171,7 @@ fn authority_member_wrapper_requires_population_cleanup_before_free() {
     feature = "fast-gate",
     ignore = "covered by authority_transfer_wrapper_batch_01"
 )]
-fn authority_transfer_wrapper_cannot_rewrite_its_own_tracked_family_at_outcome() {
+fn authority_transfer_wrapper_requires_authority_on_the_returned_path() {
     let source = r#"
         authorized resource member(p: int32*) { owns p[0..1]; }
         authorized resource held(p: int32*) { owns member(p); }
@@ -192,11 +192,11 @@ fn authority_transfer_wrapper_cannot_rewrite_its_own_tracked_family_at_outcome()
     "#;
     let c = "int32* run(void) { int32* p = malloc(4); if (p == 0) return 0; return p; }";
     let error = verify_c_project(&project(source), &[("wrapper.c", c)])
-        .expect_err("a registered family cannot become an ordinary wrapper after return");
+        .expect_err("a returned pointer alone cannot authorize member creation");
     assert!(
         error
             .message()
-            .contains("population changes must precede function exit"),
+            .contains("the population's authority is not held here"),
         "{error:?}"
     );
 }
@@ -330,7 +330,7 @@ test_batches! {
     ],
     authority_transfer_wrapper_batch_01: [
         authority_member_wrapper_requires_population_cleanup_before_free,
-        authority_transfer_wrapper_cannot_rewrite_its_own_tracked_family_at_outcome,
+        authority_transfer_wrapper_requires_authority_on_the_returned_path,
         authority_transfer_wrapper_preserves_adjacent_mixed_width_memory_frame,
         separately_proved_resource_clauses_cannot_duplicate_a_borrowed_unit,
     ],

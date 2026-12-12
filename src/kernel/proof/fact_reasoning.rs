@@ -968,7 +968,7 @@ pub(crate) enum ForallInstantiationError {
 pub(crate) enum InstanceArgument {
     Machine(StoredProgramValue),
     Algebraic(AlgebraicTerm),
-    Integer(IntegerTerm),
+    Integer(SharedIntegerTerm),
     Pointer(Pointer),
 }
 
@@ -1039,8 +1039,10 @@ pub(crate) fn instantiate_universal(
             )
         }
         (Sort::Integer, InstanceArgument::Integer(value)) => {
-            crate::kernel::substitute_integer_variable_in_pure_proposition(body, **var, value)
-                .map_err(|error| ForallInstantiationError::SubstitutionRefused(error.to_string()))
+            crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
+                body, **var, value,
+            )
+            .map_err(|error| ForallInstantiationError::SubstitutionRefused(error.to_string()))
         }
         (Sort::ProgramPointer(program_type), InstanceArgument::Pointer(pointer))
             if program_type.accepts(&ProgramValue::Pointer(pointer.clone())) =>

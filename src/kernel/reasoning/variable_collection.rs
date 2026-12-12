@@ -1758,8 +1758,85 @@ fn collect_shared_integer_bound_identities(
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    if integer_seen.insert(term.id()) {
-        collect_integer_bound_identities(term.as_ref(), variables, integer_seen);
+    if !integer_seen.insert(term.id()) {
+        return;
+    }
+    use crate::kernel::IntegerNode;
+    match term.node() {
+        IntegerNode::Constant(_) => {}
+        IntegerNode::Variable(variable) => {
+            variables.insert(variable);
+        }
+        IntegerNode::Machine(value) => {
+            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
+        }
+        IntegerNode::Application(application) => {
+            for argument in application.arguments() {
+                collect_pure_argument_bound_identities(argument, variables, integer_seen);
+            }
+        }
+        IntegerNode::Negate(value) => {
+            collect_shared_integer_bound_identities(&value, variables, integer_seen);
+        }
+        IntegerNode::Binary(_, left, right) => {
+            collect_shared_integer_bound_identities(&left, variables, integer_seen);
+            collect_shared_integer_bound_identities(&right, variables, integer_seen);
+        }
+        IntegerNode::If {
+            guard,
+            then_term,
+            else_term,
+        } => {
+            let condition = crate::kernel::StoredConditionTerm::from_root(guard.clone())
+                .expect("Integer conditional guard");
+            retained_folds::collect_boolean_variables(
+                condition.variable_collection_view(),
+                retained_folds::FoldVariableRead::IntegerFree,
+                variables,
+            );
+            collect_shared_integer_bound_identities(&then_term, variables, integer_seen);
+            collect_shared_integer_bound_identities(&else_term, variables, integer_seen);
+        }
+        IntegerNode::Match(matched) => {
+            let (scrutinee, arms) = matched.integer_parts().expect("Integer match parts");
+            collect_algebraic_term_bound_identities(&scrutinee, variables, integer_seen);
+            for arm in &arms {
+                for binding in &arm.bindings {
+                    collect_algebraic_value_bound_identities(binding, variables, integer_seen);
+                }
+                collect_shared_integer_bound_identities(&arm.body, variables, integer_seen);
+            }
+        }
+        IntegerNode::Fold(fold) => {
+            let crate::kernel::IntegerFoldNode {
+                index,
+                initial,
+                accumulator,
+                item,
+                body,
+            } = fold.integer_parts().expect("Integer fold parts");
+            variables.insert(accumulator);
+            variables.insert(item);
+            match &index {
+                IntegerRangeFoldIndex::Int32 { start, end }
+                | IntegerRangeFoldIndex::UInt64 { start, end } => {
+                    collect_bitvector_integer_variables(
+                        start.machine_operand().operand_view(),
+                        variables,
+                    );
+                    collect_bitvector_integer_variables(
+                        end.machine_operand().operand_view(),
+                        variables,
+                    );
+                }
+                IntegerRangeFoldIndex::Integer { start, end } => {
+                    collect_shared_integer_bound_identities(start, variables, integer_seen);
+                    collect_shared_integer_bound_identities(end, variables, integer_seen);
+                }
+            }
+            collect_shared_integer_bound_identities(&initial, variables, integer_seen);
+            collect_shared_integer_bound_identities(&body, variables, integer_seen);
+        }
     }
 }
 
@@ -2029,7 +2106,7 @@ fn collect_spec_bound_identities(
             N::Expression(SpecExpression::ResourceField { .. })
             | N::Integer(SpecIntegerExpression::ResourceField(_)) => {}
             N::Integer(SpecIntegerExpression::Term(term)) => {
-                collect_integer_bound_identities(term, variables, integer_seen);
+                collect_shared_integer_bound_identities(term, variables, integer_seen);
             }
             N::Integer(SpecIntegerExpression::AlgebraicMatch { arms, .. }) => {
                 variables.extend(

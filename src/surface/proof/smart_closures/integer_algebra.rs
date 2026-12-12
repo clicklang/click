@@ -817,7 +817,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 // Value-preserving widenings share an arithmetic atom. The
                 // ordinary known equation below retains the explicit bridge
                 // between this source expression and the chosen atom spelling.
-                let term = SharedIntegerTerm::from(captured.value_read().clone());
+                let term = captured.value_reading_or_self();
                 let (key, c) = if let Some(c) = term.as_constant() {
                     (vec![], c.clone())
                 } else {

@@ -511,7 +511,9 @@ governed by an exclusive `authority(R(..))` resource:
 - `create(authority(R(..)))` establishes an empty population and
   `destroy(authority(R(..)))` retires one whose count is zero.
 - `create(R(..))` adds one member and `destroy(R(..))` consumes one, each
-  under the owned authority. Opening and restoring an existing member with
+  under the owned authority. These exchanges also work on normal return
+  paths. Establishment and retirement of the authority require a live
+  execution frontier. Opening and restoring an existing member with
   `unfold` and `fold` preserves its membership and count.
 - `count(R(arguments))` observes the exact population quantity under the
   owned authority, while `_` arguments sum all matching populations.

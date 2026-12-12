@@ -40,7 +40,9 @@ a whole kernel tree.
   shared models/resources and verified Click contracts directly against the
   pinned `inputs/lib/rbtree.c` translation unit:
   - [`rbtree_link.click`](rbtree_link.click) checks `rb_link_node` on a
-    supplied empty slot and produces the owned red leaf.
+    supplied empty slot and produces the owned red leaf. Two verified
+    tactics connect this contract to `rb_insert_color` at a caller-selected
+    position. See [Insertion](#insertion).
   - `rbtree_helpers.click`: `rb_red_parent`, `rb_set_black`, `rb_set_parent`,
     `rb_set_parent_color`, `dummy_copy`, `dummy_propagate`, `dummy_rotate`,
     `__rb_change_child`, and `__rb_change_child_rcu`.
@@ -63,6 +65,33 @@ a whole kernel tree.
   the recorded 637,604 bytes.
 - [`make-closure.py`](make-closure.py): rebuilds the archive from a configured
   tree.
+
+## Insertion
+
+The caller supplies a fresh, aligned node and identifies an empty position
+in a valid tree. The caller chooses the position according to its own key
+ordering. The proof tracks node identities in traversal order.
+
+1. `open_insert_slot` splits `ctx_at(0, root)` into the empty pointer and
+   an `insert_frame` that retains the rest of the tree. The pointer is
+   `&root->rb_node` at the top, `&parent->rb_left` on the left or
+   `&parent->rb_right` on the right. The parent must match the context.
+2. `rb_link_node` initializes all three node fields and writes the new
+   node to that pointer. The caller retains the frame across this call.
+3. `close_insert_slot` uses the same pointer, the frame and the returned
+   leaf to produce `ctx_at(node, root)` with the original context model.
+   Given parent consistency and red-black validity at the empty position,
+   it establishes every model requirement of `rb_insert_color`.
+4. `rb_insert_color` restores balance and parent consistency while preserving
+   the in-order sequence of the context filled with the new leaf.
+
+[Check the two calls together](check-insertion.sh) from the repository root
+with `CLICK=target/release/click integrations/linux-rbtree/check-insertion.sh`.
+The script adds a two-call client to a temporary copy of the translation
+unit and verifies its contract against the imported contracts. It uses the
+project compiler by default. Set `CC` to an absolute GCC path for a local
+smoke test with another compiler. The separate locked checks below verify
+the original function bodies.
 
 ## Verify the pinned proofs
 

@@ -1987,11 +1987,10 @@ impl<'a> Proof<'a> {
             return Err(self.step_error("`witness` requires an Integer existential proposition"));
         };
         let value = self.capture_pure_integer_witness(witness.value())?;
-        let proposition =
-            crate::kernel::substitute_integer_variable_in_pure_proposition(&body, *var, &value)
-                .map_err(|error| {
-                    self.step_error(format!("could not apply Integer witness: {error}"))
-                })?;
+        let proposition = crate::kernel::substitute_shared_integer_variable_in_pure_proposition(
+            &body, *var, &value,
+        )
+        .map_err(|error| self.step_error(format!("could not apply Integer witness: {error}")))?;
         let surface_goal = match self.surface_goal() {
             Some(SyntaxProposition::Exists { name, body, .. }) => {
                 let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
@@ -2162,7 +2161,7 @@ impl<'a> Proof<'a> {
     fn capture_pure_integer_witness(
         &self,
         expression: &SyntaxTerm,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+    ) -> Result<crate::kernel::SharedIntegerTerm, ClickError> {
         let ProofContext::Pure(context) = self.context.as_ref() else {
             unreachable!()
         };
@@ -2184,8 +2183,7 @@ impl<'a> Proof<'a> {
         if let Ok(crate::kernel::SpecIntegerExpression::Term(value)) =
             crate::surface::lowering::lower_contract_integer_to_spec(&promoted, &integers)
         {
-            // The witness substitution still takes a native Integer.
-            return Ok(value.as_ref().clone());
+            return Ok(crate::kernel::SharedIntegerTerm::clone(&value));
         }
         let values: ProgramValueBindings = names
             .iter()
@@ -2238,6 +2236,7 @@ impl<'a> Proof<'a> {
             Some(&states.entry_state),
             self.facts().assumptions(),
         )
+        .map(crate::kernel::SharedIntegerTerm::from)
         .map_err(|refusal| {
             let message =
                 crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal);
@@ -2431,7 +2430,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn capture_instantiate_integer_argument(
         &self,
         argument: &SyntaxTerm,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+    ) -> Result<crate::kernel::SharedIntegerTerm, ClickError> {
         if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
             return self.capture_pure_integer_witness(argument);
         }
@@ -2454,6 +2453,7 @@ impl<'a> Proof<'a> {
             view.fixed_state,
             view.spec_definitions,
         )
+        .map(crate::kernel::SharedIntegerTerm::from)
         .map_err(|message| {
             self.step_error(format!(
                 "could not capture `instantiate` argument: {message}"

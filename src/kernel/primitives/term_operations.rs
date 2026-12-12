@@ -6057,8 +6057,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
             Op::GreaterEqual => R::GreaterEqual,
             Op::Equal | Op::NotEqual => return false,
         };
-        let range = |term: &IntegerTerm| match term {
-            IntegerTerm::Machine(machine) => machine
+        let range = |term: &SharedIntegerTerm| match term.node() {
+            crate::kernel::IntegerNode::Machine(machine) => machine
                 .operand_view()
                 .narrow_widening32_operand()
                 .map_or(machine.ty(), |(source, _)| source)
@@ -6066,7 +6066,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
                 .bounds(),
             _ => (num_bigint::BigInt::from(1), num_bigint::BigInt::from(0)),
         };
-        let constant = |term: &IntegerTerm| term.as_const().and_then(|c| i128::try_from(c).ok());
+        let constant =
+            |term: &SharedIntegerTerm| term.as_constant().and_then(|c| i128::try_from(c).ok());
         let in_range = |(lo, hi): (num_bigint::BigInt, num_bigint::BigInt)| {
             Some((i128::try_from(lo).ok()?, i128::try_from(hi).ok()?)).filter(|(lo, hi)| lo <= hi)
         };

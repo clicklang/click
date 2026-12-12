@@ -141,14 +141,14 @@ library imports reach the files that import it, like its other declarations.
 Without an import a file sees the implicit modules: `click::nat`,
 `click::list`, `click::option` and `click::result`, and the
 [verifier primitives](../reference/language/index.md#verifier-primitives),
-declared in `click::primitives` and `click::c::builtins`. Library contracts come
-with the code instead of an import: when the verified C declares or calls
+declared in `click::primitives`. The verified program can bring additional
+contracts into scope. When the verified C declares or calls
 `memcpy`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
 prototype, the file sees the C string contracts and proof declarations in
 `click::c::string`, along with the shared `click::bytes` predicates used by
 the contracts
 (`mdtests/a_string_function_call_brings_the_c_string_contracts.md`).
-A short path such as `string::readable` requires an import of its module. A
+Use `import click::c::string;` to write the short path `string::readable`. A
 selective import can bring `readable` into scope by itself, and the full
 `click::c::string::readable` path can be used directly
 (`mdtests/string_predicates_need_an_import_without_a_string_function.md`).
@@ -172,7 +172,7 @@ the import to add (`mdtests/a_library_resource_needs_its_module_import.md`).
 Built-in closers such as `close()`, its arithmetic, and loop-invariant closing
 apply library theorems as part of their own reasoning, whatever the file
 imports. They name a library theorem by its qualified identity, such as
-`click::integer::int32_less_equal_transitive`, so a file may declare
+`click::integer::int32_le_trans`, so a file may declare
 a theorem with a library theorem's bare name: a bare citation then names the
 file's theorem, a path names the library's, and the tactics keep the
 library's (`mdtests/a_file_theorem_may_share_a_library_theorem_name.md`).
@@ -242,7 +242,7 @@ selective import brings it, otherwise as `module::name`, such as
 Every library module with theorems, functions or predicates now uses
 these qualified names; the native-width integer lemmas and wrapping
 operations are `click::integer` declarations, such as
-`integer::int32_positive_is_nonnegative`, and keep their width prefixes
+`integer::int32_nonneg_of_pos`, and keep their width prefixes
 (generic width-free names were not taken, maintainer, 2026-11-09).
 
 ## Contracts are per function
