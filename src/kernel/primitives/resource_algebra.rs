@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::assumptions::{wide_index_binary, wide_index_comparison};
+use crate::kernel::assumptions::{RangeBound, wide_index_binary, wide_index_comparison};
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
@@ -12021,15 +12021,15 @@ fn memory_resource_fact_permits_read(
     assumptions: &PureFactContext,
 ) -> bool {
     resource_fact_read_core_range(resource).is_some_and(|range| {
-        if range.has_wide_bounds() {
+        let Some([start, end]) = range.int32_stored_bounds() else {
             return assumptions.pointer_access_in_wide_range(pointer, byte_width, &range);
-        }
+        };
         assumptions.pointer_access_in_range(
             pointer,
             byte_width,
             range.base(),
-            range.start(),
-            range.end(),
+            RangeBound::Stored(start),
+            RangeBound::Stored(end),
             range.element_width(),
         )
     })
@@ -12046,20 +12046,19 @@ fn memory_resource_fact_permits_write(
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
             _,
         ) => false,
-        ResourceFact::Own(Resource::Memory(range), quantity) if range.has_wide_bounds() => {
-            stored_quantity_is_positive(quantity, assumptions)
-                && assumptions.pointer_access_in_wide_range(pointer, byte_width, range)
-        }
         ResourceFact::Own(Resource::Memory(range), quantity) => {
             stored_quantity_is_positive(quantity, assumptions)
-                && assumptions.pointer_access_in_range(
-                    pointer,
-                    byte_width,
-                    range.base(),
-                    range.start(),
-                    range.end(),
-                    range.element_width(),
-                )
+                && match range.int32_stored_bounds() {
+                    Some([start, end]) => assumptions.pointer_access_in_range(
+                        pointer,
+                        byte_width,
+                        range.base(),
+                        RangeBound::Stored(start),
+                        RangeBound::Stored(end),
+                        range.element_width(),
+                    ),
+                    None => assumptions.pointer_access_in_wide_range(pointer, byte_width, range),
+                }
         }
         ResourceFact::Own(
             Resource::Composite { .. }

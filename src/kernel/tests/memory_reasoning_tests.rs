@@ -46,8 +46,8 @@ mod ordered_range_access_tests {
             &base.offset_by_elements(index.clone(), 4),
             4,
             base,
-            &OldMachineTerm::constant(0),
-            end,
+            crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::assumptions::RangeBound::Old(end),
             4,
         )
     }
@@ -342,16 +342,16 @@ fn typed_reads_can_use_a_differently_indexed_byte_footprint() {
         &byte_field,
         1,
         &base,
-        &OldMachineTerm::constant(0),
-        &OldMachineTerm::constant(2),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(2)),
         4,
     ));
     assert!(!assumptions.pointer_access_in_range(
         &base.offset_by_elements(OldMachineTerm::constant(8), 1),
         1,
         &base,
-        &OldMachineTerm::constant(0),
-        &OldMachineTerm::constant(2),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(2)),
         4,
     ));
 }
@@ -790,8 +790,8 @@ fn byte_pointer_access_is_contained_by_a_byte_range() {
         &pointer,
         1,
         &base,
-        &OldMachineTerm::constant(0),
-        &length,
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::assumptions::RangeBound::Old(&length),
         1,
     ));
 }

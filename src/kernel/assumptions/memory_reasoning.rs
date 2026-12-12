@@ -190,6 +190,33 @@ fn element_count_endpoints<'a>(
 
 /// Recover the selected 32-bit count. A width factor must have the signed
 /// literal spelling used when the byte product was constructed.
+/// A range bound [`PureFactContext::pointer_access_in_range`] reads: a
+/// held range's stored bound, read through its producer view, or a word a
+/// caller already holds. Only the fallbacks that still build old words
+/// request a stored bound's old word.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum RangeBound<'a> {
+    Stored(&'a StoredMachineTerm),
+    Old(&'a OldMachineTerm),
+}
+
+impl<'a> RangeBound<'a> {
+    fn view(self) -> MachineOperandView<'a> {
+        match self {
+            Self::Stored(bound) => bound.operand_view(),
+            Self::Old(word) => MachineOperandView::Old(word),
+        }
+    }
+
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    fn old(self) -> &'a OldMachineTerm {
+        match self {
+            Self::Stored(bound) => bound.old_form(),
+            Self::Old(word) => word,
+        }
+    }
+}
+
 fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<StoredMachineTerm> {
     if width == 0 {
         return None;
@@ -4870,15 +4897,15 @@ impl PureFactContext {
         byte_width: u32,
         range: &MemoryRange,
     ) -> bool {
-        if range.has_wide_bounds() {
+        let Some([start, end]) = range.int32_stored_bounds() else {
             return self.pointer_access_in_wide_range(pointer, byte_width, range);
-        }
+        };
         self.pointer_access_in_range(
             pointer,
             byte_width,
             range.base(),
-            range.start(),
-            range.end(),
+            RangeBound::Stored(start),
+            RangeBound::Stored(end),
             range.element_width(),
         )
     }
@@ -5126,13 +5153,13 @@ impl PureFactContext {
         bytes: u32,
         range: &MemoryRange,
     ) -> bool {
-        match range.int32_bounds() {
-            Some((start, end)) => self.pointer_access_in_range(
+        match range.int32_stored_bounds() {
+            Some([start, end]) => self.pointer_access_in_range(
                 pointer,
                 bytes,
                 range.base(),
-                start,
-                end,
+                RangeBound::Stored(start),
+                RangeBound::Stored(end),
                 range.element_width(),
             ),
             None => self.pointer_access_in_wide_range(pointer, bytes, range),
@@ -5207,8 +5234,8 @@ impl PureFactContext {
                                 position,
                                 bytes,
                                 &from,
-                                &OldMachineTerm::constant(0),
-                                &count,
+                                RangeBound::Old(&OldMachineTerm::constant(0)),
+                                RangeBound::Old(&count),
                                 width,
                             )
                         };
@@ -5237,8 +5264,8 @@ impl PureFactContext {
         pointer: &Address,
         byte_width: u32,
         base: &Address,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: RangeBound<'_>,
+        end: RangeBound<'_>,
         element_width: u32,
     ) -> bool {
         // An owned range keeps its own base spelling. Once the trusted graph
@@ -5262,8 +5289,8 @@ impl PureFactContext {
             && let (Some(at), Some(origin), Some(start), Some(end)) = (
                 pointer.offset.as_const(),
                 base.offset.as_const(),
-                MachineOperandView::from(start).written_word32(),
-                MachineOperandView::from(end).written_word32(),
+                start.view().written_word32(),
+                end.view().written_word32(),
             )
         {
             let delta = i128::from(at) - i128::from(origin);
@@ -5273,8 +5300,8 @@ impl PureFactContext {
         if byte_width > 0 && byte_width < element_width {
             let available = MemoryRange::new_with_element_width(
                 base.clone(),
-                start.clone(),
-                end.clone(),
+                start.old().clone(),
+                end.old().clone(),
                 element_width,
             );
             let required = MemoryRange::new_with_element_width(
@@ -5332,8 +5359,8 @@ impl PureFactContext {
         {
             let exact_within_range = match (
                 super::exact_signed_constant_view(index.operand_view(), self),
-                super::exact_signed_constant(start, self),
-                super::exact_signed_constant(end, self),
+                super::exact_signed_constant_view(start.view(), self),
+                super::exact_signed_constant_view(end.view(), self),
             ) {
                 (Some(index), Some(start), Some(end)) => {
                     let access_length = i64::from(logical_access_length);
@@ -5350,21 +5377,17 @@ impl PureFactContext {
                     // [index, index + 1), so its endpoint is expressed by the
                     // strict element-membership check below. Wider accesses
                     // need their successor endpoint to be at most `end`.
-                    proves_order(MachineOperandView::Old(start), index.operand_view(), false)
-                        && proves_order(index.operand_view(), MachineOperandView::Old(end), true)
+                    proves_order(start.view(), index.operand_view(), false)
+                        && proves_order(index.operand_view(), end.view(), true)
                 } else {
-                    proves_order(MachineOperandView::Old(start), index.operand_view(), false) && {
+                    proves_order(start.view(), index.operand_view(), false) && {
                         let length = KernelTerm::int32_literal(logical_access_length);
                         let end_index = index_binary(
                             MachineBinaryOp::Add,
                             index.operand_view(),
                             MachineOperandView::Shared(&length),
                         );
-                        proves_order(
-                            end_index.operand_view(),
-                            MachineOperandView::Old(end),
-                            false,
-                        )
+                        proves_order(end_index.operand_view(), end.view(), false)
                     }
                 };
             if within_range {
@@ -5378,9 +5401,9 @@ impl PureFactContext {
         // authorize a uint8 field or a pointer field at its byte offset.
         // Keep this fallback read-only; resource consumption still requires
         // matching logical range units so splitting ownership remains exact.
-        let range_base = base.offset_by_elements(start.clone(), element_width);
+        let range_base = base.offset_by_elements(start.old().clone(), element_width);
         let range_bytes = OldMachineTerm::multiply(
-            OldMachineTerm::subtract(end.clone(), start.clone()),
+            OldMachineTerm::subtract(end.old().clone(), start.old().clone()),
             OldMachineTerm::constant(element_width),
         );
         if let Some(byte_offset) = shared_pointer_byte_offset_from_base(pointer, &range_base) {
@@ -5422,17 +5445,17 @@ impl PureFactContext {
         }
 
         if element_width > 0 && byte_width.is_multiple_of(element_width) {
-            let range_base = base.offset_by_elements(start.clone(), element_width);
+            let range_base = base.offset_by_elements(start.old().clone(), element_width);
             let access_length = OldMachineTerm::constant(byte_width / element_width);
             if pointer == &range_base
-                && end == &OldMachineTerm::add(start.clone(), access_length.clone())
+                && end.old() == &OldMachineTerm::add(start.old().clone(), access_length.clone())
             {
                 return true;
             }
             if let Some(index) =
                 self.pointer_element_index_from_base_with_width(pointer, &range_base, element_width)
             {
-                let range_length = OldMachineTerm::subtract(end.clone(), start.clone());
+                let range_length = OldMachineTerm::subtract(end.old().clone(), start.old().clone());
                 let access_end = index_binary(
                     MachineBinaryOp::Add,
                     index.operand_view(),
@@ -5467,18 +5490,14 @@ impl PureFactContext {
             return self.decide_boolean_operand(
                 index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(start),
+                    start.view(),
                     index.operand_view(),
                 )
                 .producer_view(),
             ) == Some(true)
                 && self.decide_boolean_operand(
-                    index_comparison(
-                        CompareRelation::LessThan,
-                        index.operand_view(),
-                        MachineOperandView::Old(end),
-                    )
-                    .producer_view(),
+                    index_comparison(CompareRelation::LessThan, index.operand_view(), end.view())
+                        .producer_view(),
                 ) == Some(true);
         }
 

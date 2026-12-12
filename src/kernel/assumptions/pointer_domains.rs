@@ -125,8 +125,8 @@ impl PureFactContext {
                 pointer,
                 bytes,
                 bounds.start(),
-                &0u32.into(),
-                bounds.width(),
+                super::RangeBound::Old(&0u32.into()),
+                super::RangeBound::Old(bounds.width()),
                 1,
             )
         }) || required.1.is_some_and(|owner| {
@@ -158,8 +158,8 @@ impl PureFactContext {
                     &endpoint,
                     0,
                     bounds.start(),
-                    &0u32.into(),
-                    bounds.width(),
+                    super::RangeBound::Old(&0u32.into()),
+                    super::RangeBound::Old(bounds.width()),
                     1,
                 )
             })

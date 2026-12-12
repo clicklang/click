@@ -3436,6 +3436,12 @@ impl MemoryRange {
         (self.start_bound.old_form(), self.end_bound.old_form())
     }
 
+    /// The signed 32-bit bounds in their stored form, or nothing for a wide
+    /// range: for a reader that reads their producer views.
+    pub(crate) fn int32_stored_bounds(&self) -> Option<[&StoredMachineTerm; 2]> {
+        (self.kind == RangeIndexKind::Int32).then(|| self.stored_bounds())
+    }
+
     pub(super) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
         [&self.start_bound, &self.end_bound]
     }
