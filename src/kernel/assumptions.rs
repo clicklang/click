@@ -10677,16 +10677,22 @@ fn derivations_match_propositions(
             .all(|(derivation, proposition)| derivation.conclusion == *proposition)
 }
 
-fn relative_range_offset(value: &OldMachineTerm, origin: &OldMachineTerm) -> OldMachineTerm {
-    match (value, origin) {
+/// How far `value` lies from `origin` as an index difference. Two differences
+/// from one origin, `(v - o') - (o - o')`, are `v - o`.
+pub(in crate::kernel) fn relative_range_offset_views(
+    value: MachineOperandView<'_>,
+    origin: MachineOperandView<'_>,
+) -> KernelTerm {
+    let operands = match (value.binary(), origin.binary()) {
         (
-            binary_term!(Int32, Subtract, value, value_origin),
-            binary_term!(Int32, Subtract, origin, origin_origin),
-        ) if value_origin == origin_origin => {
-            OldMachineTerm::subtract(value.as_ref().clone(), origin.as_ref().clone())
+            Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [value, value_origin])),
+            Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [origin, origin_origin])),
+        ) if crate::kernel::machine_operand_syntax_cmp(value_origin, origin_origin).is_eq() => {
+            [value, origin]
         }
-        _ => OldMachineTerm::subtract(value.clone(), origin.clone()),
-    }
+        _ => [value, origin],
+    };
+    KernelTerm::machine_subtract_folded32(MachineIntegerType::Int32, operands)
 }
 
 fn signed_int_min_term() -> OldMachineTerm {
@@ -11230,8 +11236,8 @@ pub(in crate::kernel) fn pointer_in_memory_range_shallow(
     pointer_in_range_shallow(
         pointer,
         range.base(),
-        range.start(),
-        range.end(),
+        RangeBound::start_of(range),
+        RangeBound::end_of(range),
         range.element_width(),
         None,
     )
@@ -11260,8 +11266,8 @@ pub(in crate::kernel) fn pointer_in_memory_range_shallow_with_facts(
     pointer_in_range_shallow(
         pointer,
         range.base(),
-        range.start(),
-        range.end(),
+        RangeBound::start_of(range),
+        RangeBound::end_of(range),
         range.element_width(),
         Some(assumptions),
     )
@@ -11697,16 +11703,11 @@ pub(in crate::kernel) fn bitvector_index_in_range_shallow_views(
 /// and needs no count.
 pub(in crate::kernel) fn element_delta_in_range_by_affine_arithmetic(
     delta: &ExactElementDelta,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
+    start: RangeBound<'_>,
+    end: RangeBound<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    element_delta_in_range_by_affine_arithmetic_views(
-        delta,
-        MachineOperandView::Old(start),
-        MachineOperandView::Old(end),
-        assumptions,
-    )
+    element_delta_in_range_by_affine_arithmetic_views(delta, start.view(), end.view(), assumptions)
 }
 
 pub(in crate::kernel) fn element_delta_in_range_by_affine_arithmetic_views(
@@ -11774,12 +11775,12 @@ pub(in crate::kernel) fn element_delta_in_range_by_affine_arithmetic_views(
 /// default-deny, since an unbounded span admits a residue that wrapped all the
 /// way around.
 pub(in crate::kernel) fn affine_range_element_count_bound(
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
+    start: RangeBound<'_>,
+    end: RangeBound<'_>,
     element_width: u32,
     assumptions: &PureFactContext,
 ) -> Option<i64> {
-    if let Some(count) = affine_bitvector_difference_constant(end, start)
+    if let Some(count) = affine_bitvector_difference_constant_views(end.view(), start.view())
         && (0..=i64::from(i32::MAX)).contains(&count)
     {
         return Some(count);
@@ -11873,30 +11874,30 @@ fn affine_offset_from_end_is_outside(difference: i64, count_bound: i64) -> bool 
 
 fn bitvector_index_outside_range_shallow_view(
     index: MachineOperandView<'_>,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
+    start: RangeBound<'_>,
+    end: RangeBound<'_>,
     element_width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     if let (Some(index), Some(start), Some(end)) = (
         signed_index_constant(index),
-        signed_bitvector_constant(start),
-        signed_bitvector_constant(end),
+        signed_index_constant(start.view()),
+        signed_index_constant(end.view()),
     ) {
         return index < start || end <= index;
     }
     if assumptions.selected_stored_comparison_value(&index_comparison(
         CompareRelation::LessThan,
         index,
-        MachineOperandView::Old(start),
+        start.view(),
     )) == Some(true)
-        || assumptions.has_exact_order_path_views(index, MachineOperandView::Old(start), true)
+        || assumptions.has_exact_order_path_views(index, start.view(), true)
         || assumptions.selected_stored_comparison_value(&index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(end),
+            end.view(),
             index,
         )) == Some(true)
-        || assumptions.has_exact_order_path_views(MachineOperandView::Old(end), index, false)
+        || assumptions.has_exact_order_path_views(end.view(), index, false)
     {
         return true;
     }
@@ -11909,9 +11910,9 @@ fn bitvector_index_outside_range_shallow_view(
     else {
         return false;
     };
-    affine_bitvector_difference_constant_views(index, MachineOperandView::Old(start))
+    affine_bitvector_difference_constant_views(index, start.view())
         .is_some_and(|offset| affine_offset_from_start_is_outside(offset, count_bound))
-        || affine_bitvector_difference_constant_views(index, MachineOperandView::Old(end))
+        || affine_bitvector_difference_constant_views(index, end.view())
             .is_some_and(|offset| affine_offset_from_end_is_outside(offset, count_bound))
 }
 
@@ -11931,8 +11932,8 @@ fn bitvector_index_outside_range_shallow_view(
 fn pointer_in_range_shallow(
     pointer: &Address,
     base: &Address,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
+    start: RangeBound<'_>,
+    end: RangeBound<'_>,
     element_width: u32,
     assumptions: Option<&PureFactContext>,
 ) -> bool {
@@ -11945,36 +11946,31 @@ fn pointer_in_range_shallow(
     // inside it, and the span guard prevents byte scaling from wrapping.
     // Keep nonzero starts and displacements on the exact-affine route below;
     // turning their modular sums into signed offsets would need more evidence.
-    if start == &OldMachineTerm::constant(0)
+    if signed_index_constant(start.view()) == Some(0)
         && delta.constant == 0
         && let Some(assumptions) = assumptions
         && assumptions
             .established_range_element_count_bound(start, end, element_width)
             .is_some()
         && let Some(lower) = assumptions.exact_direct_order_source_step(
-            MachineOperandView::Old(start),
+            start.view(),
             delta.index.operand_view(),
             false,
         )
-        && let Some(upper) = assumptions.exact_direct_order_source_step(
-            delta.index.operand_view(),
-            MachineOperandView::Old(end),
-            true,
-        )
+        && let Some(upper) =
+            assumptions.exact_direct_order_source_step(delta.index.operand_view(), end.view(), true)
     {
         record_implicit_consulted_premises(assumptions, &lower.premise);
         record_implicit_consulted_premises(assumptions, &upper.premise);
         return true;
     }
-    let Some(count) = affine_range_element_count(start, end) else {
+    let Some(count) = affine_range_element_count_views(start.view(), end.view()) else {
         return false;
     };
-    let Some(offset) = exact_affine_index_difference_views(
-        delta.index.operand_view(),
-        MachineOperandView::Old(start),
-        assumptions,
-    )
-    .and_then(|difference| difference.checked_add(delta.constant)) else {
+    let Some(offset) =
+        exact_affine_index_difference_views(delta.index.operand_view(), start.view(), assumptions)
+            .and_then(|difference| difference.checked_add(delta.constant))
+    else {
         return false;
     };
     0 <= offset && offset < count

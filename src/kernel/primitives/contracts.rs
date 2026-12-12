@@ -3442,7 +3442,7 @@ impl MemoryRange {
         (self.kind == RangeIndexKind::Int32).then(|| self.stored_bounds())
     }
 
-    pub(super) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
+    pub(crate) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
         [&self.start_bound, &self.end_bound]
     }
 
