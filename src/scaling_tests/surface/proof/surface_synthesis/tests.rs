@@ -1771,8 +1771,8 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
         let _scope = SurfaceSynthesisScope::enter();
         let target = &reads[(size / 2) as usize];
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-            synthesize_recorded_cell_value_with(target, |cell_state| {
-                synthesize_local_aggregate_field(target, cell_state)
+            synthesize_recorded_cell_value_with(MachineOperandView::Old(target), |cell_state| {
+                synthesize_local_aggregate_field(MachineOperandView::Old(target), cell_state)
             })
         });
         assert_eq!(
@@ -1788,5 +1788,85 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
             .iter()
             .all(|(size, work)| *work <= first_work + 2 * (size / first_size).ilog2() as usize),
         "naming a recorded read walked the colliding reads: {costs:?}"
+    );
+}
+
+// The same read, raised as a wide written word, keys its holding from the
+// kernel term: naming it in a recorded local aggregate's field reads that
+// read's entry, at the same work however many other reads the point holds.
+#[test]
+fn a_wide_written_read_is_named_without_walking_colliding_reads() {
+    use crate::kernel::{AggregateField, AggregateLayout, KernelTerm, LoadKind};
+    let _session = crate::kernel::VerificationSession::enter();
+    let layout = AggregateLayout::new(
+        4,
+        4,
+        vec![AggregateField::new("value", 0, ProgramType::Int32)],
+    );
+    let point = |index| {
+        ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        })
+    };
+    let local = |owner: u64| {
+        Address::new(
+            AddressBase::Concrete(format!("local:wide-owner-{owner}").into()),
+            AddressOffset::constant(0),
+        )
+    };
+    let source = |owner: u64| {
+        Address::new(
+            AddressBase::Concrete("wide-source".into()),
+            AddressOffset::constant(4 * owner as i64),
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [4u64, 64, 512] {
+        let mut memory = SymbolicMemory::new().with_block("wide-source", 4 * size as u32);
+        let mut state = ExecutionState::new();
+        for owner in 0..size {
+            memory = memory.with_block(format!("local:wide-owner-{owner}").as_str(), 4);
+            state =
+                state.with_aggregate_local(format!("owner{owner}"), layout.clone(), local(owner));
+        }
+        let entry = state.clone().with_memory(memory.clone());
+        let at = entry.program_point();
+        let reads = (0..size)
+            .map(|owner| {
+                OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32)
+            })
+            .collect::<Vec<_>>();
+        let held = reads
+            .iter()
+            .enumerate()
+            .fold(memory, |memory, (owner, read)| {
+                memory.store(local(owner as u64), int32(read.clone()))
+            });
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), entry);
+        recorded.insert(point(1), state.clone().with_memory(held));
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        let _scope = SurfaceSynthesisScope::enter();
+        let root = KernelTerm::written_machine_operand_view(
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&reads[(size / 2) as usize]),
+        );
+        let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
+            raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
+        });
+        assert_eq!(
+            spelled.map(|spelled| diagnostics::describe_contract_expression(&spelled)),
+            Some(format!("at(region(1).exit, owner{}->value)", size / 2))
+        );
+        costs.push((size, work));
+    }
+    // One keyed entry and one ordered-map placement: at most map depth.
+    let (first_size, first_work) = costs[0];
+    assert!(
+        costs
+            .iter()
+            .all(|(size, work)| *work <= first_work + 2 * (size / first_size).ilog2() as usize),
+        "naming a wide written read walked the colliding reads: {costs:?}"
     );
 }

@@ -1163,15 +1163,19 @@ fn synthesize_read_at_recorded_point(
 /// The `at(<selector>, name)` spelling of a term the state state's own
 /// scalar local holds exactly. Only a term the current state cannot name
 /// reaches this, so the state spelling never shadows a current name.
-fn synthesize_state_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
+fn synthesize_state_local(term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
     SYNTHESIS_REFERENCE_STATE.with(|slot| {
         let slot = slot.borrow();
         let (state, selector) = slot.as_ref()?;
-        let name = state.locals().names_holding_integer(term).find(|name| {
+        let integer_local = |name: &&crate::kernel::BindingName| {
             state.locals().get(*name).is_some_and(|value| {
                 crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some()
             })
-        })?;
+        };
+        let name = state
+            .locals()
+            .names_holding_operand(term)
+            .find(integer_local)?;
         if !has_surface_iterator_binding(name) {
             return None;
         }
@@ -1199,7 +1203,7 @@ fn synthesize_state_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
 /// The `at(point, name)` spelling of a term a scalar local held at a
 /// recorded point: the point where the value was introduced, found in one
 /// index lookup. Only a term no nearer state names reaches this.
-fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
+fn synthesize_recorded_local(term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
         let points = slot.as_ref()?;
@@ -1226,7 +1230,7 @@ fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
 }
 
 fn synthesize_recorded_cell_value_with(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     spell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
     let (selector, cell, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -1238,7 +1242,9 @@ fn synthesize_recorded_cell_value_with(
     })?;
     let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(None));
     let holding = SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| {
-        slot.replace(cell.map(|cell| (crate::kernel::held_term_fingerprint(term), cell)))
+        slot.replace(
+            cell.and_then(|cell| Some((crate::kernel::held_operand_fingerprint(term)?, cell))),
+        )
     });
     let spelled = spell(&state);
     SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| slot.replace(holding));
@@ -6324,11 +6330,11 @@ fn raise_machine_variable(
     if !variable.is_ordinary() {
         return None.or_declined(|| format!("{variable:?}: no raise for its binder origin"));
     }
-    synthesize_local_aggregate_field(&old, state)
-        .or_else(|| synthesize_state_local(&old))
-        .or_else(|| synthesize_recorded_local(&old))
+    synthesize_local_aggregate_field(MachineOperandView::Old(&old), state)
+        .or_else(|| synthesize_state_local(MachineOperandView::Old(&old)))
+        .or_else(|| synthesize_recorded_local(MachineOperandView::Old(&old)))
         .or_else(|| {
-            synthesize_recorded_cell_value_with(&old, |cell_state| {
+            synthesize_recorded_cell_value_with(MachineOperandView::Old(&old), |cell_state| {
                 raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
             })
         })
@@ -8301,7 +8307,7 @@ fn raise_kernel_term_dispatch(
                     .written_read_point()
                     .is_some_and(|(point, _, _)| point.read_version_id().is_some()))
                 && let Some(held) = synthesize_bitvector_holding(
-                    input.value(),
+                    MachineOperandView::Shared(term),
                     parameter_binding,
                     state,
                     |cell_state| {
@@ -12205,13 +12211,13 @@ fn synthesize_surface_bitvector(
 /// population entry count. `None` when nothing holds it; `Some(None)` when
 /// the selected holding refuses it.
 fn synthesize_bitvector_holding(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     spell_at_cell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
 ) -> Option<Option<SyntaxTerm>> {
     if let Some(named) =
-        synthesize_named_integer_local(state, state.locals().names_holding_integer(term))
+        synthesize_named_integer_local(state, state.locals().names_holding_operand(term))
     {
         return Some(Some(named));
     }
@@ -12223,36 +12229,41 @@ fn synthesize_bitvector_holding(
     // `n <= at(loop.entry, n)` in a loop that counts `n` down, which lowers
     // to a different proposition, and `both` then refused to split a bundle
     // whose text did not match its goal.
-    if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
+    if let Some(name) =
+        crate::surface::diagnostics::describe_parameter_machine_operand(term, parameter_binding)
+    {
         return Some(Some(parameter_value_spelling(name, state)));
     }
-    if let Some(variable) = term.written_variable()
+    if let Some(variable) = term.variable()
         && let Some(name) = proof_binder_name(*variable)
     {
         return Some(Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::Variable((name).into()),
         )));
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|points| {
-        points
-            .borrow()
-            .as_ref()?
-            .read_event_naming_scalar(crate::kernel::MachineOperandView::Old(term))
-    }) {
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|points| points.borrow().as_ref()?.read_event_naming_scalar(term))
+    {
         return Some(Some(SyntaxTerm::RegionResult(region)));
     }
-    if let Some(results) = &state.step_results
-        && let Some(result) = state_call_result(results.keyed_by_written_integer(term), |value| {
-            value.matches_written_integer(term)
-        })
-    {
-        return Some(result);
+    if let Some(results) = &state.step_results {
+        let result = match term {
+            MachineOperandView::Old(term) => {
+                state_call_result(results.keyed_by_written_integer(term), |value| {
+                    value.matches_written_integer(term)
+                })
+            }
+            MachineOperandView::Shared(root) => results
+                .step_holding_kernel_integer(root)
+                .map(call_step_result),
+        };
+        if let Some(result) = result {
+            return Some(result);
+        }
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        slot.borrow()
-            .as_ref()?
-            .call_result_naming_integer(crate::kernel::MachineOperandView::Old(term))
-    }) {
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(term))
+    {
         return Some(Some(SyntaxTerm::RegionResult(region)));
     }
     if let Some(field) = synthesize_local_aggregate_field(term, state) {
@@ -12267,7 +12278,13 @@ fn synthesize_bitvector_holding(
     if let Some(recorded) = synthesize_recorded_cell_value_with(term, spell_at_cell) {
         return Some(Some(recorded));
     }
-    if let Some(count) = synthesize_population_entry_count(term, parameter_binding, state) {
+    if let Some(variable) = term.variable()
+        && let Some(count) = synthesize_population_entry_count(
+            &OldMachineTerm::var(*variable),
+            parameter_binding,
+            state,
+        )
+    {
         return Some(Some(count));
     }
     None
@@ -12319,9 +12336,14 @@ fn synthesize_surface_bitvector_unaudited(
             )),
         )));
     }
-    if let Some(held) = synthesize_bitvector_holding(term, parameter_binding, state, |cell_state| {
-        synthesize_surface_bitvector(term, parameter_binding, cell_state, bound_variables)
-    }) {
+    if let Some(held) = synthesize_bitvector_holding(
+        MachineOperandView::Old(term),
+        parameter_binding,
+        state,
+        |cell_state| {
+            synthesize_surface_bitvector(term, parameter_binding, cell_state, bound_variables)
+        },
+    ) {
         return held;
     }
     let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
@@ -13381,25 +13403,30 @@ fn synthesize_parameter_field_indexed_int32_load(
 /// otherwise the cell a load term reads. One slot lookup and one search of
 /// that aggregate's fields place it; no aggregate local or field is walked.
 fn synthesize_local_aggregate_field(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
     let recorded = SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| {
         slot.borrow()
             .as_ref()
-            .filter(|(fingerprint, _)| *fingerprint == crate::kernel::held_term_fingerprint(term))
+            .filter(|(fingerprint, _)| {
+                Some(*fingerprint) == crate::kernel::held_operand_fingerprint(term)
+            })
             .map(|(_, cell)| cell.clone())
     });
     let cell = match (recorded, term) {
         (Some(cell), _) => cell,
-        (None, OldMachineTerm::MemoryLoad(_, cell, _)) => cell.address().clone(),
-        (None, _) => return None,
+        (None, MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, _))) => {
+            cell.address().clone()
+        }
+        (None, MachineOperandView::Old(_)) => return None,
+        (None, MachineOperandView::Shared(_)) => term.written_read_point()?.1,
     };
     let (name, field, index) = state.locals().aggregate_element_at(&cell)?;
     let ExpressionOutcome::Value(value) = state.memory().load(&cell) else {
         return None;
     };
-    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
+    if !crate::kernel::value_holds_operand(&crate::kernel::ExecutionValue::Native(value), term) {
         return None;
     }
     let element_count = match field.program_type() {

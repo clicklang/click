@@ -6623,13 +6623,13 @@ impl RecordedStates {
     /// locals that held a term of this fingerprint, each checked there.
     fn point_naming_integer(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<(
         &ProgramPointSelector,
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        self.point_naming_recorded(term.into(), |_, _| true)
+        self.point_naming_recorded(crate::kernel::recorded_integer_of(term)?, |_, _| true)
     }
 
     /// The recorded point, and the scalar local, that introduced `variable`:
@@ -6873,9 +6873,9 @@ impl RecordedStates {
     /// entry of the fingerprint's bucket (keys run newest first).
     fn newest_point_holding_cell_integer(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
+        let fingerprint = crate::kernel::held_operand_fingerprint(term)?;
         let key = (fingerprint, 0);
         let (found_key, selector) = self
             .cell_points
@@ -6892,10 +6892,10 @@ impl RecordedStates {
     /// fingerprint and, for a read, its read identity: one keyed lookup.
     fn newest_cell_holding(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<&crate::kernel::Address> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
-        let read = crate::kernel::held_term_read_identity(term);
+        let fingerprint = crate::kernel::held_operand_fingerprint(term)?;
+        let read = crate::kernel::held_operand_read_identity(term);
         let key = (fingerprint, read, 0);
         let (found_key, cell) = self
             .holding_cells
