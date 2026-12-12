@@ -2348,8 +2348,8 @@ impl PureFactContext {
         self.equality_graph.are_int32_equal(left, right)
     }
 
-    /// The other terms exact equality facts join to `term`: its equality
-    /// component in the exact-premise adjacency index, less `term` itself,
+    /// The other terms exact equality facts join to `operand`: its equality
+    /// component in the exact-premise adjacency index, less `operand` itself,
     /// in canonical form. This enumerates evidence spellings; Boolean value
     /// equality uses `int32_values_known_equal`. Empty when no fact mentions it.
     ///
@@ -2357,15 +2357,6 @@ impl PureFactContext {
     /// the whole fact set once the graph is built, so an index keyed by
     /// syntactic endpoints can also look an endpoint up under the spellings
     /// the premises make equal to it.
-    pub(in crate::kernel) fn bitvector_equality_class_view(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Vec<SharedMachineIntegerTerm> {
-        self.bitvector_equality_class_of(MachineOperandView::Old(term))
-    }
-
-    /// [`Self::bitvector_equality_class_view`] for an operand that already
-    /// has a producer, such as a retained range bound.
     pub(in crate::kernel) fn bitvector_equality_class_of(
         &self,
         operand: MachineOperandView<'_>,
