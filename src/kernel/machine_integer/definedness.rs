@@ -622,7 +622,9 @@ mod shared_query_tests {
             assert!(mathematical(&observed).is_none());
 
             let bound = IntegerOperationRangeBound {
-                exact: Operation::Add.exact(observed.clone(), IntegerTerm::constant(2.into())),
+                exact: Operation::Add
+                    .exact(observed.clone(), IntegerTerm::constant(2.into()))
+                    .into(),
                 bound: i32::MAX.into(),
                 lower: false,
             };
@@ -638,7 +640,9 @@ mod shared_query_tests {
                     .unwrap();
             assert_eq!(mathematical(&observed), mathematical(&legacy));
             let legacy_bound = IntegerOperationRangeBound {
-                exact: Operation::Add.exact(legacy, IntegerTerm::constant(2.into())),
+                exact: Operation::Add
+                    .exact(legacy, IntegerTerm::constant(2.into()))
+                    .into(),
                 ..bound
             };
             assert_eq!(
