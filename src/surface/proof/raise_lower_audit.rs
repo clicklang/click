@@ -4564,7 +4564,7 @@ theorem empty_root(p: int32*) {
     }
 
     #[test]
-    fn revealed_predicates_round_trip_the_captured_population() {
+    fn revealed_predicates_round_trip_explicit_count_arguments() {
         let records = round_trip_records(
             "authority_predicate_precondition_preserves_count.md",
             include_str!("../../../mdtests/authority_predicate_precondition_preserves_count.md"),
@@ -4581,16 +4581,16 @@ theorem empty_root(p: int32*) {
     }
 
     #[test]
-    fn predicates_round_trip_across_marks_at_the_same_program_point() {
+    fn predicates_keep_count_arguments_at_the_same_program_point() {
         let records = round_trip_records(
-            "predicate_at_mark_reads_saved_population_count.md",
-            include_str!("../../../mdtests/predicate_at_mark_reads_saved_population_count.md"),
+            "predicate_retains_an_explicit_population_count.md",
+            include_str!("../../../mdtests/predicate_retains_an_explicit_population_count.md"),
         );
         assert!(
             records.iter().any(|fields| {
                 fields[0] == "same"
                     && fields[4] == "have"
-                    && fields[7].contains("at(one_ticket, observes_count")
+                    && fields[7].contains("one((old(count(ticket(owner))) + 1))")
             }),
             "{records:#?}"
         );

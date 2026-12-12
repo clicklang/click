@@ -4371,8 +4371,8 @@ fn synthesize_surface_atomic_proposition(
             )?,
         });
     }
-    // The enclosing point selects a predicate's resource snapshot. Each
-    // array argument can independently name the version of memory it reads.
+    // Each predicate argument carries its own value. In particular, an
+    // array argument can name the version of memory it reads.
     if let Proposition::Predicate {
         name,
         arguments: kernel_arguments,
@@ -4416,18 +4416,6 @@ fn synthesize_surface_atomic_proposition(
             };
             return Some(SyntaxProposition::IsA { class, pointer });
         }
-        let historical = match kernel_arguments.first() {
-            Some(Term::ExecutionState(snapshot))
-                if let Some(origin) = snapshot.predicate_snapshot_origin()
-                    && !snapshot.quotes_predicate_snapshot_of(state) =>
-            {
-                Some(predicate_snapshot_point(snapshot, origin).or_declined(|| {
-                    format!("predicate {name}: no recorded point names its resource snapshot")
-                })?)
-            }
-            _ => None,
-        };
-        let state = historical.as_ref().map_or(state, |(_, recorded)| recorded);
         let mut call_arguments = Vec::new();
         let mut index = usize::from(matches!(
             kernel_arguments.first(),
@@ -4540,20 +4528,13 @@ fn synthesize_surface_atomic_proposition(
         // A generic predicate's instance is spelled by its source name, as a
         // generic function call is: Surface has no explicit type arguments,
         // and the arguments infer them again.
-        let call = SyntaxProposition::PredicateCall {
+        return Some(SyntaxProposition::PredicateCall {
             name: generic_instance_source_name(
                 crate::kernel::predicate_source_name(name)
                     .or_declined(|| format!("predicate {name}: no source name"))?,
             )
             .to_string(),
             arguments: call_arguments,
-        };
-        return Some(match historical {
-            Some((selector, _)) => SyntaxProposition::At {
-                selector,
-                proposition: Box::new(call),
-            },
-            None => call,
         });
     }
     if let Proposition::ResourceViewable {
@@ -6958,29 +6939,6 @@ fn binder_addressed_pointer_at_address(
         Some(_) => BinderAddressed::Foreign,
         None if own && variable.algebraic_binder_index().is_some() => BinderAddressed::UnnamedOwn,
         None => return None,
-    })
-}
-
-/// The named state whose resource ledger the predicate captured.
-fn predicate_snapshot_point(
-    snapshot: &ExecutionState,
-    origin: crate::kernel::PredicateSnapshotKey,
-) -> Option<(ProgramPointSelector, ExecutionState)> {
-    if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
-        && snapshot.quotes_predicate_snapshot_of(&entry)
-    {
-        return Some((
-            ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Function,
-                kind: ProgramPointKind::Entry,
-            }),
-            entry,
-        ));
-    }
-    SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.predicate_snapshot_point(origin)?;
-        Some((selector.clone(), recorded.clone()))
     })
 }
 

@@ -3393,7 +3393,7 @@ fn cell_source_repair_pool_replays() {
         "bounded-pool",
         "bounded_pool.click",
         "pool_pipeline",
-        "ensures second->value == 22;\n    ensures valid_pool(pool);\n} ‸by",
+        "ensures second->value == 22;\n    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));\n} ‸by",
     );
 }
 

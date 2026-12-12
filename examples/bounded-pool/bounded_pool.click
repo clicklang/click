@@ -15,10 +15,10 @@ resource pool_control(pool: struct pool*) {
     fact pool->checked_out == count(pool_object(pool, _));
     fact pool->capacity == pool->checked_out + count(pool_slot(pool));
 }
-predicate valid_pool(pool: struct pool*) {
+predicate valid_pool(pool: struct pool*, objects: int32, slots: int32) {
     0 <= pool->checked_out and
-    pool->checked_out == count(pool_object(pool, _)) and
-    pool->capacity == pool->checked_out + count(pool_slot(pool))
+    pool->checked_out == objects and
+    pool->capacity == pool->checked_out + slots
 }
 verifying "pool_init.c";
 verifying "pool_destroy.c";
@@ -43,13 +43,14 @@ void pool_init(struct pool* pool, int32 capacity) {
     ensures pool->capacity == capacity;
     ensures pool->checked_out == 0;
     ensures count(pool_object(pool, _)) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     unfold(pool_storage(pool));
     step(); step();
     fold(capacity of pool_slot(pool));
     fold(pool_control(pool));
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 void pool_destroy(struct pool* pool) {
     consumes pool_control(pool);
@@ -60,7 +61,7 @@ void pool_destroy(struct pool* pool) {
     ensures pool->capacity == 0;
     ensures count(pool_slot(pool)) == 0;
     ensures count(pool_object(pool, _)) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     unfold(pool_control(pool));
     unfold(pool->capacity of pool_slot(pool));
@@ -68,7 +69,8 @@ void pool_destroy(struct pool* pool) {
     step();
     unfold(authority(pool_slot(pool)));
     unfold(authority(pool_object(pool, _)));
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 void pool_zero_pipeline(struct pool* pool) {
     consumes pool_storage(pool);
@@ -79,13 +81,14 @@ void pool_zero_pipeline(struct pool* pool) {
     ensures pool->capacity == 0;
     ensures count(pool_slot(pool)) == 0;
     ensures count(pool_object(pool, _)) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     step();
     unfold(pool_control(pool));
     fold(pool_control(pool));
     step();
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_checkout(struct pool* pool, struct object* object) {
@@ -97,7 +100,7 @@ void pool_checkout(struct pool* pool, struct object* object) {
     ensures count(pool_object(pool, _)) == old(count(pool_object(pool, _))) + 1;
     ensures pool->checked_out == old(pool->checked_out) + 1;
     ensures pool->capacity == old(pool->capacity);
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
     ensures object->value == old(object->value);
 } by {
     with(pool_control(pool)) {
@@ -115,7 +118,8 @@ void pool_checkout(struct pool* pool, struct object* object) {
         fold(pool_object(pool, object));
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
     }
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_return(struct pool* pool, struct object* object) {
@@ -130,7 +134,7 @@ void pool_return(struct pool* pool, struct object* object) {
     ensures pool->capacity == old(pool->capacity);
     ensures defined(pool->checked_out + count(pool_slot(pool)));
     ensures pool->capacity == pool->checked_out + count(pool_slot(pool));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
     ensures object->value == old(object->value);
 } by {
     with(pool_control(pool)) {
@@ -147,7 +151,8 @@ void pool_return(struct pool* pool, struct object* object) {
         fold(pool_slot(pool));
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
     }
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_pipeline(struct pool* pool, struct object* first, struct object* second) {
@@ -163,7 +168,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     ensures count(pool_object(pool, _)) == 0;
     ensures first->value == 11;
     ensures second->value == 22;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     with(pool_storage(pool)) {
         have separate(memory(*pool), memory(first->value)) by { close(); }
@@ -285,7 +290,8 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         rewrite(second->value, at(statement(7).entry, second->value));
         close();
     }
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_shrink(struct pool* pool, int32 amount) {
@@ -298,7 +304,7 @@ void pool_shrink(struct pool* pool, int32 amount) {
     ensures pool->checked_out == old(pool->checked_out);
     ensures count(pool_slot(pool)) == old(count(pool_slot(pool))) - amount;
     ensures count(pool_object(pool, _)) == old(count(pool_object(pool, _)));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     with(pool_control(pool)) {
         unfold(amount of pool_slot(pool));
@@ -309,7 +315,8 @@ void pool_shrink(struct pool* pool, int32 amount) {
         }
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
     }
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_resize_pipeline(struct pool* pool) {
@@ -321,14 +328,15 @@ void pool_resize_pipeline(struct pool* pool) {
     ensures pool->capacity == 0;
     ensures count(pool_slot(pool)) == 0;
     ensures count(pool_object(pool, _)) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     step();
     step();
     unfold(pool_control(pool));
     fold(pool_control(pool));
     step();
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_grow(struct pool* pool, int32 amount) {
@@ -340,7 +348,7 @@ void pool_grow(struct pool* pool, int32 amount) {
     ensures pool->checked_out == old(pool->checked_out);
     ensures count(pool_slot(pool)) == old(count(pool_slot(pool))) + amount;
     ensures count(pool_object(pool, _)) == old(count(pool_object(pool, _)));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     with(pool_control(pool)) {
         have defined(count(pool_slot(pool)) + amount);
@@ -350,7 +358,8 @@ void pool_grow(struct pool* pool, int32 amount) {
         fold(amount of pool_slot(pool));
         have pool->capacity == pool->checked_out + count(pool_slot(pool));
     }
-    step_until(function.exit); reveal(valid_pool(pool));
+    step_until(function.exit);
+    reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool))));
 }
 
 void pool_transfer(struct pool* source, struct pool* destination, struct object* object) {
@@ -372,8 +381,8 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
     ensures source->capacity == old(source->capacity);
     ensures destination->capacity == old(destination->capacity);
     ensures object->value == old(object->value);
-    ensures valid_pool(source);
-    ensures valid_pool(destination);
+    ensures valid_pool(source, count(pool_object(source, _)), count(pool_slot(source)));
+    ensures valid_pool(destination, count(pool_object(destination, _)), count(pool_slot(destination)));
 } by {
     with(pool_control(source)) {
         with(pool_control(destination)) {
@@ -430,7 +439,8 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
         }
         have source->capacity == source->checked_out + count(pool_slot(source));
     }
-    step_until(function.exit); reveal(valid_pool(destination));
+    step_until(function.exit);
+    reveal(valid_pool(destination, count(pool_object(destination, _)), count(pool_slot(destination))));
 }
 
 void pool_transfer_pipeline(struct pool* source, struct pool* destination, struct object* object) {
@@ -446,8 +456,8 @@ void pool_transfer_pipeline(struct pool* source, struct pool* destination, struc
     produces pool_control(destination);
     produces pool_object(destination, object);
     produces pool_slot(source);
-    ensures valid_pool(source);
-    ensures valid_pool(destination);
+    ensures valid_pool(source, count(pool_object(source, _)), count(pool_slot(source)));
+    ensures valid_pool(destination, count(pool_object(destination, _)), count(pool_slot(destination)));
     ensures source->checked_out == 0;
     ensures source->capacity == 1;
     ensures destination->checked_out == 1;
@@ -469,5 +479,6 @@ void pool_transfer_pipeline(struct pool* source, struct pool* destination, struc
     have defined(count(pool_object(destination, _)) + 1);
     apply(population_member_count_zero(count(pool_object(destination, object))));
     step();
-    step_until(function.exit); reveal(valid_pool(destination));
+    step_until(function.exit);
+    reveal(valid_pool(destination, count(pool_object(destination, _)), count(pool_slot(destination))));
 }

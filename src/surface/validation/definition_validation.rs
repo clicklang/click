@@ -29,6 +29,12 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let mut declarations = DeclarationTable::default();
     for definition in &predicate_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
+        if proposition_contains_resource_count(definition.body()) {
+            return Err(ClickError::new(format!(
+                "predicate `{}` cannot read a resource count. Pass `count(...)` as an explicit `int32` argument at the call site",
+                definition.name()
+            )));
+        }
         reject_held_outside_execution(
             definition.body(),
             &format!("predicate `{}`", definition.name()),

@@ -4096,10 +4096,6 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// Proof steps can change population without taking a C step. Index the
-    /// exact ledger as well as the program point to distinguish those states.
-    predicate_snapshot_points:
-        imbl::HashMap<crate::kernel::PredicateSnapshotKey, imbl::OrdSet<ProgramPointSelector>>,
     /// The region each recorded span runs across, by the identities of its
     /// recorded entry and exit points: the first whose exit is recorded, the
     /// innermost of regions that enter and exit together.
@@ -4450,7 +4446,6 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            predicate_snapshot_points: imbl::HashMap::new(),
             span_regions: imbl::HashMap::new(),
             exit_spans: imbl::HashMap::new(),
             region_points: imbl::HashMap::new(),
@@ -6496,29 +6491,6 @@ impl RecordedStates {
         );
     }
 
-    fn predicate_snapshot_point(
-        &self,
-        key: crate::kernel::PredicateSnapshotKey,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        crate::instrumentation::record_deterministic_work(1);
-        let selector = self.predicate_snapshot_points.get(&key)?.iter().next()?;
-        Some((selector, self.get_exact(selector)?))
-    }
-
-    fn forget_predicate_snapshot_point(
-        &mut self,
-        selector: &ProgramPointSelector,
-        prior: &ExecutionState,
-    ) {
-        let key = prior.predicate_snapshot_key();
-        if let Some(selectors) = self.predicate_snapshot_points.get_mut(&key) {
-            selectors.remove(selector);
-            if selectors.is_empty() {
-                self.predicate_snapshot_points.remove(&key);
-            }
-        }
-    }
-
     fn interface_history_for<K: RecordedStateKey + ?Sized>(
         &self,
         key: &K,
@@ -6935,13 +6907,6 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
-        if let Some(prior) = &prior {
-            self.forget_predicate_snapshot_point(&selector, prior);
-        }
-        self.predicate_snapshot_points
-            .entry(state.predicate_snapshot_key())
-            .or_default()
-            .insert(selector.clone());
         // A later pass that records this selector again replaces the state
         // the selector names; the earlier pass's point is no longer named
         // by it ([`Self::remove`] drops it the same way).
@@ -7048,9 +7013,6 @@ impl RecordedStates {
         let selector = self.recorded_spelling(key.to_selector());
         let prior = self.get(key).cloned();
         self.call_result_snapshots.remove(&selector);
-        if let Some(prior) = &prior {
-            self.forget_predicate_snapshot_point(&selector, prior);
-        }
         self.scope_at.remove(&selector);
         self.update_allocation_result(&selector, prior.as_ref(), None);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
@@ -10457,7 +10419,6 @@ impl<'a> SpecDefinitions<'a> {
 struct PredicateEnvironment {
     program_function_names: std::sync::Arc<BTreeMap<String, String>>,
     definitions: BTreeMap<String, PredicateDefinition>,
-    resource_state_dependent: BTreeSet<String>,
     contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
     contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
@@ -10484,35 +10445,7 @@ fn contract_value_parameter_names(
 
 impl PredicateEnvironment {
     fn new(definitions: &[PredicateDefinition]) -> Self {
-        let mut resource_state_dependent = BTreeSet::new();
-        let mut callers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for definition in definitions {
-            let mut counts = BTreeSet::new();
-            validation::collect_resource_count_families(definition.body(), &mut counts);
-            let mut predicates = BTreeSet::new();
-            validation::collect_called_predicates(definition.body(), &mut predicates);
-            if !counts.is_empty() || predicates.contains("held") {
-                resource_state_dependent.insert(definition.name().to_string());
-            }
-            for predicate in predicates {
-                callers
-                    .entry(predicate)
-                    .or_default()
-                    .push(definition.name().to_string());
-            }
-        }
-        let mut pending = resource_state_dependent.iter().cloned().collect::<Vec<_>>();
-        while let Some(name) = pending.pop() {
-            if let Some(dependents) = callers.get(&name) {
-                for dependent in dependents {
-                    if resource_state_dependent.insert(dependent.clone()) {
-                        pending.push(dependent.clone());
-                    }
-                }
-            }
-        }
         Self {
-            resource_state_dependent,
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))

@@ -5475,9 +5475,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                 };
                                 // A deferred branch can leave the return-resource
                                 // transition until an explicit closer. Prepare it
-                                // before publishing a new outcome fact as well:
-                                // otherwise the later transition changes a
-                                // count-dependent predicate's captured ledger.
+                                // before publishing an outcome fact so explicit
+                                // count arguments read the returned population.
                                 // Keep the selected resource's open body until
                                 // the enclosing scope restores it.
                                 if outcome_open_scopes.is_empty()

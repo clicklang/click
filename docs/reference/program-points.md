@@ -44,10 +44,10 @@ proposition form reads every part of the proposition at the same point. This mat
 address expression and the memory in which it is viewable come from the
 selected point.
 
-A predicate that observes a resource count uses the population held at the
-selected point. It can describe that earlier population after the proof
-changes the count
-(`mdtests/predicate_at_mark_reads_saved_population_count.md`).
+A predicate takes a population count by value. For example,
+`one(old(count(ticket(owner))) + 1)` can name a fact established after
+creating the first ticket, even after creating a second ticket at the same
+program point (`mdtests/predicate_retains_an_explicit_population_count.md`).
 
 Where a resource is expected, in `separate(...)`, `contains(...)`, `preserve(...)`
 or a `Resource` theorem argument, `at(point, resource)` evaluates the resource
@@ -351,10 +351,7 @@ Use a point alias for a source location. A `branch ensuring` fact can read a
 point recorded before the split. A point recorded in just one arm is private
 to that arm.
 
-Use `mark` to save the current proof state. For example, two `fold` tactics
-can change a resource count without advancing execution. A mark between them
-captures the intermediate count (`mdtests/predicate_at_mark_reads_saved_population_count.md`).
-A mark can also capture the state before a store.
+Use `mark` to save the current proof state, for example before a store.
 
 <!-- verified-example: mdtests/proof_mark_before_write.md -->
 ```click

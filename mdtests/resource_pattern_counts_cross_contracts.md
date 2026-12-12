@@ -48,8 +48,8 @@ authorized resource pool_object(pool: struct pool*, object: int32) {
     owns available(object);
 }
 
-predicate valid_pool(pool: struct pool*) {
-    pool->checked_out == count(pool_object(pool, _))
+predicate valid_pool(pool: struct pool*, total: int32) {
+    pool->checked_out == total
 }
 
 verifying "resource_pattern_count_checkout.c";
@@ -57,22 +57,22 @@ verifying "resource_pattern_count_return.c";
 verifying "resource_pattern_count_roundtrip.c";
 
 void pool_checkout(struct pool* pool, int32 object) {
-    requires valid_pool(pool);
+    requires valid_pool(pool, count(pool_object(pool, _)));
     requires count(pool_object(pool, _)) < 2147483647;
     owns pool->checked_out;
     owns authority(pool_object(pool, _));
     consumes available(object);
     produces pool_object(pool, object);
 
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)));
 } by {
-    reveal(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool, count(pool_object(pool, _)))));
     have pool->checked_out == count(pool_object(pool, _));
     step();
     fold(pool_object(pool, object));
     have count(pool_object(pool, _)) == old(count(pool_object(pool, _))) + 1;
-    have valid_pool(pool) by {
-        reveal(valid_pool(pool));
+    have valid_pool(pool, count(pool_object(pool, _))) by {
+        reveal(valid_pool(pool, count(pool_object(pool, _))));
         close();
     }
     step_until(function.exit);
@@ -80,15 +80,15 @@ void pool_checkout(struct pool* pool, int32 object) {
 }
 
 void pool_return(struct pool* pool, int32 object) {
-    requires valid_pool(pool);
+    requires valid_pool(pool, count(pool_object(pool, _)));
     owns pool->checked_out;
     owns authority(pool_object(pool, _));
     consumes pool_object(pool, object);
     produces available(object);
 
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)));
 } by {
-    reveal(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool, count(pool_object(pool, _)))));
     have 1 <= pool->checked_out by {
         rewrite(pool->checked_out, count(pool_object(pool, _)));
         deduce(count(pool_object(pool, _)) >= 1);
@@ -97,15 +97,15 @@ void pool_return(struct pool* pool, int32 object) {
 }
 
 void pool_roundtrip(struct pool* pool, int32 object) {
-    requires valid_pool(pool);
+    requires valid_pool(pool, count(pool_object(pool, _)));
     requires count(pool_object(pool, _)) < 2147483647;
     owns pool->checked_out;
     owns authority(pool_object(pool, _));
     owns available(object);
 
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)));
 } by {
-    reveal(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool, count(pool_object(pool, _)))));
     step();
     step();
 }
