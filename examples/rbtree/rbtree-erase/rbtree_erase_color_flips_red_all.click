@@ -1961,7 +1961,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have sid->rb_right == tmp1;
                                                     have sid->rb_left == at(inner_inputs, sid->rb_left);
                                                     have iid->rb_right == at(inner_inputs, iid->rb_right);
-                                                    let first_update = region(81).exit;
+                                                    mark first_update;
                                                     match il.model ensuring {
                                                         owns first_near: rb_at(tmp1);
                                                         owns parent->rb_left;
@@ -2932,7 +2932,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have zid->rb_right == tmp1;
                                                             have zid->rb_left == at(inner_inputs, zid->rb_left);
                                                             have iid->rb_right == at(inner_inputs, iid->rb_right);
-                                                            let first_update = region(81).exit;
+                                                            mark first_update;
                                                             match il.model ensuring {
                                                                 owns first_near: rb_at(tmp1);
                                                                 owns parent->rb_left;
@@ -3861,7 +3861,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have sid->rb_left == tmp1;
                                                     have sid->rb_right == at(inner_inputs, sid->rb_right);
                                                     have iid->rb_left == at(inner_inputs, iid->rb_left);
-                                                    let first_update = region(35).exit;
+                                                    mark first_update;
                                                     match ir.model ensuring {
                                                         owns first_near: rb_at(tmp1);
                                                         owns parent->rb_left;
@@ -4829,7 +4829,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have zid->rb_left == tmp1;
                                                             have zid->rb_right == at(inner_inputs, zid->rb_right);
                                                             have iid->rb_left == at(inner_inputs, iid->rb_left);
-                                                            let first_update = region(35).exit;
+                                                            mark first_update;
                                                             match ir.model ensuring {
                                                                 owns first_near: rb_at(tmp1);
                                                                 owns parent->rb_left;
