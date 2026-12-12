@@ -8217,14 +8217,22 @@ fn raise_kernel_term_dispatch(
             (KernelType::Program(ProgramType::Bool), word) => {
                 synthesize_bool_word(word, parameter_binding, state, bound_variables)?
             }
-            // Rewrites can retain an indexed load in the legacy scalar
-            // carrier. Its read point and address still name the same cell.
+            // A retained call has its own written signature and arguments.
+            // Its slot's machine format does not change that spelling.
+            (
+                _,
+                word @ (OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::PureFunctionApplication { .. }),
+            ) => raise_old_word(None, word, parameter_binding, state, bound_variables)?,
+            // A read with an opaque index can keep its native descriptor.
+            // Spell the retained cell directly instead of importing it again.
             (
                 KernelType::Program(ProgramType::Int32),
-                read @ OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Int32),
-            ) => raise_old_word(
-                Some(MachineIntegerType::Int32),
-                read,
+                OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Int32),
+            ) => synthesize_typed_word_read(
+                point,
+                cell,
+                ProgramType::Int32,
                 parameter_binding,
                 state,
                 bound_variables,
@@ -12062,6 +12070,23 @@ fn raise_old_word(
         |cell_state| raise_old_word(format, term, parameter_binding, cell_state, bound_variables),
     ) {
         return held;
+    }
+    match term {
+        OldMachineTerm::PureFunctionApplication { .. } => {
+            return raise_machine_word_call(term.into(), parameter_binding, state, bound_variables);
+        }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => {
+            return synthesize_surface_call(
+                name,
+                arguments,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        _ => {}
     }
     let format = format.or_else(|| term.written_format_hint())?;
     let root = crate::kernel::KernelTermImport::default().machine(format, term);
