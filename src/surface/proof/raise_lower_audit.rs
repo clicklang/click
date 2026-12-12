@@ -1158,28 +1158,22 @@ pass
         );
     }
 
-    /// An instance a tactic call made is named at the author's mark after
-    /// the call, so facts about it after a step consumes it raise as
-    /// `at(before, b)`.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.52s in a debug build"]
-    fn a_tactic_s_instance_round_trips_at_the_mark_after_it() {
-        let lines = round_trips(
-            "a_tactic_s_instance_is_named_at_the_mark_after_it.md",
-            include_str!("../../../mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md"),
+    fn a_tactic_instance_round_trips_at_the_next_statement_entry() {
+        let records = round_trip_records(
+            "tactic_instance_at_statement_entry.md",
+            include_str!("../../../mdtests/tactic_instance_at_statement_entry.md"),
         );
         assert!(
-            lines.contains(&(
-                "same".to_owned(),
-                "contains(box(child), region(0).footprint)".to_owned()
-            )),
-            "{lines:#?}"
+            records.iter().any(|row| {
+                row[2] == "ResourceContains"
+                    && row[7] == "contains(at(statement(0).entry, b), region(0).footprint)"
+            }),
+            "{records:#?}"
         );
-        assert!(
-            lines.iter().all(|(status, _)| status == "same"),
-            "{lines:#?}"
-        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -1639,11 +1633,19 @@ pass
         );
     }
 
-    /// Definedness is an obligation: a raised sum whose no-overflow bounds are
-    /// not premises at the step still lowers to the fact it raised, and the
-    /// record lists the bounds it owes.
+    /// Definedness is an obligation the premises discharge: the raised sum of
+    /// two 32-bit field reads lowers over the same owned reads the callee's
+    /// `ensures` name, so those premises establish its no-overflow bounds and
+    /// the record owes nothing. (Before 32-bit reads were descriptors the sum
+    /// lowered over the caller's copy, and owed its bounds.)
+    ///
+    /// NOTE: this was the only end-to-end exemplar of a non-empty owes
+    /// column. No small verifying fixture tried (chained, equal, ranged,
+    /// branch-scoped and narrow-typed bounds; struct copies) owes now; an
+    /// exemplar is on the cleanup list. `owing_definedness` itself keeps its
+    /// unit coverage in the conversion-conditions scaling test.
     #[test]
-    fn a_raised_form_owes_its_definedness_conditions() {
+    fn a_raised_form_owes_no_definedness_its_premises_establish() {
         let name = "aggregate_return_initialized_verifies.md";
         let fixture = crate::cli::parse_mdtest(
             std::path::Path::new(name),
@@ -1669,7 +1671,7 @@ pass
         assert!(!sums.is_empty(), "{lines:#?}");
         assert!(
             sums.iter()
-                .all(|fields| fields[0] == "same" && !fields[12].is_empty()),
+                .all(|fields| fields[0] == "same" && fields[12].is_empty()),
             "{sums:#?}"
         );
     }
@@ -4564,7 +4566,7 @@ theorem empty_root(p: int32*) {
     }
 
     #[test]
-    fn revealed_predicates_round_trip_the_captured_population() {
+    fn revealed_predicates_round_trip_explicit_count_arguments() {
         let records = round_trip_records(
             "authority_predicate_precondition_preserves_count.md",
             include_str!("../../../mdtests/authority_predicate_precondition_preserves_count.md"),
@@ -4581,16 +4583,16 @@ theorem empty_root(p: int32*) {
     }
 
     #[test]
-    fn predicates_round_trip_across_marks_at_the_same_program_point() {
+    fn predicates_keep_count_arguments_at_the_same_program_point() {
         let records = round_trip_records(
-            "predicate_at_mark_reads_saved_population_count.md",
-            include_str!("../../../mdtests/predicate_at_mark_reads_saved_population_count.md"),
+            "predicate_retains_an_explicit_population_count.md",
+            include_str!("../../../mdtests/predicate_retains_an_explicit_population_count.md"),
         );
         assert!(
             records.iter().any(|fields| {
                 fields[0] == "same"
                     && fields[4] == "have"
-                    && fields[7].contains("at(one_ticket, observes_count")
+                    && fields[7].contains("one((old(count(ticket(owner))) + 1))")
             }),
             "{records:#?}"
         );
@@ -5302,6 +5304,25 @@ void check(struct node* node) {
             casts.iter().all(|(result, _)| result == "same"),
             "{casts:#?}"
         );
+    }
+
+    #[test]
+    fn a_rewritten_pointer_word_keeps_the_cast_provenance() {
+        let records = round_trip_records(
+            "a_word_pointer_fact_survives_a_store_through_an_alias.md",
+            include_str!(
+                "../../../mdtests/a_word_pointer_fact_survives_a_store_through_an_alias.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:PointerEqual"
+                    && row[7].contains("with_address(")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]

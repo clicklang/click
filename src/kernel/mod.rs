@@ -124,6 +124,7 @@ mod primitives;
 #[cfg(test)]
 pub(crate) use primitives::take_whole_normalization_facts;
 pub(crate) mod proof;
+mod pthread;
 mod publication;
 pub(crate) mod sorry;
 pub use fold_read_summary::{CheckedFoldReadSummary, FoldReadDecline, FoldReadDefinition};

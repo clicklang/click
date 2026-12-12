@@ -282,7 +282,7 @@ impl ConsumedCellReturns {
             .iter()
             .zip(arguments)
             .filter_map(|(parameter, argument)| {
-                let ProgramExpression::Variable(argument) = argument else {
+                let ProgramExpression::Variable(argument) = argument.as_program()? else {
                     return None;
                 };
                 Some((
@@ -1594,11 +1594,15 @@ impl ConstructedReturnBodies {
                 }
                 let invariant_arguments = match spec.term() {
                     ResourceTerm::Composite { arguments, .. } => {
-                        arguments.iter().all(|argument| match argument {
-                            ProgramExpression::Variable(name) => parameters.contains(name),
-                            ProgramExpression::Value(_) => true,
-                            _ => false,
-                        })
+                        arguments
+                            .iter()
+                            .all(|argument| match argument.as_program() {
+                                Some(ProgramExpression::Variable(name)) => {
+                                    parameters.contains(name)
+                                }
+                                Some(ProgramExpression::Value(_)) => true,
+                                _ => false,
+                            })
                     }
                     _ => false,
                 };

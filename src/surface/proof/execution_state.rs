@@ -594,6 +594,7 @@ fn append_surface_step_to_certificate(proof: &mut ProofCertificate, step: &Proof
 pub(super) fn ends_in_terminal_match(mut steps: &[ProofStep]) -> bool {
     loop {
         match steps.last() {
+            Some(ProofStep::Dispatch { finished, .. }) => return !finished.is_empty(),
             Some(ProofStep::Match { ensuring: None, .. })
             | Some(ProofStep::Match {
                 continuation: Some(_),
@@ -704,6 +705,22 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     if steps.last().is_some_and(ProofStep::ends_refuted_path) {
         return;
     }
+    if let Some(ProofStep::Dispatch {
+        arms,
+        finished,
+        continuation,
+        ..
+    }) = steps.last_mut()
+        && !finished.is_empty()
+    {
+        for &index in finished.iter() {
+            append_surface_step_to_certificate(&mut arms[index], step);
+        }
+        if let Some(proof) = continuation {
+            append_surface_step_to_certificate(proof, step);
+        }
+        return;
+    }
     if let Some(ProofStep::Match {
         arms,
         continuation: Some(continuation),
@@ -711,7 +728,7 @@ fn append_surface_step_to_leaves_ref(steps: &mut Vec<ProofStep>, step: &ProofSte
     }) = steps.last_mut()
     {
         for arm in arms {
-            if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+            if arm.leaves_join {
                 append_surface_step_to_certificate(&mut arm.proof, step);
             }
         }
@@ -998,6 +1015,22 @@ pub(super) fn append_surface_tactics_by_leaf(
         if steps.last().is_some_and(ProofStep::ends_refuted_path) {
             return;
         }
+        if let Some(ProofStep::Dispatch {
+            arms,
+            finished,
+            continuation,
+            ..
+        }) = steps.last_mut()
+            && !finished.is_empty()
+        {
+            for &index in finished.iter() {
+                append_certificate(&mut arms[index], path_steps, next_path, open_scope);
+            }
+            if let Some(proof) = continuation {
+                append_certificate(proof, path_steps, next_path, open_scope);
+            }
+            return;
+        }
         if let Some(ProofStep::Match {
             arms,
             continuation: Some(continuation),
@@ -1007,7 +1040,7 @@ pub(super) fn append_surface_tactics_by_leaf(
             // Checked execution publishes the finishing constructors first,
             // followed by the paths of the single continuing group.
             for arm in arms {
-                if matches!(arm.proof.steps().first(), Some(ProofStep::Finish)) {
+                if arm.leaves_join {
                     append_certificate(&mut arm.proof, path_steps, next_path, open_scope);
                 }
             }
@@ -2202,10 +2235,18 @@ pub(super) struct PlannedLoopReturns {
     pub(super) entry_facts: PureFactStore,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MaintenanceCallExit {
+    pub(super) offset: usize,
+    pub(super) returned: bool,
+    pub(super) certified_in_sibling: bool,
+}
+
 /// Surface ownership of one returned loop path. It grants no proof authority:
 /// finalization still checks the kernel outcome and all contract obligations.
 #[derive(Clone)]
 pub(super) struct LoopReturnProof {
+    pub(super) call_exit: Option<MaintenanceCallExit>,
     pub(super) otherwise: Option<Arc<FinishingLoopOutcome>>,
     pub(super) loop_index: usize,
     pub(super) source_occurrence: Option<usize>,
@@ -2706,6 +2747,23 @@ pub(super) fn append_loop_return_closers(
                                 ClickError::new("loop return lost its enclosing proof phase")
                             })?;
                             let target = arm(phase.steps_mut(), &returned.case_path, 0)?;
+                            let target = if let Some(exit) = returned.call_exit {
+                                let Some(ProofStep::CallOutcomes {
+                                    returned_proof,
+                                    threw_proof,
+                                    ..
+                                }) = target.get_mut(exit.offset)
+                                else {
+                                    return Err(ClickError::new("loop exit lost its call outcome"));
+                                };
+                                if exit.returned {
+                                    returned_proof.steps_mut()
+                                } else {
+                                    threw_proof.steps_mut()
+                                }
+                            } else {
+                                target
+                            };
                             let certificate = ProofCertificate::from_proof_tactics(&suffix)
                                 .map_err(|error| {
                                     ClickError::new(format!(

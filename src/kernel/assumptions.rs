@@ -11373,6 +11373,37 @@ pub(in crate::kernel) fn exact_signed_constant(
     exact_signed_constant_view(MachineOperandView::Old(term), assumptions)
 }
 
+impl PureFactContext {
+    /// A caller can cover a symbolic read-only family with a larger interval.
+    /// Use only the requested endpoint and record the exact premise used.
+    pub(in crate::kernel) fn view_index_endpoint(
+        &self,
+        term: MachineOperandView<'_>,
+        upper: bool,
+    ) -> Option<i32> {
+        if let Some(bits) = term.word32_constant() {
+            return Some(bits as i32);
+        }
+        if let Some((condition, value)) = self
+            .equality_graph
+            .exact_literal_sources(term)
+            .and_then(|sources| sources.iter().next())
+        {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(condition.clone(), true),
+            );
+            return Some(*value as i32);
+        }
+        let source = self.checked_order_bounds.interval_sources_view(term, false)
+            [usize::from(upper)]
+        .clone()?;
+        let (lo, hi) = self.indexed_constant_interval_view(term, false)?;
+        record_implicit_consulted_premises(self, &source);
+        i32::try_from(if upper { hi } else { lo }).ok()
+    }
+}
+
 pub(in crate::kernel) fn exact_signed_constant_view(
     term: MachineOperandView<'_>,
     assumptions: &PureFactContext,
@@ -15711,11 +15742,16 @@ mod shared_load_atom_comparison_tests {
         assert!(!resources_equal_ignoring_memories(&first, &other_kind));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for root in [&first_root, &later_root] {
-            let Some(crate::kernel::IntegerReadForm::Slot(_, cache)) = root.integer_read_form()
-            else {
-                panic!("expected the original held read");
-            };
-            assert!(cache.get().is_none());
+            // An owned 32-bit read is its typed descriptor.
+            assert!(matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
+            assert!(
+                root.owned_integer_read().is_some(),
+                "expected the original held read"
+            );
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 

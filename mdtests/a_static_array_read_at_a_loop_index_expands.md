@@ -37,7 +37,7 @@ uint32 round_up(uint32 r, uint32 cap) {
         invariant j == 2 implies 100u32 <= cap;
         initialize by close();
         maintain by {
-            mark head;
+            let head = loop(0).head;
             step_until(loop.back_edge);
             have to_integer(at(head, cap)) * 10 <= 4294967295;
             apply(integer::uint32_multiply_guard_by_integer_bound(at(head, cap), 10u32));

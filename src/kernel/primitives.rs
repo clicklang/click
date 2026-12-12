@@ -543,6 +543,8 @@ pub(crate) enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// Resource binders in the modeled runtime, in declaration order.
+    RuntimeResourceBinder,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -4458,9 +4460,9 @@ pub enum SpecExpression {
     },
     /// `with_address(pointer, address)`: the value `pointer` evaluates to,
     /// keeping its provenance, bounds, qualifiers and type, at the `uint64`
-    /// word `address` ([`Address::from_word_address`]), the form a C
-    /// conversion `(T *)word` of a recorded pointer word takes. It reads no
-    /// facts and claims nothing about bounds or alignment.
+    /// word `address`. A direct observation supplies its existing address;
+    /// a recorded pointer word supplies the address of its C conversion.
+    /// It reads no facts and claims nothing about bounds or alignment.
     PointerWithAddress {
         pointer: Box<SpecExpression>,
         address: Box<SpecExpression>,
@@ -4600,6 +4602,13 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub(crate) fn as_program(&self) -> Option<&ProgramExpression> {
+        match self {
+            Self::ProgramExpression(expression) => Some(expression),
+            _ => None,
+        }
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::value(crate::kernel::ExecutionValue::Shared(
             KernelTerm::int32_literal(bits),
@@ -5968,13 +5977,6 @@ pub enum SpecPredicateSnapshot {
     FunctionEntry,
     /// The projected resource state of a recorded proof point.
     Recorded(Arc<ExecutionState>),
-}
-
-/// The source point and exact population ledger a predicate observation names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct PredicateSnapshotKey {
-    point: Option<program_point::ProgramPointId>,
-    ledger: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -13020,8 +13022,6 @@ impl ExecutionState {
 #[derive(Clone)]
 pub(super) struct PredicateCountPermissions {
     pub(super) resources: Arc<ResourceContext>,
-    /// Where the snapshot was taken. This is source provenance only.
-    pub(super) point: Option<program_point::ProgramPointId>,
 }
 
 // Permissions justify observing the count but do not change its value. The
@@ -14323,6 +14323,41 @@ pub enum ResourceBinder {
     MutexAuthority(MutexAuthorityId),
 }
 
+/// Number a declaration unit's resource binders in source order. Runtime
+/// declarations have their own producer so loading them never renumbers
+/// source binders, even if the file selects its runtime after other items.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResourceBinderIds {
+    next: u64,
+    producer: Option<Producer>,
+}
+
+impl ResourceBinderIds {
+    pub(crate) fn runtime() -> Self {
+        Self {
+            next: 0,
+            producer: Some(Producer::RuntimeResourceBinder),
+        }
+    }
+
+    fn allocate(&mut self) -> Variable {
+        let number = self.next;
+        self.next += 1;
+        match self.producer {
+            Some(producer) => Variable::produced(producer, number),
+            None => Variable(number),
+        }
+    }
+
+    pub(crate) fn instance(&mut self) -> InstanceId {
+        InstanceId::from_variable(self.allocate())
+    }
+
+    pub(crate) fn authority(&mut self) -> MutexAuthorityId {
+        MutexAuthorityId::from_variable(self.allocate())
+    }
+}
+
 impl ResourceBinder {
     /// The instance this binder names, if it is an instance binder.
     pub const fn instance(self) -> Option<InstanceId> {
@@ -14341,7 +14376,7 @@ impl ResourceBinder {
     }
 
     /// The number this binder is carried as, for hidden binder spellings
-    /// and runtime binder descriptors.
+    /// and runtime binder maps.
     pub const fn variable(self) -> Variable {
         match self {
             ResourceBinder::Instance(identity) => identity.variable(),
@@ -15049,13 +15084,13 @@ pub enum ResourceTerm {
     },
     Composite {
         name: String,
-        arguments: Vec<ProgramExpression>,
+        arguments: Vec<SpecExpression>,
         argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
     },
     Token {
         name: String,
-        arguments: Vec<ProgramExpression>,
+        arguments: Vec<SpecExpression>,
         argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
     },
@@ -15133,6 +15168,7 @@ pub enum ResourceStateSource {
 
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
+    pub(crate) view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
     pub(crate) cell_layout: Option<Arc<ResourceCellLayout>>,
     /// Actual resource-reference binders, separate from C-valued arguments.
     /// Naming a binder here grants no ownership of its occurrence.
@@ -15260,7 +15296,7 @@ impl ResourceTerm {
         }
     }
 
-    pub fn declared_arguments(&self) -> Option<&[ProgramExpression]> {
+    pub fn declared_arguments(&self) -> Option<&[SpecExpression]> {
         match self {
             Self::Composite { arguments, .. } | Self::Token { arguments, .. } => Some(arguments),
             _ => None,
@@ -15301,6 +15337,7 @@ impl ResourceSpec {
             role,
             state_source,
             guard: None,
+            view_iteration: None,
             view_source: None,
             clause_position: None,
             source_arguments: None,
@@ -15373,6 +15410,31 @@ impl ResourceSpec {
         access: ResourceAccessMode,
         name: String,
         arguments: Vec<ProgramExpression>,
+        argument_state_sources: Vec<ResourceStateSource>,
+        parameter_types: Vec<ProgramType>,
+        role: ResourceTransferRole,
+        state_source: ResourceStateSource,
+    ) -> Result<Self, ResourceSpecError> {
+        Self::declared_with_spec_arguments(
+            family,
+            access,
+            name,
+            arguments
+                .into_iter()
+                .map(SpecExpression::ProgramExpression)
+                .collect(),
+            argument_state_sources,
+            parameter_types,
+            role,
+            state_source,
+        )
+    }
+
+    pub(crate) fn declared_with_spec_arguments(
+        family: ResourceFamily,
+        access: ResourceAccessMode,
+        name: String,
+        arguments: Vec<SpecExpression>,
         mut argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
         role: ResourceTransferRole,
@@ -15749,7 +15811,9 @@ impl ResourceSpec {
                 ResourceTerm::Composite { arguments, .. }
                 | ResourceTerm::Token { arguments, .. } => {
                     for argument in arguments {
-                        resolve_expr(argument, resolve);
+                        if let SpecExpression::ProgramExpression(argument) = argument {
+                            resolve_expr(argument, resolve);
+                        }
                     }
                 }
                 ResourceTerm::Instance { resource, .. } => resolve_term(resource, resolve),
@@ -15789,10 +15853,14 @@ impl ResourceSpec {
                     for (argument, state_source) in arguments.iter_mut().zip(argument_state_sources)
                     {
                         if *state_source == ResourceStateSource::Entry
-                            && let ProgramExpression::Variable(name) = argument
+                            && let SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                                name,
+                            )) = argument
                             && let Some(value) = name.metadata_in(entry_values)
                         {
-                            *argument = ProgramExpression::value(value.clone());
+                            *argument = SpecExpression::ProgramExpression(
+                                ProgramExpression::value(value.clone()),
+                            );
                         }
                     }
                 }
@@ -15878,7 +15946,7 @@ impl ResourceSpec {
         term.declared_name()
     }
 
-    pub fn declared_arguments(&self) -> Option<&[ProgramExpression]> {
+    pub fn declared_arguments(&self) -> Option<&[SpecExpression]> {
         self.term.declared_arguments()
     }
 
@@ -15954,6 +16022,7 @@ impl PartialEq for ResourceSpec {
             && self.role == other.role
             && self.state_source == other.state_source
             && self.guard == other.guard
+            && self.view_iteration == other.view_iteration
             && self.view_source == other.view_source
     }
 }
@@ -15972,6 +16041,7 @@ impl Hash for ResourceSpec {
         self.role.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
+        self.view_iteration.hash(state);
         self.view_source.hash(state);
     }
 }
@@ -15989,6 +16059,7 @@ impl Ord for ResourceSpec {
             self.role,
             self.state_source,
             &self.guard,
+            &self.view_iteration,
             self.view_source,
         )
             .cmp(&(
@@ -16002,6 +16073,7 @@ impl Ord for ResourceSpec {
                 other.role,
                 other.state_source,
                 &other.guard,
+                &other.view_iteration,
                 other.view_source,
             ))
     }

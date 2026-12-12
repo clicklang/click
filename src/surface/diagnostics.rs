@@ -3785,17 +3785,8 @@ pub(super) fn describe_unseparated_write(
     .map(|mismatch| format!("; {mismatch}"))
 }
 
-/// A `fold` field initializer that reads a model this state no longer holds.
-///
-/// `let c = fold(cell(p), { rank: c.rank })` after `unfold(c)` is the shape:
-/// the `unfold` consumed the instance, so `c.rank` names no model at the
-/// `fold`. The kernel reports only that the identity is absent — it has no
-/// spelling for `c` — so the sentence is written here, where the reader's own
-/// expression is at hand, and it prints the initializer that verifies.
-///
-/// Nothing is said unless the state really does not hold the field and the
-/// entry state does: a repair is printed only where it works, and where
-/// `old(..)` would name nothing either the text says so instead.
+/// Explain an unavailable field only when the initializer cannot read
+/// it. An opened or retired instance may still supply a proof value.
 pub(super) fn describe_unheld_model_field_initializer(
     initializer: &SyntaxTerm,
     state: &ExecutionState,
@@ -3804,6 +3795,19 @@ pub(super) fn describe_unheld_model_field_initializer(
     scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let access = unheld_model_field_access(initializer, state, false)?;
+    if state
+        .projected_resource_field(
+            access.identity,
+            &access.children,
+            access.field_index,
+            access.projected_name().as_deref(),
+        )
+        .is_some()
+        || (access.children.is_empty()
+            && state.retired_resource_instance(access.identity).is_some())
+    {
+        return None;
+    }
     // The instance identity a fold writes is the reader's binder, so the
     // access spells it even where the scope does not yet name it.
     let identity = access.identity.instance()?;

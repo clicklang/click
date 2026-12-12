@@ -1,5 +1,5 @@
 use super::diagnostics::*;
-use super::validation::{collect_called_predicates, collect_resource_count_families, tactic_name};
+use super::validation::{collect_resource_count_families, tactic_name};
 use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
@@ -20,9 +20,10 @@ pub(in crate::surface) use claim_proofs::bind_contract_scope_names;
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
     FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,
-    evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_program_value,
-    evaluate_program_expression_through_kernel, evaluate_resource_argument_through_kernel,
-    evaluate_resource_fragment_through_kernel, lower_fixed_state_proposition_through_kernel,
+    evaluate_expression_with_binding_policy, evaluate_fixed_state_array_ref_through_kernel,
+    evaluate_fixed_state_program_value, evaluate_program_expression_through_kernel,
+    evaluate_resource_argument_through_kernel, evaluate_resource_fragment_through_kernel,
+    lower_fixed_state_proposition_through_kernel,
     lower_fixed_state_proposition_through_kernel_with,
     lower_fixed_state_proposition_through_kernel_with_facts,
 };
@@ -2039,11 +2040,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
     );
     crate::surface::diagnostics::enter_ambient_object_fields(parsed_function);
     let mut observed_population_families = BTreeSet::new();
-    let mut pending_predicates = BTreeSet::new();
     for requirement in function_block.requires() {
         if let Some(proposition) = requirement.proposition() {
             collect_resource_count_families(proposition, &mut observed_population_families);
-            collect_called_predicates(proposition, &mut pending_predicates);
         }
     }
     for ensure in function_block
@@ -2053,23 +2052,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     {
         if let Ensure::Proposition(proposition) = ensure.ensure() {
             collect_resource_count_families(proposition, &mut observed_population_families);
-            collect_called_predicates(proposition, &mut pending_predicates);
         }
-    }
-    // Predicate facts carry their resource-state state opaquely. Register
-    // every family a reachable predicate may observe before constructing
-    // those facts so zero populations remain observable across later opaque
-    // calls.
-    let mut visited_predicates = BTreeSet::new();
-    while let Some(name) = pending_predicates.pop_first() {
-        if !visited_predicates.insert(name.clone()) {
-            continue;
-        }
-        let Some(definition) = spec_definitions.predicates.get(&name) else {
-            continue;
-        };
-        collect_resource_count_families(definition.body(), &mut observed_population_families);
-        collect_called_predicates(definition.body(), &mut pending_predicates);
     }
     // Count observations are lowered by the same checked
     // ownership rule at contract boundaries and in proof expressions.
@@ -2793,23 +2776,25 @@ fn evaluate_entry_resource_context(
     // allocation(b, sizeof(T)); }`, is not held at entry: a call takes it
     // only where its guard holds, and an entry that holds less than the
     // caller gave up is sound. The kept clauses keep their range sources.
-    let (resource_specs, range_sources) =
-        if resource_specs.iter().any(|spec| spec.guard().is_some()) {
-            let mut kept = Vec::with_capacity(resource_specs.len());
-            let mut sources = BTreeMap::new();
-            for (index, spec) in resource_specs.into_iter().enumerate() {
-                if spec.guard().is_some() {
-                    continue;
-                }
-                if let Some(source) = range_sources.remove(&index) {
-                    sources.insert(kept.len(), source);
-                }
-                kept.push(spec);
+    let (resource_specs, range_sources) = if resource_specs
+        .iter()
+        .any(|spec| spec.guard().is_some() || spec.view_iteration.is_some())
+    {
+        let mut kept = Vec::with_capacity(resource_specs.len());
+        let mut sources = BTreeMap::new();
+        for (index, spec) in resource_specs.into_iter().enumerate() {
+            if spec.guard().is_some() || spec.view_iteration.is_some() {
+                continue;
             }
-            (kept, sources)
-        } else {
-            (resource_specs, range_sources)
-        };
+            if let Some(source) = range_sources.remove(&index) {
+                sources.insert(kept.len(), source);
+            }
+            kept.push(spec);
+        }
+        (kept, sources)
+    } else {
+        (resource_specs, range_sources)
+    };
     let mut range_sources = range_sources;
     if resource_specs.is_empty() {
         return Ok((state, Vec::new()));

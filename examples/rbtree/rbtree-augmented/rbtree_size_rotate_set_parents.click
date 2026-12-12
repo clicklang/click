@@ -187,14 +187,14 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     rewrite(old->__rb_parent_color, 1); close();
                 }
             }
-            mark s0; step();
+            let s0 = statement(0).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
-            mark s1; step();
+            let s1 = statement(0).region(1).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == 0;
             have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Top); reveal(sized_context_parent(SizedContext::Top, 0)); close(); }
-            mark s2; step();
+            let s2 = statement(1).entry; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {
                 close();
@@ -202,7 +202,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s2, (old as (uint8 *) as (struct sized_node *))->size) by {
                 preserve(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), statement(1));
             }
-            mark s3; step();
+            let s3 = statement(2).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
@@ -225,7 +225,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
-            mark words;
+            let words = statement(2).exit;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
             have parent == sized_context_parent(old(c.model), 0) by close();
@@ -273,14 +273,14 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     deduce(old->__rb_parent_color == address(id) + 1, aligned(id, 8));
                 }
             }
-            mark s0; step();
+            let s0 = statement(0).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
-            mark s1; step();
+            let s1 = statement(0).region(1).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == id;
             have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); reveal(sized_context_parent(SizedContext::Left(id, above, pc, count, sibling, up), 0)); close(); }
-            mark s2; step();
+            let s2 = statement(1).entry; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {
                 close();
@@ -288,7 +288,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s2, (old as (uint8 *) as (struct sized_node *))->size) by {
                 preserve(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), statement(1));
             }
-            mark s3; step();
+            let s3 = statement(2).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
@@ -311,7 +311,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
-            mark words;
+            let words = statement(2).exit;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
             have parent == sized_context_parent(old(c.model), 0) by close();
@@ -361,14 +361,14 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     deduce(old->__rb_parent_color == address(id) + 1, aligned(id, 8));
                 }
             }
-            mark s0; step();
+            let s0 = statement(0).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s0, (old as (uint8 *) as (struct sized_node *))->size) by close();
-            mark s1; step();
+            let s1 = statement(0).region(1).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == id;
             have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); reveal(sized_context_parent(SizedContext::Right(id, above, pc, count, sibling, up), 0)); close(); }
-            mark s2; step();
+            let s2 = statement(1).entry; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {
                 close();
@@ -376,7 +376,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s2, (old as (uint8 *) as (struct sized_node *))->size) by {
                 preserve(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), statement(1));
             }
-            mark s3; step();
+            let s3 = statement(2).entry; step();
             have (old as (uint8 *) as (struct sized_node *))->size == at(s3, (old as (uint8 *) as (struct sized_node *))->size) by close();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
@@ -399,7 +399,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
-            mark words;
+            let words = statement(2).exit;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
             have parent == sized_context_parent(old(c.model), 0) by close();

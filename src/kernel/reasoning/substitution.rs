@@ -2045,6 +2045,13 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     )
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
+    substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
+        Box::new((
+            index.clone(),
+            s.program_expression(lo),
+            s.program_expression(hi),
+        ))
+    });
     substituted.cell_layout = resource.cell_layout.clone();
     match resource.mutex_authority_binding() {
         Some((identity, binder)) => substituted
@@ -2148,7 +2155,7 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
             name: name.clone(),
             arguments: arguments
                 .iter()
-                .map(|argument| s.program_expression(argument))
+                .map(|argument| s.spec_expression(argument))
                 .collect(),
             argument_state_sources: argument_state_sources.clone(),
             parameter_types: parameter_types.clone(),
@@ -2162,7 +2169,7 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
             name: name.clone(),
             arguments: arguments
                 .iter()
-                .map(|argument| s.program_expression(argument))
+                .map(|argument| s.spec_expression(argument))
                 .collect(),
             argument_state_sources: argument_state_sources.clone(),
             parameter_types: parameter_types.clone(),
@@ -3791,6 +3798,10 @@ fn collect_resource_spec_bound_variables(
     resource: &ResourceSpec,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some((_, lo, hi)) = resource.view_iteration.as_deref() {
+        collect_program_expression_bound_variables(lo, variables);
+        collect_program_expression_bound_variables(hi, variables);
+    }
     match resource.term() {
         ResourceTerm::Instance { resource, .. } => {
             collect_resource_term_bound_variables(resource, variables)
@@ -3816,7 +3827,9 @@ fn collect_resource_spec_bound_variables(
         ResourceTerm::Memory(segment) => collect_memory_segment_bound_variables(segment, variables),
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bound_variables(argument, variables);
+                if let Some(argument) = argument.as_program() {
+                    collect_program_expression_bound_variables(argument, variables);
+                }
             }
         }
         ResourceTerm::Iterated(spec) => {
@@ -3859,7 +3872,9 @@ fn collect_resource_term_bound_variables(
         ResourceTerm::Memory(segment) => collect_memory_segment_bound_variables(segment, variables),
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bound_variables(argument, variables);
+                if let Some(argument) = argument.as_program() {
+                    collect_program_expression_bound_variables(argument, variables);
+                }
             }
         }
         ResourceTerm::Iterated(spec) => {
@@ -7473,17 +7488,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     to: impl Into<MachineOperandView<'r>>,
 ) -> Address {
     let to = to.into();
-    if matches!(pointer.base, AddressBase::PureFunctionApplication(_)) {
-        let source = OldMachineTerm::var(from);
-        return rewrite_substitution_address(
-            pointer,
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to),
-        );
-    }
     let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
-    if matches!(pointer.base, AddressBase::Load(_)) {
-        // The load defines the base. Its subsequent displacement still uses
-        // the ordinary substitution policy for folding scaled literals.
+    if matches!(
+        pointer.base,
+        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
+    ) {
+        // Rewrite the defining load or call independently of the displacement.
+        // Substituting a literal index must fold its scale just as it does
+        // for a pointer whose base is a variable.
         let source = OldMachineTerm::var(from);
         let base = pointer.with_offset(AddressOffset::constant(0));
         let rewritten = rewrite_substitution_address(

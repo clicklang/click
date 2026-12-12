@@ -1280,9 +1280,9 @@ mod tests {
         assert_eq!(
             spec.declared_arguments().unwrap(),
             &[
-                ProgramExpression::value(pointer),
-                ProgramExpression::value(other),
-                variable,
+                crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::value(pointer)),
+                crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::value(other)),
+                crate::kernel::SpecExpression::ProgramExpression(variable),
             ]
         );
     }

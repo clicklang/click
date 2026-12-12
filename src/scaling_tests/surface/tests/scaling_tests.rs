@@ -6984,6 +6984,7 @@ fn resource_reference_entry_setup_has_near_linear_work() {
                     ParameterBinding::default(),
                     &crate::kernel::ExecutionState::new(),
                     &crate::kernel::PureFactContext::new(),
+                    None,
                 )
                 .unwrap()
             })
@@ -7038,6 +7039,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
                 ParameterBinding::new(program_function.parameters(), &arguments),
                 &crate::kernel::ExecutionState::new(),
                 &crate::kernel::PureFactContext::new(),
+                None,
             )
             .unwrap()
         });
@@ -12879,37 +12881,6 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
 }
 
 #[test]
-fn predicate_snapshot_lookup_uses_the_recorded_ledger() {
-    let key_state = ExecutionState::new().with_population_creation_tracking();
-    let key = key_state.predicate_snapshot_key();
-    let first = ProgramPointSelector::Mark("first".into());
-    let saved = ProgramPointSelector::Mark("saved".into());
-
-    for size in [16, 64, 256, 1024] {
-        let mut points = RecordedStates::new();
-        points.insert(first.clone(), key_state.clone());
-        points.insert(saved.clone(), key_state.clone());
-        for index in 0..size {
-            let other = ExecutionState::new().with_population_creation_tracking();
-            points.insert(ProgramPointSelector::Mark(format!("other_{index}")), other);
-            points.insert(
-                ProgramPointSelector::Mark(format!("z_alias_{index}")),
-                key_state.clone(),
-            );
-        }
-        points.remove(&first);
-
-        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            points
-                .predicate_snapshot_point(key)
-                .map(|(selector, _)| selector)
-        });
-        assert_eq!(found, Some(&saved));
-        assert_eq!(work, 1, "lookup work with {size} other marks and aliases");
-    }
-}
-
-#[test]
 fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
     use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {
@@ -13166,40 +13137,38 @@ fn region_byte_views_type_from_their_own_region() {
     }
 }
 
-/// A chain of calls whose contract ensures a predicate over a resource count
-/// publishes each call's predicate at the population state the caller
-/// continues from. The work per call stays bounded as the chain grows, and
-/// every audited predicate fact round-trips.
+/// Each call publishes a predicate with an explicit count argument.
+/// Its facts round-trip and the work per call stays bounded as the chain grows.
 #[test]
-fn chained_count_predicate_ensures_quote_the_continuing_population_state() {
+fn chained_predicate_ensures_retain_count_arguments() {
     use crate::instrumentation::measure_deterministic_work;
     let touch = "struct pool { int32 checked_out; };\nvoid pool_touch(struct pool* pool) { }\n";
     let source = r#"authorized resource pool_object(pool: struct pool*, object: int32) {}
-predicate valid_pool(pool: struct pool*) {
-    pool->checked_out == count(pool_object(pool, _))
+predicate valid_pool(pool: struct pool*, objects: int32) {
+    pool->checked_out == objects
 }
 verifying "touch.c";
 verifying "chain.c";
 void pool_touch(struct pool* pool) {
-    requires valid_pool(pool);
+    requires valid_pool(pool, count(pool_object(pool, _)));
     owns pool->checked_out;
     owns authority(pool_object(pool, _));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)));
 } by {
-    reveal(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool, count(pool_object(pool, _)))));
     step_until(function.exit);
-    have valid_pool(pool) by {
-        reveal(valid_pool(pool));
+    have valid_pool(pool, count(pool_object(pool, _))) by {
+        reveal(valid_pool(pool, count(pool_object(pool, _))));
         close();
     }
 }
 void pool_chain(struct pool* pool) {
-    requires valid_pool(pool);
+    requires valid_pool(pool, count(pool_object(pool, _)));
     owns pool->checked_out;
     owns authority(pool_object(pool, _));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)));
 } by {
-    reveal(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool, count(pool_object(pool, _)))));
     step_until(function.exit);
 }
 "#;
@@ -13230,7 +13199,7 @@ void pool_chain(struct pool* pool) {
         let call_records = lines
             .iter()
             .filter(|line| {
-                line.split('\t').nth(4) == Some("step") && line.contains("valid_pool(pool)")
+                line.split('\t').nth(4) == Some("step") && line.contains("valid_pool(pool,")
             })
             .collect::<Vec<_>>();
         assert!(

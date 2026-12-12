@@ -13,7 +13,9 @@ fn fixture(retained_state: ResourceStateSource) -> (LoopBinder, Vec<ResourceInst
             schema: schema.clone(),
             resource: Box::new(ResourceTerm::Composite {
                 name: "cursor".into(),
-                arguments: vec![crate::kernel::program_expression::variable("cur")],
+                arguments: vec![crate::kernel::SpecExpression::ProgramExpression(
+                    crate::kernel::program_expression::variable("cur"),
+                )],
                 argument_state_sources: vec![retained_state],
                 parameter_types: vec![ProgramType::Int32],
             }),
@@ -134,16 +136,20 @@ fn exit_address_argument_tracks_only_the_declared_current_local() {
                 schema,
                 resource: Box::new(ResourceTerm::Composite {
                     name: "cursor".into(),
-                    arguments: vec![ProgramExpression::Cast {
-                        expression: Box::new(crate::kernel::program_expression::variable("cur")),
-                        target_type: ProgramType::UInt64,
-                        integer_mode: IntegerCastMode::Standard,
-                        pointee_struct: None,
-                        pointee_struct_size: None,
-                        pointee_volatile: false,
-                        pointee_constant: false,
-                        explicit_qualification: false,
-                    }],
+                    arguments: vec![crate::kernel::SpecExpression::ProgramExpression(
+                        ProgramExpression::Cast {
+                            expression: Box::new(crate::kernel::program_expression::variable(
+                                "cur",
+                            )),
+                            target_type: ProgramType::UInt64,
+                            integer_mode: IntegerCastMode::Standard,
+                            pointee_struct: None,
+                            pointee_struct_size: None,
+                            pointee_volatile: false,
+                            pointee_constant: false,
+                            explicit_qualification: false,
+                        },
+                    )],
                     argument_state_sources: vec![retained_state],
                     parameter_types: vec![ProgramType::UInt64],
                 }),

@@ -12,7 +12,7 @@
 
 use super::prelude::*;
 use crate::languages::c::thread_runtime::{
-    ATOMIC_INIT_NAME, ATOMIC_INIT_PAYLOAD_BINDER_ID, ATOMIC_LOAD_NAME, ATOMIC_STORE_NAME,
+    ATOMIC_INIT_NAME, ATOMIC_LOAD_NAME, ATOMIC_STORE_NAME, atomic_init_payload,
 };
 
 /// `memory_order_acquire` and `memory_order_release` as `<stdatomic.h>`
@@ -97,7 +97,7 @@ pub(super) fn execute_publication_paths(
     let payload = transport.and_then(|transport| {
         transport
             .type_arguments
-            .get(&Variable(ATOMIC_INIT_PAYLOAD_BINDER_ID))
+            .get(&atomic_init_payload().variable())
     });
     if state.pending_thread_create.is_some()
         || environment.selected_call_contract.is_some()

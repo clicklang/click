@@ -168,9 +168,12 @@ pub enum ProofStep {
         then_proof: Box<ProofCertificate>,
         else_proof: Box<ProofCertificate>,
     },
-    SwitchBranch {
+    Dispatch {
         ensuring: Option<Vec<ProofAssertion>>,
-        arms: Vec<(Option<i64>, ProofCertificate)>,
+        labels: DispatchLabels,
+        arms: Vec<ProofCertificate>,
+        finished: Vec<usize>,
+        continuation: Option<Box<ProofCertificate>>,
     },
     CallOutcomes {
         ensuring: Option<Vec<ProofAssertion>>,
@@ -179,6 +182,12 @@ pub enum ProofStep {
         threw_proof: Box<ProofCertificate>,
     },
     Loop(CertificateStructuralClause),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DispatchLabels {
+    Cases(Vec<SyntaxProposition>),
+    Switch(Vec<Option<i64>>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -366,6 +375,10 @@ impl ProofCertificate {
             if let ProofStep::Match {
                 continuation: Some(proof),
                 ..
+            }
+            | ProofStep::Dispatch {
+                continuation: Some(proof),
+                ..
             } = step
             {
                 tactics.extend(proof.to_proof_tactics());
@@ -524,8 +537,13 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
                     pending.extend(left_proof.steps.iter());
                     pending.extend(right_proof.steps.iter());
                 }
-                ProofStep::SwitchBranch { arms, .. } => {
-                    for (_, proof) in arms {
+                ProofStep::Dispatch {
+                    arms, continuation, ..
+                } => {
+                    for proof in arms {
+                        pending.extend(proof.steps.iter());
+                    }
+                    if let Some(proof) = continuation {
                         pending.extend(proof.steps.iter());
                     }
                 }
@@ -657,6 +675,7 @@ impl ProofStep {
                     .arms
                     .iter()
                     .map(|arm| CertificateInductionArm {
+                        leaves_join: matches!(arm.tactics.first(), Some(ProofTactic::Finish)),
                         type_name: arm.type_name.clone(),
                         variant: arm.variant.clone(),
                         bindings: arm.bindings.clone(),
@@ -724,23 +743,23 @@ impl ProofStep {
                     )),
                 }
             }
-            ProofTactic::SwitchBranch(branch) => Self::SwitchBranch {
+            ProofTactic::SwitchBranch(branch) => Self::Dispatch {
                 ensuring: branch.ensuring.clone(),
+                labels: DispatchLabels::Switch(branch.arms.iter().map(|arm| arm.label).collect()),
                 arms: branch
                     .arms
                     .iter()
                     .map(|arm| {
-                        (
-                            arm.label,
-                            ProofCertificate::from_validated_steps(
-                                arm.tactics
-                                    .iter()
-                                    .map(Self::from_validated_tactic)
-                                    .collect(),
-                            ),
+                        ProofCertificate::from_validated_steps(
+                            arm.tactics
+                                .iter()
+                                .map(Self::from_validated_tactic)
+                                .collect(),
                         )
                     })
                     .collect(),
+                finished: Vec::new(),
+                continuation: None,
             },
             ProofTactic::Branch(proof_branch) => Self::Branch {
                 ensuring: proof_branch.ensuring.clone(),
@@ -1124,18 +1143,38 @@ impl ProofStep {
                 left_proof.to_proof_tactics(),
                 right_proof.to_proof_tactics(),
             )),
-            Self::SwitchBranch { ensuring, arms } => {
-                ProofTactic::SwitchBranch(std::sync::Arc::new(ProofSwitchBranch {
-                    ensuring: ensuring.clone(),
-                    arms: arms
-                        .iter()
-                        .map(|(label, proof)| ProofSwitchArm {
-                            label: *label,
-                            tactics: proof.to_proof_tactics(),
-                        })
-                        .collect(),
-                }))
-            }
+            Self::Dispatch {
+                ensuring,
+                labels,
+                arms,
+                ..
+            } => match labels {
+                DispatchLabels::Cases(conditions) => ProofTactic::Cases(
+                    ProofCases::new(
+                        conditions
+                            .iter()
+                            .zip(arms)
+                            .map(|(condition, proof)| {
+                                ProofCaseArm::new(condition.clone(), proof.to_proof_tactics())
+                            })
+                            .collect(),
+                    )
+                    .with_ensuring(ensuring.clone()),
+                ),
+                DispatchLabels::Switch(labels) => {
+                    ProofTactic::SwitchBranch(std::sync::Arc::new(ProofSwitchBranch {
+                        ensuring: ensuring.clone(),
+                        arms: labels
+                            .iter()
+                            .zip(arms)
+                            .map(|(label, proof)| ProofSwitchArm {
+                                label: *label,
+                                tactics: proof.to_proof_tactics(),
+                            })
+                            .collect(),
+                    }))
+                }
+            },
             Self::Branch {
                 ensuring,
                 then_proof,
@@ -1325,11 +1364,17 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::Have { .. } => TacticClass::Control(ControlTactic::Have),
         ProofStep::Open { .. } => TacticClass::Control(ControlTactic::Open),
         ProofStep::If { .. } => TacticClass::Control(ControlTactic::If),
-        ProofStep::Cases { .. } => TacticClass::Control(ControlTactic::Cases),
+        ProofStep::Cases { .. }
+        | ProofStep::Dispatch {
+            labels: DispatchLabels::Cases(_),
+            ..
+        } => TacticClass::Control(ControlTactic::Cases),
         ProofStep::Match { .. } => TacticClass::Control(ControlTactic::Match),
-        ProofStep::Branch { .. } | ProofStep::SwitchBranch { .. } => {
-            TacticClass::Control(ControlTactic::Branch)
-        }
+        ProofStep::Branch { .. }
+        | ProofStep::Dispatch {
+            labels: DispatchLabels::Switch(_),
+            ..
+        } => TacticClass::Control(ControlTactic::Branch),
         ProofStep::CallOutcomes { .. } => TacticClass::Control(ControlTactic::CallOutcomes),
         ProofStep::Loop(_) => TacticClass::Control(ControlTactic::Loop),
     }

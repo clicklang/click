@@ -3094,6 +3094,36 @@ supported heap slices. `viewable` remains a separate concept from memory
 permission: viewability proves an access is in bounds, while memory resources
 authorize the access.
 
+### Iterated views in external contracts
+
+An external function can borrow one composite resource for each index in
+a half-open interval. For example, a variadic function can read each of
+its first `n` strings using specification functions for their addresses
+and lengths.
+
+<!-- verified-example: mdtests/iterated_string_views.md -->
+```click
+forall (i: int32) where 0 <= i and i < n {
+    views string::cstr_at(item(args, i), length(i));
+}
+```
+
+Use a fresh `int32` index and `int32` parameters or literals for the bounds.
+Each clause contains one unnamed composite view. The index is in scope
+only in the element. Views may overlap, so two arguments may borrow the
+same string. An empty interval needs no permission. The caller must supply
+every member, just as for separate `views` clauses.
+
+At a call, Click checks each index in a concrete interval covering the
+requested indices. For a symbolic count, an explicit bound such as
+`requires n <= 2;` lets the caller supply both views even if the actual count
+is smaller. If the caller only holds one, prove a tighter bound before
+stepping the call. A count with no established upper bound is refused.
+Each member uses the ordinary expression work budget.
+
+<!-- verified-example: mdtests/iterated_views_symbolic_count.md -->
+<!-- verified-example: mdtests/iterated_views_missing_member.md -->
+
 ### Iterated guarded ownership
 
 A resource body may own one element range per index of a bounded range, held
@@ -4664,6 +4694,14 @@ reuse predicate facts with exact non-pointer arguments and pointer arguments
 matched through checked equality closure at compatible types. State arguments
 remain exact. Use `reveal` to establish the equivalence between a predicate
 and its body at the written arguments.
+
+Pass a resource count to a predicate as an explicit `int32` argument.
+In `one(count(ticket(p)))` the caller reads the count and supplies its value.
+The same rule applies in `requires`, `ensures`, and `have`. A predicate body
+cannot read a resource count, even inside another call. Resource definitions
+can still use counts in their invariants
+(`mdtests/count_argument_to_a_contract_predicate.md`,
+`mdtests/predicate_rejects_implicit_population_count.md`).
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click

@@ -3,6 +3,7 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
+use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
 use crate::languages::interface::RecordLayout;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -2567,7 +2568,7 @@ fn verify_program_in_context(
                 Some(function_block.signature()),
             )? && c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 create_callers.insert(function_block.signature().name().to_string());
             }
@@ -2625,7 +2626,7 @@ fn verify_program_in_context(
             .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
             if c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
@@ -3774,9 +3775,8 @@ fn c_allocator_function(name: &str) -> Option<&'static str> {
 /// The functions the modeled-pthread runtime specifies instead of executing:
 /// assumed to terminate, since the trusted specification stands in for them.
 fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
-    use crate::languages::c::thread_runtime::{MODELED_PTHREAD_FUNCTIONS, PUBLICATION_OPERATIONS};
-    MODELED_PTHREAD_FUNCTIONS
-        .into_iter()
+    use crate::languages::c::thread_runtime::{PUBLICATION_OPERATIONS, modeled_pthread_functions};
+    modeled_pthread_functions()
         .chain(PUBLICATION_OPERATIONS)
         .map(str::to_string)
 }
@@ -3798,7 +3798,7 @@ fn modeled_pthread_create_workers(
                 function_name,
                 arguments,
                 ..
-            } if function_name == "pthread_create" => {
+            } if function_name == PthreadOperation::Create.name() => {
                 if let Some(E::FunctionAddress(name)) = arguments.get(2) {
                     workers.insert(name.clone());
                 }
@@ -5371,8 +5371,8 @@ fn validate_modeled_pthread_calls(
             function_name,
             arguments,
             ..
-        } => match function_name.as_str() {
-            "pthread_create" => {
+        } => match PthreadOperation::for_name(function_name) {
+            Some(PthreadOperation::Create) => {
                 if arguments.len() != 4
                     || !is_null(&arguments[1])
                     || !matches!(&arguments[2], E::FunctionAddress(_))
@@ -5382,19 +5382,21 @@ fn validate_modeled_pthread_calls(
                     )));
                 }
             }
-            "pthread_join" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Join) if arguments.len() != 2 || !is_null(&arguments[1]) => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_join` in `{source_path}` requires a null result slot"
                 )));
             }
-            "pthread_mutex_init" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Mutex(MutexOperation::Init))
+                if arguments.len() != 2 || !is_null(&arguments[1]) =>
+            {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_mutex_init` in `{source_path}` requires null attributes"
                 )));
             }
-            "pthread_mutex_lock" | "pthread_mutex_unlock" | "pthread_mutex_destroy"
-                if arguments.len() != 1 =>
-            {
+            Some(PthreadOperation::Mutex(
+                MutexOperation::Lock | MutexOperation::Unlock | MutexOperation::Destroy,
+            )) if arguments.len() != 1 => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires one mutex argument"
                 )));
@@ -6345,7 +6347,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
-    resource_environment: &ResourceEnvironment,
+    _resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
     let borrowed_resources = function_block
@@ -6371,24 +6373,32 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .any(|clause| clause.view_source.is_some());
     let mut view_inputs = BTreeMap::new();
     let mut resource_clause_index = 0;
-    // A guard elaborates over the function's file-scope bindings, as the
-    // contract summary's clauses do; built only when some guard needs it.
-    let guard_entry_state = std::cell::OnceCell::new();
+    // Guards and specification arguments share the contract's global bindings.
+    let entry = std::cell::OnceCell::new();
+    let entry_state = || {
+        entry.get_or_init(|| {
+            crate::kernel::initialize_program_function_globals(
+                &ExecutionState::new(),
+                &parsed_function.to_kernel_function(),
+            )
+        })
+    };
     let elaborate_guard = |condition: &SyntaxProposition, result_type: Option<ProgramType>| {
         crate::surface::lowering::elaborate_contract_proposition(
             ParameterBinding::new(parsed_function.parameters(), &[]),
-            guard_entry_state.get_or_init(|| {
-                crate::kernel::initialize_program_function_globals(
-                    &ExecutionState::new(),
-                    &parsed_function.to_kernel_function(),
-                )
-            }),
+            entry_state(),
             condition,
             spec_definitions,
             parsed_function.global_declarations(),
             result_type,
         )
     };
+    let lower_term = crate::surface::lowering::resource_argument_lowerer(
+        parsed_function,
+        entry_state,
+        spec_definitions,
+    );
+    let lower_argument = |term: &SyntaxTerm, result_type| lower_term(term, result_type, None);
     for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -6408,12 +6418,14 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             } => (resource.as_ref(), Some(elaborate_guard(condition, None)?)),
             resource => (resource, None),
         };
-        append_entry_resource_specs(
+        requires.extend(resource_clause_to_resource_specs_with_metadata(
             resource,
             parsed_function.parameters(),
-            resource_environment,
-            &mut requires,
-        )?;
+            None,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Entry,
+            Some(&lower_argument),
+        )?);
         if let Some(guard) = &guard {
             for spec in &mut requires[first_spec..] {
                 *spec = spec.clone().with_guard(guard.clone());
@@ -6535,6 +6547,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             (!ensure.borrowed()).then(|| parsed_function.return_type().to_kernel_type()),
             role,
             retained_state,
+            Some(&lower_argument),
         )?;
         let guard = ensure
             .condition()
@@ -6628,6 +6641,41 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             )));
         }
     }
+    for view in &function_block.iterated_views {
+        let ResourceClause::Declared {
+            access: crate::surface::ResourceAccessMode::View,
+            ..
+        } = &view.element
+        else {
+            return Err(
+                ClickError::new("iterated views require a declared resource")
+                    .with_kind(ClickErrorKind::Unsupported),
+            );
+        };
+        let lower =
+            |term: &SyntaxTerm, result_type| lower_term(term, result_type, Some(&view.index));
+        let mut spec = resource_clause_to_resource_spec_with_metadata(
+            &view.element,
+            parsed_function.parameters(),
+            None,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Entry,
+            Some(&lower),
+        )?;
+        if !matches!(spec.term(), crate::kernel::ResourceTerm::Composite { .. }) {
+            return Err(
+                ClickError::new("iterated views require a composite resource")
+                    .with_kind(ClickErrorKind::Unsupported),
+            );
+        }
+        let bound = crate::surface::lowering::resource_argument_to_program_expression;
+        spec.view_iteration = Some(Box::new((
+            view.index.clone(),
+            bound(&view.lower)?,
+            bound(&view.upper)?,
+        )));
+        requires.push(spec);
+    }
     Ok((requires, ensures))
 }
 
@@ -6656,6 +6704,7 @@ pub(in crate::surface) fn function_resource_constructors(
                 None,
                 ResourceTransferRole::Produce,
                 ResourceStateSource::Current,
+                None,
             )
         })
         .collect()
@@ -6970,6 +7019,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                             None,
                             ResourceTransferRole::Borrow,
                             ResourceStateSource::Current,
+                            None,
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?
@@ -7014,9 +7064,13 @@ pub(in crate::surface) fn append_entry_resource_specs(
         None,
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
+        None,
     )?);
     Ok(())
 }
+
+type ResourceArgumentLowerer<'a> = dyn Fn(&SyntaxTerm, Option<ProgramType>) -> Result<crate::kernel::SpecExpression, ClickError>
+    + 'a;
 
 fn resource_clause_to_resource_specs_with_metadata(
     resource: &ResourceClause,
@@ -7024,6 +7078,7 @@ fn resource_clause_to_resource_specs_with_metadata(
     result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
+    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
 ) -> Result<Vec<ResourceSpec>, ClickError> {
     if let ResourceClause::MemoryAggregate { access, segments } = resource {
         return segments
@@ -7039,6 +7094,7 @@ fn resource_clause_to_resource_specs_with_metadata(
                     result_type,
                     role,
                     retained_state,
+                    lower_argument,
                 )
             })
             .collect();
@@ -7049,6 +7105,7 @@ fn resource_clause_to_resource_specs_with_metadata(
         result_type,
         role,
         retained_state,
+        lower_argument,
     )?;
     fn declared_arguments(resource: &ResourceClause) -> Option<&[SyntaxTerm]> {
         match resource {
@@ -7080,6 +7137,7 @@ fn resource_clause_to_resource_spec_with_parameters(
         result_type,
         crate::kernel::ResourceTransferRole::Borrow,
         crate::kernel::ResourceStateSource::Entry,
+        None,
     )
 }
 
@@ -7157,15 +7215,17 @@ fn resource_clause_to_resource_spec_for_body(
         result_type,
         role,
         ResourceStateSource::Current,
+        None,
     )
 }
 
 fn resource_clause_to_resource_spec_with_metadata(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
-    _result_type: Option<crate::kernel::ProgramType>,
+    result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
+    lower_argument: Option<&ResourceArgumentLowerer<'_>>,
 ) -> Result<ResourceSpec, ClickError> {
     match resource {
         ResourceClause::Conditional { .. } => Err(ClickError::new(
@@ -7175,9 +7235,10 @@ fn resource_clause_to_resource_spec_with_metadata(
             let inner = resource_clause_to_resource_spec_with_metadata(
                 resource,
                 parameters,
-                _result_type,
+                result_type,
                 role,
                 retained_state,
+                lower_argument,
             )?;
             let identity = match binding.identity {
                 crate::kernel::ResourceBinder::MutexAuthority(identity) => {
@@ -7203,9 +7264,10 @@ fn resource_clause_to_resource_spec_with_metadata(
             let inner = resource_clause_to_resource_spec_with_metadata(
                 resource,
                 parameters,
-                _result_type,
+                result_type,
                 role,
                 retained_state,
+                lower_argument,
             )?;
             let (quantity, quantity_state_source) =
                 crate::surface::lowering::resource_argument_to_typed_program_expression_with_state(
@@ -7282,21 +7344,26 @@ fn resource_clause_to_resource_spec_with_metadata(
                 return Err(ClickError::new("unsupported resource type arguments"));
             }
             let access = resource_access_to_kernel(*access);
-            let lowered_arguments = arguments
-                .iter()
-                .zip(parameter_types)
-                .map(|(argument, parameter_type)| {
-                    crate::surface::lowering::resource_argument_to_typed_program_expression_with_state(
-                        argument,
-                        *parameter_type,
+            let lowered_arguments = arguments.iter().zip(parameter_types).map(|(term, ty)| {
+                let (inner, point) = crate::surface::lowering::resource_argument_source(term);
+                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                    let lower = lower_argument.ok_or_else(|| {
+                        ClickError::new("specification calls in resource arguments require a function contract")
+                            .with_kind(ClickErrorKind::Unsupported)
+                    })?;
+                    lower(inner, result_type)?
+                } else {
+                    crate::kernel::SpecExpression::ProgramExpression(
+                        crate::surface::lowering::resource_argument_to_typed_program_expression(inner, *ty)?
                     )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+                };
+                Ok((value, point))
+            }).collect::<Result<Vec<_>, ClickError>>()?;
             let (arguments, argument_state_sources): (Vec<_>, Vec<_>) =
                 lowered_arguments.into_iter().unzip();
             let parameter_types = parameter_types
                 .iter()
-                .map(|interface_type| interface_type.to_kernel_type())
+                .map(|ty| ty.to_kernel_type())
                 .collect();
             if name == "authority" {
                 let [protected] = resource_type_arguments.as_slice() else {
@@ -7335,9 +7402,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                 let protected_spec = resource_clause_to_resource_spec_with_metadata(
                     &anchor_clause,
                     parameters,
-                    _result_type,
+                    result_type,
                     role,
                     retained_state,
+                    lower_argument,
                 )?
                 .with_source_arguments(
                     protected_arguments
@@ -7363,7 +7431,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_guard" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_guard expects one mutex pointer"));
                 };
                 return ResourceSpec::new(
@@ -7379,7 +7449,9 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_live" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_live expects one mutex pointer"));
                 };
                 return ResourceSpec::new(
@@ -7395,7 +7467,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if let Some(side) = crate::kernel::PublicationSide::for_keyword(name) {
-                let [flag] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(flag)] = arguments.as_slice()
+                else {
                     return Err(ClickError::new(format!(
                         "{name} expects one atomic flag pointer"
                     )));
@@ -7417,9 +7490,10 @@ fn resource_clause_to_resource_spec_with_metadata(
                         resource_clause_to_resource_spec_with_metadata(
                             payload,
                             parameters,
-                            _result_type,
+                            result_type,
                             role,
                             retained_state,
+                            lower_argument,
                         )?
                         .with_source_arguments(
                             payload_arguments
@@ -7445,19 +7519,25 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .map_err(|error| ClickError::new(error.to_string()));
             }
             if name == "mutex_use" {
-                let [mutex] = arguments.as_slice() else {
+                let [crate::kernel::SpecExpression::ProgramExpression(mutex)] =
+                    arguments.as_slice()
+                else {
                     return Err(ClickError::new("mutex_use expects one mutex pointer"));
                 };
                 return ResourceSpec::new(
                     crate::kernel::ResourceTerm::MutexUse {
                         protected: resource_type_arguments.first().map(|resource| {
-                            let ResourceClause::Declared { type_schema: Some(schema), .. } = resource else { return Err(ClickError::new("protected resource type has no checked schema")); };
+                            let ResourceClause::Declared {
+                                type_schema: Some(schema), arguments, ..
+                            } = resource else {
+                                return Err(ClickError::new("protected resource type has no checked schema"));
+                            };
+                            let protected = resource_clause_to_resource_spec_with_metadata(
+                                resource, parameters, result_type, role, retained_state, lower_argument,
+                            )?.with_source_arguments(arguments.iter()
+                                .map(crate::surface::diagnostics::describe_contract_expression).collect());
                             Ok(Box::new(crate::kernel::ResourceTypeSpec {
-                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, _result_type, role, retained_state,
-)?.with_source_arguments(match resource {
-                                    ResourceClause::Declared { arguments, .. } => arguments.iter().map(crate::surface::diagnostics::describe_contract_expression).collect(),
-                                    _ => unreachable!(),
-                                })),
+                                resource: Box::new(protected),
                                 schema: schema.clone(),
                             }))
                         }).transpose()?,
@@ -7475,7 +7555,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                 .iter()
                 .map(ResourceInstanceBinding::instance)
                 .collect::<Result<Vec<_>, _>>()?;
-            ResourceSpec::declared_with_argument_states(
+            ResourceSpec::declared_with_spec_arguments(
                 match kind {
                     ResourceKind::Composite => ResourceFamily::Composite,
                     ResourceKind::Token => ResourceFamily::Token,
@@ -7676,6 +7756,7 @@ pub(in crate::surface) fn resource_clause_to_resource_spec(
         None,
         crate::kernel::ResourceTransferRole::Borrow,
         crate::kernel::ResourceStateSource::Current,
+        None,
     )
 }
 
@@ -8131,8 +8212,11 @@ mod modeled_pthread_binding_tests {
             binding,
             &crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
         );
-        assert_eq!(binding.mutex_storage_alignment, 8);
-        assert_eq!(binding.mutex_storage_bytes, 40);
+        assert_eq!(
+            crate::languages::c::thread_runtime::MUTEX_STORAGE_ALIGNMENT,
+            8
+        );
+        assert_eq!(crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES, 40);
         assert_eq!(binding.target, CTarget::X86_64LinuxUserspace);
     }
 

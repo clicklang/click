@@ -1,0 +1,791 @@
+//! Execution of calls authorized by the selected modeled pthread binding.
+//! The generic call evaluator handles indirect calls and passes the resolved
+//! operation here. Only creation needs the result slot to track its two outcomes.
+
+use super::borrows::empty_checked_borrow_evidence_sequence;
+use super::prelude::*;
+use crate::languages::c::thread_runtime::{
+    MUTEX_STORAGE_ALIGNMENT, MUTEX_STORAGE_BYTES, MutexOperation, PthreadOperation,
+};
+
+/// The modeled mutex operations transfer ordinary resources, including an
+/// authority-bearing control, and change no population. Thread creation and
+/// join follow the worker authority protocol: create applies the worker's
+/// checked contract under the authority it transfers, and join returns it.
+pub(super) fn execute_paths(
+    operation: PthreadOperation,
+    state: &ExecutionState,
+    result_call: Option<u32>,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    match operation {
+        PthreadOperation::Create => create_paths(
+            state,
+            result_call,
+            arguments,
+            assumptions,
+            environment,
+            budget,
+        ),
+        PthreadOperation::Join => join_paths(state, arguments, assumptions, environment, budget),
+        PthreadOperation::Mutex(op) => {
+            mutex_paths(state, op, arguments, assumptions, environment, budget)
+        }
+    }
+}
+
+/// Other workers may change an unlocked payload before the next parent
+/// operation. Forget observations both before acquisition and after release;
+/// otherwise joining immediately after a parent write could preserve it.
+fn freshen_shared_mutex_payload(
+    state: &ExecutionState,
+    mutex: &Address,
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> Result<(ExecutionState, Vec<MemoryRange>), RuntimeError> {
+    if !state
+        .thread_ledger
+        .as_ref()
+        .is_some_and(|threads| threads.has_mutex_workers(mutex))
+    {
+        return Ok((state.clone(), Vec::new()));
+    }
+    let description = state
+        .mutex_ledger
+        .as_ref()
+        .and_then(|ledger| ledger.protected_type(mutex))
+        .ok_or_else(|| RuntimeError::MissingMutexUse {
+            mutex: mutex.clone(),
+        })?;
+    let definition = environment
+        .modeled_mutex_definitions
+        .get(description.family())
+        .ok_or_else(|| {
+            RuntimeError::FunctionContract(
+                "shared mutex access requires a guarded resource definition".into(),
+            )
+        })?;
+    super::mutexes::MutexLedger::havoc_protected_for_call(
+        state,
+        mutex,
+        definition,
+        &environment.modeled_mutex_definition_list,
+        assumptions,
+        budget,
+        super::mutexes::ProtocolSite::Own,
+    )
+    .map_err(|error| error.into_runtime_error(mutex))
+}
+
+fn mutex_paths(
+    state: &ExecutionState,
+    op: MutexOperation,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    use super::ResourceFamily;
+    let initializing = op == MutexOperation::Init;
+    let expected_arity = op.interface().parameters().len();
+    let selected = environment.selected_call_binders.as_ref();
+    let selected_is_valid = selected.is_none_or(|transport| {
+        let state = op.state_binding().map(|(id, _)| id);
+        let has_state = state.is_some_and(|id| transport.bindings.instance(id).is_some());
+        matches!(&transport.target, CallBinderTarget::Function(name) if name.as_ref() == op.name())
+            && transport.arity == expected_arity
+            && (initializing || state.is_none() || has_state)
+            && transport.bindings.len() == op.authorities().count() + usize::from(has_state)
+            && op.authorities().all(|spec| {
+                spec.binding_identity()
+                    .is_some_and(|id| transport.bindings.contains(id))
+            })
+            && transport
+                .bindings
+                .iter()
+                .map(|(_, actual)| actual)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == transport.bindings.len()
+    });
+    let selected_authority = |family| {
+        let transport = selected?;
+        let (id, _) = op
+            .authorities()
+            .find(|spec| spec.family() == family)?
+            .mutex_authority_binding()?;
+        transport.bindings.mutex_authority(id)
+    };
+    let selected_state = || selected?.bindings.instance(op.state_binding()?.0);
+    let refusal = |message: &str| {
+        StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message.to_string()))
+    };
+    if state.pending_thread_create.is_some()
+        || environment.selected_call_contract.is_some()
+        || arguments.len() != expected_arity
+        || !selected_is_valid
+    {
+        return Ok(vec![StatementExecutionPath::new(
+            refusal(
+                "modeled-pthread mutex call has unsupported arguments or pending thread authority",
+            ),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    }
+    let mut paths = Vec::new();
+    for mut path in super::functions::evaluate_program_arguments_paths(
+        state,
+        arguments,
+        assumptions,
+        budget,
+        Some(environment),
+    )? {
+        let mut borrow_evidence = empty_checked_borrow_evidence_sequence();
+        let outcome = if let Some(outcome) = path.outcome {
+            match outcome {
+                FunctionOutcome::UndefinedBehavior(error) => {
+                    StatementOutcome::UndefinedBehavior(error)
+                }
+                FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
+                _ => refusal("modeled-pthread mutex argument did not evaluate"),
+            }
+        } else if !matches!(&path.values[0], ProgramValue::Pointer(pointer) if !pointer.is_null()) {
+            refusal("modeled-pthread mutex requires a nonnull mutex pointer")
+        } else if initializing
+            && !matches!(&path.values[1],
+                ProgramValue::Pointer(pointer) if pointer.is_null())
+            && !matches!(&path.values[1], ProgramValue::Int32(literal_word) if matches!(crate::kernel::MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32, 0))))
+        {
+            refusal("modeled-pthread mutex init requires null attributes")
+        } else {
+            let ProgramValue::Pointer(mutex) = &path.values[0] else {
+                unreachable!()
+            };
+            let current = super::reasoning::path_facts::assumptions_with_path_context(
+                assumptions,
+                &path.facts,
+                &path.obligations,
+            );
+            let footprint = super::mutexes::storage_write_range(mutex, MUTEX_STORAGE_BYTES);
+            let storage_refusal = (initializing && !state.preserves_mutex_protocols)
+                .then(|| {
+                    super::mutexes::initialization_storage_refusal(
+                        state,
+                        mutex.address(),
+                        MUTEX_STORAGE_BYTES,
+                        MUTEX_STORAGE_ALIGNMENT,
+                        &current,
+                    )
+                })
+                .flatten();
+            let transition = if let Some(error) = storage_refusal {
+                Err(error)
+            } else if initializing {
+                let context = if let Some(identity) = selected_state() {
+                    super::mutexes::MutexContext::new(state.clone())
+                        .publish_declared(
+                            mutex.address(),
+                            identity,
+                            &environment.modeled_mutex_definitions,
+                            &current,
+                            MUTEX_STORAGE_BYTES,
+                        )
+                        .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
+                } else {
+                    super::mutexes::MutexContext::new(state.clone())
+                        .initialize_empty(mutex.address().clone(), MUTEX_STORAGE_BYTES)
+                        .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
+                };
+                let context = context.and_then(|context| {
+                    context
+                        .consume_initialized_storage(mutex.address(), MUTEX_STORAGE_BYTES, &current)
+                        .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
+                });
+                context.and_then(|context| {
+                    let (next, evidence) = context.into_runtime_transition();
+                    let Some(output) = selected_authority(ResourceFamily::MutexLive) else {
+                        return Ok((next, evidence));
+                    };
+                    let live = super::mutexes::live_resource(&next, mutex.address(), false)
+                        .expect("successful initialization establishes lifetime authority");
+                    next.bind_named_mutex_authority(output, &live)
+                        .map(|next| (next, evidence))
+                        .map_err(|_| {
+                            RuntimeError::FunctionContract(
+                                "mutex lifetime output could not bind its owned authority".into(),
+                            )
+                        })
+                })
+            } else if state.preserves_mutex_protocols
+                && matches!(op, MutexOperation::Lock | MutexOperation::Unlock)
+                && (op == MutexOperation::Lock
+                    || state
+                        .resources
+                        .mutex_use_candidate_at(mutex.address())
+                        .is_some()
+                    || state.opaque_mutex_acquisitions.is_some())
+            {
+                let acquiring = op == MutexOperation::Lock;
+                let usage = state.resources.mutex_use_candidate_at(mutex.address());
+                let access_matches =
+                    selected_authority(ResourceFamily::MutexUse).is_none_or(|identity| {
+                        state.resolve_named_mutex_authority(identity) == usage && usage.is_some()
+                    });
+                let guard_matches = acquiring
+                    || selected_authority(ResourceFamily::MutexGuard).is_none_or(|identity| {
+                        matches!((state.resolve_named_mutex_authority(identity),
+                        super::mutexes::guard_resource(state, mutex.address(), false)),
+                        (Some(actual), Some(expected)) if actual == &expected)
+                    });
+                if !access_matches {
+                    Err(RuntimeError::MissingMutexUse {
+                        mutex: mutex.address().clone(),
+                    })
+                } else if !guard_matches {
+                    Err(RuntimeError::MissingMutexGuard {
+                        mutex: mutex.address().clone(),
+                    })
+                } else {
+                    let definition = usage
+                        .and_then(|fact| match fact.resource() {
+                            Resource::MutexUse(usage) => usage.protected.as_ref(),
+                            _ => None,
+                        })
+                        .and_then(|description| {
+                            environment
+                                .modeled_mutex_definitions
+                                .get(description.family())
+                        });
+                    super::mutexes::opaque_runtime_transition_with_payload(
+                        state,
+                        mutex.address(),
+                        acquiring,
+                        &current,
+                        definition,
+                        &environment.modeled_mutex_definition_list,
+                        selected_state(),
+                        budget,
+                    )
+                    .map_err(|error| error.into_runtime_error(mutex.address()))
+                    .and_then(|(next, evidence)| {
+                        if !acquiring {
+                            return Ok((next, evidence));
+                        }
+                        let Some(output) = selected_authority(ResourceFamily::MutexGuard) else {
+                            return Ok((next, evidence));
+                        };
+                        let guard = super::mutexes::guard_resource(&next, mutex.address(), false)
+                            .expect("checked acquisition establishes its guard");
+                        next.bind_named_mutex_authority(output, &guard)
+                            .map(|next| (next, evidence))
+                            .map_err(|_| {
+                                RuntimeError::FunctionContract(
+                                    "mutex guard output could not bind its owned authority".into(),
+                                )
+                            })
+                    })
+                }
+            } else {
+                let context = super::mutexes::MutexContext::new(state.clone());
+                let result = if selected.is_some()
+                    && matches!(op, MutexOperation::Lock | MutexOperation::Unlock)
+                {
+                    Err(RuntimeError::FunctionContract(
+                        "named mutex lock and unlock require an assumed mutex_use protocol".into(),
+                    ))
+                } else if op == MutexOperation::Lock {
+                    (|| {
+                        let (fresh, _) = freshen_shared_mutex_payload(
+                            state,
+                            mutex.address(),
+                            &current,
+                            environment,
+                            budget,
+                        )?;
+                        let acquired = super::mutexes::MutexContext::new(fresh)
+                            .acquire_current(mutex.address(), &current)
+                            .map_err(|error| error.into_runtime_error(mutex.address()))?;
+                        Ok(acquired)
+                    })()
+                } else if op == MutexOperation::Unlock {
+                    context
+                        .release_current(mutex.address(), &current)
+                        .map_err(|error| error.into_runtime_error(mutex.address()))
+                } else {
+                    let selected_live = selected_authority(ResourceFamily::MutexLive);
+                    if selected_live.is_some_and(|identity| {
+                        !matches!(
+                            (
+                                state.resolve_named_mutex_authority(identity),
+                                super::mutexes::live_resource(state, mutex.address(), false)
+                            ),
+                            (Some(actual), Some(expected)) if actual == &expected
+                        )
+                    }) {
+                        Err(RuntimeError::MissingMutexLive {
+                            mutex: mutex.address().clone(),
+                        })
+                    } else {
+                        context
+                            .destroy(mutex.address(), &current)
+                            .map_err(|error| error.into_runtime_error(mutex.address()))
+                    }
+                };
+                result.map(super::mutexes::MutexContext::into_runtime_transition)
+            };
+            let transition = transition.and_then(|(next, evidence)| {
+                if op != MutexOperation::Unlock {
+                    return Ok((next, evidence));
+                }
+                let (fresh, _) = freshen_shared_mutex_payload(
+                    &next,
+                    mutex.address(),
+                    &current,
+                    environment,
+                    budget,
+                )?;
+                Ok((fresh, evidence))
+            });
+            match transition {
+                Ok((mut next, evidence)) => {
+                    borrow_evidence = evidence;
+                    // Every runtime transition may change the opaque representation.
+                    // Only this checked path bypasses its ordinary-write reservation.
+                    if let Some(requirement) = state
+                        .borrow_ledger()
+                        .and_then(|ledger| ledger.memory_access_requirement(&footprint))
+                    {
+                        path.obligations.push(
+                            ProofObligation::verification_condition(requirement)
+                                .with_statement_entry_required(true)
+                                .with_context("pthread mutex storage write separation"),
+                        );
+                    }
+                    let storage = current.equality_graph.storage_address(mutex.address());
+                    let storage_range = MemoryRange::new_with_element_width(
+                        storage,
+                        0u32.into(),
+                        MUTEX_STORAGE_BYTES.into(),
+                        1,
+                    );
+                    let identity = budget.allocate_kernel_variable()?;
+                    let memory = if op == MutexOperation::Destroy {
+                        // Successful destruction consumed the live authority for
+                        // this complete mutex object. Record its storage as the
+                        // exact bound on the runtime representation write.
+                        let storage_bound = MemoryRange::new_with_element_width(
+                            mutex.address().clone(),
+                            0u32.into(),
+                            MUTEX_STORAGE_BYTES.into(),
+                            1,
+                        )
+                        .with_typed_carrier()
+                        .with_bounds_owner(None, true);
+                        next.memory().clone().with_bounded_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                            std::sync::Arc::new(Resource::Memory(storage_bound)),
+                        )
+                    } else {
+                        next.memory().clone().with_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                        )
+                    };
+                    next.set_memory(memory);
+                    StatementOutcome::Normal(Box::new(next))
+                }
+                Err(error) => StatementOutcome::RuntimeError(error),
+            }
+        };
+        paths.push(StatementExecutionPath {
+            loop_invariant_correspondence: Default::default(),
+            call_result: matches!(outcome, StatementOutcome::Normal(_))
+                .then(|| ProgramValue::int32_literal(0).into()),
+            outcome,
+            facts: path.facts,
+            obligations: path.obligations,
+            borrow_evidence,
+        });
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+fn modeled_pthread_handle_store(
+    state: &ExecutionState,
+    slot: &ProgramValue,
+    value: ExecutionValue,
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<(ExecutionState, Vec<ProofObligation>)>> {
+    let statement = ProgramStatement::TypedStore {
+        access_class: None,
+        pointer: ProgramExpression::value(slot.clone()),
+        value: ProgramExpression::value(value),
+        value_type: ProgramType::UInt64,
+        volatile: false,
+        pointee_constant: false,
+        source: Default::default(),
+    };
+    let paths = super::eval::execute_execution_statement_paths(
+        state,
+        &statement,
+        assumptions,
+        ExecutionContext::apply_verified_rules(environment),
+        budget,
+    )?;
+    let [path] = paths.as_slice() else {
+        return Ok(None);
+    };
+    match &path.outcome {
+        StatementOutcome::Normal(next) => Ok(Some((*next.clone(), path.obligations.clone()))),
+        _ => Ok(None),
+    }
+}
+
+fn modeled_pthread_indeterminate_handle(
+    mut state: ExecutionState,
+    slot: &Address,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    let range = MemoryRange::new_with_element_width(
+        slot.clone(),
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(1),
+        8,
+    );
+    let marker = budget.allocate_kernel_variable()?;
+    state.set_memory(state.memory().clone().with_call_memory_havoc(
+        marker,
+        &[range],
+        assumptions,
+        None,
+    ));
+    if let Some(name) = state.locals.slots.get(slot).cloned() {
+        let binding = state.locals.binding(&name).cloned();
+        if let Some(
+            LocalBinding::Object {
+                program_type,
+                slot,
+                volatile,
+                pointee_volatile,
+                constant,
+                pointee_constant,
+                ..
+            }
+            | LocalBinding::UninitializedObject {
+                program_type,
+                slot,
+                volatile,
+                pointee_volatile,
+                constant,
+                pointee_constant,
+            },
+        ) = binding
+        {
+            state.locals.set_uninitialized_with_all_qualifiers(
+                name,
+                program_type,
+                slot,
+                volatile,
+                pointee_volatile,
+                constant,
+                pointee_constant,
+            );
+        }
+    }
+    Ok(state)
+}
+
+fn create_paths(
+    state: &ExecutionState,
+    result_call: Option<u32>,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let refusal = |message: &str| {
+        StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message.to_string()))
+    };
+    if state.pending_thread_create.is_some()
+        || environment.selected_call_contract.is_some()
+        || arguments.len() != 4
+        || result_call.is_none()
+    {
+        return Ok(vec![StatementExecutionPath::new(
+            refusal(
+                "modeled-pthread create requires a direct, assigned four-argument call with no unresolved earlier create",
+            ),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    }
+    let mut paths = Vec::new();
+    for mut path in super::functions::evaluate_program_arguments_paths(
+        state,
+        arguments,
+        assumptions,
+        budget,
+        Some(environment),
+    )? {
+        let mut call_result = None;
+        let outcome = if let Some(outcome) = path.outcome {
+            match outcome {
+                FunctionOutcome::UndefinedBehavior(error) => {
+                    StatementOutcome::UndefinedBehavior(error)
+                }
+                FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
+                _ => refusal("modeled-pthread create argument did not evaluate"),
+            }
+        } else if !matches!(&path.values[0], ProgramValue::Pointer(slot) if slot.program_type() == ProgramType::UInt64Pointer)
+            || !matches!(&path.values[1], ProgramValue::Pointer(attr) if attr.is_null())
+            || !matches!(&path.values[3], ProgramValue::Pointer(_))
+        {
+            refusal(
+                "modeled-pthread create requires a writable pthread_t slot, null attributes, and a pointer argument",
+            )
+        } else if let ProgramValue::Pointer(callback) = &path.values[2] {
+            if let AddressBase::Function(worker_name) = &callback.base {
+                let Some(worker) = environment.get_verified_function_rule(worker_name) else {
+                    paths.push(StatementExecutionPath::new(
+                        refusal(
+                            "modeled-pthread create requires the direct worker's verified contract",
+                        ),
+                        path.facts,
+                        path.obligations,
+                    ));
+                    continue;
+                };
+                let callback_type = ProgramType::FunctionPointer(
+                    ProgramType::qualified_function_pointer_signature(
+                        ProgramType::VoidPointer,
+                        false,
+                        &[(ProgramType::VoidPointer, false)],
+                    ),
+                );
+                if callback.program_type() != callback_type
+                    || worker.function.function_pointer_type() != callback_type
+                {
+                    paths.push(StatementExecutionPath::new(
+                        refusal("modeled-pthread create requires a void *(*)(void *) worker"),
+                        path.facts,
+                        path.obligations,
+                    ));
+                    continue;
+                }
+                let termination = environment.get_verified_function_termination_rule(worker_name);
+                let current = super::reasoning::path_facts::assumptions_with_path_context(
+                    assumptions,
+                    &path.facts,
+                    &path.obligations,
+                );
+                match super::threads::ThreadContext::new(state.clone()) {
+                    Ok(context) => match context.prepare_create(
+                        worker,
+                        termination,
+                        path.values[3].clone(),
+                        &current,
+                        environment,
+                        budget,
+                    )? {
+                        Ok(mut prepared) => {
+                            let invocation = std::sync::Arc::new(arguments.to_vec());
+                            let worker_arguments = std::sync::Arc::new(vec![arguments[3].clone()]);
+                            for mut obligation in prepared.take_obligations() {
+                                if let Some(source) = &mut obligation.call_requirement_site {
+                                    let source = std::sync::Arc::make_mut(source);
+                                    let site = std::sync::Arc::make_mut(&mut source.site);
+                                    site.source_callee =
+                                        Some(PthreadOperation::Create.name().into());
+                                    site.source_invocation_arguments = Some(invocation.clone());
+                                    site.source_arguments = worker_arguments.clone();
+                                }
+                                path.obligations.push(obligation);
+                            }
+                            let failure = prepared.failure();
+                            let (success, handle) = prepared.success();
+                            let handle = handle.machine_root();
+                            let checked_failure_value = ProgramValue::uint64_literal(0);
+                            let slot = &path.values[0];
+                            let checked_success = modeled_pthread_handle_store(
+                                success.parent(),
+                                slot,
+                                handle.clone().into(),
+                                &current,
+                                environment,
+                                budget,
+                            )?;
+                            let checked_failure = modeled_pthread_handle_store(
+                                failure.parent(),
+                                slot,
+                                checked_failure_value.into(),
+                                &current,
+                                environment,
+                                budget,
+                            )?;
+                            if let (
+                                Some((mut success, success_obligations)),
+                                Some((_, failure_obligations)),
+                            ) = (checked_success, checked_failure)
+                            {
+                                path.obligations.extend(success_obligations);
+                                path.obligations.extend(failure_obligations);
+                                let ProgramValue::Pointer(slot_pointer) = slot else {
+                                    unreachable!()
+                                };
+                                let output_slot = slot_pointer.address();
+                                let mut failure = modeled_pthread_indeterminate_handle(
+                                    failure.parent().clone(),
+                                    output_slot,
+                                    &current,
+                                    budget,
+                                )?;
+                                let status =
+                                    OldMachineTerm::var(budget.allocate_kernel_variable()?);
+                                let result = int32(status.clone());
+                                call_result = Some(result.clone());
+                                let Some(call) = result_call else {
+                                    unreachable!("checked used status")
+                                };
+                                success.set_step_result(call, result.clone());
+                                failure.set_step_result(call, result);
+                                {
+                                    let mut neutral = failure.clone();
+                                    neutral.resources = success.resources.clone();
+                                    neutral.borrow_ledger = success.borrow_ledger.clone();
+                                    neutral.borrow_bindings = success.borrow_bindings.clone();
+                                    neutral.mutex_ledger = success.mutex_ledger.clone();
+                                    neutral.carry_mint_log(success.mint_log());
+                                    neutral.mutex_input_reservations =
+                                        success.mutex_input_reservations.clone();
+                                    neutral.opaque_mutex_acquisitions =
+                                        success.opaque_mutex_acquisitions.clone();
+                                    neutral.named_mutex_authorities =
+                                        success.named_mutex_authorities.clone();
+                                    neutral = modeled_pthread_indeterminate_handle(
+                                        neutral,
+                                        output_slot,
+                                        &current,
+                                        budget,
+                                    )?;
+                                    neutral.pending_thread_create =
+                                        Some(super::threads::PendingThreadCreate::new(
+                                            status,
+                                            output_slot.clone(),
+                                            handle,
+                                            &success,
+                                            &failure,
+                                            Some(call),
+                                        ));
+                                    StatementOutcome::Normal(Box::new(neutral))
+                                }
+                            } else {
+                                refusal(
+                                    "modeled-pthread handle output is not writable or overlaps the worker task",
+                                )
+                            }
+                        }
+                        Err(error) => StatementOutcome::RuntimeError(error),
+                    },
+                    Err(error) => StatementOutcome::RuntimeError(error),
+                }
+            } else {
+                refusal("modeled-pthread create requires a direct worker address")
+            }
+        } else {
+            refusal("modeled-pthread create requires a direct worker address")
+        };
+        paths.push(
+            StatementExecutionPath::new(outcome, path.facts, path.obligations)
+                .with_call_result(call_result),
+        );
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+fn join_paths(
+    state: &ExecutionState,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let refusal = |message: &str| {
+        StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message.to_string()))
+    };
+    if environment.selected_call_contract.is_some() || arguments.len() != 2 {
+        return Ok(vec![StatementExecutionPath::new(
+            refusal("modeled-pthread join requires its direct two-argument C call"),
+            Vec::new().into(),
+            Vec::new(),
+        )]);
+    }
+    let mut paths = Vec::new();
+    for mut path in super::functions::evaluate_retained_program_arguments_paths(
+        state,
+        arguments,
+        assumptions,
+        budget,
+        Some(environment),
+    )? {
+        let current = super::reasoning::path_facts::assumptions_with_path_context(
+            assumptions,
+            &path.facts,
+            &path.obligations,
+        );
+        let outcome = if let Some(outcome) = path.outcome {
+            match outcome {
+                FunctionOutcome::UndefinedBehavior(error) => {
+                    StatementOutcome::UndefinedBehavior(error)
+                }
+                FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
+                _ => refusal("modeled-pthread join argument did not evaluate"),
+            }
+        } else if !path.values[1]
+            .pointer()
+            .is_some_and(|pointer| pointer.is_null())
+        {
+            refusal("modeled-pthread join requires a null result slot")
+        } else if let Some(handle) =
+            super::threads::ThreadHandle::resolve_value(&path.values[0], &current)
+        {
+            let joined = super::threads::ThreadContext::new(state.clone()).and_then(|context| {
+                context
+                    .join(
+                        handle,
+                        super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
+                        &current,
+                    )
+                    .map_err(|message| RuntimeError::FunctionContract(message.to_string()))
+            });
+            match joined {
+                Ok((joined, facts)) => {
+                    path.facts.extend(facts);
+                    let next = joined.parent().clone();
+                    StatementOutcome::Normal(Box::new(next))
+                }
+                Err(error) => StatementOutcome::RuntimeError(error),
+            }
+        } else {
+            refusal("modeled-pthread join handle does not name a live child")
+        };
+        paths.push(
+            StatementExecutionPath::new(outcome, path.facts, path.obligations)
+                .with_call_result(Some(ProgramValue::int32_literal(0))),
+        );
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}

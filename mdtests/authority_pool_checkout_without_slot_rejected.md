@@ -29,10 +29,10 @@ resource pool_control(pool: struct pool*) {
     fact pool->checked_out == count(pool_object(pool, _));
     fact pool->capacity == pool->checked_out + count(pool_slot(pool));
 }
-predicate valid_pool(pool: struct pool*) {
+predicate valid_pool(pool: struct pool*, objects: int32, slots: int32) {
     0 <= pool->checked_out and
-    pool->checked_out == count(pool_object(pool, _)) and
-    pool->capacity == pool->checked_out + count(pool_slot(pool))
+    pool->checked_out == objects and
+    pool->capacity == pool->checked_out + slots
 }
 verifying "pool_checkout.c";
 void pool_checkout(struct pool* pool, struct object* object) {
@@ -44,12 +44,12 @@ void pool_checkout(struct pool* pool, struct object* object) {
     ensures count(pool_object(pool, _)) == old(count(pool_object(pool, _))) + 1;
     ensures to_integer(pool->checked_out) == to_integer(old(pool->checked_out) + 1);
     ensures pool->capacity == old(pool->capacity);
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     with(pool_control(pool)) {
         have 1 <= count(pool_slot(pool)) by close();
     }
-    step_until(function.exit); reveal(valid_pool(pool)); close();
+    step_until(function.exit); reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)))); close();
 }
 
 ```

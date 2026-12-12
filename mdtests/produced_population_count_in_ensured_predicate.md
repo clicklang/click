@@ -30,8 +30,8 @@ void produce_population_pipeline(struct owner* owner, int32 amount) {
 authorized resource slot(owner: struct owner*) {
 }
 
-predicate valid_capacity(owner: struct owner*) {
-    owner->capacity == count(slot(owner))
+predicate valid_capacity(owner: struct owner*, total: int32) {
+    owner->capacity == total
 }
 
 verifying "produce_population.c";
@@ -44,7 +44,7 @@ void produce_population(struct owner* owner, int32 amount) {
     produces amount of slot(owner);
     owns owner->capacity;
 
-    ensures valid_capacity(owner);
+    ensures valid_capacity(owner, count(slot(owner)));
 } by {
     step();
     if 0 < amount {
@@ -63,7 +63,7 @@ void produce_population_pipeline(struct owner* owner, int32 amount) {
     owns *owner;
     produces amount of slot(owner);
 
-    ensures valid_capacity(owner);
+    ensures valid_capacity(owner, count(slot(owner)));
 }
 ```
 

@@ -300,7 +300,9 @@ fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     let spec = ResourceSpec::new(
         ResourceTerm::Token {
             name: "permit".into(),
-            arguments: vec![quantity.clone()],
+            arguments: vec![crate::kernel::SpecExpression::ProgramExpression(
+                quantity.clone(),
+            )],
             argument_state_sources: vec![ResourceStateSource::Current],
             parameter_types: vec![ProgramType::Int32],
         },
@@ -326,7 +328,7 @@ fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     assert!(matches!(
         substituted.term(),
         ResourceTerm::Token { arguments, .. }
-            if matches!(arguments.as_slice(), [ProgramExpression::Value(value)] if value.int32_word().and_then(|word| word.written_input_view().written_word32()) == Some(3))
+            if matches!(arguments.as_slice(), [crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value))] if value.int32_word().and_then(|word| word.written_input_view().written_word32()) == Some(3))
     ));
 
     let schema = ResourceFieldSchema::new(vec![]).unwrap();

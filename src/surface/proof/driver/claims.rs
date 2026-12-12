@@ -464,6 +464,7 @@ fn next_checked_post_execution_tactic<'a>(
     choices: &mut Vec<SurfacePathChoice>,
     surface_tactics: &mut Vec<ProofTactic>,
     path_index: usize,
+    routed_by_arm: bool,
 ) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
     while let Some(pending_tactic) = pending.pop() {
         let (deferred, call_depth, arm_scope) = match pending_tactic {
@@ -740,6 +741,20 @@ fn next_checked_post_execution_tactic<'a>(
                 return Ok(Some(deferred));
             }
         };
+        if routed_by_arm
+            && matches!(
+                &deferred.tactic,
+                PostExecutionTactic::If {
+                    execution_route: Some(_),
+                    ..
+                }
+            )
+        {
+            pending.extend(arm.iter().rev().map(|tactic| {
+                PendingPostExecutionTactic::Tactic(tactic, child_depth, scope.clone())
+            }));
+            continue;
+        }
         if matches!(
             selector,
             SurfacePathSelector::Proposition(_)
@@ -4182,6 +4197,15 @@ pub(super) fn finish_ordered_proof<'a>(
         retained.steps = surface_steps_from_checked_proof(&proof)?;
         retained
     };
+    let routed_by_arm = matches!(
+        retained_surface.steps.last(),
+        Some(
+            ProofStep::Match {
+                continuation: Some(_),
+                ..
+            } | ProofStep::Dispatch { .. }
+        )
+    );
     // Every certified path and every claim on it carries the same retained
     // certificate, so it is admitted once and shared. Rebuilding it per
     // (path, claim) made a finished proof cost the certificate's size times
@@ -4869,6 +4893,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             &mut surface_post_choices,
                             &mut path_surface_post_tactics,
                             path_index,
+                            routed_by_arm,
                         )?
                     } {
                         let post_execution_index = post_execution_count;
@@ -5450,9 +5475,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                 };
                                 // A deferred branch can leave the return-resource
                                 // transition until an explicit closer. Prepare it
-                                // before publishing a new outcome fact as well:
-                                // otherwise the later transition changes a
-                                // count-dependent predicate's captured ledger.
+                                // before publishing an outcome fact so explicit
+                                // count arguments read the returned population.
                                 // Keep the selected resource's open body until
                                 // the enclosing scope restores it.
                                 if outcome_open_scopes.is_empty()
@@ -6484,15 +6508,16 @@ pub(super) fn finish_ordered_proof<'a>(
         }
         // This is surface routing, never additional proof authority. If
         // either outcome cannot decide the guard, retain the existing refusal.
-        let distinct_terminal_suffixes = surface_post_tactics_by_path
-            .windows(2)
-            .any(|pair| pair[0] != pair[1])
-            || surface_grouped_closers_by_path
+        let distinct_terminal_suffixes = !routed_by_arm
+            && (surface_post_tactics_by_path
                 .windows(2)
                 .any(|pair| pair[0] != pair[1])
-            || surface_closers_by_claim
-                .iter()
-                .any(|paths| paths.windows(2).any(|pair| pair[0] != pair[1]));
+                || surface_grouped_closers_by_path
+                    .windows(2)
+                    .any(|pair| pair[0] != pair[1])
+                || surface_closers_by_claim
+                    .iter()
+                    .any(|paths| paths.windows(2).any(|pair| pair[0] != pair[1])));
         if terminal_outcome_choices.len() == 2
             && distinct_terminal_suffixes
             && surface_post_choices_by_path.iter().all(Vec::is_empty)
@@ -7276,6 +7301,7 @@ mod evidence_tests {
             outcome,
             None,
             false,
+            None,
         )
         .unwrap();
         let closure = ClaimClosure::resource(ClaimCertificate::GroupedTransition, checked);

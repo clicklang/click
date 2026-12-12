@@ -666,6 +666,7 @@ pub(in crate::surface) fn initial_call_state(
         parameter_binding,
         &state,
         &entry_assumptions,
+        Some(spec_definitions),
     )?;
     let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
         state.with_resource_context(resources),
@@ -1862,6 +1863,7 @@ pub(in crate::surface) fn resource_context_from_requirements(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     base_assumptions: &PureFactContext,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<ResourceContext, ClickError> {
     let mut context = state.resources().clone();
     // One section-local state, moved forward after each owning requirement.
@@ -1873,7 +1875,8 @@ pub(in crate::surface) fn resource_context_from_requirements(
     let values =
         parameter_values(parameter_binding).map_err(|error| ClickError::new(error.message))?;
     let clause_parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
-        .with_index(parameter_binding.index);
+        .with_index(parameter_binding.index)
+        .with_definitions(definitions);
     for requirement in requires {
         // A resource consumed under a condition, `if sizeof(T) != 0 {
         // consumes allocation(b, sizeof(T)); }`, is not held at entry: the
@@ -2113,12 +2116,14 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
     state: &ExecutionState,
     result: &crate::kernel::StoredExecutionValue,
     base_assumptions: &PureFactContext,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
     lower_resource_clause_facts_with_values_mode_at_entry(
         resource,
         &ClauseParameters::new(parameter_binding.parameters, &values, state)
-            .with_index(parameter_binding.index),
+            .with_index(parameter_binding.index)
+            .with_definitions(definitions),
         entry_state,
         state,
         Some(FixedStateResult::Retained(result)),
@@ -2132,6 +2137,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
 /// first use. The clauses of one entry share it, so lowering each clause does
 /// not rebuild a map over every parameter.
 struct ClauseParameters<'a> {
+    definitions: Option<SpecDefinitions<'a>>,
     parameters: &'a [crate::languages::interface::ImportedParameter],
     values: &'a ProgramValueBindings,
     state: &'a ExecutionState,
@@ -2146,6 +2152,7 @@ impl<'a> ClauseParameters<'a> {
         state: &'a ExecutionState,
     ) -> Self {
         Self {
+            definitions: None,
             parameters,
             values,
             state,
@@ -2158,6 +2165,13 @@ impl<'a> ClauseParameters<'a> {
     /// cover only the parameters `values` binds.
     fn with_index(self, index: Option<&'a crate::surface::ParameterIndex>) -> Self {
         Self { index, ..self }
+    }
+
+    fn with_definitions(self, definitions: Option<SpecDefinitions<'a>>) -> Self {
+        Self {
+            definitions,
+            ..self
+        }
     }
 
     fn array_refs(&self) -> &ClickArrayRefs {
@@ -2465,22 +2479,36 @@ fn lower_resource_clause_with_values_mode_at_entry(
             for (index, (argument, parameter_type)) in
                 resource_arguments.iter().zip(parameter_types).enumerate()
             {
-                let original_argument = argument.clone();
-                let (argument, argument_state_source) =
-                    resource_argument_to_typed_program_expression_with_state(
+                let (inner, source) = resource_argument_source(argument);
+                let value = if matches!(inner, SyntaxTerm::Call { .. }) {
+                    let selected = match source {
+                        crate::kernel::ResourceStateSource::Entry => entry_state,
+                        crate::kernel::ResourceStateSource::Current
+                        | crate::kernel::ResourceStateSource::Post => state,
+                    };
+                    crate::surface::proof::evaluate_expression_with_binding_policy(
+                        inner,
+                        &assumptions,
+                        ContractEnvironment::new(values, array_refs),
+                        selected,
+                        result,
+                        true,
+                        clause_parameters.definitions,
+                    )
+                } else {
+                    let lowered =
+                        resource_argument_to_typed_program_expression(inner, *parameter_type)?;
+                    evaluate_resource_argument_with_state(
                         argument,
-                        *parameter_type,
-                    )?;
-                let value = evaluate_resource_argument_with_state(
-                    &original_argument,
-                    &argument,
-                    argument_state_source,
-                    &assumptions,
-                    ContractEnvironment::new(values, array_refs),
-                    entry_state,
-                    state,
-                    result,
-                )
+                        &lowered,
+                        source,
+                        &assumptions,
+                        ContractEnvironment::new(values, array_refs),
+                        entry_state,
+                        state,
+                        result,
+                    )
+                }
                 .map_err(|error| {
                     error.with_context(format!(
                         "could not lower resource `{name}` argument {index}"
@@ -2498,9 +2526,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                         crate::surface::diagnostics::value_naming_tables(values);
                     return Err(ClickError::new(format!(
                         "resource `{name}` argument {index} `{}` evaluated to `{}` of type `{}`, which does not match the parameter type `{}`",
-                        crate::surface::diagnostics::describe_contract_expression(
-                            &original_argument
-                        ),
+                        crate::surface::diagnostics::describe_contract_expression(argument),
                         crate::surface::diagnostics::describe_execution_value(
                             &value,
                             ParameterBinding::new(&naming_parameters, &naming_arguments)
@@ -2946,6 +2972,15 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
     resource_argument_to_program_expression(argument)
 }
 
+pub(in crate::surface) fn resource_argument_source(
+    argument: &SyntaxTerm,
+) -> (&SyntaxTerm, crate::kernel::ResourceStateSource) {
+    match argument {
+        SyntaxTerm::Old(inner) => (inner, crate::kernel::ResourceStateSource::Entry),
+        other => (other, crate::kernel::ResourceStateSource::Current),
+    }
+}
+
 /// Lowers a declared-resource argument together with the state that supplies
 /// its value.  The surrounding resource clause still has its own state
 /// (entry for requirements, post for produced resources); `old(...)` selects
@@ -2954,15 +2989,10 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression_with_sta
     argument: &SyntaxTerm,
     parameter_type: InterfaceType,
 ) -> Result<(ProgramExpression, crate::kernel::ResourceStateSource), ClickError> {
-    if let SyntaxTerm::Old(inner) = argument {
-        return Ok((
-            resource_argument_to_typed_program_expression(inner, parameter_type)?,
-            crate::kernel::ResourceStateSource::Entry,
-        ));
-    }
+    let (inner, source) = resource_argument_source(argument);
     Ok((
-        resource_argument_to_typed_program_expression(argument, parameter_type)?,
-        crate::kernel::ResourceStateSource::Current,
+        resource_argument_to_typed_program_expression(inner, parameter_type)?,
+        source,
     ))
 }
 
@@ -3116,8 +3146,8 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         | SyntaxTerm::RangeFold { .. }
         | SyntaxTerm::Call { .. }
         | SyntaxTerm::MethodCall { .. } => Err(ClickError::new(
-            "declared resource arguments currently support current-state C expressions only",
-        )),
+            "this resource argument requires a C expression; a specification call must be a complete argument of a declared resource in a function contract",
+        ).with_kind(crate::surface::ClickErrorKind::Unsupported)),
         SyntaxTerm::Exact(_) => Err(ClickError::new(
             "a declared resource argument is a C expression and has no `exact` read; read the place as ordinary C",
         )),

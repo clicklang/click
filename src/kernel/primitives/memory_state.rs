@@ -12875,45 +12875,12 @@ impl ExecutionState {
                         .clone()
                         .unwrap_or_else(|| PredicateCountPermissions {
                             resources: Arc::new(self.resources.clone()),
-                            point: self.program_point_id(),
                         }),
                 ),
                 creation: self.population_effects.creation.clone(),
             }),
             ..Self::new()
         }
-    }
-
-    /// The origin of a captured predicate snapshot, if it quotes resources.
-    pub(crate) fn predicate_snapshot_origin(&self) -> Option<PredicateSnapshotKey> {
-        let witness = self
-            .population_effects
-            .predicate_count_permissions
-            .as_ref()?;
-        Some(PredicateSnapshotKey {
-            point: witness.point,
-            ..self.predicate_snapshot_key()
-        })
-    }
-
-    /// The predicate resource view a source selector obtains from this state.
-    pub(crate) fn predicate_snapshot_key(&self) -> PredicateSnapshotKey {
-        PredicateSnapshotKey {
-            point: self.program_point_id(),
-            ledger: self
-                .population_effects
-                .creation
-                .as_ref()
-                .map(|ledger| ledger.identity()),
-        }
-    }
-
-    /// A quoted resource state is identified by its population ledger.
-    pub(crate) fn quotes_predicate_snapshot_of(&self, state: &Self) -> bool {
-        self.population_effects
-            .predicate_count_permissions
-            .is_some()
-            && self.population_effects.creation == state.population_effects.creation
     }
 }
 

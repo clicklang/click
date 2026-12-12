@@ -438,8 +438,7 @@ impl OpaqueMutexAcquisitions {
         mutex: &Address,
         assumptions: &PureFactContext,
     ) -> bool {
-        let bytes = crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-            .mutex_storage_bytes;
+        let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
         ledger_storage_write_refusal(
             &self.storage,
             &storage_range(mutex, bytes),
@@ -583,8 +582,7 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
                         MutexInitializationId(
                             identity.initialization.expect("checked initialization"),
                         ),
-                        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                            .mutex_storage_bytes,
+                        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
                     ),
                     invariant: None,
                     interface: None,
@@ -676,7 +674,7 @@ pub(super) fn mint_protected_instance(
     let site = ModelFieldMintSite {
         identity,
         minted_by: &ModelMint::Produced {
-            callee: Arc::from("pthread_mutex_lock"),
+            callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
             by_proof_step: false,
         },
         minted_at: acquired_from,
@@ -801,7 +799,7 @@ pub(super) fn fresh_protected_payload(
         ModelFieldMintSite {
             identity: other_identity,
             minted_by: &ModelMint::Produced {
-                callee: Arc::from("pthread_mutex_lock"),
+                callee: Arc::from(crate::languages::c::thread_runtime::MutexOperation::Lock.name()),
                 by_proof_step: false,
             },
             minted_at: None,

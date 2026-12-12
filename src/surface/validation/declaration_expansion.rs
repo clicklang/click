@@ -1301,6 +1301,9 @@ fn expand_declared_resources_in_function_block(
             FunctionDecrease::Binder(name) => Ok(FunctionDecrease::Binder(name)),
         })
         .transpose()?;
+    for view in &mut function.iterated_views {
+        view.element = expand_declared_resource_clause(view.element.clone(), resource_definitions)?;
+    }
     function.requires = function
         .requires
         .drain(..)
@@ -1744,7 +1747,13 @@ fn expand_declared_resource_tactic(
                 |resource| expand_declared_resource_clause(resource, resource_definitions),
             )?))
         }
-        ProofTactic::UserTactic(application) => {
+        ProofTactic::UserTactic(mut application) => {
+            // Resolve input fields in the caller's scope before introducing outputs.
+            application.arguments = application
+                .arguments
+                .into_iter()
+                .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
+                .collect::<Result<_, _>>()?;
             record_produced_instances(&application, resource_definitions);
             Ok(ProofTactic::UserTactic(application))
         }

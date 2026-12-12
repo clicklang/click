@@ -32,10 +32,10 @@ resource control(pool: struct pool*) {
     fact pool->checked_out == count(item(pool, _));
     fact pool->capacity == pool->checked_out + count(slot(pool));
 }
-predicate valid_pool(pool: struct pool*) {
+predicate valid_pool(pool: struct pool*, objects: int32, slots: int32) {
     0 <= pool->checked_out and
-    pool->checked_out == count(item(pool, _)) and
-    pool->capacity == pool->checked_out + count(slot(pool))
+    pool->checked_out == objects and
+    pool->capacity == pool->checked_out + slots
 }
 verifying "pool.c";
 void initialize(struct pool* pool, int32 amount) {
@@ -48,7 +48,7 @@ void initialize(struct pool* pool, int32 amount) {
     ensures pool->capacity == amount;
     ensures pool->checked_out == 0;
     ensures count(item(pool, _)) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(item(pool, _)), count(slot(pool)));
 } by {
     unfold(storage(pool));
     step();
@@ -56,9 +56,9 @@ void initialize(struct pool* pool, int32 amount) {
     fold(amount of slot(pool));
     fold(control(pool));
     step();
-    reveal(valid_pool(pool));
+    reveal(valid_pool(pool, count(item(pool, _)), count(slot(pool))));
     close();
-    reveal(valid_pool(pool));
+    reveal(valid_pool(pool, count(item(pool, _)), count(slot(pool))));
     have to_integer(count(item(pool, _))) == 0 by {
         close();
     }
@@ -185,7 +185,7 @@ void give_back(struct pool* pool, struct payload* p) {
     ensures pool->capacity == old(pool->capacity);
     ensures defined(pool->checked_out + count(slot(pool)));
     ensures pool->capacity == pool->checked_out + count(slot(pool));
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(item(pool, _)), count(slot(pool)));
     ensures p->value == old(p->value);
 } by {
     with(control(pool)) {
@@ -266,9 +266,9 @@ void give_back(struct pool* pool, struct payload* p) {
         }
     }
     step();
-    reveal(valid_pool(pool));
+    reveal(valid_pool(pool, count(item(pool, _)), count(slot(pool))));
     close();
-    reveal(valid_pool(pool));
+    reveal(valid_pool(pool, count(item(pool, _)), count(slot(pool))));
     have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1) by {
         have -2147483648 <= (to_integer(old(count(slot(pool)))) + 1) by {
             deduce(0 <= to_integer(old(count(slot(pool)))));
@@ -330,7 +330,7 @@ void give_back(struct pool* pool, struct payload* p) {
     close();
     close();
     close();
-    have valid_pool(pool) by { reveal(valid_pool(pool)); close(); }
+    have valid_pool(pool, count(item(pool, _)), count(slot(pool))) by { reveal(valid_pool(pool, count(item(pool, _)), count(slot(pool)))); close(); }
     close();
     close();
     close();

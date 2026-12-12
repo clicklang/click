@@ -506,10 +506,6 @@ impl Hash for CreationEvents {
 }
 
 impl CreationEvents {
-    pub(in crate::kernel) fn identity(&self) -> u64 {
-        self.0.identity
-    }
-
     /// The next ledger: a fresh identity and empty memo caches, with every
     /// recorded field carried over. Each transition overrides the fields it
     /// changes with struct-update syntax.

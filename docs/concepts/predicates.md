@@ -20,6 +20,27 @@ ensures sorted: sorted_pair(p) by {
 }
 ```
 
+## Passing resource counts
+
+Read a population count at the call site and pass it to the predicate.
+The caller needs permission to read it. The predicate receives an integer
+that keeps its value when the population changes.
+
+<!-- verified-example: mdtests/predicate_retains_an_explicit_population_count.md -->
+```click
+predicate one(total: int32) {
+    total == 1
+}
+```
+
+<!-- verified-example: mdtests/predicate_retains_an_explicit_population_count.md -->
+```click
+have one(count(ticket(owner))) by {
+    reveal(one(count(ticket(owner))));
+    close();
+}
+```
+
 ## Predicates are opaque
 
 Predicate calls are not unfolded automatically. Click can reuse an exact

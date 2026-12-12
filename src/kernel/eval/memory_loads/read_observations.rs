@@ -539,9 +539,14 @@ mod tests {
         let ExpressionOutcome::Value(ExecutionValue::Shared(read)) = path.outcome else {
             panic!("expected the program's retained read");
         };
-        let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = read.integer_read_form() else {
-            panic!("the program read must hold its selected load");
-        };
+        // An owned 32-bit read is its typed descriptor.
+        assert!(matches!(
+            read.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+        ));
+        let read = read
+            .owned_integer_read()
+            .expect("the program read must hold its selected load");
         let (point, address, kind) = read.written_read_parts();
         assert!(point.written_read_key() == version.written_read_key());
         assert_eq!(address, &pointer);

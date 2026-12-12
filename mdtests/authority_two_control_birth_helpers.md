@@ -50,10 +50,10 @@ resource pool_control(pool: struct pool*) {
     fact to_integer(pool->checked_out) == to_integer(count(pool_object(pool, _)));
     fact to_integer(pool->capacity) == to_integer(pool->checked_out + count(pool_slot(pool)));
 }
-predicate valid_pool(pool: struct pool*) {
+predicate valid_pool(pool: struct pool*, objects: int32, slots: int32) {
     0 <= pool->checked_out and
-    to_integer(pool->checked_out) == to_integer(count(pool_object(pool, _))) and
-    to_integer(pool->capacity) == to_integer(pool->checked_out + count(pool_slot(pool)))
+    to_integer(pool->checked_out) == to_integer(objects) and
+    to_integer(pool->capacity) == to_integer(pool->checked_out + slots)
 }
 verifying "pool_init.c";
 verifying "pair.c";
@@ -68,13 +68,13 @@ void pool_init(struct pool* pool, int32 capacity) {
     ensures pool->capacity == capacity;
     ensures pool->checked_out == 0;
     ensures to_integer(count(pool_object(pool, _))) == 0;
-    ensures valid_pool(pool);
+    ensures valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)));
 } by {
     unfold(pool_storage(pool));
     step(); step();
     fold(capacity of pool_slot(pool));
     fold(pool_control(pool));
-    step_until(function.exit); reveal(valid_pool(pool)); close();
+    step_until(function.exit); reveal(valid_pool(pool, count(pool_object(pool, _)), count(pool_slot(pool)))); close();
 }
 void initialize_pair(struct pool* source, struct pool* destination) {
     requires source != destination;

@@ -982,7 +982,9 @@ impl FunctionContractInterface {
         else {
             return false;
         };
-        let ProgramExpression::Value(value) = bytes else {
+        let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
+            bytes
+        else {
             return true;
         };
         let numeric = value.retained().numeric_value();
@@ -2218,6 +2220,18 @@ impl PredicateUnfolding {
             *resource_state_dependent |=
                 super::super::spec::predicate_dependencies::observes_resource_state(&body);
         }
+        Self::from_lowered_contract(predicate, body, clause)
+    }
+
+    /// The contract lowerer has already classified the predicate definition
+    /// and its callees before substituting the actual arguments. Scanning the
+    /// instantiated body here would turn an explicit value such as the count
+    /// in `one(count(ticket(p)))` into a second, implicit state argument.
+    pub(crate) fn from_lowered_contract(
+        predicate: SpecProposition,
+        body: SpecProposition,
+        clause: PredicateClause,
+    ) -> Self {
         Self {
             predicate,
             body,
@@ -2518,7 +2532,11 @@ impl CompositeResourceDefinition {
                         argument_state_sources,
                         parameter_types,
                     } => {
-                        let [pointer, size] = arguments.as_slice() else {
+                        let [
+                            crate::kernel::SpecExpression::ProgramExpression(pointer),
+                            crate::kernel::SpecExpression::ProgramExpression(size),
+                        ] = arguments.as_slice()
+                        else {
                             return false;
                         };
                         let ProgramExpression::Value(size_value) = size else {

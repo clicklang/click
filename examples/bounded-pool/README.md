@@ -13,9 +13,10 @@ quantity.
 
 The control owns pool memory and both authorities. Its facts say that checkout
 count equals the object population and capacity equals checked-out objects plus
-available slots. `valid_pool(pool)` states the same pure invariant. Global
-counts are observed under the corresponding authority, including checked
-observations through a folded control. Count facts alone grant no member rights.
+available slots. `valid_pool(pool, objects, slots)` states the same invariant.
+Callers pass the object and slot counts explicitly. They can read each count
+under the corresponding authority, even while the control is folded. Count
+facts alone grant no member rights.
 
 Checkout consumes a slot and ordinary object memory, producing the concrete
 `pool_object(pool, object)` member while preserving the object's value. A member
@@ -48,7 +49,7 @@ specification arithmetic: the ledger facts and
 contracts are exact Integer statements, so no arithmetic lemma or library
 bridge is needed. The implicit closer proves the requirements of the bare
 `step()`s over the counters, and each proof steps to function exit with
-`step_until(function.exit)`, unfolds `valid_pool`, and leaves the remaining
+`step_until(function.exit)`, reveals `valid_pool`, and leaves the remaining
 postconditions to the implicit tail's closer: the solver reads the `int32` facts and definedness facts as Integer bounds,
 proves each addition or subtraction defined, and closes every bound and
 conservation equation by a checked certificate, which `click expand` prints.

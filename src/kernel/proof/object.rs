@@ -3169,10 +3169,31 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         Ok(Self::new(state, self.focused_branch))
     }
 
+    pub(crate) fn enter_dispatch_case(
+        &self,
+        partition: Arc<CheckedProofCasePartition>,
+        index: usize,
+    ) -> Result<Self, &'static str> {
+        let fact = partition
+            .case_fact(index)
+            .ok_or("unknown dispatch case")?
+            .clone();
+        self.enter_frontier_case(partition, index, Some(fact))
+    }
+
     pub(crate) fn introduce_frontier_match_case(
         &self,
         partition: Arc<CheckedProofCasePartition>,
         index: usize,
+    ) -> Result<Self, &'static str> {
+        self.enter_frontier_case(partition, index, None)
+    }
+
+    fn enter_frontier_case(
+        &self,
+        partition: Arc<CheckedProofCasePartition>,
+        index: usize,
+        dispatch: Option<crate::kernel::Proposition>,
     ) -> Result<Self, &'static str> {
         let branch = self
             .state
@@ -3203,6 +3224,9 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
             .record_proof_case_arm(partition, index, facts.clone())
         {
             return Err("match witness scope or case premise is invalid");
+        }
+        if let Some(fact) = dispatch {
+            execution.core.retain_step_case(fact);
         }
         let mut successor = branch.clone();
         successor.state.facts = facts;

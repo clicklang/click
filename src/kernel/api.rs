@@ -844,21 +844,26 @@ impl LoopEarlyExit {
     }
 }
 
-/// One certified body path that left the loop, and its function, through
-/// `return`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum LoopExitValue {
+    Returned(StoredExecutionValue),
+    Thrown(StoredExecutionValue),
+}
+
+/// One certified body path that left the loop and its function.
 ///
 /// A `return` inside a summarized body is a function exit, not a back edge:
 /// the invariants are not closed on it and no measure is required to
 /// decrease. The proof layer supplies the returned value, the state the path
 /// reached and the facts retained there; the loop rule exports the path as a
-/// `Return` outcome of the loop statement, so the enclosing execution
+/// `Return` or `Throw` outcome of the loop statement, so the enclosing execution
 /// certifies the postcondition and the resource obligations on exactly that
 /// value and state instead of dropping the path. It is never offered to the
 /// loop guard: a guard that is never false, a natural cycle's `while (1)`,
 /// would otherwise swallow it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LoopReturnExit {
-    value: StoredExecutionValue,
+    value: LoopExitValue,
     state: ExecutionState,
     /// A checked exit is copied into the loop rule; its facts stay shared.
     pure_facts: LoopExitFacts,
@@ -867,12 +872,12 @@ pub(crate) struct LoopReturnExit {
 
 impl LoopReturnExit {
     pub(crate) fn from_store(
-        value: impl Into<StoredExecutionValue>,
+        value: LoopExitValue,
         state: ExecutionState,
         facts: &crate::kernel::proof::PureFactStore,
     ) -> Self {
         Self {
-            value: value.into(),
+            value,
             state,
             pure_facts: LoopExitFacts::Retained(Arc::new(facts.clone())),
             borrow_evidence: crate::kernel::borrows::empty_checked_borrow_evidence_sequence(),
@@ -887,8 +892,18 @@ impl LoopReturnExit {
         self
     }
 
-    pub(crate) fn value(&self) -> &StoredExecutionValue {
-        &self.value
+    pub(crate) fn outcome(&self, state: ExecutionState) -> StatementOutcome {
+        let state = Box::new(state);
+        match &self.value {
+            LoopExitValue::Returned(value) => StatementOutcome::Return {
+                value: value.clone(),
+                state,
+            },
+            LoopExitValue::Thrown(value) => StatementOutcome::Throw {
+                value: value.clone(),
+                state,
+            },
+        }
     }
 
     pub(crate) fn state(&self) -> &ExecutionState {
@@ -5745,6 +5760,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
                 path.outcome,
                 StatementOutcome::Normal(_)
                     | StatementOutcome::Return { .. }
+                    | StatementOutcome::Throw { .. }
                     | StatementOutcome::VerificationDiverges
             ) || matches!(
                 (&statement, &path.outcome),

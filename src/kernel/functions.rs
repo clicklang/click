@@ -1114,14 +1114,11 @@ fn recover_candidate_stable_view_resources(
         })
         .map(|input| input.binding.clone())
         .collect::<Vec<_>>();
-    let mut residual = return_resources;
-    for fact in plan.mutex_use_requirements.values() {
-        residual = residual
-            .without_fact_delaying_normalization(fact, assumptions)
-            .ok_or_else(|| RuntimeError::MissingResource {
-                resource: Box::new(fact.clone()),
-            })?;
-    }
+    let mut residual = plan
+        .without_returned_mutex_uses(return_resources, assumptions)
+        .map_err(|missing| RuntimeError::MissingResource {
+            resource: Box::new(missing.clone()),
+        })?;
 
     // A return view can only survive the call scope when it is one of the
     // checked child views that entered the call, when the caller already held
@@ -1232,21 +1229,11 @@ fn recover_candidate_stable_view_resources(
     let borrow_evidence = Arc::new(CheckedBorrowCallEvidence::new(
         plan.clone(),
         recovery.ledger.clone(),
-        recovery.terminal_ledger.clone(),
-        recovery.transitions.clone(),
-        recovery.hold_base_ledger.clone(),
-        recovery.hold_transitions.clone(),
+        recovery.terminal_ledger,
+        recovery.transitions,
+        recovery.hold_base_ledger,
+        recovery.hold_transitions,
     ));
-    // Recheck the kernel-issued discharge evidence from the exact callee root
-    // before installing the canonical predecessor root in the caller state.
-    recovery
-        .recheck_transitions(actual_ledger, plan.caller_participant())
-        .map_err(|error| {
-            RuntimeError::BorrowRefusal(Box::new(error.diagnostic_with_subject(
-                BorrowRefusalOperation::Recovery,
-                recovery.diagnostic_subject(),
-            )))
-        })?;
     let recovered_ledger = recovery.ledger;
     let mut recovered_resources = recovery.resources;
     let mut recovered_bindings = recovery.view_bindings;
@@ -4046,9 +4033,7 @@ fn execute_verified_function_applications_with_suspension(
                 MemoryRange::new_with_element_width(
                     mutex.clone(),
                     0u32.into(),
-                    crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                        .mutex_storage_bytes
-                        .into(),
+                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
                     1,
                 )
             })
@@ -4062,9 +4047,7 @@ fn execute_verified_function_applications_with_suspension(
             let range = MemoryRange::new_with_element_width(
                 usage.mutex.clone(),
                 0u32.into(),
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                    .mutex_storage_bytes
-                    .into(),
+                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
                 1,
             );
             if !mutex_storage_effects.contains(&range) {
@@ -8527,7 +8510,7 @@ fn call_value_arguments(
             } => arguments
                 .iter()
                 .position(|argument| {
-                    matches!(argument, ProgramExpression::Variable(name) if name == parameter.binding_name())
+                    matches!(argument, crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == parameter.binding_name())
                 })
                 .map(|position| {
                     (spec, name, arguments, argument_state_sources, parameter_types, position)
@@ -8602,7 +8585,8 @@ fn call_value_arguments(
                 if held != name
                     || held_arguments.len() != probe_arguments.len()
                     || !arguments.iter().enumerate().all(|(index, argument)| {
-                        is_parameter(argument) || agrees(held_arguments, index)
+                        argument.as_program().is_some_and(is_parameter)
+                            || agrees(held_arguments, index)
                     })
                 {
                     continue;
@@ -9229,8 +9213,7 @@ pub(super) fn assumed_mutex_input_reservations(
     function: &ProgramFunction,
     assumptions: &PureFactContext,
 ) -> Option<super::mutexes::MutexInputReservations> {
-    let bytes =
-        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().mutex_storage_bytes;
+    let bytes = crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES;
     let mut ranges = Vec::new();
     let mut guard_ranges = Vec::new();
     for fact in state.resources.facts() {
@@ -15699,7 +15682,7 @@ fn held_child_witness(
     let child_name = definition.contains().iter().find_map(|spec| {
         let arguments = spec.declared_arguments()?;
         (spec.family() == ResourceFamily::Composite
-            && matches!(arguments, [ProgramExpression::Variable(argument)] if argument.is_named(witness)))
+            && matches!(arguments, [crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(argument))] if argument.is_named(witness)))
         .then(|| spec.declared_name().expect("composite spec has a name"))
     })?;
     let mut candidates = resources
@@ -19477,7 +19460,64 @@ fn evaluate_resource_clauses_in_section(
     let mut failures: Vec<Option<RuntimeError>> = vec![None; resources.len()];
     let mut dependencies: Vec<Vec<ResourceFact>> = vec![Vec::new(); resources.len()];
     let mut waiters = ResourceClauseWaiterIndex::default();
+    let mut members = Vec::new();
     for (index, resource) in resources.iter().enumerate() {
+        if let Some((binder, lower, upper)) = resource.view_iteration.as_deref() {
+            // A view grants no writes. Checking a covering interval is sufficient,
+            // including when two members denote the same borrowed resource.
+            let mut bounds = [0i32; 2];
+            for (side, expression) in [lower, upper].into_iter().enumerate() {
+                let bound = evaluate_loop_effect_segment_value(
+                    entry_state,
+                    expression,
+                    assumptions,
+                    "iterated view bound",
+                    budget,
+                )?;
+                let Ok(ProgramValue::Int32(word)) = bound else {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "an iterated view requires int32 bounds".into(),
+                    )));
+                };
+                let Some(value) = assumptions.view_index_endpoint(
+                    MachineOperandView::Shared(word.operand_root()),
+                    side == 1,
+                ) else {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "an iterated view needs a covering interval at the call; establish a constant lower and upper bound".into())));
+                };
+                bounds[side] = value;
+            }
+            let mut element = resource.clone();
+            element.view_iteration = None;
+            for i in bounds[0]..bounds[1] {
+                budget.consume_expression_step()?;
+                let scoped = entry_state
+                    .clone()
+                    .with_logical_local(binder.clone(), int32(i as u32));
+                let fact = match evaluate_function_resource_spec_with_entry(
+                    &scoped,
+                    &scoped,
+                    &element,
+                    assumptions,
+                    budget,
+                )? {
+                    Ok(fact) => fact,
+                    Err(error) => return Ok(Err(error)),
+                };
+                members.push(CheckedResourceFact {
+                    fact,
+                    role: resource.role(),
+                    state_source: resource.state_source(),
+                    clause_position: resource.clause_position(),
+                    section_index: Some(index),
+                    selected_mutex_source: None,
+                    mutex_storage: None,
+                });
+            }
+            active[index] = false;
+            continue;
+        }
         match resource_spec_guard_is_active(entry_state, state, resource, assumptions, budget)? {
             Ok(true) => {}
             Ok(false) => {
@@ -19654,6 +19694,7 @@ fn evaluate_resource_clauses_in_section(
                 mutex_storage: mutex_storage[index].take(),
             })
         })
+        .chain(members)
         .collect()))
 }
 
@@ -21252,6 +21293,11 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ResourceFact, RuntimeError>> {
+    if resource.view_iteration.is_some() {
+        return Ok(Err(RuntimeError::FunctionContract(
+            "an iterated view must be checked as a whole section".into(),
+        )));
+    }
     if !resource.resource_arguments().is_empty()
         && !matches!(resource.term(), ResourceTerm::Instance { .. })
     {
@@ -21427,8 +21473,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
             }
             *mutex_storage = Some(Arc::new(super::mutexes::storage_write_range(
                 &pointer,
-                crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
-                    .mutex_storage_bytes,
+                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
             )));
             Ok(Ok(fact))
         }
@@ -21986,7 +22031,7 @@ fn evaluate_function_declared_resource_spec(
     access: ResourceAccessMode,
     family: ResourceFamily,
     name: &str,
-    arguments: &[ProgramExpression],
+    arguments: &[SpecExpression],
     argument_state_sources: &[ResourceStateSource],
     parameter_types: &[ProgramType],
     source_arguments: Option<&[String]>,
@@ -22008,6 +22053,30 @@ fn evaluate_function_declared_resource_spec(
     {
         let argument_state =
             declared_resource_argument_state(entry_state, state, *argument_state_source);
+        let computed;
+        let argument = if let SpecExpression::ProgramExpression(expression) = argument {
+            expression
+        } else {
+            let paths = super::spec::evaluate_spec_expression_checked_paths_with_loop_entry(
+                argument_state,
+                argument,
+                Some(entry_state),
+                assumptions,
+                budget,
+            )?;
+            let [path] = paths.as_slice() else {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` argument {index} requires a single value"
+                ))));
+            };
+            if !path.obligations.is_empty() || !path.facts.is_empty() {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` argument {index} has unresolved obligations"
+                ))));
+            }
+            computed = ProgramExpression::value(path.value.clone());
+            &computed
+        };
         let written = argument;
         let mut argument = argument.clone();
         resolve_retained_aggregate_fields(
