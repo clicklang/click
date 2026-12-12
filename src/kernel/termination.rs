@@ -4001,8 +4001,12 @@ fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
 }
 
 /// Every loop of `statement`, in the order `check_loops` numbers them.
-fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a ProgramStatement>) {
-    charge_termination_work(1);
+fn collect_loops<'a>(
+    statement: &'a ProgramStatement,
+    loops: &mut Vec<&'a ProgramStatement>,
+    body_count: usize,
+) {
+    charge_termination_work(body_count);
     match statement {
         ProgramStatement::Loop {
             test: loop_test,
@@ -4013,13 +4017,13 @@ fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a Progra
             let test = loop_test.source_region();
             loops.push(statement);
             for region in program_loop_regions(body, update.as_deref(), test) {
-                collect_loops(region, loops);
+                collect_loops(region, loops, body_count);
             }
         }
         ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
+            charge_termination_work(body_count * (statements.len() - 2));
             for statement in statements.iter() {
-                collect_loops(statement, loops);
+                collect_loops(statement, loops, body_count);
             }
         }
         ProgramStatement::If {
@@ -4027,8 +4031,8 @@ fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a Progra
             else_branch,
             ..
         } => {
-            collect_loops(then_branch, loops);
-            collect_loops(else_branch, loops);
+            collect_loops(then_branch, loops, body_count);
+            collect_loops(else_branch, loops, body_count);
         }
         ProgramStatement::TryCatchInt32 {
             try_body, handler, ..
@@ -4037,12 +4041,12 @@ fn collect_loops<'a>(statement: &'a ProgramStatement, loops: &mut Vec<&'a Progra
             body: try_body,
             cleanup: handler,
         } => {
-            collect_loops(try_body, loops);
-            collect_loops(handler, loops);
+            collect_loops(try_body, loops, body_count);
+            collect_loops(handler, loops, body_count);
         }
         ProgramStatement::Switch { cases, .. } => {
             for case in cases {
-                collect_loops(&case.body, loops);
+                collect_loops(&case.body, loops, body_count);
             }
         }
         ProgramStatement::ThrowOpaque(_)
@@ -4099,22 +4103,26 @@ fn independent_loop_exit_evidence(
     loop_semantics: LoopSemantics,
     ruled_loops: &BTreeSet<usize>,
 ) -> Arc<loop_evidence::ConcreteLoopExits> {
-    let source_body = if contains_natural_control_loop(function.body()) {
-        function.body()
-    } else {
-        &function.source_body
-    };
-    let mut source_loops = Vec::new();
-    collect_loops(source_body, &mut source_loops);
     let mut certified_loops = Vec::new();
-    collect_loops(function.body(), &mut certified_loops);
-    if source_loops.len() != certified_loops.len()
-        || source_loops
-            .iter()
-            .zip(&certified_loops)
-            .any(|(source, certified)| !same_statement_shape(source, certified))
-    {
-        return loop_evidence::ConcreteLoopExits::independent(source_loops.len(), BTreeSet::new());
+    if contains_natural_control_loop(function.body()) {
+        // Natural cycles use the certified body as their source. Charge both
+        // logical bodies while collecting their common loop order once.
+        collect_loops(function.body(), &mut certified_loops, 2);
+    } else {
+        let mut source_loops = Vec::new();
+        collect_loops(&function.source_body, &mut source_loops, 1);
+        collect_loops(function.body(), &mut certified_loops, 1);
+        if source_loops.len() != certified_loops.len()
+            || source_loops
+                .iter()
+                .zip(&certified_loops)
+                .any(|(source, certified)| !same_statement_shape(source, certified))
+        {
+            return loop_evidence::ConcreteLoopExits::independent(
+                source_loops.len(),
+                BTreeSet::new(),
+            );
+        }
     }
     let concrete = certified_loops
         .iter()
@@ -4153,7 +4161,7 @@ fn independent_loop_exit_evidence(
         })
         .map(|(index, _)| index)
         .collect();
-    loop_evidence::ConcreteLoopExits::independent(source_loops.len(), concrete)
+    loop_evidence::ConcreteLoopExits::independent(certified_loops.len(), concrete)
 }
 
 /// Independent API inputs have no ordinary body owner. Adapt those inputs
@@ -6452,7 +6460,7 @@ mod local_descent_tests {
         assert_eq!(unranked, [0, 1, 2]);
 
         let mut loops = Vec::new();
-        collect_loops(&body, &mut loops);
+        collect_loops(&body, &mut loops, 1);
         for (index, condition) in [(0, 1), (1, 2), (2, 3)] {
             let found = *loops
                 .get(index)
@@ -6825,6 +6833,34 @@ mod local_descent_tests {
         assert!(
             loops_executed_to_exit(&function, LoopSemantics::ApplyVerifiedRules, &none).is_empty()
         );
+    }
+
+    #[test]
+    fn natural_loop_exits_keep_both_body_charges() {
+        let spin = crate::kernel::program_while(
+            crate::kernel::program_expression::int32_literal(0),
+            Vec::new(),
+            ProgramStatement::Skip,
+        );
+        let run = |first| {
+            let body = ProgramStatement::seq(
+                Arc::new(first),
+                Arc::new(ProgramStatement::seq(
+                    Arc::new(spin.clone()),
+                    Arc::new(spin.clone()),
+                )),
+            );
+            let function = ProgramFunction::new(ProgramType::Void, "f", Vec::new(), body);
+            crate::instrumentation::measure_deterministic_work(|| {
+                loops_executed_to_exit(&function, LoopSemantics::Verify, &BTreeSet::from([1]))
+            })
+        };
+        let ordinary = run(spin.clone());
+        let natural = run(spin
+            .clone()
+            .with_backedge_target(crate::kernel::ControlTargetId(0)));
+        assert_eq!(natural.0, BTreeSet::from([0, 2]));
+        assert_eq!(natural, ordinary);
     }
 
     /// The indices name source loops, so nothing is granted when the
