@@ -1887,12 +1887,22 @@ pub(super) fn evaluate_native_expression_paths(
         ProgramExpression::Not(expression) => {
             evaluate_program_not_paths(state, expression, assumptions, budget)?
         }
-        ProgramExpression::And(left, right) => {
-            evaluate_program_logical_and_paths(state, left, right, assumptions, budget)?
-        }
-        ProgramExpression::Or(left, right) => {
-            evaluate_program_logical_or_paths(state, left, right, assumptions, budget)?
-        }
+        ProgramExpression::And(left, right) => evaluate_program_logical_paths(
+            LogicalConnective::And,
+            state,
+            left,
+            right,
+            assumptions,
+            budget,
+        )?,
+        ProgramExpression::Or(left, right) => evaluate_program_logical_paths(
+            LogicalConnective::Or,
+            state,
+            left,
+            right,
+            assumptions,
+            budget,
+        )?,
         ProgramExpression::Add(left, right) => {
             evaluate_program_add_paths(state, left, right, assumptions, budget)?
         }
