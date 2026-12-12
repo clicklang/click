@@ -271,6 +271,7 @@ pub(crate) use reasoning::memory_resolution::{
 };
 pub(crate) use reasoning::resolve_load_variables_from_registry;
 pub(crate) use reasoning::substitute_integer_variable_in_pure_proposition;
+pub(crate) use reasoning::substitute_shared_integer_variable_in_pure_proposition;
 pub use reasoning::{LoweringIntroduction, LoweringIntroductions};
 pub(crate) use reasoning::{
     collect_bitvector_variables, collect_program_value_bitvector_variables,
