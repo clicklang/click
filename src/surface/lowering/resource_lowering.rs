@@ -2298,7 +2298,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
             // model here, which its instance records.
             let held = state
                 .owned_resource_instance(binding.instance()?)
-                .map(|instance| instance.fields().to_vec().into());
+                .map(|instance| instance.fields().clone());
             let introduces = held.is_none() && binding.fields.is_some();
             let introduction = if introduces {
                 crate::kernel::InstanceIntroduction::at(

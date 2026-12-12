@@ -1163,31 +1163,8 @@ fn walk_resource<S: VariableSubstitution + ?Sized>(resource: &Resource, s: &S) -
         }),
         Resource::Instance(instance) => {
             let mut result = instance.clone();
-            result.arguments = instance
-                .arguments
-                .iter()
-                .map(|value| walk_algebraic_value(value, s))
-                .collect();
-            result.fields =
-                ResourceFieldValues::from_stored((0..instance.fields.len()).map(|index| {
-                    match instance.fields.stored_field(index).expect("field index") {
-                        StoredResourceField::Input(value) => {
-                            StoredResourceField::Input(walk_algebraic_value(&value, s))
-                        }
-                        StoredResourceField::Program(value) => {
-                            StoredResourceField::from_program(s.stored_program_value(value.value()))
-                        }
-                        StoredResourceField::Integer(root) => {
-                            StoredResourceField::Integer(s.stored_integer_root(root))
-                        }
-                        StoredResourceField::Algebraic(root) => {
-                            let value = root.algebraic_native_term().expect("algebraic field");
-                            StoredResourceField::from_minted(AlgebraicValue::Algebraic(
-                                s.algebraic_term(value),
-                            ))
-                        }
-                    }
-                }));
+            result.arguments = walk_resource_fields(&instance.arguments, s);
+            result.fields = walk_resource_fields(&instance.fields, s);
             result.resource_arguments = crate::kernel::ResourceReference::map_captured_values(
                 instance.resource_arguments(),
                 |value| walk_algebraic_value(value, s),
@@ -1200,19 +1177,38 @@ fn walk_resource<S: VariableSubstitution + ?Sized>(resource: &Resource, s: &S) -
         ),
         Resource::Composite { name, arguments } => Resource::Composite {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| walk_algebraic_value(argument, s))
-                .collect(),
+            arguments: walk_resource_fields(arguments, s),
         },
         Resource::Token { name, arguments } => Resource::Token {
             name: name.clone(),
-            arguments: arguments
-                .iter()
-                .map(|argument| walk_algebraic_value(argument, s))
-                .collect(),
+            arguments: walk_resource_fields(arguments, s),
         },
     }
+}
+
+/// Resource fields walked as they are stored: a retained field through its
+/// root, a native input in place.
+fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
+    fields: &ResourceFieldValues,
+    s: &S,
+) -> ResourceFieldValues {
+    ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
+        match fields.stored_field(index).expect("field index") {
+            StoredResourceField::Input(value) => {
+                StoredResourceField::Input(walk_algebraic_value(&value, s))
+            }
+            StoredResourceField::Program(value) => {
+                StoredResourceField::from_program(s.stored_program_value(value.value()))
+            }
+            StoredResourceField::Integer(root) => {
+                StoredResourceField::Integer(s.stored_integer_root(root))
+            }
+            StoredResourceField::Algebraic(root) => {
+                let value = root.algebraic_native_term().expect("algebraic field");
+                StoredResourceField::from_minted(AlgebraicValue::Algebraic(s.algebraic_term(value)))
+            }
+        }
+    }))
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(

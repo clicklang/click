@@ -693,11 +693,7 @@ pub(super) fn mint_protected_instance(
     Ok(ResourceInstance::new(
         identity,
         description.family().into(),
-        description
-            .arguments()
-            .iter()
-            .map(crate::kernel::ResourceFieldValue::into_native)
-            .collect(),
+        description.arguments().clone(),
         description.schema().clone(),
         fields,
     )
@@ -812,11 +808,7 @@ pub(super) fn fresh_protected_payload(
     let other = ResourceInstance::new(
         other_identity,
         description.family().into(),
-        description
-            .arguments()
-            .iter()
-            .map(crate::kernel::ResourceFieldValue::into_native)
-            .collect(),
+        description.arguments().clone(),
         description.schema().clone(),
         other_fields,
     )
