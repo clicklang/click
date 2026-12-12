@@ -829,7 +829,7 @@ fn rewrite_guard(
     root: &KernelTerm,
     from: MachineOperandView<'_>,
     to: MachineOperandView<'_>,
-    rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
+    rewrite_leaf: &dyn Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
     // A whole-guard rewrite of its written byte cast selects the replacement
     // guard directly. The native leaf rule would substitute the cast and
@@ -862,15 +862,19 @@ fn rewrite_guard(
             root, &call, from, to,
         ));
     }
-    let guard = OldMachineTerm::BoolCast {
-        to: T::UInt8,
-        value: crate::kernel::StoredConditionTerm::from_root(root.clone())?,
-    };
-    let rewritten = rewrite_leaf(&guard);
-    Some(if rewritten == guard {
+    // The guard's byte conversion is rewritten as the walker rewrites any
+    // Boolean conversion: a whole-guard source matches at its root, and
+    // otherwise the shared walker substitutes beneath it.
+    let cast = KernelTerm::bool_cast(T::UInt8, root.clone()).ok()?;
+    let rewritten = rewrite(&cast, from, to, rewrite_leaf)?;
+    Some(if rewritten == cast {
         root.clone()
+    } else if let KernelTermNode::BoolCast { operand, .. } = rewritten.node() {
+        operand.clone()
+    } else if let Some((_, bits)) = MachineOperandView::Shared(&rewritten).written_literal_bits() {
+        KernelTerm::boolean_literal(bits & 0xff != 0)
     } else {
-        KernelTermImport::default().truth_of_bool_word(&rewritten)
+        KernelTerm::nonzero_byte(rewritten.with_machine_observation_type(T::UInt8))
     })
 }
 
@@ -1821,6 +1825,40 @@ mod tests {
         };
         assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
         assert!(!cast.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn a_comparison_guard_is_rewritten_by_the_shared_walker_without_a_written_leaf() {
+        let _session = VerificationSession::enter();
+        let x = OldMachineTerm::var(Variable(1006260));
+        let y = OldMachineTerm::var(Variable(1006261));
+        let word = |v: &OldMachineTerm| imported(T::Int32, v);
+        let zero = word(&OldMachineTerm::constant(0));
+        let guard = KernelTerm::boolean_comparison_raw(
+            T::Int32,
+            CompareRelation::Equal,
+            [word(&x), zero.clone()],
+        );
+        let written = OldMachineTerm::BoolCast {
+            to: T::UInt8,
+            value: crate::kernel::StoredConditionTerm::from_root(guard.clone()).unwrap(),
+        };
+        let expected = KernelTermImport::default()
+            .truth_of_bool_word(&super::super::rewrite_term(&written, &x, &y));
+        let found = rewrite_guard(&guard, (&x).into(), (&y).into(), &|_| {
+            panic!("a guard that is not the whole source needs no written leaf")
+        });
+        assert_eq!(found, Some(expected));
+        let unrelated = OldMachineTerm::var(Variable(1006262));
+        assert_eq!(
+            rewrite_guard(
+                &guard,
+                (&unrelated).into(),
+                (&y).into(),
+                &|_| unreachable!()
+            ),
+            Some(guard.clone())
+        );
     }
 
     #[test]
