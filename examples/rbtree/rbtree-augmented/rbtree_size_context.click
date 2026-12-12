@@ -133,6 +133,12 @@ theorem sized_context_valid_checks(cached: Integer, expected: Integer, sibling: 
     let valid: int32 = if cached == expected { rest } else { 0 };
     requires valid == 1;
     ensures cached == expected and sibling == 1 and ancestors == 1 by {
+        have valid == 1 by {
+            rewrite(valid, if cached == expected { rest } else { 0 });
+            rewrite(rest, if sibling == 1 { above } else { 0 });
+            rewrite(above, if ancestors == 1 { 1 } else { 0 });
+            close();
+        }
         if cached == expected {
             have valid == rest by close();
             have rest == 1 by close();
@@ -142,17 +148,26 @@ theorem sized_context_valid_checks(cached: Integer, expected: Integer, sibling: 
                 if ancestors == 1 {
                     close();
                 } else {
-                    have above == 0 by close();
+                    have above == 0 by {
+                        rewrite(above, if ancestors == 1 { 1 } else { 0 });
+                        close();
+                    }
                     have above != 1 by { rewrite(above, 0); close(); }
                     close();
                 }
             } else {
-                have rest == 0 by close();
+                have rest == 0 by {
+                    rewrite(rest, if sibling == 1 { above } else { 0 });
+                    close();
+                }
                 have rest != 1 by { rewrite(rest, 0); close(); }
                 close();
             }
         } else {
-            have valid == 0 by close();
+            have valid == 0 by {
+                rewrite(valid, if cached == expected { rest } else { 0 });
+                close();
+            }
             have valid != 1 by { rewrite(valid, 0); close(); }
             close();
         }
