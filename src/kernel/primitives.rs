@@ -5299,6 +5299,27 @@ impl AlgebraicArgument {
         self.0.root.as_ref()
     }
 
+    /// The type and variable of an argument that is an algebraic variable,
+    /// read from its root when it has one, so no old form is exported.
+    #[cfg_attr(feature = "omt-census", track_caller)]
+    pub(in crate::kernel) fn variable(&self) -> Option<(AlgebraicType, Variable)> {
+        match self.root() {
+            Some(root) => match (root.ty(), root.node()) {
+                (
+                    crate::kernel::KernelType::Algebraic(ty),
+                    crate::kernel::KernelTermNode::Variable(variable),
+                ) => Some((ty.clone(), *variable)),
+                _ => None,
+            },
+            None => match &self.old_form().node {
+                AlgebraicTermNode::Variable(variable) => {
+                    Some((self.old_form().algebraic_type.clone(), *variable))
+                }
+                _ => None,
+            },
+        }
+    }
+
     /// An algebraic root whose typed-argument export is its algebraic old
     /// form: an algebraic variable, match, call, conditional, read or
     /// constructor without a retained written argument.
@@ -5394,12 +5415,7 @@ impl PartialEq for AlgebraicArgument {
         if std::sync::Arc::ptr_eq(&self.0, &other.0) {
             return true;
         }
-        // Two old forms compare natively, building nothing; a root-formed
-        // argument compares by its key, the same equality.
-        match (self.root(), other.root()) {
-            (None, None) => self.old_form() == other.old_form(),
-            _ => self.storage_key() == other.storage_key(),
-        }
+        self.storage_key() == other.storage_key()
     }
 }
 
@@ -5424,11 +5440,7 @@ impl Ord for AlgebraicArgument {
         if std::sync::Arc::ptr_eq(&self.0, &other.0) {
             return std::cmp::Ordering::Equal;
         }
-        // The key orders as the old forms do.
-        match (self.root(), other.root()) {
-            (None, None) => self.old_form().cmp(other.old_form()),
-            _ => self.storage_key().cmp(other.storage_key()),
-        }
+        self.storage_key().cmp(other.storage_key())
     }
 }
 
