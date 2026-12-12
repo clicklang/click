@@ -532,6 +532,7 @@ impl<'a> Names<'a> {
             Predicate { arguments, .. } => {
                 for a in arguments {
                     match a {
+                        SpecPredicateArgument::Algebraic(value) => self.algebraic(value),
                         SpecPredicateArgument::Value(e)
                         | SpecPredicateArgument::ArrayRef { pointer: e, .. } => self.expression(e),
                     }

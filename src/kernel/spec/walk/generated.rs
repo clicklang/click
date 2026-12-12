@@ -469,6 +469,7 @@ impl Gen {
             11 => SpecProposition::Predicate {
                 name: "pred".into(),
                 arguments: vec![
+                    SpecPredicateArgument::Algebraic(self.alg(d)),
                     SpecPredicateArgument::Value(self.expr(d)),
                     SpecPredicateArgument::ArrayRef {
                         point: self.memory(),

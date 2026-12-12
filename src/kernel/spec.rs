@@ -6564,19 +6564,41 @@ fn lower_spec_predicate_proposition_at_state_in(
     }];
 
     for argument in arguments {
-        let (expression, memory) = match argument {
-            SpecPredicateArgument::Value(expression) => (expression, None),
-            SpecPredicateArgument::ArrayRef {
-                point: memory,
-                pointer,
-            } => (pointer, Some(memory)),
+        let (argument_paths, memory) = match argument {
+            SpecPredicateArgument::Algebraic(expression) => {
+                let paths = evaluate_spec_algebraic_at_state_with_bindings_in(
+                    scope,
+                    expression,
+                    assumptions,
+                    budget,
+                )?;
+                (
+                    paths
+                        .into_iter()
+                        .map(|path| path.map_value(|value| SpecValue::Shared(value.into_kernel())))
+                        .collect(),
+                    None,
+                )
+            }
+            SpecPredicateArgument::Value(expression) => (
+                evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                    scope,
+                    expression,
+                    assumptions,
+                    budget,
+                )?,
+                None,
+            ),
+            SpecPredicateArgument::ArrayRef { point, pointer } => (
+                evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                    scope,
+                    pointer,
+                    assumptions,
+                    budget,
+                )?,
+                Some(point),
+            ),
         };
-        let argument_paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            expression,
-            assumptions,
-            budget,
-        )?;
         let mut next_paths = Vec::new();
         for prefix_path in paths {
             let path_assumptions = assumptions_with_path_context(

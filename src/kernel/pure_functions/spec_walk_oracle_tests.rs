@@ -270,6 +270,9 @@ fn old_collect_proposition_body_reads(
         SpecProposition::Predicate { arguments, .. } => {
             for argument in arguments {
                 match argument {
+                    SpecPredicateArgument::Algebraic(value) => {
+                        old_collect_algebraic_body_reads(value, bound, reads)?
+                    }
                     SpecPredicateArgument::Value(value)
                     | SpecPredicateArgument::ArrayRef { pointer: value, .. } => {
                         old_collect_body_reads(value, bound, reads)?

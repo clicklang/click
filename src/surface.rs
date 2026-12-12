@@ -1292,28 +1292,8 @@ impl AlgebraicTypeApplication {
                     .algebraic_type()
                     .arguments
                     .iter()
-                    .map(|argument| match argument {
-                        crate::kernel::AlgebraicValueType::Program(interface_type) => {
-                            Some(ClickType::Program(
-                                crate::surface::generics::interface_type_from_program_type(
-                                    *interface_type,
-                                ),
-                            ))
-                        }
-                        // A crate enum payload, `Result<u32, ParseError>`'s
-                        // error, is that enum's `spec enum`.
-                        crate::kernel::AlgebraicValueType::Algebraic { name, arguments }
-                            if arguments.is_empty() =>
-                        {
-                            Some(ClickType::Algebraic(Self {
-                                rigid: false,
-                                name: name.clone(),
-                                arguments: Vec::new(),
-                            }))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?,
+                    .map(generics::click_type_from_algebraic_value_type)
+                    .collect(),
             }),
             _ => None,
         }

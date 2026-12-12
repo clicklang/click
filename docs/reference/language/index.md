@@ -3323,7 +3323,7 @@ A produced binder that no output pattern introduces is an error.
 #### Value parameters
 
 A function contract can state a value its C signature does not carry by
-declaring it `let name: type;`, with a scalar type and no initializer, as a
+declaring it `let name: type;`, with a scalar or algebraic type and no initializer, as a
 named contract declares its value parameters. Its clauses then use `name`:
 
 <!-- verified-example: mdtests/cstr_at_value_parameter_names_a_length_the_c_signature_lacks.md -->
@@ -3353,6 +3353,16 @@ parameter name, without restating the call's arguments:
 <!-- verified-example: mdtests/cstr_at_call_map_gives_the_length_of_a_string_a_call_assembles.md -->
 ```click
 step(string_length, { n: n });
+```
+
+A single value parameter can carry several values. For example, a
+contract with `let lengths: List<uint64>;` can use the length at each
+index in an iterated view. The caller supplies a list in the call map.
+The complete type must match, including the element type of an empty list.
+
+<!-- verified-example: mdtests/variadic_string_lengths_as_list.md -->
+```click
+step(show, { lengths: List<uint64>::Cons(1u64, List<uint64>::Cons(2u64, List<uint64>::Nil)) });
 ```
 
 The map's value is evaluated at the call's state

@@ -185,6 +185,9 @@ fn old_collect_spec_proposition_bitvector_variables(
         SpecProposition::Predicate { arguments, .. } => {
             for argument in arguments {
                 match argument {
+                    SpecPredicateArgument::Algebraic(value) => {
+                        old_collect_spec_algebraic_expression_bitvector_variables(value, variables)
+                    }
                     SpecPredicateArgument::Value(expression) => {
                         old_collect_spec_expression_bitvector_variables(expression, variables);
                     }
@@ -704,6 +707,9 @@ fn old_collect_spec_proposition_bound_identities(
         SpecProposition::Predicate { arguments, .. } => {
             for argument in arguments {
                 match argument {
+                    SpecPredicateArgument::Algebraic(value) => {
+                        old_collect_spec_algebraic_bound_identities(value, variables, integer_seen)
+                    }
                     SpecPredicateArgument::Value(value) => {
                         old_collect_spec_integer_bound_expression(value, variables, integer_seen);
                     }

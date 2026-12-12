@@ -117,6 +117,9 @@ fn collect_spec_proposition_carriers(
                     return;
                 }
                 match argument {
+                    SpecPredicateArgument::Algebraic(value) => {
+                        collect_spec_algebraic_carriers(value, variables, integer_seen)
+                    }
                     SpecPredicateArgument::Value(value) => {
                         collect_spec_expression_carriers(value, variables, integer_seen)
                     }
@@ -1731,6 +1734,9 @@ impl<'a> TermRewrite<'a> {
         argument: &SpecPredicateArgument,
     ) -> Result<SpecPredicateArgument, SpecRewriteError> {
         Ok(match argument {
+            SpecPredicateArgument::Algebraic(value) => {
+                SpecPredicateArgument::Algebraic(self.rewrite_spec_algebraic(value)?)
+            }
             SpecPredicateArgument::Value(value) => {
                 SpecPredicateArgument::Value(self.rewrite_spec_expression(value)?)
             }

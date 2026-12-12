@@ -795,11 +795,11 @@ pub(crate) enum SurfaceProposition {
         predicate: String,
     },
     /// The contract predicate `name` applied to a function pointer and its
-    /// value parameters' native arguments.
+    /// value parameters' arguments.
     ContractPredicate {
         predicate: String,
         function: SurfaceContractFunction,
-        values: Vec<SurfaceTerm>,
+        values: Vec<SurfaceArgument>,
     },
     /// A user predicate whose parameters are all C values, instantiated for
     /// its arguments: each an array reference, viewed as the parameter's
@@ -1071,7 +1071,9 @@ impl SurfaceProposition {
                         (function, context_function) if function == context_function => {}
                         _ => return false,
                     }
-                    terms.extend(values.iter().zip(context_values));
+                    if !arguments_refine(values, context_values, &mut terms) {
+                        return false;
+                    }
                 }
                 (
                     SurfaceProposition::UserPredicate {

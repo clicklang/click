@@ -276,6 +276,7 @@ impl<'a> SpecNode<'a> {
                 SpecPureFunctionArgument::Algebraic(algebraic) => visit(N::Algebraic(algebraic)),
             },
             N::PredicateArgument(argument) => match argument {
+                SpecPredicateArgument::Algebraic(value) => visit(N::Algebraic(value)),
                 SpecPredicateArgument::Value(expression)
                 | SpecPredicateArgument::ArrayRef {
                     pointer: expression,

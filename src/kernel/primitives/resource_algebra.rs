@@ -4744,6 +4744,18 @@ impl ResourceContext {
                 .next()
                 .map(|entry| self.occurrence(entry));
         }
+        // A composite reborrow needs a live view, so consult only the
+        // view bucket at the proven address class. The bucket nominates
+        // one occurrence, and entailment still checks every argument.
+        if matches!(required.resource(), Resource::Composite { .. }) && required.is_view() {
+            let entries = self.class_view_candidates(required, assumptions)?;
+            if entries.len() != 1 {
+                return None;
+            }
+            let entry = entries.owned_values().next()?;
+            return resource_fact_entails(self.fact(entry), required, assumptions)
+                .then(|| self.occurrence(entry));
+        }
         let range = required.memory_view_range()?;
         let candidates = self.memory_fact_candidates(range, false, assumptions);
         let entry = candidates.entries.single_supplier()?;

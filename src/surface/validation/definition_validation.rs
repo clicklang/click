@@ -63,7 +63,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         )?;
         contracts.insert(
             definition.name().to_string(),
-            definition.function_pointer_type(),
+            (definition.function_pointer_type(), definition),
         );
     }
 
@@ -888,7 +888,7 @@ pub(in crate::surface) fn program_expression_reads_no_memory(
 
 fn validate_contract_applications_in_proposition(
     proposition: &SyntaxProposition,
-    contracts: &BinderMap<InterfaceType>,
+    contracts: &BinderMap<(InterfaceType, &ContractDefinition)>,
     variables: &BinderMap<InterfaceType>,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
@@ -918,7 +918,7 @@ fn validate_contract_applications_in_proposition(
 
 fn validate_contract_applications_in_proposition_one(
     proposition: &SyntaxProposition,
-    contracts: &BinderMap<InterfaceType>,
+    contracts: &BinderMap<(InterfaceType, &ContractDefinition)>,
     variables: &BinderMap<InterfaceType>,
     click_functions: &BinderMap<ClickFunctionType>,
     context: &str,
@@ -975,7 +975,7 @@ fn validate_contract_applications_in_proposition_one(
                 }
                 return Ok(());
             }
-            let Some(expected) = contracts.get(name) else {
+            let Some((expected, contract)) = contracts.get(name) else {
                 return Ok(());
             };
             // The function value comes first; the rest are the contract's
@@ -986,7 +986,14 @@ fn validate_contract_applications_in_proposition_one(
                     "contract `{name}` expects one function-pointer argument in {context}"
                 )));
             };
-            for value in values {
+            let parameters = contract.function_block().signature().parameters();
+            for (value, parameter) in values
+                .iter()
+                .zip(&parameters[contract.call_parameters().len()..])
+            {
+                if matches!(parameter.interface_type(), InterfaceType::Parameter(_)) {
+                    continue;
+                }
                 let actual =
                     infer_contract_expression_type(value, variables, click_functions, context)?;
                 if actual.is_some_and(|actual| actual.is_pointer()) {
@@ -1167,7 +1174,7 @@ fn reject_held_outside_execution(
 fn validate_theorem_definition(
     theorem: &TheoremDefinition,
     predicates: &BTreeMap<String, usize>,
-    contracts: &BinderMap<InterfaceType>,
+    contracts: &BinderMap<(InterfaceType, &ContractDefinition)>,
     click_functions: &BTreeMap<String, usize>,
     click_function_types: &BinderMap<ClickFunctionType>,
 ) -> Result<(), ClickError> {
@@ -1278,7 +1285,7 @@ fn validate_resource_definition<'a>(
     resources: &BTreeMap<String, usize>,
     recursive_resources: &BTreeSet<String>,
     predicates: &BTreeMap<String, usize>,
-    contracts: &BinderMap<InterfaceType>,
+    contracts: &BinderMap<(InterfaceType, &ContractDefinition)>,
     click_functions: &BTreeMap<String, usize>,
     click_function_types: &BinderMap<ClickFunctionType>,
     predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
