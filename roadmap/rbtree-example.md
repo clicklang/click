@@ -63,7 +63,8 @@ prevents a repeated node in the finite decomposition.
 
 | Entry | Connection to the input tree |
 | --- | --- |
-| [Insertion repair](../integrations/linux-rbtree/rbtree_insert.click) | `rb_insert_color` starts **after linking**. It preserves the in-order sequence of the plugged context and red subtree, returning a balanced root with consistent parents. For an empty slot with a valid context and matching parent, `linked_leaf_ready_for_insert` proves all six model preconditions for the red leaf. |
+| [Linking](../integrations/linux-rbtree/rbtree_link.click) | From a valid empty position and matching parent, `open_insert_slot` exposes the root or the selected child pointer. `rb_link_node` initializes the supplied node and writes that pointer. `close_insert_slot` recovers the original context around the owned red leaf and establishes all six model preconditions of repair. |
+| [Insertion repair](../integrations/linux-rbtree/rbtree_insert.click) | `rb_insert_color` returns a balanced, parent-consistent root. Its in-order sequence is exactly that of the original context with the supplied red leaf plugged into the hole. |
 | [Erasure](../integrations/linux-rbtree/rbtree_erase.click) | `rb_erase` returns the removed node's three fields separately. The new root is balanced and parent-consistent. Its sequence is the old context around the concatenated left and right sequences of the removed node. |
 | [Traversal](../integrations/linux-rbtree/rbtree_traversal.click) | First and last return the model endpoints. Next and previous prove adjacency for a nonnull result and establish that the input was the corresponding endpoint for a null result. The latter case returns the tree through `rb_remainder_at`. |
 | [Replacement](../integrations/linux-rbtree/rbtree_replace.click) | `rb_replace_node` preserves the context and returns `rb_substitute` at the hole. This changes the identity, reparents both children and retains the color and subtree shape. |
@@ -87,16 +88,6 @@ reordering nodes and corrupting callback metadata. Require refusal at the
 intended obligation.
 
 ## Open work
-
-### Linking and repair
-
-The [link proof](../integrations/linux-rbtree/rbtree_link.click) checks
-the original chained assignment, packed parent and store to the caller's
-empty slot. It returns the owned red leaf. Connect the caller's concrete
-slot to the surrounding tree by recovering `ctx_at(node, root)` for the
-root, left and right cases. The caller must supply the correct parent.
-The model theorem establishes the repair conditions once the slot and
-context agree.
 
 ### Augmented
 
