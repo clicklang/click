@@ -45,9 +45,8 @@ fn selected_resource_load_raises_the_value_from_its_own_branch() {
     let source = Address::symbolic(Variable(998_971));
     let target = Address::symbolic(Variable(998_972));
     let other = Address::symbolic(Variable(998_973));
-    let arguments = [typed_load(
-        pointer_value(target.clone()),
-        ProgramType::Int32,
+    let arguments = [crate::kernel::SpecExpression::ProgramExpression(
+        typed_load(pointer_value(target.clone()), ProgramType::Int32),
     )];
     let key = (target, ProgramType::Int32);
     for exact_first in [false, true] {

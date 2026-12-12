@@ -148,6 +148,7 @@ pub(super) fn prove_ensure_resource<'e>(
     outcome: &FunctionOutcome,
     guard_active: Option<bool>,
     guard_deferred: bool,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<CheckedResourceClaim<'e>, ClickError> {
     // Post-return resource folds can extend the checked path before final
     // contract certification. The outcome proof supplies the returning state,
@@ -225,6 +226,7 @@ pub(super) fn prove_ensure_resource<'e>(
                 clause_state,
                 result,
                 &assumptions,
+                definitions,
             )
         };
         let expected = match lower_at(clause_state) {

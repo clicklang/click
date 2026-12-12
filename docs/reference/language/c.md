@@ -2089,8 +2089,18 @@ write its target. The contract must separately require the appropriate
 view or ownership. A null character pointer is still a `CharPtr`.
 A view of a named parameter can cover a pointer extracted from the list
 when the contract relates that pointer to the parameter and bounds its
-offset. A specification function call cannot itself serve as a resource
-argument.
+offset.
+
+A specification function call can also supply a whole argument of a
+declared resource in a function contract. For example, if `text(args)`
+extracts the first character pointer, `views string::cstr_at(text(args), n);`
+requires a string view at that address. Before stepping the call, prove
+that the extracted pointer equals the address covered by the caller's
+view. The equality alone grants no read permission.
+
+<!-- verified-example: mdtests/variadic_pointer_resource.md -->
+<!-- verified-example: mdtests/spec_call_resource_argument.md -->
+<!-- verified-example: mdtests/spec_call_resource_missing_view.md -->
 
 <!-- verified-example: mdtests/variadic_char_pointer_read.md -->
 <!-- verified-example: mdtests/variadic_pointer_needs_a_view.md -->

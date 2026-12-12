@@ -6984,6 +6984,7 @@ fn resource_reference_entry_setup_has_near_linear_work() {
                     ParameterBinding::default(),
                     &crate::kernel::ExecutionState::new(),
                     &crate::kernel::PureFactContext::new(),
+                    None,
                 )
                 .unwrap()
             })
@@ -7038,6 +7039,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
                 ParameterBinding::new(program_function.parameters(), &arguments),
                 &crate::kernel::ExecutionState::new(),
                 &crate::kernel::PureFactContext::new(),
+                None,
             )
             .unwrap()
         });

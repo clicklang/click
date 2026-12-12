@@ -219,7 +219,9 @@ pub(super) fn population_member_requirement(member: &ResourceSpec) -> String {
     let arguments = arguments
         .iter()
         .map(|argument| match argument {
-            ProgramExpression::Variable(name) => name.to_string(),
+            crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => {
+                name.to_string()
+            }
             _ => "...".to_owned(),
         })
         .collect::<Vec<_>>()
@@ -388,7 +390,7 @@ pub(super) fn authority_exchange_effects(
     if inputs.len() != outputs.len() || !matches!(inputs.len(), 1 | 2) {
         return None;
     }
-    fn parts(spec: &ResourceSpec) -> Option<(&str, &[ProgramExpression])> {
+    fn parts(spec: &ResourceSpec) -> Option<(&str, &[crate::kernel::SpecExpression])> {
         match spec.term() {
             ResourceTerm::Composite {
                 name, arguments, ..
@@ -461,7 +463,7 @@ pub(super) fn authority_exchange_effects(
                     && matches!(child.term(), ResourceTerm::PopulationAuthority { protected, population_arity, .. }
                         if population_arity.map_or(arguments.len() == 1, |arity| arity == arguments.len())
                         && matches!(protected.resource.term(), ResourceTerm::Composite { name, arguments: anchor, .. }
-                            if name == family && matches!(anchor.as_slice(), [ProgramExpression::Variable(parameter)] if parameter == definition.parameters()[0].binding_name())))
+                            if name == family && matches!(anchor.as_slice(), [crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter))] if parameter == definition.parameters()[0].binding_name())))
             })
         }) { return None; }
         }
@@ -555,7 +557,10 @@ pub(super) fn authority_two_control_births(
                 || child.guard().is_some()
                 || !child.resource_arguments().is_empty()
                 || anchor.len() != 1
-                || anchor[0] != crate::kernel::program_expression::variable(parameter.name())
+                || anchor[0].as_program()
+                    != Some(&crate::kernel::program_expression::variable(
+                        parameter.name(),
+                    ))
             {
                 return None;
             }

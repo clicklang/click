@@ -8527,7 +8527,7 @@ fn call_value_arguments(
             } => arguments
                 .iter()
                 .position(|argument| {
-                    matches!(argument, ProgramExpression::Variable(name) if name == parameter.binding_name())
+                    matches!(argument, crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) if name == parameter.binding_name())
                 })
                 .map(|position| {
                     (spec, name, arguments, argument_state_sources, parameter_types, position)
@@ -8602,7 +8602,8 @@ fn call_value_arguments(
                 if held != name
                     || held_arguments.len() != probe_arguments.len()
                     || !arguments.iter().enumerate().all(|(index, argument)| {
-                        is_parameter(argument) || agrees(held_arguments, index)
+                        argument.as_program().is_some_and(is_parameter)
+                            || agrees(held_arguments, index)
                     })
                 {
                     continue;
@@ -15699,7 +15700,7 @@ fn held_child_witness(
     let child_name = definition.contains().iter().find_map(|spec| {
         let arguments = spec.declared_arguments()?;
         (spec.family() == ResourceFamily::Composite
-            && matches!(arguments, [ProgramExpression::Variable(argument)] if argument.is_named(witness)))
+            && matches!(arguments, [crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Variable(argument))] if argument.is_named(witness)))
         .then(|| spec.declared_name().expect("composite spec has a name"))
     })?;
     let mut candidates = resources
@@ -21986,7 +21987,7 @@ fn evaluate_function_declared_resource_spec(
     access: ResourceAccessMode,
     family: ResourceFamily,
     name: &str,
-    arguments: &[ProgramExpression],
+    arguments: &[SpecExpression],
     argument_state_sources: &[ResourceStateSource],
     parameter_types: &[ProgramType],
     source_arguments: Option<&[String]>,
@@ -22008,6 +22009,30 @@ fn evaluate_function_declared_resource_spec(
     {
         let argument_state =
             declared_resource_argument_state(entry_state, state, *argument_state_source);
+        let computed;
+        let argument = if let SpecExpression::ProgramExpression(expression) = argument {
+            expression
+        } else {
+            let paths = super::spec::evaluate_spec_expression_checked_paths_with_loop_entry(
+                argument_state,
+                argument,
+                Some(entry_state),
+                assumptions,
+                budget,
+            )?;
+            let [path] = paths.as_slice() else {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` argument {index} requires a single value"
+                ))));
+            };
+            if !path.obligations.is_empty() || !path.facts.is_empty() {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` argument {index} has unresolved obligations"
+                ))));
+            }
+            computed = ProgramExpression::value(path.value.clone());
+            &computed
+        };
         let written = argument;
         let mut argument = argument.clone();
         resolve_retained_aggregate_fields(

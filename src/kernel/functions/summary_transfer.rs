@@ -64,7 +64,10 @@ impl SummaryResourceTransferRule {
                     .zip(argument_state_sources)
                     .all(|(argument, source)| {
                         *source == ResourceStateSource::Entry
-                            || immutable_expression(argument, &identity, &BTreeMap::new()).is_some()
+                            || argument
+                                .as_program()
+                                .and_then(|e| immutable_expression(e, &identity, &BTreeMap::new()))
+                                .is_some()
                     })
                     .then_some(input.term())
             })
@@ -137,7 +140,7 @@ impl SummaryResourceTransferRule {
                 .iter()
                 .zip(arguments)
                 .filter_map(|(formal, argument)| {
-                    let value = resolve(argument, &identity)?;
+                    let value = resolve(argument.as_program()?, &identity)?;
                     let actual_type = match &value {
                         ProgramExpression::Variable(name) => *parameters.get(name)?,
                         ProgramExpression::Value(value) => value.program_type(),
@@ -505,7 +508,7 @@ fn immutable_leaves(
         .iter()
         .zip(arguments)
         .filter_map(|(formal, actual)| {
-            let value = immutable_expression(actual, bindings, aliases)?;
+            let value = immutable_expression(actual.as_program()?, bindings, aliases)?;
             if immutable_type(&value, types)? != formal.program_type() {
                 return None;
             }

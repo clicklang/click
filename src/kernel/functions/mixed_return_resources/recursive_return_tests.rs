@@ -195,11 +195,12 @@ fn viewed_recursive_children_remain_folded_views_with_emitted_identities() {
     else {
         unreachable!()
     };
-    definition.contains[1] = ResourceSpec::declared(
+    definition.contains[1] = ResourceSpec::declared_with_spec_arguments(
         ResourceFamily::Composite,
         ResourceAccessMode::View,
         name,
         arguments,
+        vec![],
         parameter_types,
         ResourceTransferRole::Borrow,
         ResourceStateSource::Current,

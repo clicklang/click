@@ -2340,7 +2340,7 @@ pub(in crate::kernel) fn collect_resource_spec_bitvector_variables(
         }
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bitvector_variables(argument, variables);
+                collect_spec_expression_bitvector_variables(argument, variables);
             }
         }
     }
@@ -2390,7 +2390,7 @@ fn collect_resource_term_bitvector_variables(
         }
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bitvector_variables(argument, variables);
+                collect_spec_expression_bitvector_variables(argument, variables);
             }
         }
     }

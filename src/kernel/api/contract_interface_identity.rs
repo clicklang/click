@@ -616,7 +616,7 @@ impl<'a> Names<'a> {
             ResourceTerm::Memory(s) => self.segment(s),
             ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
                 for e in arguments {
-                    self.c(e);
+                    self.expression(e);
                 }
             }
             ResourceTerm::Iterated(spec) => {

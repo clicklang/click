@@ -982,7 +982,9 @@ impl FunctionContractInterface {
         else {
             return false;
         };
-        let ProgramExpression::Value(value) = bytes else {
+        let crate::kernel::SpecExpression::ProgramExpression(ProgramExpression::Value(value)) =
+            bytes
+        else {
             return true;
         };
         let numeric = value.retained().numeric_value();
@@ -2518,7 +2520,11 @@ impl CompositeResourceDefinition {
                         argument_state_sources,
                         parameter_types,
                     } => {
-                        let [pointer, size] = arguments.as_slice() else {
+                        let [
+                            crate::kernel::SpecExpression::ProgramExpression(pointer),
+                            crate::kernel::SpecExpression::ProgramExpression(size),
+                        ] = arguments.as_slice()
+                        else {
                             return false;
                         };
                         let ProgramExpression::Value(size_value) = size else {
