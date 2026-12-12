@@ -3687,7 +3687,7 @@ impl<'a> Proof<'a> {
         // Proving it there lets the step decide the assertion and prune the
         // false path; the step's own checking then confirms that it did.
         if let Some(condition) = &requirement.assertion_condition {
-            let surface = self.asserted_condition_given_context(condition);
+            let surface = asserted_condition_proposition(condition);
             return Ok(self
                 .lower_surface_goal(&surface, "asserted condition")
                 .is_ok()
@@ -4047,54 +4047,9 @@ fn quantified_external_range_goal(goal: &Proposition) -> bool {
 /// guards, which no Surface connective spells). Proving that consequent is
 /// enough for the retried step, whose kernel check still sees the guard.
 impl<'a> Proof<'a> {
-    /// An asserted condition as the pre-state proof states it: a disjunct
-    /// whose negation the context states exactly is dropped, so `rhs == 0 or
-    /// x <= MAX / rhs` under `rhs != 0` is `x <= MAX / rhs`. The step's false
-    /// path then carries the negation of what was proved, and is pruned by
-    /// the exact conflict check. Each disjunct is one exact lookup.
-    fn asserted_condition_given_context(&self, condition: &ProgramExpression) -> SyntaxProposition {
-        let surface = asserted_condition_proposition(condition);
-        let mut disjuncts = Vec::new();
-        let mut pending = vec![surface.clone()];
-        while let Some(next) = pending.pop() {
-            match next {
-                SyntaxProposition::Or(left, right) => {
-                    pending.push(*right);
-                    pending.push(*left);
-                }
-                other => disjuncts.push(other),
-            }
-        }
-        if disjuncts.len() < 2 {
-            return surface;
-        }
-        let assumptions = self.facts().assumptions();
-        let refuted = |disjunct: &SyntaxProposition| {
-            self.lower_surface_goal(disjunct, "asserted condition disjunct")
-                .ok()
-                .is_some_and(|lowered| {
-                    let negated = match lowered {
-                        Proposition::ConditionIs(condition, value) => {
-                            Proposition::condition_is(condition, !value)
-                        }
-                        other => Proposition::Not(Box::new(other)),
-                    };
-                    assumptions.states_required_goal(&negated)
-                })
-        };
-        let kept = disjuncts
-            .into_iter()
-            .filter(|disjunct| !refuted(disjunct))
-            .collect::<Vec<_>>();
-        kept.into_iter()
-            .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
-            .unwrap_or(surface)
-    }
-
     /// Whether `lowered`, a written proposition, states `requirement`. An
-    /// `assert`'s truthiness obligation is stated by the asserted condition,
-    /// as written or as [`Self::asserted_condition_given_context`] narrows
-    /// it, which is how `requirement_surface` spells it.
+    /// `assert`'s truthiness obligation is stated by the asserted condition as
+    /// written, which is how `requirement_surface` spells it.
     pub(in crate::surface::proof) fn written_states_requirement(
         &self,
         lowered: &Proposition,
@@ -4103,15 +4058,9 @@ impl<'a> Proof<'a> {
         let Some(condition) = &requirement.assertion_condition else {
             return lowered_states_requirement(lowered, requirement);
         };
-        [
-            asserted_condition_proposition(condition),
-            self.asserted_condition_given_context(condition),
-        ]
-        .iter()
-        .any(|surface| {
-            self.lower_surface_goal(surface, "asserted condition")
-                .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
-        })
+        let surface = asserted_condition_proposition(condition);
+        self.lower_surface_goal(&surface, "asserted condition")
+            .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
     }
 }
 
@@ -6150,5 +6099,115 @@ fn prepared_argument_binding(argument: &ProgramExpression) -> Option<&crate::ker
         ProgramExpression::Variable(name) => Some(name),
         ProgramExpression::Cast { expression, .. } => prepared_argument_binding(expression),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod assert_spelling_tests {
+    use super::*;
+
+    #[test]
+    fn disjunctive_assert_requirement_always_spells_full_disjunction() {
+        let a_var = Variable(940_101);
+        let b_var = Variable(940_102);
+        let a_val = int32(OldMachineTerm::var(a_var));
+        let b_val = int32(OldMachineTerm::var(b_var));
+        let state = ExecutionState::new()
+            .with_local("a", a_val.clone())
+            .with_local("b", b_val.clone());
+        let condition = ProgramExpression::Or(
+            Box::new(ProgramExpression::Equal(
+                Box::new(ProgramExpression::Variable("a".into())),
+                Box::new(ProgramExpression::value(int32(0))),
+            )),
+            Box::new(ProgramExpression::LessEqual(
+                Box::new(ProgramExpression::Variable("b".into())),
+                Box::new(ProgramExpression::value(int32(10))),
+            )),
+        );
+        let requirement = crate::surface::UnresolvedRequirement {
+            proposition: Proposition::Equal(
+                Term::ProgramValue(int32(0).into()),
+                Term::ProgramValue(int32(1).into()),
+            ),
+            context: None,
+            introductions: Default::default(),
+            call_site: None,
+            assertion_condition: Some(condition),
+            theorem_source: None,
+            statement_safety: false,
+            surface: None,
+        };
+        let a_nonzero = Proposition::condition_is(
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                OldMachineTerm::var(a_var),
+                OldMachineTerm::constant(0),
+            ),
+            false,
+        );
+        let parameters = [
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "a".to_string(),
+                None,
+            ),
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "b".to_string(),
+                None,
+            ),
+        ];
+        let arguments = [
+            ProgramExpression::value(a_val),
+            ProgramExpression::value(b_val),
+        ];
+        let retained_states = RecordedStates::default();
+        let names = SurfacePropositionMap::default();
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let theorems = TheoremEnvironment::new(&[]);
+
+        for facts in [Vec::new(), vec![a_nonzero]] {
+            let fact_list = PureFactList::from_source(&facts);
+            let proof = Proof::for_fixed_state_frontier_of_list(
+                crate::surface::ClaimId::test("disjunctive assert"),
+                0,
+                &fact_list,
+                ParameterBinding::new(&parameters, &arguments),
+                FixedStateFrame::new(&state, &state, None, &retained_states),
+                &names,
+                SpecDefinitions::new(&predicates, &functions),
+                &theorems,
+                &[],
+            );
+            let spelled = asserted_condition_proposition(
+                requirement
+                    .assertion_condition
+                    .as_ref()
+                    .expect("asserted condition"),
+            );
+            assert_eq!(
+                crate::surface::printing::source_click_proposition(&spelled),
+                "a == 0 or b <= 10"
+            );
+            let full_lowered = proof
+                .lower_surface_goal(&spelled, "full disjunction")
+                .unwrap();
+            assert!(proof.written_states_requirement(&full_lowered, &requirement));
+            let narrowed = SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("b".into())),
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
+            };
+            let narrowed_lowered = proof
+                .lower_surface_goal(&narrowed, "narrowed disjunct")
+                .unwrap();
+            assert!(
+                !proof.written_states_requirement(&narrowed_lowered, &requirement),
+                "ambient `a != 0` must not narrow `assert(a == 0 || b <= 10)` to `b <= 10`"
+            );
+        }
     }
 }

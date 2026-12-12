@@ -8776,13 +8776,16 @@ impl<'a> TermRewrite<'a> {
                 ]);
                 // The rewrite selected an address-only comparison. Use the
                 // same numeric form as a written `address(p) == address(q)`
-                // when both sides name distinct non-null object addresses.
+                // when both sides name distinct non-null object bases. Two
+                // offsets from the same base keep `AddressEqual`, matching
+                // `KernelTerm::pointer_equal` so rewritten pointer offset
+                // equations preserve their Surface spelling and offset laws.
                 if matches!(raw.node(), KernelTermNode::AddressEqual { .. })
                     && left.program_type().is_object_pointer()
                     && right.program_type().is_object_pointer()
                     && !left.is_null()
                     && !right.is_null()
-                    && left.address() != right.address()
+                    && left.address().base != right.address().base
                 {
                     StoredConditionTerm::numeric_pointer_address_equal(
                         left.address(),

@@ -1602,7 +1602,7 @@ fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
             for field in 0..4 {
                 memory = memory.store(
                     Address::new(
-                        AddressBase::Concrete(block.clone().into()),
+                        AddressBase::Concrete(block.clone()),
                         AddressOffset::constant(4 * field),
                     ),
                     int32((1000 * owner) as u32 + field as u32),
@@ -1611,10 +1611,7 @@ fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
             state = state.with_aggregate_local(
                 format!("owner{owner}"),
                 layout.clone(),
-                Address::new(
-                    AddressBase::Concrete(block.into()),
-                    AddressOffset::constant(0),
-                ),
+                Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
             );
         }
         let state = state.with_memory(memory);
@@ -1659,7 +1656,7 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
     };
     let cell = |owner: u64, field: i64| {
         Address::new(
-            AddressBase::Concrete(format!("local:aggregate-owner-{owner}").into()),
+            AddressBase::Concrete(format!("local:aggregate-owner-{owner}")),
             AddressOffset::constant(4 * field),
         )
     };
@@ -1732,7 +1729,7 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
     };
     let local = |owner: u64| {
         Address::new(
-            AddressBase::Concrete(format!("local:read-owner-{owner}").into()),
+            AddressBase::Concrete(format!("local:read-owner-{owner}")),
             AddressOffset::constant(0),
         )
     };

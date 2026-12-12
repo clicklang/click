@@ -886,12 +886,6 @@ uint32 ser_readdata32<FixtureReader>(struct FixtureReader& s) {
             rewrite(at(call(2).entry, call(2).parameter(dst)._M_ptr), (&obj as (uint8 *)));
             close();
         }
-        requires separate(memory((&s as (int32 *))[0..2]), memory((s.data as (uint8 *))[0..4])) by {
-            close();
-        }
-        requires separate(memory((&s as (uint64 *))[1..2]), memory((s.data as (uint8 *))[0..4])) by {
-            close();
-        }
     }
     have call(2).parameter(dst)._M_ptr == (&obj as (uint8 *)) by {
         close();
@@ -959,10 +953,10 @@ uint32 probe(struct FixtureReader& stream) {
         requires stream.data[3] == 18u8 by {
             close();
         }
-        requires separate(memory((&stream as (int32 *))[0..2]), memory((stream.data as (uint8 *))[0..4])) by {
+        requires separate(memory((&stream as (int32 *))[0..2]), memory(((stream.data as Pointer) as (uint8 *))[0..4])) by {
             close();
         }
-        requires separate(memory((&stream as (uint64 *))[1..2]), memory((stream.data as (uint8 *))[0..4])) by {
+        requires separate(memory((&stream as (uint64 *))[1..2]), memory(((stream.data as Pointer) as (uint8 *))[0..4])) by {
             close();
         }
     }

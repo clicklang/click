@@ -2563,3 +2563,90 @@ fn observing_saved_memory_ignores_aliases_states_and_unrelated_owners() {
         );
     }
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.1s in the parallel gate"]
+fn initialize_shared_helpers_after_apply_and_invariant_have_run_once_and_expand() {
+    let c = "int32 spin(int32 n) {\n    int32 i = 0;\n    while (i < n) {\n        i = i + 1;\n    }\n    return i;\n}\n";
+    let build = |helper_count: usize| {
+        let invariants = (0..8)
+            .map(|k| format!("        invariant 0 <= n + {k};\n"))
+            .collect::<String>();
+        let helpers = (0..helper_count)
+            .map(|k| format!("            have 0 <= n + {} by deduce(0 <= n);\n", k + 20))
+            .collect::<String>();
+        format!(
+            r#"verifying "spin.c";
+theorem nonneg_shift(x: int32) {{
+    requires 0 <= x;
+    requires x <= 100;
+    ensures 0 <= x + 1 by {{ close(); }}
+}}
+
+int32 spin(int32 n) {{
+    requires 0 <= n and n <= 100;
+    ensures result == n;
+}} by {{
+    step();
+    step();
+    loop {{
+        decreases n - i;
+        invariant 0 <= i and i <= n;
+{invariants}        initialize by {{
+            have 0 <= n + 7 by deduce(0 <= n);
+            apply(nonneg_shift(n));
+{helpers}            close();
+        }}
+        maintain by {{
+            step();
+        }}
+    }}
+    step();
+    close();
+}}
+"#
+        )
+    };
+    let entry_work = [2usize, 12].map(|helper_count| {
+        let proof = build(helper_count);
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&proof, &[("spin.c", c)])
+        });
+        result.unwrap_or_else(|error| panic!("helper_count={helper_count}: {}", error.report()));
+        let per_invariant: Vec<usize> = samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "plan_invariant_entry")
+            .map(|sample| sample.work)
+            .collect();
+        assert_eq!(per_invariant.len(), 9, "{per_invariant:?}");
+        per_invariant.into_iter().sum::<usize>()
+    });
+    assert!(
+        entry_work[1] <= entry_work[0] + 200,
+        "shared initialize helpers after an invariant `have` and `apply` must not re-run per invariant: {entry_work:?}"
+    );
+    let proof = build(4);
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        &proof,
+        &[("spin.c", c)],
+        &crate::surface::claim_labels::claim(
+            &proof,
+            &[("spin.c", c)],
+            "ensures result == n;\n} ‸by {",
+        ),
+    )
+    .unwrap_or_else(|error| {
+        panic!(
+            "initialize with hoisted apply should expand: {}",
+            error.report()
+        )
+    });
+    assert_eq!(
+        expanded.matches("apply(nonneg_shift(n))").count(),
+        1,
+        "hoisted apply should appear once in expanded initialize:\n{expanded}"
+    );
+    crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[("spin.c", c)]))
+        .unwrap_or_else(|error| panic!("expanded initialize must verify cold: {}", error.report()));
+}

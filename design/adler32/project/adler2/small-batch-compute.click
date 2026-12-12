@@ -400,6 +400,14 @@ impl adler2::Adler32 {
      have bytes.len() % 4u64 <= bytes.len() by close();
      have bytes.len() - bytes.len() % 4u64 <= bytes.len();
      apply(adler_small_outer_remainder(bytes.len() - bytes.len() % 4u64));
+     have (bytes.len() - bytes.len() % 4u64) % 22208u64 <= bytes.len() - bytes.len() % 4u64 by close();
+     have to_integer((bytes.len() - bytes.len() % 4u64) - (bytes.len() - bytes.len() % 4u64) % 22208u64) <= to_integer(bytes.len()) by {
+      apply(integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % 4u64));
+      apply(integer::uint64_subtract_to_integer(bytes.len() - bytes.len() % 4u64, (bytes.len() - bytes.len() % 4u64) % 22208u64));
+      rewrite(to_integer((bytes.len() - bytes.len() % 4u64) - (bytes.len() - bytes.len() % 4u64) % 22208u64), to_integer(bytes.len() - bytes.len() % 4u64) - to_integer((bytes.len() - bytes.len() % 4u64) % 22208u64));
+      rewrite(to_integer(bytes.len() - bytes.len() % 4u64), to_integer(bytes.len()) - to_integer(bytes.len() % 4u64));
+      deduce(0 <= to_integer(bytes.len() % 4u64), 0 <= to_integer((bytes.len() - bytes.len() % 4u64) % 22208u64));
+     }
      have bytes.len() <= 2147483647u64 by { apply(integer::uint64_less_equal_transitive(bytes.len(), 22207u64, 2147483647u64)); }
      have 0 <= old((((bytes.len() - bytes.len() % 4u64) as u32) as i32)) by deduce(0 <= (((bytes.len() - bytes.len() % 4u64) as u32) as i32));
      have old((((bytes.len() - bytes.len() % 4u64) as u32) as i32)) <= 22204 by deduce((((bytes.len() - bytes.len() % 4u64) as u32) as i32) <= 22204);

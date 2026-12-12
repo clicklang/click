@@ -388,3 +388,77 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
         Some(expected)
     );
 }
+
+#[test]
+fn shared_binary_comparison_rewrite_matches_registered_load_against_memory_load() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt32;
+    let pointer = Address::new(
+        AddressBase::Concrete("registered-load-mod".into()),
+        AddressOffset::constant(0),
+    );
+    let mem = memory();
+    let load_var = exact_load(&mem, &pointer);
+    let read_term = crate::kernel::eval::registered_scalar_read_term(&load_var, format)
+        .expect("registered scalar read term");
+    let one = KernelTerm::machine_word(format, 1);
+    let modulus = KernelTerm::machine_word(format, 65521);
+    let replacement =
+        KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(982899));
+
+    let source_sum =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [one.clone(), read_term]);
+    let goal_sum = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            one,
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt32), load_var),
+        ],
+    );
+    let goal_lhs = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Remainder,
+        [goal_sum, modulus.clone()],
+    );
+    let goal_rhs = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Remainder,
+        [replacement.clone(), modulus],
+    );
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&goal_lhs),
+                MachineOperandView::Shared(&goal_rhs),
+            ],
+        ),
+        true,
+    );
+    let mut rewrite = TermRewrite::for_bits_checked(
+        MachineOperandView::Shared(&source_sum),
+        MachineOperandView::Shared(&replacement),
+    );
+    rewrite.enable_registered_load_resolution();
+    let rewritten = rewrite.proposition(&goal);
+    assert!(
+        rewrite.changed,
+        "registered load inside shared binary comparison must match its MemoryLoad source"
+    );
+    assert_eq!(
+        rewritten,
+        Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&goal_rhs),
+                    MachineOperandView::Shared(&goal_rhs),
+                ],
+            ),
+            true,
+        )
+    );
+}

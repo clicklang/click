@@ -610,7 +610,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let mut current = driver_proof.clone();
         let mut entries = Vec::with_capacity(requirements.len());
         for (index, requirement) in requirements.iter().enumerate() {
-            let Some(spelling) = current.requirement_surface(requirement, step)? else {
+            let Some(spelling) = driver_proof.requirement_surface(requirement, step)? else {
                 check_verification_deadline()?;
                 return Ok(Err(MissedObligation {
                     index,
@@ -622,7 +622,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }));
             };
             let surface = spelling.surface.clone();
-            current.debug_assert_spelling_relowers(requirement, &surface);
+            driver_proof.debug_assert_spelling_relowers(requirement, &surface);
             let checkpoint = current.checkpoint();
             let have = match current.driver().open_have(surface.clone()) {
                 Ok(have) => have,

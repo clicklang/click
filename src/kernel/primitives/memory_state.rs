@@ -14749,7 +14749,7 @@ mod aggregate_element_tests {
     // nothing.
     #[test]
     fn a_local_aggregate_cell_is_placed_by_its_address() {
-        let block = |name: &str| AddressBase::Concrete(format!("local:{name}").into());
+        let block = |name: &str| AddressBase::Concrete(format!("local:{name}"));
         let at =
             |name: &str, offset: i64| Address::new(block(name), AddressOffset::constant(offset));
         let layout = AggregateLayout::new(
