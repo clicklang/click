@@ -5305,6 +5305,25 @@ void check(struct node* node) {
     }
 
     #[test]
+    fn a_rewritten_pointer_word_keeps_the_cast_provenance() {
+        let records = round_trip_records(
+            "a_word_pointer_fact_survives_a_store_through_an_alias.md",
+            include_str!(
+                "../../../mdtests/a_word_pointer_fact_survives_a_store_through_an_alias.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:PointerEqual"
+                    && row[7].contains("with_address(")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_masked_word_cast_names_its_nested_read_at_the_call_effect() {
         let records = round_trip_records(
             "nested_call_word.md",

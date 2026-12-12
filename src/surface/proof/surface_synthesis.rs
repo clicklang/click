@@ -15198,6 +15198,21 @@ fn synthesize_pointer_equality_operand(
         {
             return Some(cast);
         }
+        // A numeric rewrite can leave the cast's provenance and bounds
+        // attached to a different read of the same cell. Spell the source
+        // pointer and the rewritten word at their own recorded points.
+        if let Some(origin) = &split_origin
+            && let Some(source) = synthesize_at_read_origin(&origin.point, state, |selected| {
+                cast_at(selected, Some((&origin.defining_address, false)))
+            })
+            && let Some(source) = with_root_bounds(source)
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
         let cast = if let Some(origin) = &split_origin
             && state
                 .program_point()
