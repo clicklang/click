@@ -529,6 +529,17 @@ pub(super) struct TermClasses {
     shared_machine_classes:
         PersistentMap<(u64, crate::kernel::CarrierWidth), (crate::kernel::KernelTerm, u64)>,
     shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
+    /// Classes of algebraic values interned from their roots, by storage
+    /// key: equal values reach one class without walking their roots again.
+    /// Bucketed by fingerprint; keys compare by equality, which is pointer
+    /// identity for canonical keys.
+    algebraic_root_classes: PersistentMap<
+        u64,
+        Vec<(
+            crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+            u64,
+        )>,
+    >,
     scalar_witnesses: constants::ScalarWitnesses,
     scalar_conflicts: PersistentSet<u64>,
     /// Source propositions follow address and condition classes. Only the moved class is

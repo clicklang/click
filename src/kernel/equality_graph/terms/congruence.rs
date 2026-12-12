@@ -26,10 +26,9 @@ enum IntegerInput<'a> {
 
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
-    /// A `-> Bool` call read from its kernel root, each argument a root
-    /// with its own class ([`root_call_argument`]).
+    /// A call read from its kernel root: each argument is a root routed by
+    /// its kind ([`RootArgumentMode`]).
     Root(&'a str, &'a [crate::kernel::KernelTerm]),
-    TypedMachine(&'a str, &'a [A]),
     WrittenMachine(&'a str, &'a [ApplicationSlot]),
 }
 
@@ -37,16 +36,13 @@ impl<'a> CallInput<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Captured(application) => application.name(),
-            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) | Self::Root(name, _) => {
-                name
-            }
+            Self::WrittenMachine(name, _) | Self::Root(name, _) => name,
         }
     }
 
     fn arity(&self) -> usize {
         match self {
             Self::Captured(application) => application.arity(),
-            Self::TypedMachine(_, arguments) => arguments.len(),
             Self::WrittenMachine(_, slots) => slots.len(),
             Self::Root(_, arguments) => arguments.len(),
         }
@@ -55,25 +51,33 @@ impl<'a> CallInput<'a> {
     fn argument(&self, index: usize) -> ApplicationArgumentView<'a> {
         match self {
             Self::Captured(application) => application.argument_slot(index).expect("call slot"),
-            Self::TypedMachine(_, arguments) => {
-                ApplicationArgumentView::Descriptor(&arguments[index])
-            }
             Self::WrittenMachine(_, slots) => match &slots[index] {
                 ApplicationSlot::Scalar { producer, .. } => {
                     ApplicationArgumentView::Scalar(producer)
                 }
                 ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
             },
-            Self::Root(..) => unreachable!("a root call is a Boolean application"),
+            Self::Root(..) => unreachable!("a root call routes its argument roots"),
         }
     }
 }
 
-/// A Boolean call argument read from its root, with the class its exported
+/// Where an argument root sits, which fixes the descriptor its export would
+/// have: a `-> Bool` call's argument, a typed machine call's argument (a
+/// shared machine operand is its retained word), or a constructor field
+/// (an algebraic field is not tagged, and an abstract value is its term).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootArgumentMode {
+    Bool,
+    Machine,
+    Field,
+}
+
+/// A call argument read from its root, with the class its exported
 /// descriptor would get: a machine root is its own operand at its width, a
 /// pointer is its handle's written view, and an array reference is its
 /// state's read key and element type over its pointer. `None` for any other
-/// argument, whose call keeps its exported application.
+/// argument, which its root route exports alone.
 enum RootCallArgument<'a> {
     Machine(
         ProgramType,
@@ -688,17 +692,12 @@ impl TermClasses {
         arguments: &[crate::kernel::KernelTerm],
         width: W,
     ) -> u64 {
-        let arguments =
-            crate::kernel::KernelTermExport::default().machine_call_arguments(arguments);
         self.intern_expression(
             None,
             None,
             None,
             None,
-            Some((
-                CallInput::TypedMachine(name, &arguments),
-                CallHead::Machine(width),
-            )),
+            Some((CallInput::Root(name, arguments), CallHead::Machine(width))),
         )
     }
 
@@ -741,8 +740,52 @@ impl TermClasses {
         node
     }
 
+    /// The class of a retained machine word: its shared operand, or its
+    /// written term where it has none.
+    fn retained_machine_class(&mut self, value: &crate::kernel::SharedMachineIntegerTerm) -> u64 {
+        let width = match value.ty().format().bits() {
+            8 => W::Bits8,
+            16 => W::Bits16,
+            32 => W::Bits32,
+            64 => W::Bits64,
+            128 => W::Bits128,
+            _ => unreachable!("machine argument width"),
+        };
+        if let Some(root) = value.shared_operand() {
+            self.intern_shared_machine(root, width)
+        } else {
+            self.intern_typed_machine(value.value(), width)
+        }
+    }
+
+    fn algebraic_root_class(
+        &self,
+        key: &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+    ) -> Option<u64> {
+        self.algebraic_root_classes
+            .get(&key.fingerprint())?
+            .iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, class)| *class)
+    }
+
+    fn remember_algebraic_root(
+        &mut self,
+        key: crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+        class: u64,
+    ) {
+        let fingerprint = key.fingerprint();
+        let mut bucket = self
+            .algebraic_root_classes
+            .get(&fingerprint)
+            .cloned()
+            .unwrap_or_default();
+        bucket.push((key, class));
+        self.algebraic_root_classes.insert(fingerprint, bucket);
+    }
+
     /// [`Self::intern_bool_call`] for a `-> Bool` call read from its root,
-    /// every argument of which has a root class ([`root_call_argument`]).
+    /// each argument routed by its kind.
     fn intern_root_bool_call(
         &mut self,
         name: &str,
@@ -810,7 +853,12 @@ impl TermClasses {
             OpaqueCount(&'a T),
             Argument(&'a A),
             CallArgument(ApplicationArgumentView<'a>),
-            RootArgument(&'a crate::kernel::KernelTerm),
+            RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
+            /// An algebraic value read from its root, memoized by storage key.
+            AlgebraicRoot(&'a crate::kernel::KernelTerm),
+            RememberAlgebraicRoot(
+                crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+            ),
             Value(&'a ProgramValue),
             Pointer(&'a crate::kernel::Pointer),
             Wrap(ArgumentTag),
@@ -863,6 +911,14 @@ impl TermClasses {
                 Work::Integer(root.integer_native_compat().expect("Integer root"))
             }
         }
+        // An algebraic argument formed from a root is read from that root;
+        // one formed from its old form is interned from it.
+        fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<'_> {
+            match argument.root() {
+                Some(root) => Work::AlgebraicRoot(root),
+                None => Work::Algebraic(argument),
+            }
+        }
         let mut pending = if let Some(value) = value {
             vec![Work::Value(value)]
         } else if let Some((term, width)) = machine {
@@ -906,11 +962,19 @@ impl TermClasses {
                         let arity = application.arity();
                         let head = self.intern_node(Node::Function(symbol, width, arity));
                         pending.push(Work::Call(head, arity));
-                        pending.extend(
-                            (0..arity)
-                                .rev()
-                                .map(|index| Work::CallArgument(application.argument(index))),
-                        );
+                        if let CallInput::Root(_, arguments) = application {
+                            pending.extend(
+                                arguments.iter().rev().map(|root| {
+                                    Work::RootArgument(root, RootArgumentMode::Machine)
+                                }),
+                            );
+                        } else {
+                            pending.extend(
+                                (0..arity)
+                                    .rev()
+                                    .map(|index| Work::CallArgument(application.argument(index))),
+                            );
+                        }
                         continue;
                     }
                     if let CallInput::Root(name, arguments) = application {
@@ -919,7 +983,12 @@ impl TermClasses {
                         let arity = arguments.len();
                         let head = self.intern_node(Node::BoolFunction(symbol, arity));
                         pending.push(Work::Call(head, arity));
-                        pending.extend(arguments.iter().rev().map(Work::RootArgument));
+                        pending.extend(
+                            arguments
+                                .iter()
+                                .rev()
+                                .map(|root| Work::RootArgument(root, RootArgumentMode::Bool)),
+                        );
                         continue;
                     }
                     let CallInput::Captured(application) = application else {
@@ -1763,7 +1832,7 @@ impl TermClasses {
                         }
                         A::Algebraic(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Algebraic));
-                            pending.push(Work::Algebraic(term));
+                            pending.push(algebraic_argument_work(term));
                         }
                         A::Integer(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Integer));
@@ -1783,18 +1852,179 @@ impl TermClasses {
                     }
                     continue;
                 }
-                Work::RootArgument(root) => {
-                    match root_call_argument(root).expect("root call argument") {
-                        RootCallArgument::Machine(ty, format, root) => {
+                Work::RootArgument(root, mode) => {
+                    use crate::kernel::{KernelTermNode as K, KernelType};
+                    // Each argument's route is fixed by its kind. A kind with
+                    // no root route exports this argument alone.
+                    if mode == RootArgumentMode::Machine
+                        && let KernelType::Program(ty) = root.ty()
+                        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                        && let Some(value) = crate::kernel::SharedMachineIntegerTerm::from_shared(
+                            format,
+                            root.clone(),
+                        )
+                    {
+                        pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
+                        values.push(self.retained_machine_class(&value));
+                        continue;
+                    }
+                    // A root holding a written argument is read as that
+                    // argument, as its export is.
+                    if let Some(argument) = root.written_argument() {
+                        if mode != RootArgumentMode::Field {
+                            pending.push(Work::Argument(argument));
+                            continue;
+                        }
+                        match argument {
+                            A::Value(ProgramValue::Parameter(term)) => {
+                                pending.push(Work::Algebraic(term))
+                            }
+                            A::Value(value) => pending.push(Work::Value(value)),
+                            A::Algebraic(term) => pending.push(algebraic_argument_work(term)),
+                            A::Integer(term) => {
+                                pending.push(Work::Wrap(ArgumentTag::Integer));
+                                pending.push(integer_work(term.root()));
+                            }
+                            A::SharedMachine(_) | A::ArrayRef { .. } => {
+                                unreachable!("constructor field descriptor")
+                            }
+                        }
+                        continue;
+                    }
+                    let tagged = mode != RootArgumentMode::Field;
+                    if matches!(root.ty(), KernelType::Algebraic(_)) {
+                        if tagged {
+                            pending.push(Work::Wrap(ArgumentTag::Algebraic));
+                        }
+                        pending.push(Work::AlgebraicRoot(root));
+                        continue;
+                    }
+                    if mode == RootArgumentMode::Field
+                        && let K::ProgramParameter { operand } = root.node()
+                    {
+                        pending.push(Work::AlgebraicRoot(operand));
+                        continue;
+                    }
+                    if root.ty() == &KernelType::Integer {
+                        pending.push(Work::Wrap(ArgumentTag::Integer));
+                        pending.push(integer_work(root));
+                        continue;
+                    }
+                    match root_call_argument(root) {
+                        Some(RootCallArgument::Machine(ty, format, root)) => {
                             pending.push(Work::Wrap(ArgumentTag::Value(ty)));
                             pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
                         }
-                        RootCallArgument::Pointer(pointer) => pending.push(Work::Pointer(pointer)),
-                        RootCallArgument::Array(tag, pointer) => {
+                        Some(RootCallArgument::Pointer(pointer)) => {
+                            pending.push(Work::Pointer(pointer))
+                        }
+                        Some(RootCallArgument::Array(tag, pointer)) => {
                             pending.push(Work::Wrap(tag));
                             pending.push(Work::Pointer(pointer));
                         }
+                        None => {
+                            // TODO(M5): give the remaining argument kinds root
+                            // routes; this exports the argument alone.
+                            let argument = crate::kernel::KernelTermExport::default()
+                                .argument(root)
+                                .expect("root call argument");
+                            match argument {
+                                A::Value(value) => values.push(self.intern_expression(
+                                    None,
+                                    None,
+                                    None,
+                                    Some(&value),
+                                    None,
+                                )),
+                                A::SharedMachine(value) => {
+                                    pending.push(Work::Wrap(ArgumentTag::Value(
+                                        value.ty().program_type(),
+                                    )));
+                                    values.push(self.retained_machine_class(&value));
+                                }
+                                A::Algebraic(term) => {
+                                    if tagged {
+                                        pending.push(Work::Wrap(ArgumentTag::Algebraic));
+                                    }
+                                    values.push(self.intern_algebraic(&term));
+                                }
+                                A::Integer(term) => {
+                                    pending.push(Work::Wrap(ArgumentTag::Integer));
+                                    values.push(self.intern_shared_integer(&term));
+                                }
+                                A::ArrayRef {
+                                    point,
+                                    pointer,
+                                    element_type,
+                                } => {
+                                    pending.push(Work::Wrap(ArgumentTag::Array(
+                                        point.as_ref().map(ProgramPoint::congruence_read_key),
+                                        element_type,
+                                    )));
+                                    values.push(self.intern_expression(
+                                        None,
+                                        None,
+                                        None,
+                                        Some(&pointer),
+                                        None,
+                                    ));
+                                }
+                            }
+                        }
                     }
+                    continue;
+                }
+                Work::AlgebraicRoot(root) => {
+                    use crate::kernel::KernelTermNode as K;
+                    let key =
+                        crate::kernel::execution_value::storage_keys::algebraic_for_root(root);
+                    if let Some(class) = self.algebraic_root_class(&key) {
+                        values.push(class);
+                        continue;
+                    }
+                    match root.node() {
+                        K::Variable(variable) => {
+                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
+                                unreachable!("algebraic root")
+                            };
+                            let ty = self.algebraic_type_token(ty);
+                            let class = self.intern_node(Node::AlgebraicVariable(ty, *variable));
+                            self.remember_algebraic_root(key, class);
+                            values.push(class);
+                        }
+                        K::Constructor(constructor) => {
+                            let ty = self.algebraic_type_token(&constructor.algebraic_type);
+                            let arity = constructor.fields.len();
+                            let head = self.intern_node(Node::AlgebraicConstructor(
+                                ty,
+                                constructor.variant.clone(),
+                                arity,
+                            ));
+                            pending.push(Work::RememberAlgebraicRoot(key));
+                            pending.push(Work::Call(head, arity));
+                            pending.extend(
+                                constructor.fields.iter().rev().map(|field| {
+                                    Work::RootArgument(field, RootArgumentMode::Field)
+                                }),
+                            );
+                        }
+                        // A match, conditional, call or memory read is
+                        // interned from its own export, as before.
+                        // TODO(M5): read these subroots from their roots.
+                        _ => {
+                            let term = crate::kernel::KernelTermExport::default()
+                                .algebraic(root)
+                                .expect("algebraic root");
+                            let class = self.intern_algebraic(&term);
+                            self.remember_algebraic_root(key, class);
+                            values.push(class);
+                        }
+                    }
+                    continue;
+                }
+                Work::RememberAlgebraicRoot(key) => {
+                    let class = *values.last().expect("algebraic root class");
+                    self.remember_algebraic_root(key, class);
                     continue;
                 }
                 Work::Pointer(pointer) => {
@@ -2895,16 +3125,12 @@ impl TermClasses {
             }
             return Some(node);
         }
-        // A call without a written application whose arguments all have
-        // root classes is read from its root; any other keeps its exported
-        // application.
+        // A call without a written application is read from its root, each
+        // argument routed by its kind.
         if let crate::kernel::BooleanOperandView::Shared(root) = operand
             && root.ty() == &crate::kernel::KernelType::Bool
             && let crate::kernel::KernelTermNode::Call { name, arguments } = root.node()
             && root.written_boolean_application().is_none()
-            && arguments
-                .iter()
-                .all(|argument| root_call_argument(argument).is_some())
         {
             return Some(self.intern_root_bool_call(name, arguments));
         }
@@ -3595,6 +3821,182 @@ mod root_bool_call_tests {
             };
             assert_eq!(graph.root(root), graph.root(exported));
         }
+    }
+
+    /// `Mix = Leaf | Node(Int32, UInt64, Integer, Mix, Int32*)`.
+    pub(super) fn mix_type() -> crate::kernel::AlgebraicType {
+        use crate::kernel::{
+            AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
+        };
+        let nominal = AlgebraicValueType::Algebraic {
+            name: "Mix".into(),
+            arguments: vec![],
+        };
+        let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
+            AlgebraicVariantType {
+                name: "Leaf".into(),
+                fields: vec![],
+            },
+            AlgebraicVariantType {
+                name: "Node".into(),
+                fields: vec![
+                    AlgebraicValueType::Program(ProgramType::Int32),
+                    AlgebraicValueType::Program(ProgramType::UInt64),
+                    AlgebraicValueType::Integer,
+                    nominal.clone(),
+                    AlgebraicValueType::Program(ProgramType::Int32Pointer),
+                ],
+            },
+        ]
+        .into();
+        AlgebraicType {
+            rigid: false,
+            name: "Mix".into(),
+            arguments: vec![],
+            variants: variants.clone(),
+            schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from(
+                [(nominal, variants)],
+            ))),
+        }
+    }
+
+    /// A `Node` whose fields have every field kind, `depth` levels deep,
+    /// ending in an algebraic variable; each level is `base + 8 * level`.
+    pub(super) fn mix_value(base: u64, depth: u64) -> crate::kernel::AlgebraicTerm {
+        use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerTerm};
+        let ty = mix_type();
+        let mut value = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(base + 8 * depth)),
+        };
+        for level in (0..depth).rev() {
+            let at = base + 8 * level;
+            value = AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Node".into(),
+                    fields: vec![
+                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
+                            OldMachineTerm::var(Variable(at)),
+                            OldMachineTerm::constant(1),
+                        ))),
+                        AlgebraicValue::Program(ProgramValue::UInt64(
+                            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(
+                                Variable(at + 1),
+                            )),
+                        )),
+                        AlgebraicValue::Integer(IntegerTerm::Variable(Variable(at + 2))),
+                        AlgebraicValue::Algebraic(value),
+                        AlgebraicValue::Program(ProgramValue::typed_pointer(
+                            Address::symbolic(Variable(at + 3)),
+                            ProgramType::Int32Pointer,
+                        )),
+                    ],
+                },
+            };
+        }
+        value
+    }
+
+    /// Call arguments of every root kind: a machine root, a pointer, an
+    /// array, an Integer variable and two algebraic values.
+    pub(super) fn mixed_call_arguments(base: u64, depth: u64) -> Vec<KernelTerm> {
+        let mut arguments = root_call_arguments(base);
+        arguments.push(KernelTerm::variable(
+            KernelType::Integer,
+            Variable(base + 4),
+        ));
+        arguments.push(KernelTermImport::default().algebraic(&mix_value(base + 8, depth)));
+        arguments.push(KernelTermImport::default().algebraic(&mix_value(base + 8, 0)));
+        // A root holding a written algebraic argument.
+        arguments.push(KernelTerm::observed_written_argument_for_test(
+            crate::kernel::PureFunctionArgument::algebraic(mix_value(base + 400, 1)),
+        ));
+        arguments
+    }
+
+    /// Boolean and machine calls whose arguments include algebraic values
+    /// get the class of their exported application, in either order.
+    #[test]
+    fn root_calls_with_algebraic_arguments_share_their_exported_class() {
+        for root_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let arguments = mixed_call_arguments(993_101, 3);
+            let call =
+                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), arguments.clone());
+            let mut graph = TermClasses::default();
+            let bool_application = || KernelTermExport::written_boolean_call(&call).unwrap();
+            let machine_application = || {
+                SharedPureApplication::intern(
+                    "root_word".into(),
+                    KernelTermExport::default().machine_call_arguments(&arguments),
+                )
+            };
+            let pairs = if root_first {
+                let roots = [
+                    graph
+                        .bool_atom_node(BooleanOperandView::Shared(&call))
+                        .unwrap(),
+                    graph.intern_retained_machine_call("root_word", &arguments, W::Bits32),
+                ];
+                let exported = [
+                    graph.intern_bool_call(&bool_application()),
+                    graph.intern_captured_machine_call(&machine_application(), W::Bits32),
+                ];
+                [(roots[0], exported[0]), (roots[1], exported[1])]
+            } else {
+                let exported = [
+                    graph.intern_bool_call(&bool_application()),
+                    graph.intern_captured_machine_call(&machine_application(), W::Bits32),
+                ];
+                let roots = [
+                    graph
+                        .bool_atom_node(BooleanOperandView::Shared(&call))
+                        .unwrap(),
+                    graph.intern_retained_machine_call("root_word", &arguments, W::Bits32),
+                ];
+                [(roots[0], exported[0]), (roots[1], exported[1])]
+            };
+            for (root, exported) in pairs {
+                assert_eq!(
+                    graph.root(root),
+                    graph.root(exported),
+                    "root_first={root_first}"
+                );
+            }
+        }
+    }
+
+    /// An algebraic value already interned from one root is found by its
+    /// storage key from another root of the same value, without a walk.
+    #[test]
+    fn equal_algebraic_roots_share_one_memoized_class() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = mix_value(995_101, 6);
+        let roots = [
+            KernelTermImport::default().algebraic(&value),
+            KernelTermImport::default().algebraic(&value),
+        ];
+        let call = |root: &KernelTerm| {
+            KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), vec![root.clone()])
+        };
+        let calls = [call(&roots[0]), call(&roots[1])];
+        let mut graph = TermClasses::default();
+        let (first, first_work) = crate::instrumentation::measure_deterministic_work(|| {
+            graph
+                .bool_atom_node(BooleanOperandView::Shared(&calls[0]))
+                .unwrap()
+        });
+        let (second, second_work) = crate::instrumentation::measure_deterministic_work(|| {
+            graph
+                .bool_atom_node(BooleanOperandView::Shared(&calls[1]))
+                .unwrap()
+        });
+        assert_eq!(graph.root(first), graph.root(second));
+        assert!(
+            second_work * 4 < first_work,
+            "first={first_work}, second={second_work}"
+        );
     }
 
     mod scaling_tests {
