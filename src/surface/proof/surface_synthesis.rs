@@ -13935,6 +13935,63 @@ fn state_call_result<'s>(
     Some(call_step_result(step))
 }
 
+/// Keep the cell address in scope while reading the complete representation
+/// at its recorded point. The cast restores the declared struct pointer type.
+fn synthesize_bound_nominal_cast_source(
+    value: &crate::kernel::Pointer,
+    pointee_struct: String,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let origin = value.complete_word_read_origin()?;
+    if !matches!(origin.displacement.view(), OffsetView::Constant(0)) {
+        return None;
+    }
+    let cell = synthesize_surface_pointer_expression(
+        &origin.defining_address,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    let cell_name = "cast_cell";
+    let source_name = "cast_source";
+    let read = synthesize_at_read_origin(&origin.point, state, |selected| {
+        let read =
+            synthesize_memory_load(SyntaxTerm::Binding(cell_name.into()), ProgramType::Pointer);
+        let point = selected.program_point();
+        let use_exact = point
+            .ordinary_typed_version(&origin.defining_address, ProgramType::Pointer)
+            .as_ref()
+            != Some(&origin.point)
+            && point.names_exact_read(&origin.point);
+        Some(if use_exact {
+            SyntaxTerm::Exact(Box::new(read))
+        } else {
+            read
+        })
+    })?;
+    let cast = synthesize_integer_pointer_cast(
+        SyntaxTerm::Binding(source_name.into()),
+        value.program_type(),
+        Some(pointee_struct),
+        None,
+        None,
+        false,
+    )?;
+    Some(SyntaxTerm::Let {
+        name: cell_name.into(),
+        click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+        value: Box::new(cell),
+        body: Box::new(SyntaxTerm::Let {
+            name: source_name.into(),
+            click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+            value: Box::new(read),
+            body: Box::new(cast),
+        }),
+    })
+}
+
 /// A pointer equality already fixes its operands' types. Preserve that type
 /// for arithmetic source operands, whose bare C `Add` otherwise carries no
 /// type for its named base and can be misprinted as integer arithmetic.
@@ -14199,6 +14256,22 @@ fn synthesize_pointer_equality_operand(
                 arguments: vec![source, word],
             });
         }
+        if mask_on_left.is_none()
+            && let Some(class) = pointee_struct.as_ref()
+            && let Some(source) = synthesize_bound_nominal_cast_source(
+                value,
+                class.clone(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
         let cast = if let Some(origin) = &split_origin
             && state
                 .program_point()
@@ -14239,6 +14312,26 @@ fn synthesize_pointer_equality_operand(
             });
         }
         return cast.and_then(with_root_bounds);
+    }
+    if matches!(
+        value.address().base,
+        AddressBase::Symbolic(_) | AddressBase::ExternalArgument
+    ) && let Some(crate::kernel::effective_type::CAccessClass::Struct(class)) =
+        value.object_class()
+        && let Some(source) = synthesize_bound_nominal_cast_source(
+            value,
+            class.tag().into(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+        && let Some(address) =
+            raise_integer_address(value.address(), parameter_binding, state, bound_variables)
+    {
+        return Some(SyntaxTerm::Call {
+            name: crate::surface::WITH_ADDRESS.into(),
+            arguments: vec![source, address],
+        });
     }
     let address_read = value
         .address()
