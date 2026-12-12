@@ -55,26 +55,51 @@ fn distinct_word64_equality(left: OldMachineTerm, right: OldMachineTerm) -> Word
     Word64Equality::Words(Box::new(left), Box::new(right))
 }
 
-impl IntegerTerm {
-    pub(in crate::kernel) fn pointer_alignment(
-        [left, right]: [&Self; 2],
-    ) -> Option<(&Address, u64)> {
-        let word = if right.as_const().is_some_and(|n| n == &0.into()) {
-            left
-        } else if left.as_const().is_some_and(|n| n == &0.into()) {
-            right
-        } else {
-            return None;
-        };
-        let IntegerTerm::Machine(word) = word else {
-            return None;
-        };
-        if word.ty().format().bits() != 64 {
-            return None;
-        }
-        let masked = word.operand_view();
-        written_alignment(masked)
+/// The format and operand view of an Integer root that observes a machine
+/// word, borrowed from the root: an exact input's own operand view, or the
+/// operand's retained conversion leaf, or the operand root itself. No native
+/// Integer output is built.
+pub(in crate::kernel) fn observed_word_view(
+    root: &KernelTerm,
+) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    let KernelTermNode::MachineObservation { format, operand } = root.node() else {
+        return None;
+    };
+    let view = match operand.node() {
+        KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } => observation.operand_view(),
+        _ => operand
+            .machine_conversion_leaf()
+            .map(MachineOperandView::Old)
+            .unwrap_or(MachineOperandView::Shared(operand)),
+    };
+    Some((*format, view))
+}
+
+fn is_zero_literal(root: &KernelTerm) -> bool {
+    matches!(root.node(), KernelTermNode::IntegerLiteral(n) if n == &0.into())
+}
+
+/// `pointer & mask == 0` over Integer roots: the masked side observes a
+/// 64-bit word. Read from the roots; no native Integer output is built.
+pub(in crate::kernel) fn integer_root_pointer_alignment<'a>(
+    [left, right]: [&'a KernelTerm; 2],
+) -> Option<(&'a Address, u64)> {
+    let word = if is_zero_literal(right) {
+        left
+    } else if is_zero_literal(left) {
+        right
+    } else {
+        return None;
+    };
+    let (format, masked) = observed_word_view(word)?;
+    if format.format().bits() != 64 {
+        return None;
     }
+    written_alignment(masked)
 }
 
 impl MachineOperandView<'_> {
@@ -85,7 +110,9 @@ impl MachineOperandView<'_> {
 }
 
 impl StoredConditionTerm {
-    pub(in crate::kernel) fn integer_alignment_sides(&self) -> Option<[&IntegerTerm; 2]> {
+    /// The two Integer roots of an Integer equality, read without their
+    /// native outputs.
+    pub(in crate::kernel) fn integer_alignment_sides(&self) -> Option<[&KernelTerm; 2]> {
         let (IntegerComparisonOperator::Equal, roots) =
             crate::kernel::machine_integer::comparison::written_integer_comparison_roots(
                 self.producer_view(),
@@ -93,13 +120,15 @@ impl StoredConditionTerm {
         else {
             return None;
         };
-        let [left, right] = roots.map(KernelTerm::integer_native_compat);
-        Some([left?, right?])
+        roots
+            .iter()
+            .all(|root| root.ty() == &KernelType::Integer)
+            .then_some(roots)
     }
 
     pub(in crate::kernel) fn as_pointer_alignment(&self) -> Option<(&Address, u64)> {
         if let Some(sides) = self.integer_alignment_sides() {
-            return IntegerTerm::pointer_alignment(sides);
+            return integer_root_pointer_alignment(sides);
         }
         let (MachineIntegerType::Int64, CompareRelation::Equal, operands) =
             self.producer_view().comparison()?

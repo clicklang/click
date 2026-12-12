@@ -414,6 +414,7 @@ pub(crate) use resource_algebra::coalesce_written_resource_descriptions;
 pub(crate) use resource_algebra::take_whole_normalization_facts;
 mod arithmetic_domains;
 mod term_operations;
+pub(in crate::kernel) use term_operations::{integer_root_pointer_alignment, observed_word_view};
 mod term_shape;
 mod term_width;
 pub(super) use derivations::*;
