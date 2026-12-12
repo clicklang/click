@@ -10108,9 +10108,8 @@ fn evaluate_spec_pointer_with_address_paths_in(
 }
 
 /// `with_address(pointer, address)` of evaluated operands: the pointer at
-/// the word's address ([`Address::from_word_address`]), keeping its
-/// provenance, bounds, qualifiers and type. An operand that is no pointer,
-/// or a word that is no `uint64`, is a type mismatch.
+/// the word's address, keeping its provenance, bounds, qualifiers and type.
+/// An operand that is no pointer, or a word that is no `uint64`, is a type mismatch.
 pub(in crate::kernel) fn pointer_with_address_outcome(
     pointer: ProgramValue,
     address: ProgramValue,
@@ -10120,9 +10119,13 @@ pub(in crate::kernel) fn pointer_with_address_outcome(
     else {
         return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
     };
-    ExpressionOutcome::Value(ProgramValue::Pointer(
-        pointer.with_address(Address::from_word_address(word.clone())),
-    ))
+    // An explicit address observation already carries the address it names.
+    let address = MachineOperandView::Shared(word.operand_root())
+        .integer_address()
+        .and_then(|address| address.borrow_written_address())
+        .cloned()
+        .unwrap_or_else(|| Address::from_word_address(word.clone()));
+    ExpressionOutcome::Value(ProgramValue::Pointer(pointer.with_address(address)))
 }
 
 /// The slice `slice::from_raw_parts(data, count)` builds from its evaluated

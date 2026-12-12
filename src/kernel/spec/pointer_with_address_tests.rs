@@ -1,6 +1,5 @@
 //! `with_address(p, word)`: the pointer `p` evaluates to, keeping its
-//! provenance, bounds, qualifiers and type, at the `uint64` word's address,
-//! the form a C conversion `(T *)word` of a recorded pointer word takes.
+//! provenance, bounds, qualifiers and type, at the `uint64` word's address.
 use super::*;
 use crate::kernel::VerificationSession;
 
@@ -77,6 +76,24 @@ fn with_address_keeps_the_pointer_at_the_words_integer_address() {
             .expect("a numeric address word"),
     );
     assert_eq!(built, converted);
+}
+
+#[test]
+fn with_address_keeps_a_direct_address_observation() {
+    let _session = VerificationSession::enter();
+    let pointer = thin(1_007_602);
+    let donor = thin(1_007_603);
+    let word = RetainedUInt64::from_pointer_address(&donor);
+
+    assert_eq!(
+        evaluated(&with_address(
+            ProgramValue::Pointer(pointer.clone()),
+            ProgramValue::UInt64(word),
+        )),
+        Ok(ProgramValue::Pointer(
+            pointer.with_address(donor.address().clone())
+        ))
+    );
 }
 
 #[test]

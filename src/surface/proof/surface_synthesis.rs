@@ -15291,6 +15291,41 @@ fn synthesize_pointer_equality_operand(
     // binder's own pointer.
     match binder_addressed {
         Some(BinderAddressed::Foreign) => {
+            // The binder names the address. A complete read can name the
+            // separate opaque domain that supplied the pointer's provenance.
+            if !value.bounds_are_known()
+                && value.shared().node().array.owner() == Some(value.provenance().shared())
+                && value.shared().node().qualifiers.is_none()
+                && let Some(read) = value.provenance().as_loaded_value()
+                && matches!(read.displacement.view(), OffsetView::Constant(0))
+                && let Some(pointer) = synthesize_point_read(
+                    &read.point,
+                    &read.defining_address,
+                    value.program_type(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+                && let Some(address) = synthesize_surface_pointer_expression(
+                    value.address(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            {
+                return Some(SyntaxTerm::Call {
+                    name: crate::surface::WITH_ADDRESS.into(),
+                    arguments: vec![
+                        pointer,
+                        crate::surface::lowering::click_cast_term(
+                            address,
+                            ProgramType::UInt64,
+                            false,
+                            false,
+                        ),
+                    ],
+                });
+            }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "pointer at a proof binder's address with another provenance: no retained form spells it"
                     .into()
