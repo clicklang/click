@@ -4091,9 +4091,8 @@ struct RecordedStates {
         >,
     >,
     version: std::sync::Arc<RecordedStateVersion>,
-    /// A temporary interface lowering scope reads marks from the common
-    /// tree without exposing its incidental program points.
-    interface_marks: Option<std::sync::Arc<RecordedInterfaceMarks>>,
+    /// The interface target shadows the common history while lowering the join.
+    interface_history: Option<std::sync::Arc<RecordedInterfaceHistory>>,
     /// The labels the proof gave loops on this path. A program point is
     /// recorded once, under its loop's first label when it has one and as
     /// `loop(N)` otherwise; a lookup by either spelling, or by another label
@@ -4107,10 +4106,6 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// Proof steps can change population without taking a C step. Index the
-    /// exact ledger as well as the program point to distinguish those states.
-    predicate_snapshot_points:
-        imbl::HashMap<crate::kernel::PredicateSnapshotKey, imbl::OrdSet<ProgramPointSelector>>,
     /// The region each recorded span runs across, by the identities of its
     /// recorded entry and exit points: the first whose exit is recorded, the
     /// innermost of regions that enter and exit together.
@@ -4436,7 +4431,7 @@ struct RecordedStateVersion {
     origin: std::sync::Arc<()>,
 }
 
-struct RecordedInterfaceMarks {
+struct RecordedInterfaceHistory {
     root: Option<std::sync::Arc<RecordedStateNode>>,
     call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
 }
@@ -4457,11 +4452,10 @@ impl Default for RecordedStates {
                 history: None,
                 origin: std::sync::Arc::new(()),
             }),
-            interface_marks: None,
+            interface_history: None,
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            predicate_snapshot_points: imbl::HashMap::new(),
             span_regions: imbl::HashMap::new(),
             exit_spans: imbl::HashMap::new(),
             region_points: imbl::HashMap::new(),
@@ -4908,7 +4902,7 @@ impl RecordedStates {
         Self::default()
     }
 
-    /// The abstract interface can read its target and shared proof marks.
+    /// The abstract interface can read its target and shared recorded states.
     /// Its target is only a lowering input. Publication at the continuation
     /// adds the checked successor to the ordinary indexes once.
     fn for_branch_interface(
@@ -4929,7 +4923,7 @@ impl RecordedStates {
                 history: None,
                 origin: std::sync::Arc::new(()),
             }),
-            interface_marks: Some(std::sync::Arc::new(RecordedInterfaceMarks {
+            interface_history: Some(std::sync::Arc::new(RecordedInterfaceHistory {
                 root: common.version.root.clone(),
                 call_result_snapshots: common.call_result_snapshots.clone(),
             })),
@@ -4937,7 +4931,7 @@ impl RecordedStates {
             source_layout: self.source_layout.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
-            // Marks read from the common tree read their names from it too.
+            // Shared states retain their own binding scopes.
             scope_names: self.scope_names.clone(),
             scope_at: common.scope_at.clone(),
             ..Self::new()
@@ -5224,10 +5218,8 @@ impl RecordedStates {
     fn call_results_at(&self, selector: &ProgramPointSelector) -> Option<&RecordedCallResults> {
         crate::instrumentation::record_deterministic_work(1);
         let selector = self.recorded_spelling(selector.clone());
-        if matches!(selector, ProgramPointSelector::Mark(_))
-            && let Some(marks) = &self.interface_marks
-        {
-            return marks.call_result_snapshots.get(&selector);
+        if let Some(history) = self.interface_history_for(&selector) {
+            return history.call_result_snapshots.get(&selector);
         }
         self.call_result_snapshots.get(&selector)
     }
@@ -6509,36 +6501,19 @@ impl RecordedStates {
         );
     }
 
-    fn predicate_snapshot_point(
+    fn interface_history_for<K: RecordedStateKey + ?Sized>(
         &self,
-        key: crate::kernel::PredicateSnapshotKey,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        crate::instrumentation::record_deterministic_work(1);
-        let selector = self.predicate_snapshot_points.get(&key)?.iter().next()?;
-        Some((selector, self.get_exact(selector)?))
-    }
-
-    fn forget_predicate_snapshot_point(
-        &mut self,
-        selector: &ProgramPointSelector,
-        prior: &ExecutionState,
-    ) {
-        let key = prior.predicate_snapshot_key();
-        if let Some(selectors) = self.predicate_snapshot_points.get_mut(&key) {
-            selectors.remove(selector);
-            if selectors.is_empty() {
-                self.predicate_snapshot_points.remove(&key);
-            }
-        }
+        key: &K,
+    ) -> Option<&RecordedInterfaceHistory> {
+        let history = self.interface_history.as_deref()?;
+        let target = self.version.root.as_ref()?;
+        (!key.compare(&target.selector).is_eq()).then_some(history)
     }
 
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
-        let root = match &self.interface_marks {
-            Some(marks) if matches!(key.to_selector(), ProgramPointSelector::Mark(_)) => {
-                &marks.root
-            }
-            _ => &self.version.root,
-        };
+        let root = self
+            .interface_history_for(key)
+            .map_or(&self.version.root, |history| &history.root);
         let mut node = root.as_deref();
         while let Some(current) = node {
             match key.compare(&current.selector) {
@@ -6942,13 +6917,6 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
-        if let Some(prior) = &prior {
-            self.forget_predicate_snapshot_point(&selector, prior);
-        }
-        self.predicate_snapshot_points
-            .entry(state.predicate_snapshot_key())
-            .or_default()
-            .insert(selector.clone());
         // A later pass that records this selector again replaces the state
         // the selector names; the earlier pass's point is no longer named
         // by it ([`Self::remove`] drops it the same way).
@@ -7055,9 +7023,6 @@ impl RecordedStates {
         let selector = self.recorded_spelling(key.to_selector());
         let prior = self.get(key).cloned();
         self.call_result_snapshots.remove(&selector);
-        if let Some(prior) = &prior {
-            self.forget_predicate_snapshot_point(&selector, prior);
-        }
         self.scope_at.remove(&selector);
         self.update_allocation_result(&selector, prior.as_ref(), None);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
@@ -7298,7 +7263,7 @@ impl RecordedStates {
     }
 
     fn marked_states(&self) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
-        let root = match &self.interface_marks {
+        let root = match &self.interface_history {
             Some(marks) => &marks.root,
             None => &self.version.root,
         };
@@ -10464,7 +10429,6 @@ impl<'a> SpecDefinitions<'a> {
 struct PredicateEnvironment {
     program_function_names: std::sync::Arc<BTreeMap<String, String>>,
     definitions: BTreeMap<String, PredicateDefinition>,
-    resource_state_dependent: BTreeSet<String>,
     contract_signatures: BTreeMap<String, InterfaceType>,
     contract_definitions: BTreeMap<String, ContractDefinition>,
     contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
@@ -10491,35 +10455,7 @@ fn contract_value_parameter_names(
 
 impl PredicateEnvironment {
     fn new(definitions: &[PredicateDefinition]) -> Self {
-        let mut resource_state_dependent = BTreeSet::new();
-        let mut callers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for definition in definitions {
-            let mut counts = BTreeSet::new();
-            validation::collect_resource_count_families(definition.body(), &mut counts);
-            let mut predicates = BTreeSet::new();
-            validation::collect_called_predicates(definition.body(), &mut predicates);
-            if !counts.is_empty() || predicates.contains("held") {
-                resource_state_dependent.insert(definition.name().to_string());
-            }
-            for predicate in predicates {
-                callers
-                    .entry(predicate)
-                    .or_default()
-                    .push(definition.name().to_string());
-            }
-        }
-        let mut pending = resource_state_dependent.iter().cloned().collect::<Vec<_>>();
-        while let Some(name) = pending.pop() {
-            if let Some(dependents) = callers.get(&name) {
-                for dependent in dependents {
-                    if resource_state_dependent.insert(dependent.clone()) {
-                        pending.push(dependent.clone());
-                    }
-                }
-            }
-        }
         Self {
-            resource_state_dependent,
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))

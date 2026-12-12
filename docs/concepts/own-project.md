@@ -471,7 +471,7 @@ uint64 label_copy(char* dst, const char* src) {
     have separate(memory(dst[n]), memory(src[0u64..len + 1u64])) by { close(); }
     with(cstr_at(src, len)) {
         step();
-        mark copied;
+        let copied = statement(1).exit;
         reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
         step();
         have bytes::equal(dst, 0u64, src, 0u64, n) by {
@@ -565,7 +565,7 @@ also cover the terminator store.
 `label_copy` also states the bytes it copied,
 `bytes::equal(dst, 0u64, src, 0u64, result)`, which needs `import
 click::bytes`. `memcpy` states them about the memory right after the call; the
-proof marks that point `copied` and steps over the terminator store. For
+proof names that point `copied` and steps over the terminator store. For
 each `k < n`, it instantiates the copied-byte equality and uses `preserve`
 to carry both reads to the states used by the postcondition. The destination
 read is below the store at `dst[n]`, and the separation requirement keeps

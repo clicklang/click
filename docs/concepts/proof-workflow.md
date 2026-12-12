@@ -513,13 +513,13 @@ semantic proof-local name over repeating a numeric statement coordinate:
 
 <!-- verified-example: mdtests/frontier_have_execute_until_and_mark.md -->
 ```click
-mark before_write;
+let before_write = statement(0).entry;
 step();
 have p[0] == at(before_write, p[0]) + 1 by close();
 ```
 
-The mark names the point the path is at now. It does not advance or rewind the
-frontier and cannot be passed to `step_until`.
+The alias names the entry to the store. Use `mark` when you need to save
+a proof state between two tactics at the same program point.
 
 `loop_name.entry` is available in invariants on that loop and in its explicit
 `maintain` proof. Once the loop tactic succeeds, `loop_name.exit` is available

@@ -49,26 +49,26 @@ resource accounting(owner: struct owner*) {
     fact owner->capacity == owner->used + count(slot(owner));
 }
 
-predicate valid_capacity(owner: struct owner*) {
+predicate valid_capacity(owner: struct owner*, objects: int32, slots: int32) {
     0 <= owner->used and
-    owner->used == count(item(owner, _)) and
-    owner->capacity == owner->used + count(slot(owner))
+    owner->used == objects and
+    owner->capacity == owner->used + slots
 }
 
 verifying "consume_population.c";
 
 void consume_population(struct owner* owner, int32 amount) {
-    requires valid_capacity(owner);
+    requires valid_capacity(owner, count(item(owner, _)), count(slot(owner)));
     requires 0 <= amount;
     requires amount <= count(slot(owner));
     requires defined(owner->capacity - amount);
     owns accounting(owner);
     consumes amount of slot(owner);
 
-    ensures valid_capacity(owner);
+    ensures valid_capacity(owner, count(item(owner, _)), count(slot(owner)));
 } by {
     with(accounting(owner)) {
-        reveal(valid_capacity(owner));
+        reveal(valid_capacity(owner, count(item(owner, _)), count(slot(owner))));
         have defined(owner->used + count(slot(owner)));
         apply(subtract_from_sum(owner->capacity, owner->used, count(slot(owner)), amount));
         unfold(amount of slot(owner));
@@ -76,8 +76,8 @@ void consume_population(struct owner* owner, int32 amount) {
         have owner->capacity == owner->used + count(slot(owner));
     }
     step_until(function.exit);
-    have valid_capacity(owner) by {
-        reveal(valid_capacity(owner));
+    have valid_capacity(owner, count(item(owner, _)), count(slot(owner))) by {
+        reveal(valid_capacity(owner, count(item(owner, _)), count(slot(owner))));
         close();
     }
     close();

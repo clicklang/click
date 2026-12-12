@@ -8800,7 +8800,10 @@ fn return_population_proofs_expand_without_effect_clauses() {
         ),
         (
             "consumed_population_count_in_ensured_predicate.md",
-            vec![("consume_population", "ensures valid_capacity(owner);")],
+            vec![(
+                "consume_population",
+                "ensures valid_capacity(owner, count(item(owner, _)), count(slot(owner)));",
+            )],
         ),
         (
             "population_cleanup_consumes_whole_quantity.md",
@@ -8808,7 +8811,10 @@ fn return_population_proofs_expand_without_effect_clauses() {
         ),
         (
             "resource_count_predicate_state.md",
-            vec![("object_retain", "ensures valid_refcount(obj);")],
+            vec![(
+                "object_retain",
+                "ensures valid_refcount(obj, count(object_ref(obj)));",
+            )],
         ),
         (
             "resource_pattern_counts_cross_contracts.md",
@@ -18642,10 +18648,10 @@ fn outcome_predicate_unfold_relowers_resource_counts_on_the_checked_proof() {
 
         authorized resource pool_slot(pool: struct pool*) {}
 
-        predicate valid_pool(pool: struct pool*) {
+        predicate valid_pool(pool: struct pool*, objects: int32, slots: int32) {
             0 <= pool->checked_out and
-            pool->checked_out == count(pool_object(pool)) and
-            pool->capacity == pool->checked_out + count(pool_slot(pool))
+            pool->checked_out == objects and
+            pool->capacity == pool->checked_out + slots
         }
 
         verifying "init.c";
@@ -18658,7 +18664,7 @@ fn outcome_predicate_unfold_relowers_resource_counts_on_the_checked_proof() {
             requires count(pool_object(pool)) == 0;
             requires count(pool_slot(pool)) == 0;
             produces capacity of pool_slot(pool);
-            ensures valid_pool(pool);
+            ensures valid_pool(pool, count(pool_object(pool)), count(pool_slot(pool)));
         } by {
             fold(capacity of pool_slot(pool));
             step_until(function.exit);
@@ -18673,7 +18679,9 @@ fn outcome_predicate_unfold_relowers_resource_counts_on_the_checked_proof() {
     let expanded = expand_function_proof_source(click_source, &sources, "init")
         .expect("the retained predicate closure should expand");
     assert!(
-        expanded.contains("have valid_pool(pool) by {"),
+        expanded.contains(
+            "have valid_pool(pool, count(pool_object(pool)), count(pool_slot(pool))) by {"
+        ),
         "{expanded}"
     );
     assert!(expanded.contains("reveal(valid_pool("), "{expanded}");

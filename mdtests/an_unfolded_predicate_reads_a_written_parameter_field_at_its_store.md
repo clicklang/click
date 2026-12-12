@@ -3,7 +3,7 @@
 `reset` writes both fields of its struct parameter, then ensures a field
 value and a predicate over both fields. The predicate argument names the
 exit memory. Unfolding the predicate must read each field at the store that
-wrote it, as `have` does at the same point, so `known` closes the predicate
+wrote it, as `have` does at the same point, so `close()` proves the predicate
 goal from the proved body. The argument once dropped the point's recorded
 path, and the unfolded body read the fields under a different identity.
 
@@ -20,8 +20,8 @@ resource storage(c: struct counter*) {
     owns *c;
     owns authority(slot(c));
 }
-predicate valid(c: struct counter*) {
-    c->limit == c->used + count(slot(c))
+predicate valid(c: struct counter*, total: int32) {
+    c->limit == c->used + total
 }
 verifying "counter.c";
 void reset(struct counter* c, int32 limit) {
@@ -29,14 +29,14 @@ void reset(struct counter* c, int32 limit) {
     requires 0 <= limit;
     requires count(slot(c)) == 0;
     ensures c->used == 0;
-    ensures valid(c);
+    ensures valid(c, count(slot(c)));
 } by {
     unfold(storage(c));
     step();
     step();
     fold(limit of slot(c));
     step();
-    reveal(valid(c));
+    reveal(valid(c, count(slot(c))));
     have to_integer(c->limit) == to_integer(c->used) + to_integer(count(slot(c))) by {
         close();
     }

@@ -1,8 +1,7 @@
-# Predicates capture resource-count states
+# A predicate receives the reference count by value
 
-A predicate containing `count(...)` describes the resource state captured
-when the predicate was established. After a retain transition, the proof must
-establish a fresh predicate for the new memory and population count.
+After a retain, the proof establishes the predicate again with the new
+memory and the incremented count.
 
 ```c filename=resource_count_predicate_state.c
 struct object {
@@ -23,28 +22,28 @@ resource control(obj: struct object*) {
     fact obj->refs == count(object_ref(obj));
 }
 
-predicate valid_refcount(obj: struct object*) {
-    obj->refs == count(object_ref(obj))
+predicate valid_refcount(obj: struct object*, total: int32) {
+    obj->refs == total
 }
 
 verifying "resource_count_predicate_state.c";
 
 struct object* object_retain(struct object* obj) {
     requires count(object_ref(obj)) < 2147483647;
-    requires valid_refcount(obj);
+    requires valid_refcount(obj, count(object_ref(obj)));
     owns control(obj);
     owns object_ref(obj);
     produces object_ref(obj);
 
-    ensures valid_refcount(obj);
+    ensures valid_refcount(obj, count(object_ref(obj)));
     ensures result == obj;
 } by {
     with(control(obj)) {
-        reveal(valid_refcount(obj));
+        reveal(valid_refcount(obj, count(object_ref(obj))));
         step();
         fold(object_ref(obj));
-        have valid_refcount(obj) by {
-            reveal(valid_refcount(obj));
+        have valid_refcount(obj, count(object_ref(obj))) by {
+            reveal(valid_refcount(obj, count(object_ref(obj))));
             close();
         }
     }

@@ -1,5 +1,5 @@
 use super::diagnostics::*;
-use super::validation::{collect_called_predicates, collect_resource_count_families, tactic_name};
+use super::validation::{collect_resource_count_families, tactic_name};
 use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
@@ -2040,11 +2040,9 @@ pub(super) fn initial_claim_context_with_caller_owner(
     );
     crate::surface::diagnostics::enter_ambient_object_fields(parsed_function);
     let mut observed_population_families = BTreeSet::new();
-    let mut pending_predicates = BTreeSet::new();
     for requirement in function_block.requires() {
         if let Some(proposition) = requirement.proposition() {
             collect_resource_count_families(proposition, &mut observed_population_families);
-            collect_called_predicates(proposition, &mut pending_predicates);
         }
     }
     for ensure in function_block
@@ -2054,23 +2052,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     {
         if let Ensure::Proposition(proposition) = ensure.ensure() {
             collect_resource_count_families(proposition, &mut observed_population_families);
-            collect_called_predicates(proposition, &mut pending_predicates);
         }
-    }
-    // Predicate facts carry their resource-state state opaquely. Register
-    // every family a reachable predicate may observe before constructing
-    // those facts so zero populations remain observable across later opaque
-    // calls.
-    let mut visited_predicates = BTreeSet::new();
-    while let Some(name) = pending_predicates.pop_first() {
-        if !visited_predicates.insert(name.clone()) {
-            continue;
-        }
-        let Some(definition) = spec_definitions.predicates.get(&name) else {
-            continue;
-        };
-        collect_resource_count_families(definition.body(), &mut observed_population_families);
-        collect_called_predicates(definition.body(), &mut pending_predicates);
     }
     // Count observations are lowered by the same checked
     // ownership rule at contract boundaries and in proof expressions.

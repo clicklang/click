@@ -42,7 +42,7 @@ uint64 label_copy(char* dst, const char* src) {
     have separate(memory(dst[n]), memory(src[0u64..len + 1u64])) by { close(); }
     with(cstr_at(src, len)) {
         step();
-        mark copied;
+        let copied = statement(1).exit;
         reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
         step();
         have bytes::equal(dst, 0u64, src, 0u64, n) by {

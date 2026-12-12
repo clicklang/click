@@ -28,7 +28,7 @@ int32 count_byte2(uint8 p[], uint8 x) {
     ensures result == bytes::count(p, 0, 2, x) by {
         step();
         step();
-        mark first;
+        let first = statement(2).entry;
         branch ensuring {
             fact count == (if at(first, p[0]) == at(first, x) { 1 } else { 0 });
         } {

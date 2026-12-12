@@ -59,11 +59,15 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         region: CodeRegionRef::Region(2),
         kind: ProgramPointKind::Entry,
     };
-    let incidental = ProgramPointRef {
+    let shared_point = ProgramPointRef {
         region: CodeRegionRef::Region(1),
         kind: ProgramPointKind::Exit,
     };
     let mark = ProgramPointSelector::Mark("here".into());
+    let private_point = ProgramPointRef {
+        region: CodeRegionRef::Region(3),
+        kind: ProgramPointKind::Entry,
+    };
     let private_mark = ProgramPointSelector::Mark("only_in_one_arm".into());
 
     for count in [16, 64, 256] {
@@ -71,10 +75,12 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
             state.with_local(format!("stable_{index}"), crate::kernel::int32(index))
         });
         let mut root = RecordedStates::new();
-        root.insert(incidental.clone(), state.clone());
+        root.insert(shared_point.clone(), state.clone());
+        root.insert(target.clone(), state.clone());
         root.insert(mark.clone(), state.clone());
         let mut results = RecordedCallResults::default();
         results.insert(1, RetainedProgramValue::from(crate::kernel::int32(42)));
+        root.set_call_result_snapshot(&shared_point.clone().into(), Some(results.clone()));
         root.set_call_result_snapshot(&mark, Some(results));
         for index in 0..count {
             root.insert(
@@ -86,7 +92,7 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
             .clone()
             .with_local("join_value", crate::kernel::int32(7));
         let mut arm = root.clone();
-        arm.insert(target.clone(), state.clone());
+        arm.insert(private_point.clone(), state.clone());
         arm.insert(private_mark.clone(), state.clone());
         let common = arm.common_descendant(&root, &root).expect("common prefix");
 
@@ -102,8 +108,21 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
             common.get(&mark).unwrap()
         ));
         assert_eq!(records.get(&target), Some(&successor));
-        assert!(records.get(&incidental).is_none());
+        assert!(std::ptr::eq(
+            records.get(&shared_point).unwrap(),
+            common.get(&shared_point).unwrap()
+        ));
         assert!(records.get(&private_mark).is_none());
+        assert!(records.get(&private_point).is_none());
+        assert_eq!(
+            records
+                .call_results_at(&shared_point.clone().into())
+                .unwrap()
+                .get(&1)
+                .unwrap()
+                .old_form(),
+            &crate::kernel::int32(42)
+        );
         assert_eq!(
             records
                 .call_results_at(&mark)

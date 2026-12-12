@@ -5979,13 +5979,6 @@ pub enum SpecPredicateSnapshot {
     Recorded(Arc<ExecutionState>),
 }
 
-/// The source point and exact population ledger a predicate observation names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) struct PredicateSnapshotKey {
-    point: Option<program_point::ProgramPointId>,
-    ledger: Option<u64>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecProposition {
     IntegerComparison {
@@ -13029,8 +13022,6 @@ impl ExecutionState {
 #[derive(Clone)]
 pub(super) struct PredicateCountPermissions {
     pub(super) resources: Arc<ResourceContext>,
-    /// Where the snapshot was taken. This is source provenance only.
-    pub(super) point: Option<program_point::ProgramPointId>,
 }
 
 // Permissions justify observing the count but do not change its value. The

@@ -4695,6 +4695,14 @@ matched through checked equality closure at compatible types. State arguments
 remain exact. Use `reveal` to establish the equivalence between a predicate
 and its body at the written arguments.
 
+Pass a resource count to a predicate as an explicit `int32` argument.
+In `one(count(ticket(p)))` the caller reads the count and supplies its value.
+The same rule applies in `requires`, `ensures`, and `have`. A predicate body
+cannot read a resource count, even inside another call. Resource definitions
+can still use counts in their invariants
+(`mdtests/count_argument_to_a_contract_predicate.md`,
+`mdtests/predicate_rejects_implicit_population_count.md`).
+
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
 ensures still_sorted: sorted(p, n) by {
