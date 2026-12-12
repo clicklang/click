@@ -1236,7 +1236,7 @@ fn linear_execute_checks_the_branch_arm_refusal_program() {
     let source = mdtest.click_source.as_deref().unwrap();
     let linear = source.replace(
         "    branch {\n        true => {\n            step();\n            step();\n        }\n        false => {}\n    }\n",
-        "",
+        "    have 0 <= i;\n",
     );
     assert_ne!(
         linear, source,
