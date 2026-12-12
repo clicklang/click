@@ -3428,12 +3428,21 @@ impl StoredConditionTerm {
                 // A side orders as its view when it is a predicate word or a
                 // keyed leaf chain, and as its retained written input when it
                 // has one. A condition with another side keeps its memoized
-                // written operands unless a predicate word needs the views.
-                let word = |root: &KernelTerm| {
-                    PredicateWord::from_predicate_view(MachineOperandView::Shared(root)).is_some()
+                // written operands unless a predicate word other than an
+                // operator root without folds needs the views: such a root
+                // exports once into the memo rather than its other side on
+                // each read.
+                // `Some(true)` for a word that needs the views, `Some(false)`
+                // for a fold-free operator root, `None` for no word.
+                let predicate = |root: &KernelTerm| {
+                    PredicateWord::from_predicate_view(MachineOperandView::Shared(root)).map(
+                        |word| !matches!(word, PredicateWord::Arithmetic(root) if !root.has_machine_folds()),
+                    )
                 };
-                let keyed =
-                    |root: &KernelTerm| word(root) || PredicateWord::is_exact_leaf_chain(root);
+                let word = |root: &KernelTerm| predicate(root) == Some(true);
+                let keyed = |root: &KernelTerm| {
+                    predicate(root).is_some() || PredicateWord::is_exact_leaf_chain(root)
+                };
                 if let Some((operator, operands)) = root.machine_predicate_roots()
                     && (operands.iter().copied().any(word)
                         || operands.iter().copied().any(keyed)
@@ -5454,6 +5463,78 @@ mod leaf_identity_tests {
             assert_eq!(hashes[index], state.finish());
             for (other, expected) in written.iter().zip(orders[index]) {
                 assert_eq!(identity.cmp(other), expected);
+            }
+        }
+    }
+
+    /// A comparison of an operator side over compound children with a
+    /// variable or literal side reads its identity through the views without
+    /// a conversion, and orders and hashes as its written operands do.
+    #[test]
+    fn a_compound_side_against_a_keyed_side_reads_its_identity_without_export() {
+        use CompareRelation as Rel;
+        use MachineBinaryOp::{Add, Multiply};
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let x = || OldMachineTerm::var(Variable(10_994_200));
+        let y = || OldMachineTerm::var(Variable(10_994_201));
+        let wide = || OldMachineTerm::var(Variable(10_994_202));
+        let binary = |op, left, right| OldMachineTerm::written_binary(Ty::Int32, op, left, right);
+        let narrow = || OldMachineTerm::Cast {
+            spelling: crate::kernel::MachineCastSpelling::Generic,
+            from: Ty::Int64,
+            to: Ty::Int32,
+            value: Box::new(wide()),
+        };
+        let product = || binary(Add, binary(Multiply, x(), y()), OldMachineTerm::constant(1));
+        let not =
+            || OldMachineTerm::written_unary(Ty::Int32, MachineUnaryOp::BitwiseNot, product());
+        let samples = [
+            (Rel::LessThan, product(), x()),
+            (Rel::LessThan, product(), y()),
+            (Rel::Equal, product(), OldMachineTerm::constant(4)),
+            (
+                Rel::LessEqual,
+                OldMachineTerm::constant(4),
+                binary(Add, narrow(), x()),
+            ),
+            (Rel::Equal, binary(Add, narrow(), x()), y()),
+            (Rel::GreaterEqual, not(), x()),
+        ];
+        let conditions = samples.map(|(relation, left, right)| {
+            StoredConditionTerm::from_written_machine_comparison(
+                Ty::Int32,
+                relation,
+                [&left, &right],
+            )
+        });
+        let hash = |condition: &StoredConditionTerm| {
+            let mut state = DefaultHasher::new();
+            condition.hash(&mut state);
+            state.finish()
+        };
+        let roots = conditions
+            .each_ref()
+            .map(|condition| condition.root().expect("comparison root").clone());
+        let before = crate::omt_census::conversion_count();
+        let orders = conditions
+            .each_ref()
+            .map(|left| conditions.each_ref().map(|right| left.cmp(right)));
+        let hashes = conditions.each_ref().map(hash);
+        assert_eq!(crate::omt_census::conversion_count(), before);
+        assert!(roots.iter().all(|root| !root.has_machine_leaf_output()));
+        let written = conditions.each_ref().map(|condition| {
+            let (operator, operands) = condition
+                .written_machine_predicate_operands()
+                .expect("machine predicate");
+            ConditionIdentity::machine_predicate(operator, operands)
+        });
+        for (index, identity) in written.iter().enumerate() {
+            let mut state = DefaultHasher::new();
+            identity.hash(&mut state);
+            assert_eq!(hashes[index], state.finish(), "{index}");
+            for (other, expected) in written.iter().zip(orders[index]) {
+                assert_eq!(identity.cmp(other), expected, "{index}");
             }
         }
     }
