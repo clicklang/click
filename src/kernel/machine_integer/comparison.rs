@@ -788,7 +788,7 @@ fn condition_for_operand_views_in(
             return StoredConditionTerm::constant(result);
         }
     }
-    let (operands, atoms) = comparison_atoms(operands, false, true);
+    let (operands, atoms) = comparison_atoms(operands, false, true, false);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     let choices = operands.map(|operand| match operand {
@@ -848,6 +848,19 @@ fn condition_for_operand_views_in(
         }
         return condition;
     }
+    // A promoted variable stays its typed cast root: the native comparison
+    // built from the roots is the one its written word would build.
+    if !structural
+        && operands
+            .iter()
+            .any(|operand| matches!(operand, V::Shared(root) if is_promotion_atom(root)))
+        && operands.iter().all(|operand| match operand {
+            V::Old(_) => true,
+            V::Shared(root) => is_promotion_atom(root),
+        })
+    {
+        return StoredConditionTerm::machine_compare_views(format, relation, operands);
+    }
     if let [V::Old(left), V::Old(right)] = operands {
         let condition =
             StoredConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
@@ -901,7 +914,7 @@ pub(in crate::kernel) fn observation_reading(
         return None;
     }
     use crate::kernel::MachineOperandView as V;
-    let (operands, atoms) = comparison_atoms(operands, true, false);
+    let (operands, atoms) = comparison_atoms(operands, true, false, true);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     if operands.iter().all(|operand| match operand {
@@ -933,6 +946,7 @@ fn comparison_atoms(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     retain_literals: bool,
     typed_scalars: bool,
+    promotion_words: bool,
 ) -> (
     [crate::kernel::MachineOperandView<'_>; 2],
     [Option<OldMachineTerm>; 2],
@@ -986,19 +1000,19 @@ fn comparison_atoms(
             .or_else(|| {
                 // C promotions of narrow variables and signedness casts of
                 // words must file the same bound during source replay.
+                if !promotion_words || !is_promotion_atom(root) {
+                    return None;
+                }
                 let crate::kernel::KernelTermNode::MachineCast {
-                    encoding: crate::kernel::MachineCastSpelling::Generic,
                     source,
                     destination,
                     operand,
+                    ..
                 } = root.node()
                 else {
                     return None;
                 };
                 let sign_cast = crate::kernel::is_sign_cast32(*source, *destination);
-                if !sign_cast && !crate::kernel::is_narrow_widening32(*source, *destination) {
-                    return None;
-                }
                 let word = match operand.node() {
                     crate::kernel::KernelTermNode::Variable(variable) => {
                         OldMachineTerm::var(*variable)
@@ -3364,5 +3378,70 @@ mod address_word_identity_tests {
             ),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod promotion_atom_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelType, MachineCastSpelling, MachineIntegerType as Ty, Variable, VerificationSession,
+    };
+
+    /// A promoted variable kept as its typed cast root builds the native
+    /// comparison its written cast word builds, so lowering need not
+    /// construct the written word.
+    #[test]
+    fn a_typed_promotion_compares_as_its_written_word() {
+        let _session = VerificationSession::enter();
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_032_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            assert!(is_promotion_atom(&root));
+            let word = OldMachineTerm::machine_integer_cast(
+                source,
+                destination,
+                OldMachineTerm::var(variable),
+            );
+            let bound = OldMachineTerm::constant(7);
+            for relation in [
+                CompareRelation::LessThan,
+                CompareRelation::GreaterThan,
+                CompareRelation::Equal,
+            ] {
+                assert_eq!(
+                    condition_for_operand_views(
+                        destination,
+                        relation,
+                        [
+                            MachineOperandView::Shared(&root),
+                            MachineOperandView::Old(&bound)
+                        ],
+                    ),
+                    condition_for_operand_views(
+                        destination,
+                        relation,
+                        [
+                            MachineOperandView::Old(&word),
+                            MachineOperandView::Old(&bound)
+                        ],
+                    ),
+                    "{source:?} to {destination:?} {relation:?}"
+                );
+            }
+        }
     }
 }

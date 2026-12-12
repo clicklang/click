@@ -8217,14 +8217,22 @@ fn raise_kernel_term_dispatch(
             (KernelType::Program(ProgramType::Bool), word) => {
                 synthesize_bool_word(word, parameter_binding, state, bound_variables)?
             }
-            // Rewrites can retain an indexed load in the legacy scalar
-            // carrier. Its read point and address still name the same cell.
+            // A retained call has its own written signature and arguments.
+            // Its slot's machine format does not change that spelling.
+            (
+                _,
+                word @ (OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::PureFunctionApplication { .. }),
+            ) => raise_old_word(None, word, parameter_binding, state, bound_variables)?,
+            // A read with an opaque index can keep its native descriptor.
+            // Spell the retained cell directly instead of importing it again.
             (
                 KernelType::Program(ProgramType::Int32),
-                read @ OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Int32),
-            ) => raise_old_word(
-                Some(MachineIntegerType::Int32),
-                read,
+                OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Int32),
+            ) => synthesize_typed_word_read(
+                point,
+                cell,
+                ProgramType::Int32,
                 parameter_binding,
                 state,
                 bound_variables,
@@ -10976,7 +10984,7 @@ fn synthesize_cell_place(
     }
     // A rewritten cell address carries the masked word, with no pointer
     // domain to decode. Spell the load at that numerical address directly.
-    if value_type == ProgramType::UInt64
+    if matches!(value_type, ProgramType::UInt64 | ProgramType::Pointer)
         && let Some(word) = pointer.shared().integer_address_operand()
         && let Some((MachineIntegerType::UInt64, word)) = word.old_form().written_integer_operand()
         && matches!(word.binary(), Some((_, MachineBinaryOp::BitwiseAnd, _)))
@@ -12062,6 +12070,23 @@ fn raise_old_word(
         |cell_state| raise_old_word(format, term, parameter_binding, cell_state, bound_variables),
     ) {
         return held;
+    }
+    match term {
+        OldMachineTerm::PureFunctionApplication { .. } => {
+            return raise_machine_word_call(term.into(), parameter_binding, state, bound_variables);
+        }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => {
+            return synthesize_surface_call(
+                name,
+                arguments,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        _ => {}
     }
     let format = format.or_else(|| term.written_format_hint())?;
     let root = crate::kernel::KernelTermImport::default().machine(format, term);
@@ -13935,6 +13960,90 @@ fn state_call_result<'s>(
     Some(call_step_result(step))
 }
 
+/// Keep the cell address in scope while reading the complete representation
+/// at its recorded point. The cast restores the declared struct pointer type.
+fn synthesize_bound_nominal_cast_source(
+    value: &crate::kernel::Pointer,
+    pointee_struct: String,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let origin = value.complete_word_read_origin()?;
+    if !matches!(origin.displacement.view(), OffsetView::Constant(0)) {
+        return None;
+    }
+    let cell = synthesize_surface_pointer_expression(
+        &origin.defining_address,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    let cell_name = "cast_cell";
+    let source_name = "cast_source";
+    let read = synthesize_at_read_origin(&origin.point, state, |selected| {
+        let read =
+            synthesize_memory_load(SyntaxTerm::Binding(cell_name.into()), ProgramType::Pointer);
+        let point = selected.program_point();
+        let use_exact = point
+            .ordinary_typed_version(&origin.defining_address, ProgramType::Pointer)
+            .as_ref()
+            != Some(&origin.point)
+            && point.names_exact_read(&origin.point);
+        Some(if use_exact {
+            SyntaxTerm::Exact(Box::new(read))
+        } else {
+            read
+        })
+    })?;
+    let cast = synthesize_integer_pointer_cast(
+        SyntaxTerm::Binding(source_name.into()),
+        value.program_type(),
+        Some(pointee_struct),
+        None,
+        None,
+        false,
+    )?;
+    Some(SyntaxTerm::Let {
+        name: cell_name.into(),
+        click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+        value: Box::new(cell),
+        body: Box::new(SyntaxTerm::Let {
+            name: source_name.into(),
+            click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+            value: Box::new(read),
+            body: Box::new(cast),
+        }),
+    })
+}
+
+/// Name the domain of the complete pointer read independently of the word
+/// used as the address. The source type is the pointer cast's target type.
+fn synthesize_complete_pointer_read_domain(
+    origin: &crate::kernel::LoadedPointerView,
+    target_type: ProgramType,
+    exact: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    synthesize_at_read_origin(&origin.point, state, |selected| {
+        let (source, _) = synthesize_cell_place(
+            &origin.defining_address,
+            ProgramType::Pointer,
+            parameter_binding,
+            selected,
+            bound_variables,
+        )?;
+        let source = if exact && selected.program_point().names_exact_read(&origin.point) {
+            SyntaxTerm::Exact(Box::new(source))
+        } else {
+            source
+        };
+        synthesize_raw_pointer_view(source, target_type)
+    })
+}
+
 /// A pointer equality already fixes its operands' types. Preserve that type
 /// for arithmetic source operands, whose bare C `Add` otherwise carries no
 /// type for its named base and can be misprinted as integer arithmetic.
@@ -13998,6 +14107,44 @@ fn synthesize_pointer_equality_operand(
     }
     if let Some(field) = synthesize_pointer_model_field(value.address(), Some(value), state) {
         return Some(field);
+    }
+    // A rewrite can move an opaque pointer to a separate address. A proof
+    // binder or a pure pointer call can name the retained domain itself.
+    if !value.bounds_are_known()
+        && value.shared().node().qualifiers.is_none()
+        && value.shared().node().array.owner() == Some(value.provenance().shared())
+        && value.address() != value.provenance()
+        && match &value.provenance().base {
+            AddressBase::Symbolic(variable) => variable.algebraic_binder_index().is_some(),
+            AddressBase::PureFunctionApplication(application) => {
+                application.name() != "$integer-address"
+            }
+            _ => false,
+        }
+        && let Some(source) = synthesize_surface_pointer_expression(
+            value.provenance(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+        .and_then(|source| synthesize_raw_pointer_view(source, value.program_type()))
+    {
+        let word = if let Some(operand) = value.integer_cast_operand() {
+            operand
+                .old_form()
+                .written_integer_operand()
+                .and_then(|(_, word)| {
+                    raise_written_word(word, parameter_binding, state, bound_variables)
+                })
+        } else {
+            raise_integer_address(value.address(), parameter_binding, state, bound_variables)
+        };
+        if let Some(word) = word {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
     }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`, unless a C local holds exactly this conversion: the
@@ -14199,6 +14346,45 @@ fn synthesize_pointer_equality_operand(
                 arguments: vec![source, word],
             });
         }
+        if mask_on_left.is_none()
+            && let Some(class) = pointee_struct.as_ref()
+            && let Some(source) = synthesize_bound_nominal_cast_source(
+                value,
+                class.clone(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
+        // A masked cast can retain a complete read from a different cell.
+        // Its domain may come from a different point or an exact read at
+        // the point that supplied the ordinary numeric read.
+        if pointee_struct.is_none()
+            && mask_on_left.is_some()
+            && let Some((origin, numeric, numeric_cell)) = cast_reads
+            && origin.defining_address != *numeric_cell
+            && (origin.point.id() != numeric.id() || origin.point.is_exact_read())
+            && let Some(source) = synthesize_complete_pointer_read_domain(
+                origin,
+                target_type,
+                origin.point.is_exact_read(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+            && let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables)
+        {
+            return Some(SyntaxTerm::Call {
+                name: crate::surface::WITH_ADDRESS.into(),
+                arguments: vec![source, word],
+            });
+        }
         let cast = if let Some(origin) = &split_origin
             && state
                 .program_point()
@@ -14239,6 +14425,50 @@ fn synthesize_pointer_equality_operand(
             });
         }
         return cast.and_then(with_root_bounds);
+    }
+    if matches!(
+        value.address().base,
+        AddressBase::Symbolic(_) | AddressBase::ExternalArgument
+    ) && let Some(crate::kernel::effective_type::CAccessClass::Struct(class)) =
+        value.object_class()
+        && let Some(source) = synthesize_bound_nominal_cast_source(
+            value,
+            class.tag().into(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+        && let Some(address) =
+            raise_integer_address(value.address(), parameter_binding, state, bound_variables)
+    {
+        return Some(SyntaxTerm::Call {
+            name: crate::surface::WITH_ADDRESS.into(),
+            arguments: vec![source, address],
+        });
+    }
+    // A binder or pure call can name the rewritten address of a pointer
+    // whose domain still comes from a complete memory read.
+    if matches!(
+        value.address().base,
+        AddressBase::PureFunctionApplication(_) | AddressBase::Symbolic(_)
+    ) && value.shared().node().qualifiers.is_none()
+        && let Some(origin) = value.complete_word_read_origin()
+        && matches!(origin.displacement.view(), OffsetView::Constant(0))
+        && let Some(word) =
+            raise_integer_address(value.address(), parameter_binding, state, bound_variables)
+        && let Some(source) = synthesize_complete_pointer_read_domain(
+            &origin,
+            value.program_type(),
+            false,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(SyntaxTerm::Call {
+            name: crate::surface::WITH_ADDRESS.into(),
+            arguments: vec![source, word],
+        });
     }
     let address_read = value
         .address()

@@ -5955,9 +5955,10 @@ impl<'a> TermRewrite<'a> {
                     MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
                         .ok()
                         .map(ProgramValue::UInt64),
-                    MachineIntegerType::Int16 | MachineIntegerType::UInt16 => {
-                        ProgramValue::from_narrow_root(&root)
-                    }
+                    MachineIntegerType::Int8
+                    | MachineIntegerType::UInt8
+                    | MachineIntegerType::Int16
+                    | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&root),
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                         ProgramValue::from_word32_root(&root)
                     }
@@ -6173,7 +6174,6 @@ impl<'a> TermRewrite<'a> {
                 // the retained pointer that address with its original domain.
                 if mapped.address() != v.address()
                     && !v.is_wide()
-                    && v.shared().node().qualifiers.is_none()
                     && v.complete_word_read_origin().is_some_and(|origin| {
                         matches!(origin.displacement.view(), OffsetView::Constant(0))
                     })
@@ -6183,10 +6183,19 @@ impl<'a> TermRewrite<'a> {
                         .integer_address_word()
                         .and_then(MachineOperandView::integer_address)
                         .and_then(|address| address.borrow_written_address())
-                    && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
-                    && matches!(address.offset.view(), OffsetView::Constant(0))
+                    && ((matches!(
+                        v.object_class(),
+                        Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+                    ) && matches!(
+                        address.base,
+                        AddressBase::Symbolic(_) | AddressBase::ExternalArgument
+                    )) || (v.shared().node().qualifiers.is_none()
+                        && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
+                        && matches!(address.offset.view(), OffsetView::Constant(0))))
                 {
-                    let address = address.with_offset(mapped.address().offset.clone());
+                    let offset =
+                        AddressOffset::add(address.offset.clone(), mapped.address().offset.clone());
+                    let address = address.with_offset(offset);
                     mapped = mapped.with_address(address);
                 }
                 if retain_view && let Some((from, _)) = shifted_source {
@@ -7619,6 +7628,18 @@ impl<'a> TermRewrite<'a> {
                     return exhausted_pointer();
                 };
                 let word = rewritten.integer_address_operand();
+                // A displaced direct projection keeps the underlying
+                // binder address and adds the written byte displacement.
+                if !matches!(offset.view(), OffsetView::Constant(0))
+                    && let Some(address) = rewritten
+                        .integer_address_word()
+                        .and_then(MachineOperandView::integer_address)
+                        .and_then(|address| address.borrow_written_address())
+                    && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
+                {
+                    self.changed = true;
+                    return address.with_offset(AddressOffset::add(address.offset.clone(), offset));
+                }
                 Some(
                     if let Some((MachineIntegerType::UInt64, read)) =
                         word.and_then(RetainedProgramValue::written_machine_read)
@@ -15639,6 +15660,58 @@ mod pointer_integer_rewrite_tests {
         };
         assert_eq!(left, &replacement);
         assert_eq!(right.id(), sibling.operand_root().id());
+    }
+
+    #[test]
+    fn byte_values_keep_their_shared_rewritten_root() {
+        let _session = VerificationSession::enter();
+        for (format, id) in [
+            (MachineIntegerType::Int8, 1_007_600),
+            (MachineIntegerType::UInt8, 1_007_610),
+        ] {
+            let word = |id| {
+                KernelTerm::variable(
+                    KernelType::Program(MachineIntegerType::Int32.program_type()),
+                    Variable(id),
+                )
+            };
+            let (source, other) = (word(id), word(id + 1));
+            let replacement = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 7);
+            let narrowed = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::Int32,
+                format,
+                source.clone(),
+            );
+            let value = ProgramValue::from_narrow_root(&narrowed).unwrap();
+            let mut absent = TermRewrite::for_bits(
+                MachineOperandView::Shared(&other),
+                MachineOperandView::Shared(&replacement),
+            );
+            assert_eq!(absent.value(&value), value);
+            assert!(!absent.replaced_anything());
+            assert_eq!(absent.refusal(), None);
+
+            let mut rewrite = TermRewrite::for_bits(
+                MachineOperandView::Shared(&source),
+                MachineOperandView::Shared(&replacement),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let rewritten = rewrite.value(&value);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(rewrite.replaced_anything());
+            assert_eq!(rewrite.refusal(), None);
+            let (actual, MachineOperandView::Shared(root)) =
+                rewritten.written_integer_operand().unwrap()
+            else {
+                panic!("expected a retained byte root");
+            };
+            assert_eq!(actual, format);
+            assert_eq!(
+                MachineOperandView::Shared(root).written_literal_bits(),
+                Some((format, 7))
+            );
+        }
     }
 
     #[test]

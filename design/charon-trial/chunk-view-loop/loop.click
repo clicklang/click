@@ -29,7 +29,7 @@ fn walk(bytes: &[u8]) -> u32 {
                 );
                 have to_integer(16u64 - iter.v.len()) < 16;
                 have (bytes.as_ptr() + (16u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((16u64 - iter.v.len()) + 4u64);
-                mark taken;
+                let taken = loop(0).head;
                 step_until(assignment(_byte, 0).entry);
                 have chunk.as_ptr() == bytes.as_ptr() + (16u64 - at(taken, iter.v.len()));
                 have chunk.len() == 4u64;

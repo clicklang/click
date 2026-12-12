@@ -19,7 +19,7 @@ fn last_index(bytes: &[u8]) -> usize {
         invariant iter.count != 0u64 implies last == iter.count - 1u64;
         maintain by {
             if 0u64 < iter.len() {
-                mark taken;
+                let taken = loop(0).head;
                 have to_integer(iter.count) < to_integer(bytes.len());
                 have to_integer(iter.count) + 1 <= to_integer(bytes.len());
                 have to_integer(iter.count) + 1 <= 18446744073709551615;
@@ -65,7 +65,7 @@ fn last_pair(words: &[u16]) -> u32 {
         invariant value <= 65535u32;
         maintain by {
             if 0u64 < iter.len() {
-                mark taken;
+                let taken = loop(0).head;
                 have to_integer(iter.count) < to_integer(words.len());
                 have to_integer(iter.count) + 1 <= to_integer(words.len());
                 have to_integer(iter.count) + 1 <= 18446744073709551615;
@@ -104,7 +104,7 @@ fn last_entry(words: &[u16]) -> u32 {
         invariant value <= 65535u32;
         maintain by {
             if 0u64 < iter.len() {
-                mark taken;
+                let taken = loop(0).head;
                 have to_integer(iter.count) < to_integer(words.len());
                 have to_integer(iter.count) + 1 <= to_integer(words.len());
                 have to_integer(iter.count) + 1 <= 18446744073709551615;

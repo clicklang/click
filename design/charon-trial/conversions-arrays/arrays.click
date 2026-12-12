@@ -20,7 +20,7 @@ fn guarded_array(value: &mut i32, x: u16) -> u32 {
     step_until(call(Guard_drop, 0).entry);
     have guard.slot == value by { close(); }
     have guard.saved == old(value[0]) by { close(); }
-    mark before_drop;
+    let before_drop = call(Guard_drop, 0).entry;
     step(Guard_drop);
     have guard.slot == value by { close(); }
     have guard.slot[0] == at(before_drop, guard.saved) by { close(); }

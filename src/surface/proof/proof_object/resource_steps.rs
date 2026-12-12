@@ -2588,17 +2588,9 @@ impl<'a> Proof<'a> {
 
         let mut execution = self.observation_execution();
         let at_frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
-        let mut resource = self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
-        if let Some(result) = view.fixed_state.result {
-            resource = crate::surface::verification::substitute_resource_clause_for_summary(
-                &resource,
-                &BTreeMap::from([(
-                    "result".to_string(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(result.to_stored())),
-                )]),
-            )
-            .map_err(|message| self.step_error(message))?;
-        }
+        // The fixed state's `result` is bound in lowering, not written into
+        // the clause.
+        let resource = self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
         let mut locals = self.state().locals().clone();
         let mut fixed_state_derivations = Default::default();
         let (before, source, events, spellings, derivations) = match &mut execution {
@@ -2632,6 +2624,7 @@ impl<'a> Proof<'a> {
             &resource,
             view.parameter_binding,
             before.clone(),
+            view.fixed_state.result,
             self.facts().clone(),
             &source,
             &events,
@@ -3240,16 +3233,8 @@ impl<'a> Proof<'a> {
                 self.step_error("outcome resource `unfold` requires a focused outcome goal")
             );
         };
-        let resource = crate::surface::verification::substitute_resource_clause_for_summary(
-            resource,
-            &BTreeMap::from([(
-                "result".to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    goal.data.core.result.clone(),
-                )),
-            )]),
-        )
-        .map_err(|message| self.step_error(message))?;
+        // The outcome's `result` is bound in lowering, not written into the
+        // clause.
         let branch_state = &self.focused_branch().expect("focused branch exists").state;
         let mut execution =
             branch_state.execution.as_deref().cloned().ok_or_else(|| {
@@ -3264,6 +3249,7 @@ impl<'a> Proof<'a> {
             source_resource,
             context.parameter_binding(),
             (*before).clone(),
+            Some(FixedStateResult::Retained(&goal.data.core.result)),
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
