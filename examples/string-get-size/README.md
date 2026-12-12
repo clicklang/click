@@ -17,9 +17,15 @@ join that keeps only `1000 <= divisor <= 1024`, and its bounds are stated in
 Integer form, so one proof covers both divisors. The binary remainder
 conversion, the rounding read `rounding[j]`, the carry, and the `.%03u`
 fraction string `tmp` each rejoin through a `branch` or proof `if` interface;
-`tmp` is exported as a C string of length `tmp_len(j)`. Only the final
-`snprintf`, which prints a different literal for each unit and flag, splits
-into its 76 cases.
+`tmp` is exported as a C string of length `tmp_len(j)`. The two ways to reach a size
+of zero share one proof after the block-size check.
+
+The final `snprintf` has eight cases for zero and 76 for nonzero sizes.
+Each case supplies the fraction, separator, unit and trailing letter with
+their lengths. The shared `format_plan` tactic checks the format, bounds
+the output length and proves that each selected string has a terminator
+and defined bytes. The `fraction_plan` tactic handles the earlier
+`.%03u` call that writes the temporary buffer.
 
 It verifies in about a minute, so it runs in the nightly example suite.
 Run `click verify string_get_size.click` in this directory. See `SOURCE.md`
