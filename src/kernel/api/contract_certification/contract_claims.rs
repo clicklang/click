@@ -1454,26 +1454,6 @@ fn prepare_closing_path(
         }
     };
     if !exceptional {
-        {
-            match crate::kernel::functions::check_acquired_control_member_effects(
-                &entry_state,
-                raw_exit_state,
-                function.contract_interface(),
-                &assumptions,
-                &mut budget,
-            ) {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    return Err(ContractPathPreparationFailure::runtime(
-                        error.to_string(),
-                        error,
-                    ));
-                }
-                Err(limit) => {
-                    return Err(ContractPathPreparationFailure::stopped(limit));
-                }
-            }
-        }
         match crate::kernel::functions::check_wildcard_consumption_at_return(
             &entry_state,
             raw_exit_state,
@@ -1552,6 +1532,26 @@ fn prepare_closing_path(
             value,
             function.return_type(),
         );
+    }
+    if !exceptional {
+        match crate::kernel::functions::check_acquired_control_member_effects(
+            &entry_state,
+            &post_state,
+            function.contract_interface(),
+            &assumptions,
+            &mut budget,
+        ) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                return Err(ContractPathPreparationFailure::runtime(
+                    error.to_string(),
+                    error,
+                ));
+            }
+            Err(limit) => {
+                return Err(ContractPathPreparationFailure::stopped(limit));
+            }
+        }
     }
     // A named predicate returned by a verified call is an opaque certified
     // execution fact. Reconstruct its registered body at the enclosing

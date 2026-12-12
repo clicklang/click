@@ -2298,7 +2298,7 @@ fn execute_function_paths(
                         resource_transfer,
                         &argument_values,
                         true,
-                        &[],
+                        None,
                         budget,
                     )?
                 } else if function_changes_declared_resource_quantities(function) {
@@ -18594,7 +18594,7 @@ pub(super) fn function_return_resources_definitionally_established(
     ) || !matches!(
         check_acquired_control_member_effects(
             &entry.resource_view,
-            return_state,
+            &post_state,
             function.contract_interface(),
             &assumptions,
             &mut budget,
@@ -23117,6 +23117,11 @@ fn function_outcome_from_body_changing_quantities(
     ))
 }
 
+struct ContractPopulationExit<'a> {
+    entry: &'a ExecutionState,
+    produced_members: &'a [&'a ResourceSpec],
+}
+
 #[allow(clippy::too_many_arguments)]
 fn function_outcome_from_body_with_resource_transfer(
     caller_state: &ExecutionState,
@@ -23127,7 +23132,7 @@ fn function_outcome_from_body_with_resource_transfer(
     transfer: &FunctionResourceTransfer,
     argument_values: &[impl ContractArgumentValue],
     reestablish_population_invariants: bool,
-    produced_members: &[&ResourceSpec],
+    population_exit: Option<ContractPopulationExit<'_>>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<(
     FunctionOutcome,
@@ -23304,6 +23309,19 @@ fn function_outcome_from_body_with_resource_transfer(
     let output_resource_state = with_contract_argument_views(&state, function, argument_values);
     let entry_resource_state =
         with_contract_argument_views(caller_state, function, argument_values);
+    if !exceptional
+        && let Some(check) = &population_exit
+        && let Err(error) = check_acquired_control_member_effects(
+            check.entry,
+            &output_resource_state,
+            function.contract_interface(),
+            assumptions,
+            budget,
+        )?
+    {
+        return Ok((FunctionOutcome::RuntimeError(error), obligations, None));
+    }
+    let produced_members = population_exit.map_or(&[][..], |check| check.produced_members);
     // Share the exact checked occurrence with return construction. In
     // particular old(...) reads entry memory while result and current
     // expressions use the published return and contract argument views.
@@ -23552,74 +23570,65 @@ pub(crate) fn check_acquired_control_member_effects(
         return Ok(Ok(()));
     };
     let acquired = after.opaque_imports_since(before);
-    // The caller lends exactly the declared members' populations. Each must be
-    // one whose control this body acquired, never an unrelated anchor.
-    let declared_members = if authority_mutex_member_helper_contract(interface) {
-        locked_helper_member_effects(interface).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    for (_, member) in declared_members {
+    // Check each declared occurrence against the same contract views as
+    // ordinary return resources. In particular, only outputs can use result.
+    let locked_helper = authority_mutex_member_helper_contract(interface);
+    let mut declarations = Vec::new();
+    for spec in interface
+        .resource_requires()
+        .iter()
+        .filter(|spec| spec.role() == ResourceTransferRole::Consume)
+        .chain(
+            interface
+                .resource_ensures()
+                .iter()
+                .filter(|spec| spec.role() == ResourceTransferRole::Produce),
+        )
+    {
+        let ResourceTerm::Composite { name, .. } = spec.term() else {
+            continue;
+        };
+        if !locked_helper
+            && !acquired
+                .iter()
+                .any(|description| description.family() == name)
+        {
+            continue;
+        }
+        let produce = spec.role() == ResourceTransferRole::Produce;
         let fact = match evaluate_function_resource_spec_with_entry(
             entry,
-            entry,
-            member,
+            if produce { exit } else { entry },
+            spec,
             assumptions,
             budget,
         )? {
             Ok(fact) => fact,
             Err(error) => return Ok(Err(error)),
         };
-        let governed = match fact.resource() {
-            Resource::Composite { name, arguments } => acquired.iter().any(|description| {
-                description.family() == name && description.arguments() == arguments
-            }),
-            _ => false,
-        };
-        if !governed {
+        if locked_helper
+            && !matches!(fact.resource(), Resource::Composite { name, arguments }
+            if acquired.iter().any(|description| description.family() == name && description.arguments() == arguments))
+        {
             return Ok(Err(RuntimeError::FunctionContract(
                 "a locked helper's member must belong to the population whose control it acquires"
                     .into(),
             )));
         }
+        declarations.push((produce, fact));
     }
     for description in acquired {
         let mut declared = None;
-        for (produce, spec) in interface
-            .resource_requires()
-            .iter()
-            .filter(|spec| spec.role() == ResourceTransferRole::Consume)
-            .map(|spec| (false, spec))
-            .chain(
-                interface
-                    .resource_ensures()
-                    .iter()
-                    .filter(|spec| spec.role() == ResourceTransferRole::Produce)
-                    .map(|spec| (true, spec)),
-            )
-        {
-            let ResourceTerm::Composite { name, .. } = spec.term() else {
+        for (produce, fact) in &declarations {
+            let Resource::Composite { name, arguments } = fact.resource() else {
                 continue;
             };
             if name != description.family() {
                 continue;
             }
-            let fact = match evaluate_function_resource_spec_with_entry(
-                entry,
-                entry,
-                spec,
-                assumptions,
-                budget,
-            )? {
-                Ok(fact) => fact,
-                Err(error) => return Ok(Err(error)),
-            };
-            let Resource::Composite { arguments, .. } = fact.resource() else {
-                continue;
-            };
             if arguments != description.arguments()
                 || fact.owned_quantity() != Some(1)
-                || declared.replace(produce).is_some()
+                || declared.replace(*produce).is_some()
             {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
                     "a helper that acquires the control of {}(...) supports one produced or consumed member",
@@ -23943,7 +23952,14 @@ fn contract_exit_outcome_with_boundary_transfer(
             }
         }
     }
-    if let StatementOutcome::Return { state, .. } = &outcome
+    let transfer_at_return = !produced_members.is_empty()
+        || function_needs_outcome_resource_transfer(function)
+        || function_changes_declared_resource_quantities(function)
+            && contract_reaches_population(function.contract_interface());
+    // Even a body without an output transfer must account for changes
+    // under acquired control. There are no produced members to bind here.
+    if !transfer_at_return
+        && let StatementOutcome::Return { state, .. } = &outcome
         && let Err(error) = check_acquired_control_member_effects(
             &callee_state,
             state,
@@ -23975,11 +23991,7 @@ fn contract_exit_outcome_with_boundary_transfer(
     // A quantity change that reaches a population
     // crosses the checked resource transfer; any other contract keeps the
     // ordinary exit, which returns the body's own resources.
-    if !produced_members.is_empty()
-        || function_needs_outcome_resource_transfer(function)
-        || function_changes_declared_resource_quantities(function)
-            && contract_reaches_population(function.contract_interface())
-    {
+    if transfer_at_return {
         function_outcome_from_body_with_resource_transfer(
             caller_state,
             function,
@@ -23989,7 +24001,10 @@ fn contract_exit_outcome_with_boundary_transfer(
             transfer,
             &argument_values,
             true,
-            &produced_members,
+            Some(ContractPopulationExit {
+                entry: &callee_state,
+                produced_members: &produced_members,
+            }),
             budget,
         )
         .map(Ok)
@@ -24205,7 +24220,7 @@ pub(super) fn apply_verified_contract_resource_transition(
                 &transfer,
                 &argument_values,
                 false,
-                &[],
+                None,
                 budget,
             )
         },
