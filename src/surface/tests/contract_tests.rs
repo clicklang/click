@@ -3903,7 +3903,7 @@ fn an_integer_model_field_raises_as_its_field() {
 /// value after the fold consumed it.
 #[test]
 fn a_moved_model_field_raises_as_the_field_it_was_moved_to() {
-    let lines = model_field_audit_lines("mdtests/stored_pointer_child_survives_resource_unfold.md");
+    let lines = mdtest_audit_lines("mdtests/stored_pointer_child_survives_resource_unfold.md");
     assert!(
         lines
             .iter()
@@ -3919,7 +3919,7 @@ fn a_moved_model_field_raises_as_the_field_it_was_moved_to() {
 /// first call minted while the bare `model.total` names the new one.
 #[test]
 fn a_reassigned_model_field_raises_where_it_was_minted() {
-    let lines = model_field_audit_lines(
+    let lines = mdtest_audit_lines(
         "mdtests/a_model_field_reassigned_after_its_call_is_read_where_minted.md",
     );
     assert!(
@@ -3931,7 +3931,19 @@ fn a_reassigned_model_field_raises_where_it_was_minted() {
     assert_every_record_round_trips(&lines);
 }
 
-fn model_field_audit_lines(fixture: &str) -> Vec<String> {
+#[test]
+fn indexed_reads_through_pointer_calls_round_trip() {
+    let lines = mdtest_audit_lines("mdtests/enumerate_defined_through_pointer_call.md");
+    // Signed and unsigned indices, plus an index also passed to the call.
+    let reads = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(2) == Some("forall/implies/MemoryReadDefined"))
+        .count();
+    assert_eq!(reads, 3, "expected all three quantified reads: {lines:#?}");
+    assert_every_record_round_trips(&lines);
+}
+
+fn mdtest_audit_lines(fixture: &str) -> Vec<String> {
     let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
     let programs = programs
         .iter()

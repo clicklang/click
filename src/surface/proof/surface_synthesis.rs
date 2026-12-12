@@ -16109,10 +16109,10 @@ fn synthesize_surface_pointer_expression_routes(
             )),
         });
     }
-    // A loaded base's wide displacement carries the index's signedness.
+    // A pointer's wide displacement carries the index's signedness.
     // Use the unsigned spelling of a read before it defaults to int64.
-    let raise_loaded_index = |index: &pointer_indices::SourceIndex,
-                              displacement: &AddressOffset| {
+    let raise_pointer_index = |index: &pointer_indices::SourceIndex,
+                               displacement: &AddressOffset| {
         let operand = index.operand_view();
         if matches!(
             displacement.view(),
@@ -16136,9 +16136,58 @@ fn synthesize_surface_pointer_expression_routes(
         let origin = pointer.with_offset(AddressOffset::constant(0));
         let width = value_type.pointee_type()?.byte_width();
         let index = synthesis_element_index(pointer, &origin, width)?;
-        let index = raise_loaded_index(&index, &read.displacement)?;
+        let index = raise_pointer_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
+    // Loads and pure calls both name a typed base. Prefer the declared
+    // pointee width so a plain index does not introduce a byte-view cast.
+    let raise_displaced_base = |base: SyntaxTerm, spelled_type: ProgramType| {
+        if matches!(pointer.offset.view(), OffsetView::Constant(0)) {
+            return Some(base);
+        }
+        let origin = pointer.with_offset(AddressOffset::constant(0));
+        // Element arithmetic at the declaration's pointee width.
+        if let Some(width) = spelled_type
+            .pointee_type()
+            .map(ProgramType::byte_width)
+            .filter(|width| *width != 0)
+            && let Some(index) = synthesis_element_index(pointer, &origin, width)
+        {
+            let index = raise_pointer_index(&index, &pointer.offset)?;
+            return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
+        }
+        // The address holds a byte displacement: a constant one is
+        // `byte_offset`, and a scaled index steps a pointer of its stride.
+        if let OffsetView::Constant(bytes) = pointer.offset.view() {
+            return synthesize_byte_offset(base, u32::try_from(bytes).ok()?);
+        }
+        let stride = match pointer.offset.view() {
+            OffsetView::Int32Scaled { byte_width, .. }
+            | OffsetView::Int64Scaled { byte_width, .. } => byte_width,
+            _ => return None,
+        };
+        let stride_type = match stride {
+            1 => ProgramType::UInt8Pointer,
+            2 => ProgramType::UInt16Pointer,
+            4 => ProgramType::UInt32Pointer,
+            8 => ProgramType::UInt64Pointer,
+            16 => ProgramType::UInt128Pointer,
+            _ => return None,
+        };
+        let index = synthesis_element_index(pointer, &origin, stride as u32)?;
+        let index = raise_pointer_index(&index, &pointer.offset)?;
+        // A symbolic member offset is a byte displacement inside the
+        // loaded object's view. Retype the pointer without widening it.
+        let base = if stride_type == ProgramType::UInt8Pointer
+            && crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset).is_some()
+        {
+            synthesize_observation_operand(base, ProgramType::Pointer)?
+        } else {
+            base
+        };
+        let base = synthesize_observation_operand(base, stride_type)?;
+        Some(SyntaxTerm::Add(Box::new(base), Box::new(index)))
+    };
     // A pointer load nested in an address has no type of its own: it raises
     // through the place that names it (field, static slot, parameter), at
     // that declaration's type, object or function pointer, or as
@@ -16154,54 +16203,7 @@ fn synthesize_surface_pointer_expression_routes(
             state,
             bound_variables,
         )?;
-        if matches!(read.displacement.view(), OffsetView::Constant(0)) {
-            return Some(base);
-        }
-        let origin = pointer.with_offset(AddressOffset::constant(0));
-        // Element arithmetic at the declaration's pointee width.
-        if let Some(width) = spelled_type
-            .pointee_type()
-            .map(ProgramType::byte_width)
-            .filter(|width| *width != 0)
-            && let Some(index) = synthesis_element_index(pointer, &origin, width)
-        {
-            let index = raise_loaded_index(&index, &read.displacement)?;
-            return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
-        }
-        // The address holds a byte displacement: a constant one is
-        // `byte_offset`, and a scaled index steps a pointer of its stride.
-        if let OffsetView::Constant(bytes) = read.displacement.view() {
-            return synthesize_byte_offset(base, u32::try_from(bytes).ok()?);
-        }
-        let stride = match read.displacement.view() {
-            OffsetView::Int32Scaled { byte_width, .. }
-            | OffsetView::Int64Scaled { byte_width, .. } => byte_width,
-            _ => return None,
-        };
-        // `read.displacement` is the pointer's offset from its load base,
-        // the same offset `synthesis_element_index` divides by
-        // the stride below: the load base is the undisplaced `origin`.
-        let stride_type = match stride {
-            1 => ProgramType::UInt8Pointer,
-            2 => ProgramType::UInt16Pointer,
-            4 => ProgramType::UInt32Pointer,
-            8 => ProgramType::UInt64Pointer,
-            16 => ProgramType::UInt128Pointer,
-            _ => return None,
-        };
-        let index = synthesis_element_index(pointer, &origin, stride as u32)?;
-        let index = raise_loaded_index(&index, &read.displacement)?;
-        // A symbolic member offset is a byte displacement inside the
-        // loaded object's view. Retype the pointer without widening it.
-        let base = if stride_type == ProgramType::UInt8Pointer
-            && crate::kernel::SymbolicLayoutName::field_displacement(&read.displacement).is_some()
-        {
-            synthesize_observation_operand(base, ProgramType::Pointer)?
-        } else {
-            base
-        };
-        let base = synthesize_observation_operand(base, stride_type)?;
-        return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
+        return raise_displaced_base(base, spelled_type);
     }
     if matches!(
         pointer.offset.view(),
@@ -16222,23 +16224,29 @@ fn synthesize_surface_pointer_expression_routes(
         )?;
         let base = synthesize_memory_load(cell, ProgramType::UInt8Pointer);
         let index = synthesis_element_index(pointer, &origin, 1)?;
-        let index = raise_loaded_index(&index, &read.displacement)?;
+        let index = raise_pointer_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
     // A pointer a pure function returns is that call: its base retains the
     // function and the arguments it was applied to. A kernel-internal
     // function (`$...`) has no Surface spelling.
-    if let (AddressBase::PureFunctionApplication(application), OffsetView::Constant(0)) =
-        (&pointer.base, pointer.offset.view())
+    if let AddressBase::PureFunctionApplication(application) = &pointer.base
         && !application.name().starts_with('$')
-    {
-        return synthesize_surface_call(
+        && let Some(base) = synthesize_surface_call(
             application.name(),
             application.arguments(),
             parameter_binding,
             state,
             bound_variables,
-        );
+        )
+    {
+        let ty = match application.declared().get() {
+            Some(crate::kernel::KernelType::Program(ty)) => *ty,
+            _ => ProgramType::Pointer,
+        };
+        if let Some(pointer) = raise_displaced_base(base, ty) {
+            return Some(pointer);
+        }
     }
     if let Some(region) = SYNTHESIS_RECORDED_POINTS
         .with(|points| points.borrow().as_ref()?.read_event_naming_pointer(pointer))
