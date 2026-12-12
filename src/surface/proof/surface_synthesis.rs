@@ -3868,16 +3868,28 @@ fn synthesize_surface_bool_unaudited(
         {
             return Some(name.reference());
         }
-        return raise_old_word(
-            Some(MachineIntegerType::UInt8),
-            &OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                crate::kernel::StoredConditionTerm::variable(*variable),
-            ),
+        // An unbound boolean variable is spelled by the holding that names
+        // its byte. Its kernel term is the cast of this same variable, which
+        // raises back through this branch, so it is never imported here.
+        let byte = OldMachineTerm::bool_cast_stored(
+            MachineIntegerType::UInt8,
+            crate::kernel::StoredConditionTerm::variable(*variable),
+        );
+        return synthesize_bitvector_holding(
+            MachineOperandView::Old(&byte),
             parameter_binding,
             state,
-            bound_variables,
-        );
+            |cell_state| {
+                raise_old_word(
+                    Some(MachineIntegerType::UInt8),
+                    &byte,
+                    parameter_binding,
+                    cell_state,
+                    bound_variables,
+                )
+            },
+        )
+        .flatten();
     }
     if let Some((format, operation, operands)) = view.overflow() {
         return synthesize_written_overflow_bool(
