@@ -2103,6 +2103,17 @@ impl SharedMachineIntegerTerm {
             .intern(key, fingerprint, operand)
     }
 
+    /// The address a numeric observation of `p as uint64` retains, as stored.
+    pub(crate) fn observed_address(&self) -> Option<&SharedAddress> {
+        match &self.0.operand {
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Address(address, _),
+                ..
+            } => Some(address),
+            _ => None,
+        }
+    }
+
     /// The address this observation retains for a written `p as uint64`.
     pub(crate) fn written_address(&self) -> Option<Address> {
         match &self.0.operand {
