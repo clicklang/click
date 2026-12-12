@@ -7400,8 +7400,8 @@ fn subobject_bounds_proven(
         pointer,
         bytes,
         bounds.start(),
-        &OldMachineTerm::constant(0),
-        bounds.width(),
+        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::assumptions::RangeBound::Old(bounds.width()),
         1,
     )
 }
