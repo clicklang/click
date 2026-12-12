@@ -6952,119 +6952,28 @@ fn connective_bool_value_paths(
     }]))
 }
 
-pub(in crate::kernel) fn evaluate_program_logical_and_paths(
-    state: &ExecutionState,
-    left: &ProgramExpression,
-    right: &ProgramExpression,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<ExpressionPath>> {
-    if super::ConditionValueScope::is_active()
-        && let Some(paths) =
-            connective_bool_value_paths(state, left, right, assumptions, budget, |left, right| {
-                KernelTerm::boolean_if([left, right, KernelTerm::boolean_literal(false)])
-            })?
-    {
-        return Ok(paths);
-    }
-    let mut paths = Vec::new();
-    for left_path in evaluate_retained_condition_paths(state, left, assumptions, budget)? {
-        match left_path.outcome {
-            ExpressionOutcome::Value(left_value) => {
-                for left_truthiness in retained_program_truthiness_paths(
-                    left_value,
-                    left_path.facts,
-                    left_path.obligations,
-                    assumptions,
-                ) {
-                    if !left_truthiness.is_true {
-                        paths.push(ExpressionPath {
-                            outcome: ExpressionOutcome::Value(int32(0)),
-                            facts: left_truthiness.facts,
-                            obligations: left_truthiness.obligations,
-                        });
-                        continue;
-                    }
-
-                    let right_assumptions = assumptions_with_path_context(
-                        assumptions,
-                        &left_truthiness.facts,
-                        &left_truthiness.obligations,
-                    );
-                    for mut right_path in evaluate_conditional_operand(|| {
-                        evaluate_retained_condition_paths(state, right, &right_assumptions, budget)
-                    })? {
-                        guard_conditional_arithmetic(
-                            &left_truthiness.facts,
-                            &mut right_path.obligations,
-                        );
-                        let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                            &left_truthiness.facts,
-                            &left_truthiness.obligations,
-                            &right_path.facts,
-                            &right_path.obligations,
-                            assumptions,
-                        ) else {
-                            continue;
-                        };
-
-                        match right_path.outcome {
-                            ExpressionOutcome::Value(value) => {
-                                paths.extend(retained_truthiness_as_program_int32_paths(
-                                    value,
-                                    facts,
-                                    obligations,
-                                    assumptions,
-                                ))
-                            }
-                            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                                paths.push(ExpressionPath {
-                                    outcome: ExpressionOutcome::UndefinedBehavior(
-                                        undefined_behavior,
-                                    ),
-                                    facts,
-                                    obligations,
-                                })
-                            }
-                            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                                outcome: ExpressionOutcome::RuntimeError(error),
-                                facts,
-                                obligations,
-                            }),
-                        }
-                    }
-                }
-            }
-            ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
-                paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                    facts: left_path.facts,
-                    obligations: left_path.obligations,
-                })
-            }
-            ExpressionOutcome::RuntimeError(error) => paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::RuntimeError(error),
-                facts: left_path.facts,
-                obligations: left_path.obligations,
-            }),
-        }
-    }
-
-    budget.check_path_width(paths.len())?;
-    Ok(paths)
+pub(super) enum LogicalConnective {
+    And,
+    Or,
 }
 
-pub(in crate::kernel) fn evaluate_program_logical_or_paths(
+pub(super) fn evaluate_program_logical_paths(
+    op: LogicalConnective,
     state: &ExecutionState,
     left: &ProgramExpression,
     right: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
+    let short_circuit = matches!(op, LogicalConnective::Or);
     if super::ConditionValueScope::is_active()
         && let Some(paths) =
             connective_bool_value_paths(state, left, right, assumptions, budget, |left, right| {
-                KernelTerm::boolean_if([left, KernelTerm::boolean_literal(true), right])
+                let result = KernelTerm::boolean_literal(short_circuit);
+                KernelTerm::boolean_if(match op {
+                    LogicalConnective::And => [left, right, result],
+                    LogicalConnective::Or => [left, result, right],
+                })
             })?
     {
         return Ok(paths);
@@ -7079,9 +6988,9 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
                     left_path.obligations,
                     assumptions,
                 ) {
-                    if left_truthiness.is_true {
+                    if left_truthiness.is_true == short_circuit {
                         paths.push(ExpressionPath {
-                            outcome: ExpressionOutcome::Value(int32(1)),
+                            outcome: ExpressionOutcome::Value(int32(u32::from(short_circuit))),
                             facts: left_truthiness.facts,
                             obligations: left_truthiness.obligations,
                         });
