@@ -9,6 +9,7 @@ use super::super::{
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
 use crate::kernel::binary_term;
+use crate::kernel::machine_integer::identity::observed_machine_shared;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::{
     CompareRelation, MachineOperandView as View, OffsetTree, OffsetView, OverflowOperation,
@@ -2847,19 +2848,11 @@ fn signed_shift_bound_mask_identity_view(
 
 /// Read the positive signed maximum shifted at either signedness of the
 /// same width. In range, sign extension and zero extension give the same word.
+/// `bound` is the observation an Integer side reads through its value
+/// relation ([`observed_machine_shared`]).
 fn signed_max_shift(
-    bound: &crate::kernel::SharedIntegerTerm,
+    bound: &crate::kernel::SharedMachineIntegerTerm,
 ) -> Option<(MachineIntegerType, crate::kernel::MachineOperandView<'_>)> {
-    // Only a machine observation reads as a shift; other roots are refused
-    // before the native reading is built.
-    // TODO((B) SharedIntegerTerm Deref removal): read the observation's value
-    // reading from its root.
-    if !matches!(bound.node(), crate::kernel::IntegerNode::Machine(_)) {
-        return None;
-    }
-    let IntegerTerm::Machine(bound) = bound.value_read() else {
-        return None;
-    };
     let mut shifted = bound.operand_view();
     if let Some((_, source, destination, operand)) = shifted.cast()
         && source.format().bits() == destination.format().bits()
@@ -2886,8 +2879,12 @@ pub(super) fn signed_max_shift_identity_count_bound(
     left: &crate::kernel::SharedIntegerTerm,
     right: &crate::kernel::SharedIntegerTerm,
 ) -> Option<Proposition> {
-    let (format, count) = signed_max_shift(left)?;
-    let (other_format, other_count) = signed_max_shift(right)?;
+    let (left, right) = (
+        observed_machine_shared(left)?,
+        observed_machine_shared(right)?,
+    );
+    let (format, count) = signed_max_shift(&left)?;
+    let (other_format, other_count) = signed_max_shift(&right)?;
     (format == other_format && count.try_retain(format)? == other_count.try_retain(format)?)
         .then(|| shift_count_upper_bound(format, count))
         .flatten()
@@ -2900,18 +2897,36 @@ pub(crate) fn same_signed_max_shift_bound(premise: &Proposition, goal: &Proposit
     let Some((premise_left, premise_right)) = integer_less_equal_sides(premise) else {
         return false;
     };
+    let (Some(right), Some(premise_right)) = (
+        observed_machine_shared(&right),
+        observed_machine_shared(&premise_right),
+    ) else {
+        return false;
+    };
     let Some((format, count)) = signed_max_shift(&right) else {
         return false;
     };
     let Some((premise_format, premise_count)) = signed_max_shift(&premise_right) else {
         return false;
     };
-    left.value_read() == premise_left.value_read()
+    same_reading(&left, &premise_left)
         && format == premise_format
         && count
             .try_retain(format)
             .zip(premise_count.try_retain(format))
             .is_some_and(|(a, b)| a == b)
+}
+
+/// Whether two Integer sides have the same value reading (rule W), as their
+/// native `value_read` forms compare.
+// TODO(M5): same_node stands in for native node equality; use identity once
+// an observation has one Integer root.
+fn same_reading(
+    a: &crate::kernel::SharedIntegerTerm,
+    b: &crate::kernel::SharedIntegerTerm,
+) -> bool {
+    a.value_reading_or_self()
+        .same_node(&b.value_reading_or_self())
 }
 
 fn shifted_max_operand(comparison: &Proposition) -> Option<crate::kernel::SharedIntegerTerm> {
@@ -2941,7 +2956,7 @@ pub(crate) fn signed_max_shift_bound_identity(
     }
     let from = shifted_max_operand(goal)?;
     let to = shifted_max_operand(premise)?;
-    (from.value_read() != to.value_read()).then(|| {
+    (!same_reading(&from, &to)).then(|| {
         Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.clone()),
             true,
@@ -2958,7 +2973,8 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     };
 
     let from = shifted_max_operand(goal)?;
-    let (unsigned, count) = signed_max_shift(&from)?;
+    let observed = observed_machine_shared(&from)?;
+    let (unsigned, count) = signed_max_shift(&observed)?;
     let signed = match unsigned {
         MachineIntegerType::UInt32 => MachineIntegerType::Int32,
         MachineIntegerType::UInt64 => MachineIntegerType::Int64,
@@ -2974,17 +2990,18 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     };
     let signed_shift =
         KernelTerm::machine_binary_shared(signed, MachineBinaryOp::ShiftRight, [maximum, count]);
-    let to = IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(signed, signed_shift)?);
-    (from.value_read() != &to).then(|| {
+    let to: crate::kernel::SharedIntegerTerm =
+        IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(signed, signed_shift)?).into();
+    (!from.value_reading_or_self().same_node(&to)).then(|| {
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to),
             true,
         )
     })
 }
 
 pub(crate) fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
-    let right = shifted_max_operand(goal)?;
+    let right = observed_machine_shared(&shifted_max_operand(goal)?)?;
     let (format, count) = signed_max_shift(&right)?;
     shift_count_upper_bound(format, count)
 }
