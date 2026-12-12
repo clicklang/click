@@ -7703,9 +7703,7 @@ fn raise_kernel_term_dispatch(
         Node::Match(matched) => {
             matches::raise_match(matched, parameter_binding, state, bound_variables)?
         }
-        Node::Constructor(_) if let Some(field) = raise_folded_constructor_field(term, state) => {
-            field
-        }
+        Node::Constructor(_) if let Some(field) = raise_held_algebraic_field(term, state) => field,
         Node::Constructor(constructor) => {
             let schema = constructor
                 .algebraic_type
@@ -16866,11 +16864,11 @@ fn synthesize_integer_model_field(
     spell_minted_model_field(origin, state, field_at)
 }
 
-fn raise_folded_constructor_field(
+fn raise_held_algebraic_field(
     term: &crate::kernel::KernelTerm,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let (holder, instance) = state.folded_constructor_field(term)?;
+    let (holder, instance) = state.held_algebraic_field(term)?;
     let owner = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         Some(
             slot.borrow()
@@ -17400,7 +17398,6 @@ fn synthesize_surface_algebraic_unaudited(
             }) {
                 return Some(local);
             }
-            let origin = model_field_origin_on_path(*variable, state)?;
             // As for a scalar field: spelled where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                             instance: &crate::kernel::ResourceInstance| {
@@ -17427,7 +17424,13 @@ fn synthesize_surface_algebraic_unaudited(
                     point_scope: crate::surface::PointScope::Lexical,
                 }))
             };
-            spell_minted_model_field(&origin, state, field_at)
+            if let Some(origin) = model_field_origin_on_path(*variable, state)
+                && let Some(field) = spell_minted_model_field(&origin, state, field_at)
+            {
+                return Some(field);
+            }
+            let root = crate::kernel::KernelTermImport::default().algebraic(term);
+            raise_held_algebraic_field(&root, state)
         }
 
         crate::kernel::AlgebraicTermNode::MemoryLoad { point, pointer }

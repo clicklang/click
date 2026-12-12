@@ -12380,10 +12380,10 @@ pub struct ExecutionState {
 pub(crate) struct MintLog {
     mints: imbl::Vector<crate::kernel::model_fields::MintId>,
     origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
-    folded_constructors: Option<
+    held_algebraic_fields: Option<
         imbl::HashMap<
             crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
-            FoldedConstructorField,
+            HeldAlgebraicField,
         >,
     >,
     /// The instance each mint drew its fields for, where they all belong to
@@ -12392,7 +12392,7 @@ pub(crate) struct MintLog {
 }
 
 #[derive(Clone, Debug)]
-struct FoldedConstructorField {
+struct HeldAlgebraicField {
     holder: crate::kernel::model_fields::ModelFieldHolder,
     fields: ResourceFieldValues,
 }
@@ -12908,15 +12908,15 @@ impl ExecutionState {
         self.mint_log.origins.insert(variable, Arc::new(moved));
     }
 
-    /// Records the field a fold built or a loop binder rebound. This is
-    /// spelling provenance and never contributes ownership or facts.
-    pub(crate) fn record_folded_constructor(
+    /// Records the field a resource binding placed in scope, including
+    /// fields a fold built or a loop binder rebound. This is spelling data.
+    pub(crate) fn record_held_algebraic_field(
         &mut self,
         instance: &ResourceInstance,
         field_index: usize,
         field: &str,
     ) {
-        let Some(key) = instance.fields().folded_constructor_key(field_index) else {
+        let Some(key) = instance.fields().held_algebraic_key(field_index) else {
             return;
         };
         crate::instrumentation::record_deterministic_work(1);
@@ -12927,11 +12927,11 @@ impl ExecutionState {
             owner: None,
         };
         self.mint_log
-            .folded_constructors
+            .held_algebraic_fields
             .get_or_insert_with(Default::default)
             .insert(
                 key,
-                FoldedConstructorField {
+                HeldAlgebraicField {
                     holder,
                     fields: instance.fields().clone(),
                 },
@@ -12940,27 +12940,27 @@ impl ExecutionState {
 
     /// The recorded field if its instance still holds this exact value,
     /// even if the instance acquired new storage for its other fields.
-    pub(crate) fn folded_constructor_field(
+    pub(crate) fn held_algebraic_field(
         &self,
-        constructor: &KernelTerm,
+        value: &KernelTerm,
     ) -> Option<(
         &crate::kernel::model_fields::ModelFieldHolder,
         &ResourceInstance,
     )> {
         use crate::kernel::execution_value::storage_keys::algebraic_for_root;
-        let constructors = self.mint_log.folded_constructors.as_ref()?;
+        let fields = self.mint_log.held_algebraic_fields.as_ref()?;
         crate::instrumentation::record_deterministic_work(1);
-        let key = algebraic_for_root(constructor);
-        let folded = constructors.get(&key)?;
-        let holder = &folded.holder;
+        let key = algebraic_for_root(value);
+        let recorded = fields.get(&key)?;
+        let holder = &recorded.holder;
         let (instance, _) = self.projected_resource_field(
             holder.identity.into(),
             &[],
             holder.field_index,
             Some(&holder.field),
         )?;
-        (instance.fields().shares_storage_with(&folded.fields)
-            || instance.fields().folded_constructor_key(holder.field_index) == Some(key))
+        (instance.fields().shares_storage_with(&recorded.fields)
+            || instance.fields().held_algebraic_key(holder.field_index) == Some(key))
         .then_some((holder, instance))
     }
 

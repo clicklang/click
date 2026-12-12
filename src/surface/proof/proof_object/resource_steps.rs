@@ -1163,7 +1163,7 @@ impl<'a> Proof<'a> {
                         },
                     );
                 }
-                after.record_folded_constructor(instance, field_index, field);
+                after.record_held_algebraic_field(instance, field_index, field);
             }
         }
         let added = rewrite.semantic_facts;
@@ -1192,9 +1192,20 @@ impl<'a> Proof<'a> {
         if unfold && let Some(children) = binding.child_bindings.as_ref() {
             for (_, name, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(child) = after.resource_instance_at_path(*identity, &[]) {
+                if let Some(child) = after.resource_instance_at_path(*identity, &[]).cloned() {
                     scope.bind_scope_name(name, *identity, child.name());
                     after = after.with_instance_source_name(*identity, name);
+                    for (field_index, (field, ty)) in child.schema().fields().iter().enumerate() {
+                        crate::instrumentation::record_deterministic_work(1);
+                        if matches!(ty, crate::kernel::ResourceFieldType::Algebraic(_))
+                            && child.fields().get(field_index).is_some_and(|value| {
+                                crate::kernel::model_fields::algebraic_value_variable(value)
+                                    .is_some()
+                            })
+                        {
+                            after.record_held_algebraic_field(&child, field_index, field);
+                        }
+                    }
                 }
             }
         }
