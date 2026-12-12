@@ -466,6 +466,42 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
+    /// Check the exchange against the visible outcome, including any facts
+    /// released by destruction. It changes the return presentation without
+    /// adding a live-frontier event after C execution has completed.
+    pub(crate) fn record_return_member_exchange(
+        &mut self,
+        function: &ProgramFunction,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        before_facts: &PureFactStore,
+        selected: &ResourceFact,
+        produce: bool,
+        witness: &CheckedPopulationMemberExchange,
+        after: &ExecutionState,
+        after_facts: &PureFactStore,
+    ) -> Result<(), String> {
+        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
+            return Err("member exchange requires a checked return outcome".into());
+        }
+        let checked = CheckedPopulationMemberRewrite::check(
+            function,
+            &outcome.state,
+            before_facts,
+            selected,
+            produce,
+            witness,
+            after,
+            after_facts,
+        )?;
+        self.retain_return_resource_exchange(
+            index,
+            outcome,
+            &checked.after_state,
+            &checked.after_facts,
+        )
+    }
+
     fn retain_return_resource_exchange(
         &mut self,
         index: usize,
@@ -486,14 +522,7 @@ impl ExecutionProofCore {
             .unwrap_or(&self.execution_evidence[index])
             .clone();
         let before = trace.retained_state()?;
-        let resources = before
-            .resources()
-            .clone()
-            .with_constructed_exchange(outcome.state.resources(), after.resources())?;
-        let mut retained = after.clone().with_resource_context(resources);
-        retained.keep_memory_of(before);
-        retained.locals = before.locals().clone();
-        retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
+        let retained = retain_resource_delta(before, &outcome.state, after)?;
         let state = match &mut producer.completion {
             StatementOutcome::Return { state, .. }
             | StatementOutcome::Throw { state, .. }
@@ -533,6 +562,40 @@ impl ExecutionProofCore {
         self.return_resource_rewrites.insert(index, trace);
         Ok(())
     }
+}
+
+/// Apply a checked logical exchange to the retained C frame. Keep its
+/// automatic locals and restore its population environment identity.
+pub(super) fn retain_resource_delta(
+    before_state: &ExecutionState,
+    presented_before: &ExecutionState,
+    after: &ExecutionState,
+) -> Result<ExecutionState, &'static str> {
+    let resources = before_state
+        .resources()
+        .clone()
+        .with_constructed_exchange(presented_before.resources(), after.resources())?;
+    let mut retained = after.clone().with_resource_context(resources);
+    retained.keep_memory_of(before_state);
+    retained.locals = before_state.locals().clone();
+    retained.enclosing_frame_holds_locals = before_state.enclosing_frame_holds_locals;
+    Arc::make_mut(&mut retained.population_effects).predicate_count_permissions = before_state
+        .population_effects
+        .predicate_count_permissions
+        .clone();
+    if after.population_effects.creation == presented_before.population_effects.creation {
+        Arc::make_mut(&mut retained.population_effects).creation =
+            before_state.population_effects.creation.clone();
+    } else {
+        // Creating or destroying a member constructs a birth/death
+        // receipt. Keep that receipt and restore only the retained
+        // environment identity, not the old ledger contents.
+        retained.restore_population_creation_after_call(
+            before_state.population_effects.creation.as_ref(),
+            after.population_effects.creation.as_ref(),
+        );
+    }
+    Ok(retained)
 }
 
 #[cfg(test)]

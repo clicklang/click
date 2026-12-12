@@ -26,5 +26,5 @@ int32 bump(int32 result) {
 ```
 
 ```expect
-fail: population changes must precede function exit
+fail: `pair` is abstract; its members require an ordinary producing contract
 ```

@@ -8,7 +8,7 @@ page holds the sequential rules this protocol extends.
 
 The protocol needs no new surface syntax and no new kernel algebra. A thread
 boundary uses the same exclusive authority resource, the same ordinary member
-transfers, and the same checked `fold`/`unfold` member transitions as a
+transfers, and the same checked `create`/`destroy` member transitions as a
 verified sequential call. Thread creation behaves like the entry of a call
 whose return is delayed until a checked join.
 
@@ -18,9 +18,9 @@ whose return is delayed until a checked join.
    moment it is owned by exactly one thread, held in one mutex escrow, or
    retired. No operation splits, copies, or shares it.
 2. **Only the holder changes or observes the population.** A thread observes
-   a current `count(R(p))`, folds a new member, or unfolds an existing member
-   only while it owns the matching authority. This applies inside workers
-   exactly as in sequential code.
+   a current `count(R(p))`, creates a member or destroys a member only while
+   it owns the matching authority. A worker that holds a member can open
+   and restore its body with `unfold` and `fold` without changing the count.
 3. **Authority crosses a thread boundary only as a task resource.** A worker
    obtains authority in exactly two ways: its contract transfers it with
    `owns authority(R(p))`, or it acquires a mutex-held control that contains
@@ -96,7 +96,7 @@ transferred resource:
   ownership of parent and child, so they preserve every outstanding fragment.
 - While a worker owns the authority, the parent owns none and cannot make a
   population transition. The worker's transitions are the sequential checked
-  `fold`/`unfold` exchanges, which are frame-preserving against members owned
+  `create`/`destroy` exchanges, which are frame-preserving against members owned
   elsewhere because they create or consume only members that the worker owns.
 - A worker without authority holds only members. Members do not expose the
   total or any shared accounting state, so the parent's exact observations
@@ -137,9 +137,8 @@ through a mutex, which provides these properties:
 Fixtures that spend a member declare an ordinary field-free resource,
 `authorized resource ticket(p: void*) {}`, rather than
 `authorized abstract resource ticket(p: void*);`. There is no checked spend for
-abstract members: `unfold` of an abstract member is refused because its members
-require an ordinary producing contract. A worker that spends
-carries `owns authority(ticket(argument))` and unfolds its member. A worker
+abstract members. A worker that spends a member carries
+`owns authority(ticket(argument))` and uses `destroy(ticket(argument))`. A worker
 that borrows carries only `owns ticket(argument)`.
 
 Abstract workers and joins:

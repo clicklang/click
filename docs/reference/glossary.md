@@ -486,7 +486,8 @@ paths that each run to function exit. Contract closing creates the remaining
 contract obligations, and the implicit solver attempts every open goal on
 every path: direct closure, bounded proof search, and, on a returned
 path holding the body of a resource the contract produces, a fold of that
-resource. An omitted proof is the implicit tail alone. See [Smart and simple
+resource. Closing can also supply an owed ordinary abstract token with
+`create` when a matching `constructs` clause permits it. An omitted proof is the implicit tail alone. See [Smart and simple
 tactics](../concepts/smart-and-simple-tactics.md).
 
 ### Induction
@@ -779,7 +780,7 @@ A fact or resource the caller must supply, normally written with `requires`.
 ### Predicate
 
 A named, parameterized proposition definition. Predicate facts can remain
-opaque for modular reasoning or expose one body layer through `unfold`.
+opaque for modular reasoning or expose one body layer through `reveal`.
 
 ### Premise
 
@@ -1135,10 +1136,9 @@ A C operation for which the modeled language assigns no valid program
 
 ### Unfold
 
-To expose one definition layer of a named predicate, a pure-function
-application, or a composite resource. Unfolding a resource consumes the
-composite resource fact and exposes its immediate pure facts and contained
-resources; it doesn't recursively expose every nested layer. Unfolding a member
+To expose a composite resource's immediate pure facts and contained
+resources. Nested resources remain folded. Use `reveal` for pure functions
+and predicates. Unfolding a member
 of an [authorized resource](#authorized-resource) exposes its private body
 without changing its membership.
 

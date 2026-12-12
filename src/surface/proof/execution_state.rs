@@ -2022,10 +2022,19 @@ pub(super) fn deferred_value_binders(tactic: &ProofTactic) -> impl Iterator<Item
         ProofTactic::UnfoldWitnesses { names, .. } => (&[][..], names.as_slice()),
         _ => (&[][..], &[][..]),
     };
+    let pattern = match tactic {
+        ProofTactic::UnfoldResource(ResourceClause::Named { binding, .. })
+        | ProofTactic::UnfoldWitnesses {
+            resource: ResourceClause::Named { binding, .. },
+            ..
+        } => binding.child_bindings.as_deref().unwrap_or_default(),
+        _ => &[],
+    };
     obtains
         .iter()
         .map(|(name, _)| name)
         .chain(witnesses.iter().map(|(_, name)| name))
+        .chain(pattern.iter().map(|(_, name, _)| name))
 }
 
 #[derive(Clone, Default)]

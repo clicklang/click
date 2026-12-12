@@ -116,9 +116,6 @@ impl<'a> Proof<'a> {
             }
             return self.apply_instance_rewrite(binding, resource, !create, None, &[], true);
         }
-        if self.focused_outcome_data().is_some() {
-            return Err(self.step_error("population changes must precede function exit"));
-        }
         if self.names_unauthorized_family(resource) {
             return Err(self.step_error("an ordinary resource uses fold and unfold; create and destroy require an authorized member"));
         }
@@ -222,27 +219,42 @@ impl<'a> Proof<'a> {
                 "member create/destroy of `{name}` requires a private body of owned memory or declared resources"
             )));
         }
-        self.require_execution_frontier("population member change")?;
+        let branch = self
+            .focused_branch()
+            .ok_or_else(|| self.step_error("member exchange requires an open goal"))?;
         let mut execution = self
             .execution()
             .cloned()
-            .ok_or_else(|| self.step_error("population member change lost its C state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error("population member change must precede function exit"));
-        }
+            .ok_or_else(|| self.step_error("member exchange requires a C state"))?;
+        let outcome = match &branch.obligation {
+            Obligation::FunctionOutcome(goal) => Some(goal),
+            _ => {
+                self.require_execution_frontier("population member change")?;
+                None
+            }
+        };
         let before_facts = self.facts().clone();
-        let selected = lower_resource_clause_at_state(
-            resource,
-            context.parameter_binding(),
-            &execution.core.state,
-        )?;
+        let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
+        let lower = |clause: &ResourceClause| {
+            if let Some(goal) = outcome {
+                crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
+                    clause,
+                    context.parameter_binding(),
+                    before,
+                    (!goal.data.core.is_exceptional)
+                        .then_some(FixedStateResult::Retained(&goal.data.core.result)),
+                    before_facts.assumptions(),
+                )
+            } else {
+                lower_resource_clause_at_state(clause, context.parameter_binding(), before)
+            }
+        };
+        let selected = lower(resource)?;
         let compiled_definition = context
             .function
             .composite_resource_definition(name)
             .ok_or_else(|| self.step_error(format!("unknown compiled resource `{name}`")))?;
-        let (after_state, witness) = execution
-            .core
-            .state
+        let (after_state, witness) = before
             .checked_population_member_exchange(
                 &selected,
                 produce,
@@ -283,15 +295,8 @@ impl<'a> Proof<'a> {
                         body.contains.iter().find_map(|clause| {
                             let clause =
                                 instantiate_resource_clause(clause, &substitutions).ok()?;
-                            let fact = lower_resource_clause_at_state(
-                                &clause,
-                                context.parameter_binding(),
-                                &execution.core.state,
-                            )
-                            .ok()?;
-                            (!execution
-                                .core
-                                .state
+                            let fact = lower(&clause).ok()?;
+                            (!before
                                 .resources()
                                 .satisfies_fact(&fact, before_facts.assumptions()))
                             .then(|| describe_resource_clause(&clause))
@@ -308,7 +313,7 @@ impl<'a> Proof<'a> {
             let instantiated = crate::kernel::instantiate_private_member_body_facts(
                 &selected,
                 compiled_definition,
-                &execution.core.state,
+                before,
                 before_facts.assumptions(),
             )
             .ok_or_else(|| {
@@ -339,31 +344,53 @@ impl<'a> Proof<'a> {
         for fact in &added_facts {
             after_facts = after_facts.with_kernel_checked_fact(fact.clone());
         }
-        let entry_successor = execution
-            .core
-            .record_population_member_rewrite(
-                context.function,
-                context.arguments,
-                &before_facts,
-                &selected,
-                produce,
-                &witness,
-                &after_state,
-                &after_facts,
-            )
-            .map_err(|message| {
-                self.step_error(format!(
-                    "kernel rejected checked population member change: {message}"
-                ))
-            })?;
-        execution.core.state = entry_successor.unwrap_or(after_state).into();
-        let branch = self
-            .focused_branch()
-            .expect("population member change requires an open goal")
-            .with_state(BranchState {
+        let obligation = if let Some(goal) = outcome {
+            execution
+                .core
+                .record_return_member_exchange(
+                    context.function,
+                    goal.path_index,
+                    &goal.data.core,
+                    &before_facts,
+                    &selected,
+                    produce,
+                    &witness,
+                    &after_state,
+                    &after_facts,
+                )
+                .map_err(|message| self.step_error(message))?;
+            let mut goal = goal.clone();
+            Arc::make_mut(&mut goal.data).core.state = after_state.clone().into();
+            execution.core.state = after_state.into();
+            Obligation::FunctionOutcome(goal)
+        } else {
+            let entry_successor = execution
+                .core
+                .record_population_member_rewrite(
+                    context.function,
+                    context.arguments,
+                    &before_facts,
+                    &selected,
+                    produce,
+                    &witness,
+                    &after_state,
+                    &after_facts,
+                )
+                .map_err(|message| {
+                    self.step_error(format!(
+                        "kernel rejected checked population member change: {message}"
+                    ))
+                })?;
+            execution.core.state = entry_successor.unwrap_or(after_state).into();
+            branch.obligation.clone()
+        };
+        let branch = OpenBranch::new(
+            obligation,
+            BranchState {
                 facts: after_facts,
                 execution: Some(Arc::new(execution)),
-            });
+            },
+        );
         Ok(CheckedFocusedTransition {
             locals: self.state().locals().clone(),
             branch: Some(branch),
