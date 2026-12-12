@@ -97,7 +97,7 @@ struct SourceJson {
     #[serde(default)]
     args: Vec<String>,
     projection: Option<String>,
-    /// A C++ source's translation unit, when the logical source is a header
+    /// The translation unit when the logical source is a header
     /// it includes; by default the source itself.
     translation_unit: Option<String>,
     /// The functions a C++ source exports or a projected C source selects.
@@ -117,8 +117,7 @@ struct SourceJson {
 
 impl SourceJson {
     fn has_cpp_fields(&self) -> bool {
-        self.translation_unit.is_some()
-            || !self.templates.is_empty()
+        !self.templates.is_empty()
             || !self.dependencies.is_empty()
             || !self.library_assertions.is_empty()
             || self.exception_behavior.is_some()
@@ -301,6 +300,19 @@ impl Project {
                 "C unit `{name}` needs a `compiler`; plain C that Click preprocesses itself needs no unit"
             )
         })?;
+        // A header contributes roots to the compilation that included it.
+        // Keep one artifact, argument vector and linkage domain per C file.
+        let mut headers = BTreeMap::<&str, Vec<String>>::new();
+        for (path, source) in &unit.spec.sources {
+            if let Some(owner) = source.translation_unit.as_deref() {
+                let roots = headers.entry(owner).or_default();
+                if source.functions.is_empty() {
+                    roots.push(format!("{path}:*"));
+                } else {
+                    roots.extend(source.functions.iter().map(|name| format!("{path}:{name}")));
+                }
+            }
+        }
         Ok(UnitConfig {
             project_file: self.file.clone(),
             lock_path: self.lock_path(),
@@ -316,12 +328,18 @@ impl Project {
                 .spec
                 .sources
                 .iter()
+                .filter(|(_, source)| source.translation_unit.is_none())
                 .map(|(path, source)| UnitSource {
                     path: path.clone(),
                     args: unit.spec.args.iter().chain(&source.args).cloned().collect(),
                     artifact: format!("{ARTIFACT_DIRECTORY}/{name}/{path}.i"),
                     projection: source.projection.clone(),
-                    functions: source.functions.clone(),
+                    functions: source
+                        .functions
+                        .iter()
+                        .cloned()
+                        .chain(headers.remove(path.as_str()).unwrap_or_default())
+                        .collect(),
                 })
                 .collect(),
         })
@@ -547,6 +565,17 @@ impl Project {
                 self.file.display()
             ));
         }
+        let mut seen = BTreeSet::new();
+        for source in &selected {
+            if self.units[source.unit].spec.language == "c"
+                && !seen.insert((source.unit, &source.relative))
+            {
+                return Err(format!(
+                    "select C translation unit `{}` only once, through its source or one included header",
+                    source.relative
+                ));
+            }
+        }
         if selected.len() > 1
             && let Some(source) = selected
                 .iter()
@@ -694,7 +723,12 @@ impl Project {
                 continue;
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            if unit.spec.sources.contains_key(&relative) {
+            if let Some(source) = unit.spec.sources.get(&relative) {
+                if unit.spec.language == "c"
+                    && let Some(owner) = &source.translation_unit
+                {
+                    return Some((name.as_str(), owner.clone()));
+                }
                 return Some((name.as_str(), relative));
             }
         }
@@ -819,11 +853,38 @@ fn validate_unit(name: &str, unit: &UnitJson) -> Result<(), String> {
             }
             if unit.sources.values().any(SourceJson::has_cpp_fields) {
                 return Err(format!(
-                    "C unit `{name}` sources take only `args`, `projection`, and `functions`"
+                    "C unit `{name}` sources take only `args`, `projection`, `translation_unit` and `functions`"
                 ));
             }
             for (path, source) in &unit.sources {
-                if !source.functions.is_empty()
+                if source.functions.iter().any(|f| f.contains(':') || f == "*") {
+                    return Err(format!(
+                        "C unit `{name}` source `{path}` needs bare C function names"
+                    ));
+                }
+                if let Some(owner) = &source.translation_unit {
+                    let Some(primary) = unit.sources.get(owner) else {
+                        return Err(format!(
+                            "C unit `{name}` header `{path}` names unlisted translation unit `{owner}`"
+                        ));
+                    };
+                    if primary.translation_unit.is_some()
+                        || primary.projection.as_deref()
+                            != Some(crate::languages::c::projection::DEPENDENCY_CLOSURE)
+                    {
+                        return Err(format!(
+                            "C header `{path}` needs a primary translation unit with `projection: dependency-closure`"
+                        ));
+                    }
+                    if !source.args.is_empty()
+                        || source.projection.is_some()
+                        || path.contains([':', '*'])
+                    {
+                        return Err(format!(
+                            "C header `{path}` takes only `translation_unit` and optional `functions`, with no `:` or `*` in its path"
+                        ));
+                    }
+                } else if !source.functions.is_empty()
                     && source.projection.as_deref()
                         != Some(crate::languages::c::projection::DEPENDENCY_CLOSURE)
                 {
@@ -868,6 +929,7 @@ fn validate_unit(name: &str, unit: &UnitJson) -> Result<(), String> {
                     !source.args.is_empty()
                         || source.projection.is_some()
                         || !source.functions.is_empty()
+                        || source.translation_unit.is_some()
                         || source.has_cpp_fields()
                 })
             {
@@ -1002,6 +1064,42 @@ mod tests {
             let error = project.unwrap_err();
             assert!(error.contains(expected), "{expected}: {error}");
         }
+    }
+
+    #[test]
+    fn c_headers_share_the_including_source_capture() {
+        let (scratch, project) = project_with(
+            r#"{"up": {
+            "language": "c", "compiler": "/usr/bin/gcc",
+            "sources": {
+                "a.c": {"projection": "dependency-closure", "functions": ["run"]},
+                "all.h": {"translation_unit": "a.c"},
+                "one.h": {"translation_unit": "a.c", "functions": ["helper"]},
+                "b.c": {}
+            }
+        }}"#,
+        );
+        let project = project.unwrap();
+        let unit = project.c_unit("up").unwrap();
+        assert_eq!(unit.sources.len(), 2);
+        assert_eq!(
+            unit.sources[0].functions,
+            ["run", "all.h:*", "one.h:helper"]
+        );
+        assert!(unit.sources[1].functions.is_empty());
+        let header = scratch.write("proofs/one.h", "");
+        let primary = scratch.write("proofs/a.c", "");
+        assert_eq!(project.unit_source(&header).unwrap().1, "a.c");
+        let both = [
+            ("one.h".into(), Some(header)),
+            ("a.c".into(), Some(primary)),
+        ];
+        assert!(
+            project
+                .prepared_sources(&both)
+                .unwrap_err()
+                .contains("only once")
+        );
     }
 
     #[test]
