@@ -1187,6 +1187,106 @@ impl MachineCastSpelling {
     }
 }
 
+/// The program value whose producer is `root` at `format`, kept exactly:
+/// the value holds this root, not a re-import of its written export.
+pub(in crate::kernel) fn wrap_root(
+    format: MachineIntegerType,
+    root: &KernelTerm,
+) -> Option<ProgramValue> {
+    use crate::kernel::{
+        RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt128, RetainedUInt8, RetainedUInt16,
+        RetainedUInt32, RetainedUInt128,
+    };
+    // A read root is admitted as the read it holds or, unselected, the read
+    // its descriptor names at its read point, without caching a leaf on it.
+    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+        let wide = matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        );
+        if wide || root.selected_read_load().is_none() {
+            let read = match root.held_machine_read() {
+                Some(read) => read,
+                None => {
+                    let (point, address, kind) = root.written_read_descriptor()?;
+                    WrittenMachineRead::exported(point.clone(), Box::new(address), kind)
+                }
+            };
+            return wrap_read(format, read);
+        }
+    }
+    Some(match format {
+        MachineIntegerType::Int8 => ProgramValue::Int8(
+            RetainedInt8::from_exact_root(root).or_else(|| RetainedInt8::from_built_root(root))?,
+        ),
+        MachineIntegerType::UInt8 => ProgramValue::UInt8(
+            RetainedUInt8::from_exact_root(root)
+                .or_else(|| RetainedUInt8::from_built_root(root))?,
+        ),
+        MachineIntegerType::Int16 => ProgramValue::Int16(
+            RetainedInt16::from_exact_root(root)
+                .or_else(|| RetainedInt16::from_built_root(root))?,
+        ),
+        MachineIntegerType::UInt16 => ProgramValue::UInt16(
+            RetainedUInt16::from_exact_root(root)
+                .or_else(|| RetainedUInt16::from_built_root(root))?,
+        ),
+        MachineIntegerType::Int32 => ProgramValue::Int32(
+            RetainedInt32::from_exact_root(root)
+                .or_else(|| RetainedInt32::from_built_root(root))?,
+        ),
+        MachineIntegerType::UInt32 => ProgramValue::UInt32(
+            RetainedUInt32::from_exact_root(root)
+                .or_else(|| RetainedUInt32::from_built_root(root))?,
+        ),
+        MachineIntegerType::Int64 => {
+            ProgramValue::Int64(super::super::RetainedInt64::from_exact_root(root)?)
+        }
+        MachineIntegerType::UInt64 => {
+            ProgramValue::UInt64(super::super::RetainedUInt64::from_exact_root(root)?)
+        }
+        MachineIntegerType::Int128 => ProgramValue::Int128(
+            RetainedInt128::from_exact_root(root)
+                .or_else(|| RetainedInt128::from_built_root(root))?,
+        ),
+        MachineIntegerType::UInt128 => ProgramValue::UInt128(
+            RetainedUInt128::from_exact_root(root)
+                .or_else(|| RetainedUInt128::from_built_root(root))?,
+        ),
+    })
+}
+
+fn wrap_read(format: MachineIntegerType, read: WrittenMachineRead) -> Option<ProgramValue> {
+    use crate::kernel::{
+        RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt128, RetainedUInt8, RetainedUInt16,
+        RetainedUInt32, RetainedUInt128,
+    };
+    Some(match format {
+        MachineIntegerType::Int8 => ProgramValue::Int8(RetainedInt8::from_unselected_read(read)),
+        MachineIntegerType::UInt8 => ProgramValue::UInt8(RetainedUInt8::from_unselected_read(read)),
+        MachineIntegerType::Int16 => ProgramValue::Int16(RetainedInt16::from_unselected_read(read)),
+        MachineIntegerType::UInt16 => {
+            ProgramValue::UInt16(RetainedUInt16::from_unselected_read(read))
+        }
+        MachineIntegerType::Int32 => ProgramValue::Int32(RetainedInt32::from_unselected_read(read)),
+        MachineIntegerType::UInt32 => {
+            ProgramValue::UInt32(RetainedUInt32::from_unselected_read(read))
+        }
+        MachineIntegerType::Int64 => {
+            ProgramValue::Int64(super::super::RetainedInt64::from_read(read).ok()?)
+        }
+        MachineIntegerType::UInt64 => {
+            ProgramValue::UInt64(super::super::RetainedUInt64::from_read(read).ok()?)
+        }
+        MachineIntegerType::Int128 => {
+            ProgramValue::Int128(RetainedInt128::from_unselected_read(read))
+        }
+        MachineIntegerType::UInt128 => {
+            ProgramValue::UInt128(RetainedUInt128::from_unselected_read(read))
+        }
+    })
+}
+
 pub(in crate::kernel) fn wrap_exact(
     format: MachineIntegerType,
     term: OldMachineTerm,
