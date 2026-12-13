@@ -1,12 +1,12 @@
 use super::*;
+use crate::kernel::test_terms::{retained_uint32, uint32_literal};
 
 #[test]
 fn retained_literal_completion_keys_keep_exact_literals_and_skip_compound_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let literal =
-            KernelTermImport::default().machine(format, &OldMachineTerm::uint32_constant(3));
+        let literal = uint32_literal(3).with_machine_observation_type(format);
         let mut root = literal.clone();
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
@@ -22,10 +22,7 @@ fn retained_literal_completion_keys_keep_exact_literals_and_skip_compound_prefix
         let compound = outcome(root);
         let retained = outcome(literal);
         let native = FunctionOutcome::Return {
-            value: ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(3),
-            ))
-            .into(),
+            value: ProgramValue::UInt32(retained_uint32(uint32_literal(3))).into(),
             state: Box::new(ExecutionState::new()),
         };
         let exports = KernelTermExport::machine_export_count();
@@ -53,9 +50,7 @@ fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
         value: value.into(),
         state: state(),
     };
-    let literal = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-        OldMachineTerm::uint32_constant(7),
-    ));
+    let literal = ProgramValue::UInt32(retained_uint32(uint32_literal(7)));
     let native = literal_completion_key(&returned(literal.clone())).unwrap();
     let retained = literal_completion_key(&FunctionOutcome::Return {
         value: ExecutionValue::from(KernelTerm::written_machine_literal(
@@ -76,9 +71,9 @@ fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
     );
     assert_ne!(
         Some(&native),
-        literal_completion_key(&returned(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(8))
-        )))
+        literal_completion_key(&returned(ProgramValue::UInt32(retained_uint32(
+            uint32_literal(8)
+        ))))
         .as_ref(),
     );
     assert_ne!(

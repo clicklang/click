@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{float64_value, uint64_literal};
 
 #[test]
 fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
@@ -147,7 +148,7 @@ fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
         let source = import.algebraic(&KernelMatch::test_scrutinee(Vec::new()));
         for leaf in [
             ProgramValue::bool_constant(true),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
+            float64_value(uint64_literal(1 << 63)),
         ] {
             let ty = KernelType::Program(leaf.program_type());
             let mut root = import.argument(&PureFunctionArgument::Value(leaf));
