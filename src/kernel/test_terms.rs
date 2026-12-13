@@ -718,3 +718,12 @@ impl<const SIGNED: bool> FromTestRoot for crate::kernel::RetainedWord64<SIGNED> 
 pub(crate) fn int32_operand_root(operand: crate::kernel::MachineOperandView<'_>) -> KernelTerm {
     KernelTerm::retained_machine_operand(MachineIntegerType::Int32, operand)
 }
+
+/// The root at `format` of a compatibility word a remaining kernel API or
+/// fixture still produces. Each call site marks one such dependency.
+pub(crate) fn old_root(
+    format: MachineIntegerType,
+    word: &crate::kernel::OldMachineTerm,
+) -> KernelTerm {
+    KernelTerm::retained_machine_operand(format, crate::kernel::MachineOperandView::Old(word))
+}
