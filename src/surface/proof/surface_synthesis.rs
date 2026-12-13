@@ -1,8 +1,7 @@
 use super::*;
-use crate::kernel::binary_term;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
 use crate::kernel::{KernelTerm, MachineBinaryOp, WrittenMachineRead};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 
 #[cfg(test)]
@@ -2321,6 +2320,64 @@ fn raise_written_word(
     }
 }
 
+/// Raises a comparison operand as [`raise_written_word`] does, with the
+/// slot format the caller reads it at for a supplied written word.
+fn raise_operand_word(
+    format: Option<MachineIntegerType>,
+    operand: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    match operand {
+        // A retained root is read at the slot's format, as a supplied word
+        // is imported at it: a 64-bit read the slot reads as `uint64` is
+        // spelled as that unsigned read.
+        MachineOperandView::Shared(root)
+            if let Some(format) = format
+                && let crate::kernel::KernelType::Program(ty) = root.ty()
+                && MachineIntegerType::from_program_type(*ty).is_some_and(|own| {
+                    own != format && own.format().width() == format.format().width()
+                }) =>
+        {
+            let root = root.with_machine_observation_type(format);
+            raise_written_word(
+                MachineOperandView::Shared(&root),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }
+        MachineOperandView::Shared(_) => {
+            raise_written_word(operand, parameter_binding, state, bound_variables)
+        }
+        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
+        MachineOperandView::Old(word) => {
+            raise_old_word(format, word, parameter_binding, state, bound_variables)
+        }
+    }
+}
+
+/// Whether a root is a scalar read of a described cell.
+fn is_descriptor_read(term: &crate::kernel::KernelTerm) -> bool {
+    term.written_read_descriptor().is_some()
+}
+
+/// A comparison operand's root at the comparison's format: the retained
+/// root itself, or the import of a supplied written word.
+fn comparison_operand_root(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+) -> crate::kernel::KernelTerm {
+    match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
+        MachineOperandView::Old(word) => {
+            crate::kernel::KernelTermImport::default().machine(format, word)
+        }
+    }
+}
+
 /// The range a viewable fact covers, spelled with `state`'s names.
 fn synthesize_viewable_segment(
     base: &Address,
@@ -4144,14 +4201,25 @@ fn synthesize_surface_atomic_proposition(
             bound_variables,
         );
     }
-    let machine_comparison = proposition.written_machine_comparison();
+    // The comparison's operands as the condition retains them, read without
+    // exporting either word.
+    let machine_comparison = match proposition {
+        Proposition::ConditionIs(condition, truth) => condition
+            .producer_view()
+            .comparison()
+            .map(|(format, relation, operands)| (format, relation, operands, *truth)),
+        _ => None,
+    };
     // A `bool` local's truth, C's test `w != 0` at `uint8` of its carrier:
     // the claim on the local, `w` or `not w`, which is what a claim on it
     // lowers to. Compared with an integer, as `w != 0`, it would not lower.
     if let Some((MachineIntegerType::UInt8, CompareRelation::Equal, [left, right], value)) =
         machine_comparison
-        && right.bool_constant_value() == Some(false)
-        && let Some(word) = raise_old_word(None, left, parameter_binding, state, bound_variables)
+        && matches!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::UInt8, 0))
+        )
+        && let Some(word) = raise_written_word(left, parameter_binding, state, bound_variables)
         && names_bool_local(&word, state)
     {
         let claim = crate::surface::bool_truth(word);
@@ -4768,9 +4836,7 @@ fn synthesize_surface_atomic_proposition(
     };
     if let Some([left, right]) =
         crate::kernel::machine_integer::comparison::int32_fold_equality_operands(
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
+            format, relation, operands,
         )
     {
         let observe = |term: crate::kernel::MachineOperandView<'_>| -> Option<crate::kernel::SharedIntegerTerm> {
@@ -4813,17 +4879,14 @@ fn synthesize_surface_atomic_proposition(
             | MachineIntegerType::Int16
             | MachineIntegerType::UInt16
     ) {
-        if let Some(comparison) = raise_narrow_literal_comparison(
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-            *value,
-        ) {
+        if let Some(comparison) =
+            raise_narrow_literal_comparison(format, relation, operands, *value)
+        {
             return Some(comparison);
         }
         // Symbolic observations retain their established Integer spelling.
-        let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
-            crate::kernel::IntegerTerm::from_machine(format, term.clone()).map(Into::into)
+        let observe = |term: MachineOperandView<'_>| -> Option<crate::kernel::SharedIntegerTerm> {
+            term.observe(format).map(Into::into)
         };
         use crate::kernel::IntegerComparisonOperator as Op;
         let operator = match relation {
@@ -4874,38 +4937,34 @@ fn synthesize_surface_atomic_proposition(
     // decides or narrows a widened word compared with a literal, so only the
     // one-format comparison keeps it. A match also needs its explicit
     // widening so the comparison can use both operands at one format.
-    fn widened(term: &OldMachineTerm) -> Option<(&OldMachineTerm, bool)> {
-        let (operand, unsigned) = match term {
-            cast_term!(Int64From32, value) | cast_term!(UInt64FromInt32, value) => {
-                (value.as_ref(), false)
-            }
-            cast_term!(Int64FromUInt32, value) | cast_term!(UInt64From32, value) => {
-                (value.as_ref(), true)
-            }
+    fn widened(term: MachineOperandView<'_>) -> Option<(MachineOperandView<'_>, bool)> {
+        let (spelling, _, _, operand) = term.cast()?;
+        let unsigned = match spelling {
+            MachineCastSpelling::Int64From32 | MachineCastSpelling::UInt64FromInt32 => false,
+            MachineCastSpelling::Int64FromUInt32 | MachineCastSpelling::UInt64From32 => true,
             _ => return None,
         };
-        let is_match = match MachineOperandView::from(operand) {
-            MachineOperandView::Shared(root) => {
-                matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
-            }
-            MachineOperandView::Old(term) => matches!(term, OldMachineTerm::AlgebraicMatch { .. }),
-        };
-        (!is_match).then_some((operand, unsigned))
+        (!operand.is_match()).then_some((operand, unsigned))
     }
-    let wide_constant =
-        |term: &OldMachineTerm| term.int64_as_const().is_some() || term.uint64_as_const().is_some();
+    let wide_constant = |term: MachineOperandView<'_>| {
+        term.int64_constant().is_some() || term.uint64_constant().is_some()
+    };
+    // The widened operand's position, and its narrow operand.
     let narrow_operand = (format == MachineIntegerType::Int64
         && relation == CompareRelation::Equal)
         .then(|| match (widened(left), widened(right)) {
-            (Some(narrow), None) if !wide_constant(right) => Some((left, narrow)),
-            (None, Some(narrow)) if !wide_constant(left) => Some((right, narrow)),
+            (Some(narrow), None) if !wide_constant(right) => Some((0, narrow)),
+            (None, Some(narrow)) if !wide_constant(left) => Some((1, narrow)),
             _ => None,
         })
         .flatten();
-    let widen_to_unsigned = narrow_operand.is_some_and(|(widening, _)| {
+    let widen_to_unsigned = narrow_operand.is_some_and(|(index, _)| {
         matches!(
-            widening,
-            cast_term!(UInt64FromInt32, _) | cast_term!(UInt64From32, _)
+            operands[index].cast(),
+            Some((
+                MachineCastSpelling::UInt64FromInt32 | MachineCastSpelling::UInt64From32,
+                ..
+            ))
         )
     });
     // A 64-bit equality the source wrote between `unsigned long` reads is
@@ -4927,43 +4986,25 @@ fn synthesize_surface_atomic_proposition(
                 |(_, sign)| *sign,
             )
         }));
-    // The comparison's own operand roots, where the condition retains them:
-    // each keeps what its export drops (a literal's written carrier, a
-    // read's place), so an operand is raised from its root, not from an
-    // import of its export.
-    let retained_roots = condition
-        .producer_view()
-        .comparison()
-        .filter(|(retained, order, _)| *retained == format && *order == relation)
-        .and_then(|(_, _, operands)| match operands {
-            [
-                MachineOperandView::Shared(left),
-                MachineOperandView::Shared(right),
-            ] => Some([left.clone(), right.clone()]),
-            _ => None,
-        });
     let observed = std::cell::Cell::new(false);
     let signed_conditional_equality = signed_word
         && relation == CompareRelation::Equal
         && [left, right]
             .into_iter()
-            .any(|term| matches!(term, OldMachineTerm::If { .. }));
-    let operand = |term: &OldMachineTerm| {
+            .any(|term| term.conditional_view().is_some());
+    let operand = |index: usize| {
+        let term = operands[index];
         if signed_word
             && relation == CompareRelation::Equal
-            && let Some(sum) = raise_signed_low_word_sum(
-                MachineOperandView::Old(term),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
+            && let Some(sum) =
+                raise_signed_low_word_sum(term, parameter_binding, state, bound_variables)
         {
             return Some(sum);
         }
         if let Some((widening, (narrow, unsigned))) = narrow_operand
-            && std::ptr::eq(widening, term)
+            && widening == index
         {
-            let narrow = raise_old_word(
+            let narrow = raise_operand_word(
                 Some(if unsigned {
                     MachineIntegerType::UInt32
                 } else {
@@ -4984,8 +5025,8 @@ fn synthesize_surface_atomic_proposition(
         // operand is written without its cast. A neutral read must keep
         // the unsigned type that selected the retained widening.
         if widen_to_unsigned
-            && matches!(term, OldMachineTerm::MemoryLoad(_, _, kind)
-                if Some(*kind) == crate::kernel::LoadKind::of_type(ProgramType::UInt64))
+            && term.read().is_some()
+            && term.read_kind() == crate::kernel::LoadKind::of_type(ProgramType::UInt64)
             && wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
         {
             return synthesize_unsigned_wide_operand(
@@ -5002,14 +5043,10 @@ fn synthesize_surface_atomic_proposition(
         // a `uint32` expression, which gives it that type; beside another
         // literal nothing does, so it keeps its suffix: `0u32 != 4000000000u32`,
         // not `0 != 4000000000u32`.
-        let sibling = if std::ptr::eq(term, left) {
-            right
-        } else {
-            left
-        };
+        let sibling = operands[1 - index];
         if unsigned_word_equality
-            && let Some(bits) = term.constant32()
-            && (bits >= 1 << 31 || sibling.constant32().is_some())
+            && let Some(bits) = term.word32_constant()
+            && (bits >= 1 << 31 || sibling.word32_constant().is_some())
         {
             return Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint32_literal(bits),
@@ -5022,7 +5059,7 @@ fn synthesize_surface_atomic_proposition(
             format,
             MachineIntegerType::Int64 | MachineIntegerType::UInt64
         ) {
-            let root = crate::kernel::KernelTermImport::default().machine(format, term);
+            let root = comparison_operand_root(format, term);
             match root.node() {
                 // A 64-bit equality reads both words at its own format,
                 // so a call there is the call as declared: lowering
@@ -5052,7 +5089,7 @@ fn synthesize_surface_atomic_proposition(
                 // (`load<int64>(&s)`), which lowers to a different read.
                 crate::kernel::KernelTermNode::MemoryLoad { .. }
                     if relation == CompareRelation::Equal
-                        && let Some(read) = raise_old_word(
+                        && let Some(read) = raise_operand_word(
                             None,
                             term,
                             parameter_binding,
@@ -5082,9 +5119,7 @@ fn synthesize_surface_atomic_proposition(
                 crate::kernel::KernelTermNode::MachineLiteral(literal)
                     if relation == CompareRelation::Equal
                         && matches!(
-                            crate::kernel::KernelTermImport::default()
-                                .machine(format, sibling)
-                                .node(),
+                            comparison_operand_root(format, sibling).node(),
                             crate::kernel::KernelTermNode::If { .. }
                         )
                         && let Some(written) = written_wide_literal(literal) =>
@@ -5094,40 +5129,29 @@ fn synthesize_surface_atomic_proposition(
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
-            let root = match &retained_roots {
-                Some([left_root, right_root]) => {
-                    if std::ptr::eq(term, left) {
-                        left_root.clone()
-                    } else {
-                        right_root.clone()
-                    }
-                }
-                None => crate::kernel::KernelTermImport::default().machine(format, term),
-            };
+            let root = comparison_operand_root(format, term);
             raise_kernel_term(&root, parameter_binding, state, bound_variables)?
         };
         let mut expression = expression;
         if signed_word {
-            spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
+            spell_signed_low_word_operand(term, &mut expression);
         }
         // The arms can give the conditional an unsigned type. Spell the
         // signed interpretation at the conditional itself and keep both
         // operands in the machine comparison.
-        if signed_conditional_equality && matches!(term, OldMachineTerm::If { .. }) {
+        if signed_conditional_equality && term.conditional_view().is_some() {
             return synthesize_observation_operand(expression, ProgramType::Int32);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
         // Give the generated uint32 word expression an explicit machine context.
         if unsigned_word_equality
             && matches!(
-                term,
-                OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    op: MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::Multiply,
-                    ..
-                }
+                term.binary(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+                    _,
+                ))
             )
             && matches!(
                 expression,
@@ -5137,16 +5161,16 @@ fn synthesize_surface_atomic_proposition(
             synthesize_uint32_operand(expression)
         } else if !signed_conditional_equality
             && (matches!(
-            term,
-            OldMachineTerm::RetainedBinary {
-                format: operand_format,
-                op: MachineBinaryOp::Add
+            term.binary(),
+            Some((
+                operand_format,
+                MachineBinaryOp::Add
                     | MachineBinaryOp::Subtract
                     | MachineBinaryOp::Multiply
                     | MachineBinaryOp::Divide,
-                ..
-            } if *operand_format == format
-        ) || matches!(term, OldMachineTerm::Cast { to, .. } if *to == format))
+                _,
+            )) if operand_format == format
+        ) || matches!(term.cast(), Some((_, _, to, _)) if to == format))
             // A machine comparison over C arithmetic, or over a conversion,
             // at its own format lowers as an Integer comparison of
             // observations, so it raises as one: both sides become
@@ -5191,7 +5215,7 @@ fn synthesize_surface_atomic_proposition(
         };
         (unsigned(left, named_left), unsigned(right, named_right))
     } else {
-        (operand(left), operand(right))
+        (operand(0), operand(1))
     };
     let (mut surface_left, mut surface_right) = (
         surface_left.or_declined(|| {
@@ -5216,7 +5240,7 @@ fn synthesize_surface_atomic_proposition(
         // declared type is unsigned. An explicit cast ties the spelling to
         // the comparison's signed operands.
         for (term, neighbor) in [(left, &mut surface_right), (right, &mut surface_left)] {
-            if matches!(term, OldMachineTerm::If { .. })
+            if term.conditional_view().is_some()
                 && wide_operand_sign(term, parameter_binding, state) == WideOperandSign::Signed
                 && spelled_declared_type(neighbor, parameter_binding, state)
                     == Some(ProgramType::UInt64)
@@ -5317,15 +5341,14 @@ fn raise_signed_low_word_sum(
     synthesize_int32_operand(SyntaxTerm::Add(Box::new(left), Box::new(right)))
 }
 
-fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTerm) -> bool {
+fn is_signed_variable_arithmetic32(term: MachineOperandView<'_>, expression: &SyntaxTerm) -> bool {
     matches!(
-        term,
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
-            left,
-            right,
-        } if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::RetainedVariable(_), OldMachineTerm::RetainedVariable(_)))
+        term.binary(),
+        Some((
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
+            [left, right],
+        )) if left.variable().is_some() && right.variable().is_some()
     ) && matches!(
         expression,
         SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
@@ -7768,28 +7791,27 @@ fn raise_kernel_term_dispatch(
             let unsigned_equality = wide_equality
                 && arguments
                     .iter()
-                    .all(|term| term.machine_read_leaf().is_some() || unsigned_literal_term(term))
+                    .all(|term| is_descriptor_read(term) || unsigned_literal_term(term))
                 && wide_equality_is_unsigned(arguments.each_ref().map(|term| {
-                    match term.machine_read_leaf() {
-                        Some(read) => wide_operand_sign(read, parameter_binding, state),
-                        None => WideOperandSign::Either,
+                    if is_descriptor_read(term) {
+                        wide_operand_sign(V::Shared(term), parameter_binding, state)
+                    } else {
+                        WideOperandSign::Either
                     }
                 }));
             if unsigned_equality {
-                let [left, right] =
-                    arguments
-                        .each_ref()
-                        .map(|term| match term.machine_read_leaf() {
-                            Some(read) => synthesize_unsigned_wide_operand(
-                                read,
-                                parameter_binding,
-                                state,
-                                bound_variables,
-                            ),
-                            None => {
-                                raise_kernel_term(term, parameter_binding, state, bound_variables)
-                            }
-                        });
+                let [left, right] = arguments.each_ref().map(|term| {
+                    if is_descriptor_read(term) {
+                        synthesize_unsigned_wide_operand(
+                            V::Shared(term),
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )
+                    } else {
+                        raise_kernel_term(term, parameter_binding, state, bound_variables)
+                    }
+                });
                 return noted_bool_value(SyntaxProposition::Comparison {
                     left: left?,
                     operator: ComparisonOperator::Equal,
@@ -8639,14 +8661,14 @@ fn unsigned_pointer_difference(operand: MachineOperandView<'_>) -> bool {
 }
 
 fn wide_operand_sign(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> WideOperandSign {
     match term {
-        OldMachineTerm::MemoryLoad(memory, pointer, kind)
-            if memory.read_version_id().is_some()
-                && kind.scalar_read_type() == Some(ProgramType::Int64) =>
+        term if let Some((point, pointer, kind)) = term.written_read_parts()
+            && point.read_version_id().is_some()
+            && kind.scalar_read_type() == Some(ProgramType::Int64) =>
         {
             match declared_cell_type(pointer, parameter_binding, state) {
                 Some(ProgramType::UInt64) => WideOperandSign::Unsigned,
@@ -8654,28 +8676,27 @@ fn wide_operand_sign(
                 Some(_) => WideOperandSign::Signed,
             }
         }
-        OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
-        cast_term!(UInt64FromInt64, difference)
-            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        term if term.integer_address().is_some() => WideOperandSign::Either,
+        term if let Some((MachineCastSpelling::UInt64FromInt64, _, _, difference)) =
+            term.cast()
+            && unsigned_pointer_difference(difference) =>
         {
             WideOperandSign::Unsigned
         }
         // An operation the source wrote at `uint64` (`word | 1u64`,
         // `address(p) + tag`): its spelling is that unsigned operation.
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            ..
-        } => WideOperandSign::Unsigned,
+        term if matches!(term.binary(), Some((MachineIntegerType::UInt64, ..))) => {
+            WideOperandSign::Unsigned
+        }
         term if let Some((MachineIntegerType::UInt64, _)) = term.written_literal_bits() => {
             WideOperandSign::Unsigned
         }
-        term if term.int64_as_const().is_some() => WideOperandSign::Either,
+        term if term.int64_constant().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
         }
         term => {
-            let root =
-                crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
+            let root = comparison_operand_root(MachineIntegerType::Int64, term);
             match root.node() {
                 crate::kernel::KernelTermNode::Call { .. }
                 | crate::kernel::KernelTermNode::If { .. } => {
@@ -8752,21 +8773,25 @@ fn wide_kernel_term_sign(
 /// `unsigned long` function is unsigned wherever it is compared. Only a
 /// call's own result variable names it: an expression a callee's contract
 /// fixed its result to is spelled from the expression, not the call.
-fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<ProgramType> {
-    if !matches!(term, OldMachineTerm::RetainedVariable(_)) {
-        return None;
-    }
-    if let Some((_, value)) = state.step_results.as_ref().and_then(|results| {
-        results
-            .keyed_by_written_integer(term)
-            .find(|(_, value)| value.matches_written_integer(term))
-    }) {
+fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Option<ProgramType> {
+    term.variable()?;
+    let step = state.step_results.as_ref().and_then(|results| match term {
+        MachineOperandView::Shared(root) => results
+            .step_holding_kernel_integer(root)
+            .and_then(|step| results.get(&step)),
+        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
+        MachineOperandView::Old(word) => results
+            .keyed_by_written_integer(word)
+            .find(|(_, value)| value.matches_written_integer(word))
+            .map(|(_, value)| value),
+    });
+    if let Some(value) = step {
         return Some(value.program_type());
     }
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         slot.borrow()
             .as_ref()?
-            .call_result_type_naming_integer(crate::kernel::MachineOperandView::Old(term))
+            .call_result_type_naming_integer(term)
     })
 }
 
@@ -8777,19 +8802,19 @@ fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<Pro
 /// variable is left to `wide_operand_sign`.
 fn named_wide_variable(
     format: MachineIntegerType,
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, WideOperandSign)> {
-    let variable = term.written_variable()?;
+    let variable = term.variable()?;
     if folds::binder_name(false, *variable).is_some()
         || bound_variables.contains_key(variable)
         || wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
     {
         return None;
     }
-    let spelled = raise_old_word(
+    let spelled = raise_operand_word(
         Some(format),
         term,
         parameter_binding,
@@ -8878,7 +8903,7 @@ fn wide_equality_is_unsigned(signs: [WideOperandSign; 2]) -> bool {
 /// address as `p as uint64`, a constant as its `uint64` literal, a call as
 /// declared.
 fn synthesize_unsigned_wide_operand(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -8887,9 +8912,9 @@ fn synthesize_unsigned_wide_operand(
         // The read is raised by the ordinary routes, in their order: a local
         // or recorded name that holds its value names it as before. Only
         // where the read itself is spelled is it decoded at `uint64`.
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
+        term if let Some((_, pointer, _)) = term.written_read_parts() => {
             let _unsigned = UnsignedWideReadScope::enter(pointer);
-            raise_old_word(
+            raise_operand_word(
                 Some(MachineIntegerType::UInt64),
                 term,
                 parameter_binding,
@@ -8897,41 +8922,46 @@ fn synthesize_unsigned_wide_operand(
                 bound_variables,
             )
         }
-        OldMachineTerm::IntegerAddress(..) => {
-            raise_old_word(None, term, parameter_binding, state, bound_variables)
-        }
-        cast_term!(UInt64FromInt64, difference)
-            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        // An address is spelled at its own `uint64` format.
+        term if term.integer_address().is_some() => raise_operand_word(
+            Some(MachineIntegerType::UInt64),
+            term,
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
+        term if let Some((MachineCastSpelling::UInt64FromInt64, _, _, difference)) =
+            term.cast()
+            && unsigned_pointer_difference(difference) =>
         {
             raise_kernel_term(
-                &crate::kernel::KernelTermImport::default()
-                    .machine(MachineIntegerType::UInt64, term),
+                &comparison_operand_root(MachineIntegerType::UInt64, term),
                 parameter_binding,
                 state,
                 bound_variables,
             )
         }
         // The operation at its written `uint64` format, as the source wrote it.
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            ..
-        } => raise_kernel_term(
-            &crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, term),
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
+        term if matches!(term.binary(), Some((MachineIntegerType::UInt64, ..))) => {
+            raise_kernel_term(
+                &comparison_operand_root(MachineIntegerType::UInt64, term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }
         term if let Some((MachineIntegerType::UInt64, bits)) = term.written_literal_bits() => {
             Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint64_literal(bits as u64),
             ))
         }
-        term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
-            ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())?),
+        // A signed constant is the same word read as its `uint64` value.
+        term if let Some(constant) = term.int64_constant() => Some(SyntaxTerm::ProgramExpression(
+            crate::kernel::program_expression::uint64_literal(constant as u64),
         )),
         // A call's `uint64` result is spelled as the call result it is,
         // already at the equality's unsigned format.
-        term if call_result_type(term, state) == Some(ProgramType::UInt64) => raise_old_word(
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => raise_operand_word(
             Some(MachineIntegerType::UInt64),
             term,
             parameter_binding,
@@ -8939,8 +8969,7 @@ fn synthesize_unsigned_wide_operand(
             bound_variables,
         ),
         term => {
-            let root =
-                crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
+            let root = comparison_operand_root(MachineIntegerType::Int64, term);
             match root.node() {
                 crate::kernel::KernelTermNode::Call { name, arguments } => {
                     raise_call(name, arguments, parameter_binding, state, bound_variables)
@@ -9027,22 +9056,20 @@ fn synthesize_observation_operand(
 /// whatever a named local holds, so the spelling lowers back to this order.
 fn synthesize_unsigned_comparison(
     operator: ComparisonOperator,
-    [left, right]: [&OldMachineTerm; 2],
+    [left, right]: [MachineOperandView<'_>; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     // The `uint32` local holding the operand, named directly: a signed local
     // can hold the same bits, and its name would make the comparison signed.
-    let operand = |term: &OldMachineTerm| match term.as_const() {
-        Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                term.clone(),
-            )),
-        ))),
+    let operand = |term: MachineOperandView<'_>| match term.word32_constant() {
+        Some(bits) => Some(SyntaxTerm::ProgramExpression(
+            crate::kernel::program_expression::uint32_literal(bits),
+        )),
         None => state
             .locals()
-            .names_holding_integer(term)
+            .names_holding_operand(term)
             .find_map(|name| {
                 if name.is_named("result")
                     || name == &crate::kernel::CONTRACT_RESULT
@@ -9067,7 +9094,7 @@ fn synthesize_unsigned_comparison(
                 }
             })
             .or_else(|| {
-                let expression = raise_old_word(
+                let expression = raise_operand_word(
                     Some(MachineIntegerType::UInt32),
                     term,
                     parameter_binding,
@@ -11660,48 +11687,60 @@ fn variable_spells_uint64(
 /// It follows that function's choice of name, so it reads one local or
 /// parameter per name in the term.
 fn bitvector_spells_uint32(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> bool {
-    if let Some(variable) = term.written_variable()
+    if let Some(variable) = term.variable()
         && bound_variables.contains_key(variable)
     {
         return false;
     }
-    if term.as_const().is_some() {
+    if term.word32_constant().is_some() {
         return false;
     }
-    if let Some(name) = state.locals().names_holding_integer(term).next() {
+    if let Some(name) = state.locals().names_holding_operand(term).next() {
         return state
             .locals()
             .get(name)
             .is_some_and(|value| value.program_type() == ProgramType::UInt32);
     }
-    if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
+    if let Some(name) =
+        crate::surface::diagnostics::describe_parameter_machine_operand(term, parameter_binding)
+    {
         return parameter_binding.parameters.iter().any(|parameter| {
             parameter.name() == name && parameter.interface_type() == InterfaceType::UInt32
         });
     }
-    let either = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        bitvector_spells_uint32(left, parameter_binding, state, bound_variables)
-            || bitvector_spells_uint32(right, parameter_binding, state, bound_variables)
-    };
-    match term {
-        binary_term!(Int32, Add, left, right)
-        | binary_term!(Int32, Subtract, left, right)
-        | binary_term!(Int32, Multiply, left, right)
-        | binary_term!(Int32, Divide, left, right)
-        | binary_term!(Int32, Remainder, left, right) => either(left, right),
-        binary_term!(UInt32, Divide, ..) | binary_term!(UInt32, Remainder, ..) => true,
+    match term.binary() {
+        Some((
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add
+            | MachineBinaryOp::Subtract
+            | MachineBinaryOp::Multiply
+            | MachineBinaryOp::Divide
+            | MachineBinaryOp::Remainder,
+            [left, right],
+        )) => {
+            bitvector_spells_uint32(left, parameter_binding, state, bound_variables)
+                || bitvector_spells_uint32(right, parameter_binding, state, bound_variables)
+        }
+        Some((
+            MachineIntegerType::UInt32,
+            MachineBinaryOp::Divide | MachineBinaryOp::Remainder,
+            _,
+        )) => true,
         // A conversion to `uint32`, spelled `x as uint32`.
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            to: MachineIntegerType::UInt32,
-            ..
-        } => true,
-        _ => false,
+        _ => matches!(
+            term.cast(),
+            Some((
+                MachineCastSpelling::Generic,
+                _,
+                MachineIntegerType::UInt32,
+                _
+            ))
+        ),
     }
 }
 
