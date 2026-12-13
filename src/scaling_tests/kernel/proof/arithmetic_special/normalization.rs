@@ -1,5 +1,7 @@
 use super::*;
+use crate::kernel::test_terms::*;
 use crate::kernel::OldMachineTerm;
+use crate::kernel::KernelTerm;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::proof::PureFactStore;
 use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
@@ -48,11 +50,11 @@ fn specialized_normalization_uses_only_selected_inputs_as_related_and_unrelated_
 
 #[test]
 fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
-    let word = |index| OldMachineTerm::var(crate::kernel::Variable(index));
+    let word = |index| int32_var(crate::kernel::Variable(index));
     let count = word(879001);
     let bound = |value, limit| {
         Proposition::condition_is(
-            StoredConditionTerm::unsigned_less_than(value, OldMachineTerm::constant(limit)),
+            root_condition::unsigned_less_than(value, crate::kernel::test_terms::int32_literal(limit)),
             true,
         )
     };
@@ -61,11 +63,13 @@ fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint32_shift_left(
-                    OldMachineTerm::constant(1),
+                view(&machine_binary(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::MachineBinaryOp::ShiftLeft,
+                    uint32_literal(1),
                     count.clone(),
                 )),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                view(&uint32_literal(0)),
             ],
         ),
         false,
@@ -107,12 +111,12 @@ fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
 fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
     use crate::kernel::{FloatBinaryOperator, Variable};
 
-    let x = OldMachineTerm::var(Variable(880001));
+    let x = int32_var(Variable(880001));
     let bound = |value, limit: f32| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.comparison(
                 value,
-                OldMachineTerm::constant(limit.to_bits()),
+                old_word(&crate::kernel::test_terms::int32_literal(limit.to_bits())),
                 ComparisonOperator::GreaterEqual,
             ),
             true,
@@ -126,14 +130,14 @@ fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
     ]
     .map(|(operation, literal, endpoint)| {
         let result = crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
-            x.clone(),
-            OldMachineTerm::constant(literal.to_bits()),
+            old_word(&x.clone()),
+            old_word(&crate::kernel::test_terms::int32_literal(literal.to_bits())),
             operation,
         );
         bound(result, endpoint)
     });
-    let premise = bound(x.clone(), -10.0);
-    let weaker = bound(x.clone(), -11.0);
+    let premise = bound(old_word(&x.clone()), -10.0);
+    let weaker = bound(old_word(&x.clone()), -11.0);
     for goal in &goals {
         for related in [false, true] {
             let samples = [4, 16, 64].map(|size| {
@@ -142,9 +146,9 @@ fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
                     let value = if related {
                         x.clone()
                     } else {
-                        OldMachineTerm::var(Variable(880010 + index))
+                        int32_var(Variable(880010 + index))
                     };
-                    ambient.push(bound(value, -20.0 - index as f32));
+                    ambient.push(bound(old_word(&value), -20.0 - index as f32));
                 }
                 let facts = PureFactStore::from_ordered(&ambient);
                 let (hit, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -171,13 +175,13 @@ fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
 fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
     use crate::kernel::{FloatBinaryOperator, Variable};
 
-    let x = OldMachineTerm::var(Variable(880401));
-    let y = OldMachineTerm::var(Variable(880402));
+    let x = int32_var(Variable(880401));
+    let y = int32_var(Variable(880402));
     let bound = |value, endpoint: f32, operator| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.comparison(
                 value,
-                OldMachineTerm::constant(endpoint.to_bits()),
+                old_word(&crate::kernel::test_terms::int32_literal(endpoint.to_bits())),
                 operator,
             ),
             true,
@@ -191,16 +195,16 @@ fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
     ] {
         let goal = bound(
             crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
-                x.clone(),
-                y.clone(),
+                old_word(&x.clone()),
+                old_word(&y.clone()),
                 operator,
             ),
             0.0,
             ge,
         );
-        let first = bound(x.clone(), -10.0, ge);
-        let selected = [first.clone(), bound(y.clone(), endpoint, direction)];
-        let insufficient = [first, bound(y.clone(), weaker, direction)];
+        let first = bound(old_word(&x.clone()), -10.0, ge);
+        let selected = [first.clone(), bound(old_word(&y.clone()), endpoint, direction)];
+        let insufficient = [first, bound(old_word(&y.clone()), weaker, direction)];
         for related in [false, true] {
             let samples = [4, 16, 64].map(|size| {
                 let mut ambient = selected.to_vec();
@@ -209,9 +213,9 @@ fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
                     let value = if related {
                         x.clone()
                     } else {
-                        OldMachineTerm::var(Variable(880410 + index))
+                        int32_var(Variable(880410 + index))
                     };
-                    ambient.push(bound(value, -20.0 - index as f32, ge));
+                    ambient.push(bound(old_word(&value), -20.0 - index as f32, ge));
                 }
                 let facts = PureFactStore::from_ordered(&ambient);
                 let (hit, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -238,12 +242,12 @@ fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
 fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
     use crate::kernel::Variable;
 
-    let x = OldMachineTerm::var(Variable(880501));
+    let x = int32_var(Variable(880501));
     let source = |value, endpoint: f64| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float64.comparison(
                 value,
-                OldMachineTerm::uint64_constant(endpoint.to_bits()),
+                old_word(&uint64_literal(endpoint.to_bits())),
                 ComparisonOperator::LessEqual,
             ),
             true,
@@ -251,14 +255,14 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
     };
     let goal = Proposition::condition_is(
         crate::kernel::KernelFloatType::Float32.comparison(
-            OldMachineTerm::opaque_conversion("c_float64_to_float32", x.clone()),
-            OldMachineTerm::constant(1f32.to_bits()),
+            OldMachineTerm::opaque_conversion("c_float64_to_float32", old_word(&x.clone())),
+            old_word(&crate::kernel::test_terms::int32_literal(1f32.to_bits())),
             ComparisonOperator::LessEqual,
         ),
         true,
     );
-    let selected = [source(x.clone(), 1.0 + f64::EPSILON)];
-    let insufficient = [source(x.clone(), 2.0)];
+    let selected = [source(old_word(&x.clone()), 1.0 + f64::EPSILON)];
+    let insufficient = [source(old_word(&x.clone()), 2.0)];
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut ambient = vec![selected[0].clone(), insufficient[0].clone()];
@@ -266,9 +270,9 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
                 let value = if related {
                     x.clone()
                 } else {
-                    OldMachineTerm::var(Variable(880510 + index))
+                    int32_var(Variable(880510 + index))
                 };
-                ambient.push(source(value, 3.0 + index as f64));
+                ambient.push(source(old_word(&value), 3.0 + index as f64));
             }
             let facts = PureFactStore::from_ordered(&ambient);
             let (hit, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -294,22 +298,22 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
 fn negative_product_guard_checks_only_cited_signs_and_quotient() {
     let ty = MachineIntegerType::Int32;
     let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
-    let x = OldMachineTerm::var(crate::kernel::Variable(880601));
-    let y = OldMachineTerm::var(crate::kernel::Variable(880602));
-    let max = OldMachineTerm::constant(i32::MAX as u32);
+    let x = int32_var(crate::kernel::Variable(880601));
+    let y = int32_var(crate::kernel::Variable(880602));
+    let max = crate::kernel::test_terms::int32_literal(i32::MAX as u32);
     let quotient = observe(OldMachineTerm::machine_binary(
         ty,
         MachineBinaryOp::Divide,
-        max.clone(),
-        y.clone(),
+        old_word(&max.clone()),
+        old_word(&y.clone()),
     ));
-    let x = observe(x);
-    let y = observe(y);
+    let x = observe(old_word(&x));
+    let y = observe(old_word(&y));
     let zero = IntegerTerm::constant_i64(0);
     let fact = |condition| Proposition::condition_is(condition, true);
     let goal = fact(
         crate::kernel::IntegerComparisonOperator::LessEqual
-            .condition(IntegerTerm::multiply(x.clone(), y.clone()), observe(max)),
+            .condition(IntegerTerm::multiply(x.clone(), y.clone()), observe(old_word(&max))),
     );
     let selected = [
         fact(crate::kernel::IntegerComparisonOperator::LessThan.condition(x.clone(), zero.clone())),
@@ -326,7 +330,7 @@ fn negative_product_guard_checks_only_cited_signs_and_quotient() {
                 let value = if related {
                     x.clone()
                 } else {
-                    observe(OldMachineTerm::var(crate::kernel::Variable(880610 + index)))
+                    observe(old_word(&int32_var(crate::kernel::Variable(880610 + index))))
                 };
                 ambient.push(fact(
                     crate::kernel::IntegerComparisonOperator::GreaterEqual
@@ -357,13 +361,13 @@ fn negative_product_guard_checks_only_cited_signs_and_quotient() {
 fn float_quotient_range_checks_only_four_cited_endpoints() {
     use crate::kernel::{FloatBinaryOperator, Variable};
 
-    let x = OldMachineTerm::var(Variable(880701));
-    let y = OldMachineTerm::var(Variable(880702));
+    let x = int32_var(Variable(880701));
+    let y = int32_var(Variable(880702));
     let bound = |word, endpoint: f32, relation| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.comparison(
                 word,
-                OldMachineTerm::constant(endpoint.to_bits()),
+                old_word(&crate::kernel::test_terms::int32_literal(endpoint.to_bits())),
                 relation,
             ),
             true,
@@ -373,18 +377,18 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
     let le = ComparisonOperator::LessEqual;
     let goal = bound(
         crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
-            x.clone(),
-            y.clone(),
+            old_word(&x.clone()),
+            old_word(&y.clone()),
             FloatBinaryOperator::Divide,
         ),
         0.0,
         le,
     );
     let selected = [
-        bound(x.clone(), 1.0, ge),
-        bound(y.clone(), -2.0, ge),
-        bound(x.clone(), 2.0, le),
-        bound(y, -1.0, le),
+        bound(old_word(&x.clone()), 1.0, ge),
+        bound(old_word(&y.clone()), -2.0, ge),
+        bound(old_word(&x.clone()), 2.0, le),
+        bound(old_word(&y), -1.0, le),
     ];
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
@@ -393,9 +397,9 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
                 let value = if related {
                     x.clone()
                 } else {
-                    OldMachineTerm::var(Variable(880710 + index))
+                    int32_var(Variable(880710 + index))
                 };
-                ambient.push(bound(value, 3.0 + index as f32, le));
+                ambient.push(bound(old_word(&value), 3.0 + index as f32, le));
             }
             let facts = PureFactStore::from_ordered(&ambient);
             let (hit, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -419,18 +423,18 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
 
 #[test]
 fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
-    let x = OldMachineTerm::var(crate::kernel::Variable(880801));
+    let x = int32_var(crate::kernel::Variable(880801));
     let goal = Proposition::condition_is(
         crate::kernel::KernelFloatType::Float32.comparison(
-            OldMachineTerm::opaque_conversion("c_int32_to_float32", x.clone()),
-            OldMachineTerm::constant(0x4f000000),
+            OldMachineTerm::opaque_conversion("c_int32_to_float32", old_word(&x.clone())),
+            old_word(&crate::kernel::test_terms::int32_literal(0x4f000000)),
             ComparisonOperator::LessThan,
         ),
         true,
     );
     let bound = |word, upper| {
         Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(word, OldMachineTerm::constant(upper)),
+            root_condition::signed_less_equal(word, crate::kernel::test_terms::int32_literal(upper)),
             true,
         )
     };
@@ -443,7 +447,7 @@ fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
                 let value = if related {
                     x.clone()
                 } else {
-                    OldMachineTerm::var(crate::kernel::Variable(880820 + u64::from(index)))
+                    int32_var(crate::kernel::Variable(880820 + u64::from(index)))
                 };
                 ambient.push(bound(value, 2147483600 + index));
             }
@@ -470,12 +474,12 @@ fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
 fn finite_float_checks_two_cited_endpoints_as_ambient_bounds_grow() {
     use crate::kernel::{FloatClassification, Variable};
 
-    let x = OldMachineTerm::var(Variable(881001));
+    let x = int32_var(Variable(881001));
     let bound = |value, endpoint: f32, operator| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.comparison(
                 value,
-                OldMachineTerm::constant(endpoint.to_bits()),
+                old_word(&crate::kernel::test_terms::int32_literal(endpoint.to_bits())),
                 operator,
             ),
             true,
@@ -483,12 +487,12 @@ fn finite_float_checks_two_cited_endpoints_as_ambient_bounds_grow() {
     };
     let goal = Proposition::condition_is(
         crate::kernel::KernelFloatType::Float32
-            .classification(x.clone(), FloatClassification::Finite),
+            .classification(old_word(&x.clone()), FloatClassification::Finite),
         true,
     );
-    let lower = bound(x.clone(), -1.0, ComparisonOperator::GreaterEqual);
-    let upper = bound(x.clone(), 1.0, ComparisonOperator::LessEqual);
-    let infinite = bound(x.clone(), f32::INFINITY, ComparisonOperator::LessEqual);
+    let lower = bound(old_word(&x.clone()), -1.0, ComparisonOperator::GreaterEqual);
+    let upper = bound(old_word(&x.clone()), 1.0, ComparisonOperator::LessEqual);
+    let infinite = bound(old_word(&x.clone()), f32::INFINITY, ComparisonOperator::LessEqual);
     let selected = [lower.clone(), upper];
     let insufficient = [lower, infinite];
     for related in [false, true] {
@@ -499,10 +503,10 @@ fn finite_float_checks_two_cited_endpoints_as_ambient_bounds_grow() {
                 let operand = if related {
                     x.clone()
                 } else {
-                    OldMachineTerm::var(Variable(881010 + index))
+                    int32_var(Variable(881010 + index))
                 };
                 ambient.push(bound(
-                    operand,
+                    old_word(&operand),
                     2.0 + index as f32,
                     ComparisonOperator::LessEqual,
                 ));

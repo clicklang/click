@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::*;
 use crate::kernel::CompareRelation;
 
 #[test]
@@ -16,13 +17,13 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             let mut p = Address::symbolic(Variable(241_000));
             let mut q = Address::symbolic(Variable(241_001)).offset_by_bytes(3);
             if same_block {
-                p.set_offset(AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(241_002)),
+                p.set_offset(scale_int32(
+                    int32_var(Variable(241_002)),
                     1,
                 ));
                 q.set_base(p.base.clone());
-                q.set_offset(AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(241_003)),
+                q.set_offset(scale_int32(
+                    int32_var(Variable(241_003)),
                     1,
                 ));
             }
@@ -45,13 +46,13 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             let defining = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
             let observed = crate::kernel::ProgramPoint::starting_at(&memory);
             let read = |point: &crate::kernel::ProgramPoint, pointer: &Address, kind| {
-                OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+                int32_var(crate::kernel::eval::load_variable_for_exact_cell(
                     point, pointer, kind, 1,
                 ))
             };
             // Only the original cell has a value defined at the earlier point.
             // After rewriting the address, select its version at the observation.
-            let source = OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+            let source = int32_var(crate::kernel::load_variable_for_cell_with_origin(
                 &defining,
                 &p,
                 LoadKind::UInt8,
@@ -123,7 +124,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let owner = Address::symbolic(Variable(211_000));
         let alias = Address::new(
             AddressBase::Symbolic(Variable(211_001)),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(211_002)), 4),
+            scale_int32(int32_var(Variable(211_002)), 4),
         );
         let address = owner.offset_by_bytes(16);
         let alias_address = alias.offset_by_bytes(16);
@@ -139,8 +140,8 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
                 crate::kernel::test_terms::int32_literal_value(7),
             );
             facts = facts.with_fact(equality(
-                OldMachineTerm::var(Variable(230_000 + i)),
-                OldMachineTerm::constant(i as u32),
+                int32_var(Variable(230_000 + i)),
+                int32_literal(i as u32),
             ));
         }
         let context = PureFactContext::new();
@@ -212,10 +213,10 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         assert_eq!(actual, &later_read);
         assert_eq!(rhs, &replacement);
         // Scaling an ordinary integer forms an offset without naming a read.
-        let index = OldMachineTerm::var(Variable(211_005));
+        let index = int32_var(Variable(211_005));
         assert!(Address::loaded(&index).is_none());
         let indexed =
-            owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+            owner.offset_by_int32_root(view(&index));
         let arithmetic_goal = Proposition::condition_is(
             StoredConditionTerm::address_equal(&indexed, &leaf.clone()),
             true,
@@ -224,7 +225,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
             .check_equality_rewrite(&arithmetic_goal, &cited)
             .unwrap();
         let expected_indexed =
-            alias.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+            alias.offset_by_int32_root(view(&index));
         assert_eq!(
             arithmetic.proposition(),
             &Proposition::condition_is(
@@ -248,17 +249,10 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
-    let x = OldMachineTerm::var(Variable(193_020));
-    let y = OldMachineTerm::var(Variable(193_021));
+    let x = int32_var(Variable(193_020));
+    let y = int32_var(Variable(193_021));
     let cited = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&x),
-                crate::kernel::MachineOperandView::Old(&y),
-            ],
-        ),
+        crate::kernel::StoredConditionTerm::written_machine_comparison(MachineIntegerType::Int64, CompareRelation::Equal, [view(&x), view(&y)]),
         true,
     );
     // The same immutable ambient sets exercise every order/truth case.
@@ -269,8 +263,8 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
             let mut facts = PureFactStore::default().with_fact(cited.clone());
             for i in 0..ambient {
                 facts = facts.with_fact(equality(
-                    OldMachineTerm::var(Variable(194_000 + i)),
-                    OldMachineTerm::constant(i as u32),
+                    int32_var(Variable(194_000 + i)),
+                    int32_literal(i as u32),
                 ));
             }
             facts
@@ -282,20 +276,13 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
         [LessThan, LessEqual, GreaterThan, GreaterEqual].map(|relation| (format, relation))
     });
     for (format, relation) in comparisons {
-        let make = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            StoredConditionTerm::from_written_machine_comparison(
-                format,
-                relation,
-                [
-                    crate::kernel::MachineOperandView::Old(left),
-                    crate::kernel::MachineOperandView::Old(right),
-                ],
-            )
+        let make = |left: &KernelTerm, right: &KernelTerm| {
+            StoredConditionTerm::written_machine_comparison(format, relation, [view(&crate::kernel::MachineOperandView::Old(left)), view(&crate::kernel::MachineOperandView::Old(right))])
         };
-        let signed_min = OldMachineTerm::int64_constant(i64::MIN);
-        let unsigned_max = OldMachineTerm::uint64_constant(u64::MAX);
+        let signed_min = int64_literal(i64::MIN);
+        let unsigned_max = uint64_literal(u64::MAX);
         for bound in [
-            OldMachineTerm::int64_constant(7),
+            int64_literal(7),
             signed_min.clone(),
             unsigned_max.clone(),
         ] {
@@ -354,8 +341,8 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
-    let x = OldMachineTerm::var(Variable(193_028));
-    let y = OldMachineTerm::var(Variable(193_029));
+    let x = int32_var(Variable(193_028));
+    let y = int32_var(Variable(193_029));
     let cited = equality(x.clone(), y.clone());
     let make_term = |value, depth| {
         let mut term: SharedIntegerTerm =
@@ -383,8 +370,8 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
             let mut facts = PureFactStore::default().with_fact(cited.clone());
             for i in 0..ambient {
                 facts = facts.with_fact(equality(
-                    OldMachineTerm::var(Variable(195_000 + i)),
-                    OldMachineTerm::constant(i as u32),
+                    int32_var(Variable(195_000 + i)),
+                    int32_literal(i as u32),
                 ));
             }
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -487,23 +474,19 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
     );
     let load = |state: &crate::kernel::ExecutionState| {
         let point = state.program_point();
-        OldMachineTerm::read_named(
-            point
+        int32_read(point
                 .unchanged_since(&pointer, 4)
-                .unwrap_or_else(|| point.for_exact_read()),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
+                .unwrap_or_else(|| point.for_exact_read()), pointer.clone())
     };
-    let premise = equality(load(&before), OldMachineTerm::constant(42));
-    let goal = equality(load(&after), OldMachineTerm::constant(42));
+    let premise = equality(load(&before), int32_literal(42));
+    let goal = equality(load(&after), int32_literal(42));
     let mut costs = vec![];
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&premise));
         for index in 0..size {
             facts = facts.with_fact(equality(
-                OldMachineTerm::var(Variable(80_000 + index)),
-                OldMachineTerm::constant(index as u32),
+                int32_var(Variable(80_000 + index)),
+                int32_literal(index as u32),
             ));
         }
         crate::kernel::eval::clear_load_canonicalization_caches();
@@ -517,7 +500,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         assert!(
             facts
                 .check_equality_rewrite(
-                    &equality(load(&changed), OldMachineTerm::constant(42)),
+                    &equality(load(&changed), int32_literal(42)),
                     &premise
                 )
                 .is_err()
@@ -537,14 +520,14 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn same_block_pointer_view_rewrite_preserves_span_and_selected_work() {
     let _session = crate::kernel::VerificationSession::enter();
-    let source = AddressOffset::scale_int32(OldMachineTerm::var(Variable(192_920)), 1);
-    let target = AddressOffset::scale_int32(OldMachineTerm::var(Variable(192_921)), 1);
+    let source = scale_int32(int32_var(Variable(192_920)), 1);
+    let target = scale_int32(int32_var(Variable(192_921)), 1);
     let cited = Proposition::condition_is(
         StoredConditionTerm::written_offset_equal(&source.clone(), &target.clone()),
         true,
     );
     let memory = SymbolicMemory::new().with_block("offset-view-rewrite", 8);
-    let span = OldMachineTerm::var(Variable(192_922));
+    let span = int32_var(Variable(192_922));
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
@@ -576,8 +559,8 @@ fn same_block_pointer_view_rewrite_preserves_span_and_selected_work() {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
         for index in 0..size {
             facts = facts.with_fact(equality(
-                OldMachineTerm::var(Variable(210_000 + index)),
-                OldMachineTerm::constant(index as u32),
+                int32_var(Variable(210_000 + index)),
+                int32_literal(index as u32),
             ));
         }
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -617,14 +600,14 @@ fn pointer_view_rewrite_preserves_state_span_and_ambient_scaling() {
         true,
     );
     let memory = SymbolicMemory::new().with_block("pointer-view-rewrite", 8);
-    let span = OldMachineTerm::var(Variable(192_912));
+    let span = int32_var(Variable(192_912));
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
         base: source,
         bytes: crate::kernel::StoredMachineTerm::from_written_word(
             crate::kernel::MachineIntegerType::Int32,
-            (span.clone()),
+            old_word(&(span.clone())),
         ),
         wide: false,
     };
@@ -638,8 +621,8 @@ fn pointer_view_rewrite_preserves_state_span_and_ambient_scaling() {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
         for index in 0..size {
             facts = facts.with_fact(equality(
-                OldMachineTerm::var(Variable(200_000 + index)),
-                OldMachineTerm::constant(index as u32),
+                old_word(&int32_var(Variable(200_000 + index))),
+                old_word(&int32_literal(index as u32)),
             ));
         }
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -693,7 +676,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
                 ],
                 declared: crate::kernel::DeclaredResultType::int32(),
             },
-            OldMachineTerm::constant(1),
+            old_word(&int32_literal(1)),
         )
     };
     let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
@@ -758,16 +741,16 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn checked_rewrite_does_not_scan_or_rebuild_ambient_facts() {
-    let x = OldMachineTerm::var(Variable(921));
-    let cited = equality(x.clone(), OldMachineTerm::constant(7));
-    let goal = equality(x, OldMachineTerm::constant(9));
+    let x = int32_var(Variable(921));
+    let cited = equality(x.clone(), int32_literal(7));
+    let goal = equality(x, int32_literal(9));
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactStore::default();
         for index in 0..size {
             facts = facts.with_fact(equality(
-                OldMachineTerm::var(Variable(10_000 + index)),
-                OldMachineTerm::constant(index as u32),
+                int32_var(Variable(10_000 + index)),
+                int32_literal(index as u32),
             ));
         }
         facts = facts.with_fact(cited.clone());
@@ -796,18 +779,10 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
             );
         }
         let equality = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(free)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [view(&int32_var(free)), view(&int32_read(
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                        Box::new(Address::symbolic(address)),
-                        crate::kernel::LoadKind::Int32,
-                    )),
-                ],
-            ),
+                        Address::symbolic(address),
+                    ))]),
             true,
         );
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -824,10 +799,10 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
-        let index = OldMachineTerm::var(Variable(47));
-        let replacement = OldMachineTerm::constant(9);
+        let index = int32_var(Variable(47));
+        let replacement = int32_literal(9);
         let equality = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
+            root_condition::int32_equal(index.clone(), replacement.clone()),
             true,
         );
         let mut memory = SymbolicMemory::new();
@@ -850,7 +825,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
                 "prefix".into(),
                 vec![
                     array.clone(),
-                    PureFunctionArgument::Value(crate::kernel::int32(endpoint)),
+                    PureFunctionArgument::Value(int32_value(endpoint)),
                 ],
             ))
         };
@@ -956,9 +931,9 @@ fn checked_integer_rewrite_is_exact_and_ignores_unrelated_facts() {
 
 #[test]
 fn integer_observation_rewrite_work_tracks_selected_comparison_leaves() {
-    let word = OldMachineTerm::var(Variable(74_201));
+    let word = int32_var(Variable(74_201));
     let source: SharedIntegerTerm =
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, word.clone())
+        IntegerTerm::from_machine(MachineIntegerType::UInt64, old_word(&word.clone()))
             .unwrap()
             .into();
     let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_202)).into();
@@ -970,7 +945,7 @@ fn integer_observation_rewrite_work_tracks_selected_comparison_leaves() {
         observed_old_condition(
             MachineIntegerType::UInt64,
             1,
-            word,
+            old_word(&word),
             observed_native_bound(MachineIntegerType::UInt64),
         ),
         true,
@@ -1027,11 +1002,11 @@ fn pointer_read_chain_rewrite_work(
     let _session = VerificationSession::enter();
     let from = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(998_950)), 8),
+        scale_int32(int32_var(Variable(998_950)), 8),
     );
     let to = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(998_951)), 8),
+        scale_int32(int32_var(Variable(998_951)), 8),
     );
     let mut memory = SymbolicMemory::new();
     for index in 0..cells {
@@ -1151,23 +1126,23 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
     for size in [4u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let n = OldMachineTerm::var(Variable(249_000));
-        let r = OldMachineTerm::var(Variable(249_001));
+        let n = int32_var(Variable(249_000));
+        let r = int32_var(Variable(249_001));
         let observe = |word| IntegerTerm::from_machine(ty, word).unwrap();
-        let difference = IntegerTerm::subtract(observe(n.clone()), observe(r.clone()));
+        let difference = IntegerTerm::subtract(observe(old_word(&n.clone())), observe(old_word(&r.clone())));
         let bound = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(difference.clone(), observe(n.clone())),
+                .condition(difference.clone(), observe(old_word(&n.clone()))),
             true,
         );
         let range = Proposition::condition_is(
-            StoredConditionTerm::uint64_less_equal(r.clone(), n.clone()),
+            root_condition::uint64_less_equal(r.clone(), n.clone()),
             true,
         );
-        let equality = integer_equality(difference, observe(n.clone()));
-        let word = OldMachineTerm::uint64_subtract(n.clone(), r.clone());
+        let equality = integer_equality(difference, observe(old_word(&n.clone())));
+        let word = machine_arithmetic(MachineIntegerType::UInt64, crate::kernel::MachineBinaryOp::Subtract, n.clone(), r.clone());
         let goal =
-            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(root_condition::uint64_less_than(word, n.clone()), true);
         let mut facts = PureFactStore::default().with_fact(equality.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::Predicate {
@@ -1198,7 +1173,7 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
                 assert_eq!(
                     rewritten.proposition(),
                     &Proposition::condition_is(
-                        StoredConditionTerm::uint64_less_than(n.clone(), n.clone()),
+                        root_condition::uint64_less_than(n.clone(), n.clone()),
                         true,
                     )
                 );
@@ -1227,26 +1202,26 @@ fn modular_integer_rewrite_work_tracks_the_cited_expression() {
     for depth in [2u64, 4, 8, 16] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let n = OldMachineTerm::var(Variable(250_000));
-        let target = OldMachineTerm::var(Variable(250_001));
+        let n = int32_var(Variable(250_000));
+        let target = int32_var(Variable(250_001));
         let observe = |word| IntegerTerm::from_machine(ty, word).unwrap();
-        let mut exact = observe(n.clone());
+        let mut exact = observe(old_word(&n.clone()));
         let mut word = n.clone();
         for index in 0..depth {
-            let operand = OldMachineTerm::var(Variable(251_000 + index));
-            exact = IntegerTerm::subtract(exact, observe(operand.clone()));
-            word = OldMachineTerm::uint64_subtract(word, operand);
+            let operand = int32_var(Variable(251_000 + index));
+            exact = IntegerTerm::subtract(exact, observe(old_word(&operand.clone())));
+            word = machine_arithmetic(MachineIntegerType::UInt64, crate::kernel::MachineBinaryOp::Subtract, word, operand);
         }
-        let cited = integer_equality(exact, observe(target.clone()));
+        let cited = integer_equality(exact, observe(old_word(&target.clone())));
         let facts = PureFactStore::default().with_fact(cited.clone());
         let goal =
-            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(root_condition::uint64_less_than(word, n.clone()), true);
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.check_equality_rewrite(&goal, &cited)
         });
         assert_eq!(
             checked.unwrap().proposition(),
-            &Proposition::condition_is(StoredConditionTerm::uint64_less_than(target, n), true,)
+            &Proposition::condition_is(root_condition::uint64_less_than(target, n), true,)
         );
         samples.push(work);
     }
@@ -1315,9 +1290,9 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let x = OldMachineTerm::var(Variable(1081301));
-        let y = OldMachineTerm::var(Variable(1081302));
-        let mut root = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&x));
+        let x = int32_var(Variable(1081301));
+        let y = int32_var(Variable(1081302));
+        let mut root = KernelTerm::retained_machine_operand(ty, view(&x));
         for _ in 0..size {
             root =
                 KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [root.clone(), root]);
@@ -1335,7 +1310,7 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
             true,
         );
         let equality =
-            Proposition::condition_is(StoredConditionTerm::int32_equal(x, y.clone()), true);
+            Proposition::condition_is(root_condition::int32_equal(x, y.clone()), true);
         let facts = PureFactStore::default().with_fact(equality.clone());
         let exports = KernelTermExport::machine_export_count();
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1347,7 +1322,7 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(
                     &pointer,
                     Variable(1081301),
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&y),
+                    &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&y)),
                 )
             });
         assert_ne!(substituted, pointer);
@@ -1366,14 +1341,7 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
 fn selected_rewrite_premises_never_rebuild_a_context() {
     let eq = |a: u64, b: u64| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(a))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(b))),
-                ],
-            ),
+            crate::kernel::StoredConditionTerm::written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [view(&int32_var(Variable(a))), view(&int32_var(Variable(b)))]),
             true,
         )
     };
@@ -1411,32 +1379,21 @@ fn selected_rewrite_premises_never_rebuild_a_context() {
 #[test]
 fn selected_rewrite_does_not_discover_a_load_equality_chain() {
     let _session = VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(800_001));
-    let y = OldMachineTerm::var(Variable(800_002));
-    let read = OldMachineTerm::read_named(
-        ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-        Box::new(Address::symbolic(Variable(800_003))),
-        crate::kernel::LoadKind::Int32,
-    );
-    let eq = |a: OldMachineTerm, b: OldMachineTerm| {
+    let x = int32_var(Variable(800_001));
+    let y = int32_var(Variable(800_002));
+    let read = int32_read(ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))), Address::symbolic(Variable(800_003)));
+    let eq = |a: KernelTerm, b: KernelTerm| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&a),
-                    crate::kernel::MachineOperandView::Old(&b),
-                ],
-            ),
+            crate::kernel::StoredConditionTerm::written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [view(&a), view(&b)]),
             true,
         )
     };
     let premises = [eq(x.clone(), read.clone()), eq(read.clone(), y.clone())];
-    let goal = eq(x.clone(), OldMachineTerm::constant(9));
+    let goal = eq(x.clone(), int32_literal(9));
     assert!(rewrite_proposition_by_exact_equality(&goal, &eq(x, y.clone()), &premises).is_err());
     let first = rewrite_proposition_by_exact_equality(&goal, &premises[0], &premises).unwrap();
     let second = rewrite_proposition_by_exact_equality(&first, &premises[1], &premises).unwrap();
-    assert_eq!(second, eq(y, OldMachineTerm::constant(9)));
+    assert_eq!(second, eq(y, int32_literal(9)));
 }
 
 #[test]
