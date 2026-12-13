@@ -10930,7 +10930,7 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
     if let Some((start, end)) = range.wide_bound_operands() {
         return crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
             || assumptions.decide_boolean_operand(
-                wide_index_comparison(CompareRelation::Equal, start, end).producer_view(),
+                StoredConditionTerm::word64_equal_views([start, end]).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
@@ -12450,10 +12450,10 @@ pub(in crate::kernel) fn pointer_formation_in_range(
             start,
             end,
         ),
-        None => crate::kernel::assumptions::index_comparison(
+        None => StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            range.start_operand(),
-            range.end_operand(),
+            [range.start_operand(), range.end_operand()],
         ),
     };
     // Re-spell only checked nonnegative endpoints. This does not
@@ -12819,10 +12819,13 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
         .map(|index| index as i32)
         && index >= 0
         && let Some(next) = index.checked_add(1)
-        && assumptions.exact_written_condition_value(&crate::kernel::assumptions::index_comparison(
+        && assumptions.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            (&OldMachineTerm::constant(next as u32)).into(),
-            available.end_operand(),
+            [
+                (&OldMachineTerm::constant(next as u32)).into(),
+                available.end_operand(),
+            ],
         )) == Some(true)
     {
         return true;
@@ -14933,8 +14936,12 @@ fn bitvector_operands_proven_equal(
 ) -> bool {
     crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
         || assumptions.decide_boolean_operand(
-            crate::kernel::assumptions::index_comparison(CompareRelation::Equal, left, right)
-                .producer_view(),
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [left, right],
+            )
+            .producer_view(),
         ) == Some(true)
 }
 
