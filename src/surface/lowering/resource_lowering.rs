@@ -2420,7 +2420,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     "declared resource quantity requires owned authority",
                 ));
             };
-            Ok(ResourceFact::own_quantity_stored(resource, quantity))
+            Ok(ResourceFact::own_quantity(resource, quantity))
         }
         ResourceClause::ViewMemory(segment) => {
             let range = lower_resource_segment_with_values(
@@ -2921,10 +2921,7 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
                         "declared resource quantity requires owned authority",
                     ));
                 };
-                Ok(ResourceFact::own_quantity_stored(
-                    resource,
-                    quantity.clone(),
-                ))
+                Ok(ResourceFact::own_quantity(resource, quantity.clone()))
             })
             .collect()
         }

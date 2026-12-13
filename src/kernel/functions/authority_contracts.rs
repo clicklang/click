@@ -1247,7 +1247,7 @@ pub(super) fn check_quantity_exchange_at_return(
         members[0] = ResourceFact::own_quantity(
             input.resource().clone(),
             members[0]
-                .owned_quantity_term()
+                .owned_quantity_stored()
                 .expect("owned input")
                 .clone(),
         );

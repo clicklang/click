@@ -1244,28 +1244,26 @@ impl PureFactContext {
                         )
                         .operand_view(),
                     );
-                let element_concatenation = element_count_from_byte_operand(
-                    prefix_bytes.operand_view(),
-                    4,
-                )
-                .zip(element_count_from_byte_operand(
-                    suffix_bytes.operand_view(),
-                    4,
-                ))
-                .zip(element_count_from_byte_operand(bytes.operand_view(), 4))
-                .is_some_and(|((prefix_count, suffix_count), goal_count)| {
-                    let prefix_count = MachineOperandView::Shared(&prefix_count);
-                    let suffix_count = MachineOperandView::Shared(&suffix_count);
-                    if !self.assumed_span_covers_its_element_count(prefix_count, 4)
-                        || !self.assumed_span_covers_its_element_count(suffix_count, 4)
-                    {
-                        return false;
-                    }
-                    let expected_suffix = base.offset_by_shared_elements(
-                        prefix_count.retain(MachineIntegerType::Int32),
-                        4,
-                    );
-                    (suffix_base == &expected_suffix
+                let element_concatenation =
+                    element_count_from_byte_operand(prefix_bytes.operand_view(), 4)
+                        .zip(element_count_from_byte_operand(
+                            suffix_bytes.operand_view(),
+                            4,
+                        ))
+                        .zip(element_count_from_byte_operand(bytes.operand_view(), 4))
+                        .is_some_and(|((prefix_count, suffix_count), goal_count)| {
+                            let prefix_count = MachineOperandView::Shared(&prefix_count);
+                            let suffix_count = MachineOperandView::Shared(&suffix_count);
+                            if !self.assumed_span_covers_its_element_count(prefix_count, 4)
+                                || !self.assumed_span_covers_its_element_count(suffix_count, 4)
+                            {
+                                return false;
+                            }
+                            let expected_suffix = base.offset_by_shared_elements(
+                                prefix_count.retain(MachineIntegerType::Int32),
+                                4,
+                            );
+                            (suffix_base == &expected_suffix
                         || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
                             suffix_base,
                             &expected_suffix,
@@ -1276,7 +1274,7 @@ impl PureFactContext {
                             index_binary(MachineBinaryOp::Add, prefix_count, suffix_count)
                                 .operand_view(),
                         )
-                });
+                        });
                 if byte_concatenation || element_concatenation {
                     return Some(
                         [*prefix_fact, *suffix_fact]

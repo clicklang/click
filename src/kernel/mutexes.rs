@@ -3310,8 +3310,8 @@ mod tests {
         );
         for invalid in [
             ResourceFact::View(live.resource().clone()),
-            ResourceFact::own_quantity(live.resource().clone(), 0u32.into()),
-            ResourceFact::own_quantity(live.resource().clone(), 2u32.into()),
+            ResourceFact::own_quantity(live.resource().clone(), 0u32),
+            ResourceFact::own_quantity(live.resource().clone(), 2u32),
         ] {
             assert!(!resources.satisfies_fact(&invalid, &assumptions));
             assert!(
@@ -4054,10 +4054,8 @@ mod tests {
         assert!(resources.owns_storage_access(&pointer, 40, &assumptions));
         let resources = resources.without_fact(&fact, &assumptions).unwrap();
         assert!(!resources.owns_storage_access(&pointer, 40, &assumptions));
-        let zero = resources.unchecked_with_fact(ResourceFact::own_quantity(
-            Resource::Memory(range),
-            0u32.into(),
-        ));
+        let zero = resources
+            .unchecked_with_fact(ResourceFact::own_quantity(Resource::Memory(range), 0u32));
         assert!(!zero.owns_storage_access(&pointer, 40, &assumptions));
         let overlapping_zero = zero.unchecked_with_fact(fact);
         assert!(overlapping_zero.owns_storage_access(&pointer, 40, &assumptions));
