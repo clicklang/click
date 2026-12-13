@@ -4503,10 +4503,7 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
         substitute_int32_variable_in_proposition(
             body,
             **var,
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                int32_var(available_variable),
-            ),
+            stored(int32_var(available_variable)),
         ),
     );
     let selected_implication = Proposition::Implies(
@@ -7068,7 +7065,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
         assert_eq!(selected, vec![equality_fact.clone()]);
         let comparisons = root
             .facts()
-            .equality_atom_lookup_comparisons(&selected_term);
+            .equality_atom_lookup_comparisons(&old_word(&selected_term));
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         assert!(
             comparisons <= 2 * logarithmic_height + 4,
@@ -7185,7 +7182,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         );
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         for term in [&left, &right] {
-            let comparisons = root.facts().equality_atom_lookup_comparisons(term);
+            let comparisons = root.facts().equality_atom_lookup_comparisons(&old_word(term));
             assert!(
                 comparisons <= 2 * logarithmic_height + 4,
                 "size {size} equality lookup made {comparisons} key comparisons"
@@ -13415,12 +13412,12 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
         );
     }
 
-    let represented_quantity = ResourceFact::own_quantity_stored(
+    let represented_quantity = ResourceFact::own_quantity(
         Resource::Token {
             name: "marker".to_string(),
             arguments: Vec::new().into(),
         },
-        stored(crate::kernel::StoredMachineTerm::from(2)),
+        crate::kernel::StoredMachineTerm::from(2),
     );
     let mut normalized_quantity_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
