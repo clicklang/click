@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 #[test]
 fn loop_return_closer_routing_scales_with_certificate_size() {
@@ -79,7 +80,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                             )),
                             operator: ComparisonOperator::Equal,
                             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::int32(1),
+                                int32_literal_value(1),
                             )),
                         };
                         existing = certificate(vec![ProofStep::If {

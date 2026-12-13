@@ -10,8 +10,10 @@ use crate::kernel::{
 
 mod offsets;
 pub(crate) mod root_condition;
+mod values;
 mod words;
 pub(crate) use offsets::*;
+pub(crate) use values::*;
 pub(crate) use words::*;
 
 /// A declared machine integer variable at `format`.

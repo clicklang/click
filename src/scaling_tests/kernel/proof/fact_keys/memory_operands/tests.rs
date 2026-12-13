@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
+
 use crate::kernel::{
     KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView as V,
 };
