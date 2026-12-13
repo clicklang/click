@@ -9,6 +9,7 @@
 //! larger sizes for investigation.
 
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -72,14 +73,14 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
 
     for count in [16, 64, 256] {
         let state = (0..count).fold(ExecutionState::new(), |state, index| {
-            state.with_local(format!("stable_{index}"), crate::kernel::int32(index))
+            state.with_local(format!("stable_{index}"), int32_literal_value(index))
         });
         let mut root = RecordedStates::new();
         root.insert(shared_point.clone(), state.clone());
         root.insert(target.clone(), state.clone());
         root.insert(mark.clone(), state.clone());
         let mut results = RecordedCallResults::default();
-        results.insert(1, RetainedProgramValue::from(crate::kernel::int32(42)));
+        results.insert(1, RetainedProgramValue::from(int32_literal_value(42)));
         root.set_call_result_snapshot(&shared_point.clone().into(), Some(results.clone()));
         root.set_call_result_snapshot(&mark, Some(results));
         for index in 0..count {
@@ -90,7 +91,7 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
         }
         let successor = state
             .clone()
-            .with_local("join_value", crate::kernel::int32(7));
+            .with_local("join_value", int32_literal_value(7));
         let mut arm = root.clone();
         arm.insert(private_point.clone(), state.clone());
         arm.insert(private_mark.clone(), state.clone());
@@ -121,7 +122,7 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
                 .get(&1)
                 .unwrap()
                 .old_form(),
-            &crate::kernel::int32(42)
+            &int32_literal_value(42)
         );
         assert_eq!(
             records
@@ -130,7 +131,7 @@ fn branch_interface_reuses_saved_states_beside_growing_locals_and_marks() {
                 .get(&1)
                 .unwrap()
                 .old_form(),
-            &crate::kernel::int32(42)
+            &int32_literal_value(42)
         );
     }
 }

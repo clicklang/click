@@ -1,4 +1,6 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
+use crate::kernel::test_terms::int32_value;
 
 fn selection_work(selected: u32, unrelated: u32) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
@@ -6,7 +8,7 @@ fn selection_work(selected: u32, unrelated: u32) -> usize {
     let names = values.keys().cloned().map(Into::into).collect();
     for index in 0..unrelated {
         let name = format!("unrelated_{index}");
-        let value = crate::kernel::int32(index);
+        let value = int32_literal_value(index);
         state = state.with_local(name.clone(), value.clone());
         values.insert(name, value);
     }
