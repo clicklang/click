@@ -3,6 +3,10 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{
+    folded_multiply, int32_literal, int32_var, integer_observation, root_condition,
+    scale_int32_root, scale_int64_root, uint64_literal,
+};
 
 #[cfg(test)]
 #[test]
@@ -10,8 +14,8 @@ use super::*;
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
     for size in [16u64, 64, 256, 512] {
-        let scalar = |id| OldMachineTerm::var(Variable(92_000 + id));
-        let offset = |id| AddressOffset::scale_int32(scalar(id), 4);
+        let scalar = |id| int32_var(Variable(92_000 + id));
+        let offset = |id| scale_int32_root(scalar(id), 4);
         let named = AddressOffset::variable(Variable(94_000));
         let mut context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_offset_equal(&offset(0), &named.clone()),
@@ -19,7 +23,7 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
         );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(scalar(index), scalar(index + 1)),
+                root_condition::int32_equal(scalar(index), scalar(index + 1)),
                 true,
             );
         }
@@ -43,11 +47,11 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
 fn stored_load_alias_lookup_ignores_unrelated_cells() {
     let target = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_001)), 4),
+        scale_int32_root(int32_var(Variable(8_991_001)), 4),
     );
     let alias = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_002)), 4),
+        scale_int32_root(int32_var(Variable(8_991_002)), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_offset_equal(&target.offset.clone(), &alias.offset.clone()),
@@ -160,15 +164,15 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
 #[test]
 fn mixed_index_offsets_work_ignores_unrelated_facts() {
     use crate::kernel::{IntegerTerm, MachineIntegerType};
-    let wide = OldMachineTerm::var(Variable(82001));
-    let narrow = OldMachineTerm::var(Variable(82002));
-    let native = AddressOffset::scale_int64(wide.clone(), 1, true);
-    let signed = AddressOffset::scale_int32(narrow.clone(), 1);
+    let wide = int32_var(Variable(82001));
+    let narrow = int32_var(Variable(82002));
+    let native = scale_int64_root(wide.clone(), 1, true);
+    let signed = scale_int32_root(narrow.clone(), 1);
     let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, wide)
+        integer_observation(MachineIntegerType::UInt64, wide)
             .unwrap()
             .into(),
-        IntegerTerm::from_machine(MachineIntegerType::Int32, narrow)
+        integer_observation(MachineIntegerType::Int32, narrow)
             .unwrap()
             .into(),
     );
@@ -384,7 +388,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
             let advanced = wide_index_binary(
                 MachineBinaryOp::Add,
                 index.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                MachineOperandView::Shared(&uint64_literal(1)),
             );
             let scaled = |value| AddressOffset::int64_scaled(value, 8, true);
             let stepped = AddressOffset::raw_add(scaled(index.clone()), AddressOffset::constant(8));
@@ -393,15 +397,15 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
                 wide_index_comparison(
                     CompareRelation::LessEqual,
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - 1)),
+                    MachineOperandView::Shared(&uint64_literal(u64::MAX - 1)),
                 ),
                 true,
             );
             for extra in 0..unrelated {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(1019000 + extra as u64)),
-                        OldMachineTerm::constant(3),
+                    root_condition::int32_equal(
+                        int32_var(Variable(1019000 + extra as u64)),
+                        int32_literal(3),
                     ),
                     true,
                 );
@@ -440,15 +444,15 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
 fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 512] {
-        let scalar = |id| OldMachineTerm::var(Variable(96_000 + id));
+        let scalar = |id| int32_var(Variable(96_000 + id));
         let bounds = |context: PureFactContext, id| {
             context
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
+                    root_condition::signed_less_equal(int32_literal(0), scalar(id)),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
+                    root_condition::signed_less_than(scalar(id), int32_literal(4)),
                     true,
                 )
         };
@@ -456,11 +460,8 @@ fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
         for id in 1..=size {
             context = bounds(context, id);
         }
-        let bytes = AddressOffset::scale_int32(
-            OldMachineTerm::multiply(scalar(0), OldMachineTerm::constant(4)),
-            1,
-        );
-        let elements = AddressOffset::scale_int32(scalar(0), 4);
+        let bytes = scale_int32_root(folded_multiply(scalar(0), int32_literal(4)), 1);
+        let elements = scale_int32_root(scalar(0), 4);
         let _scope = context.enter_id_scope();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
