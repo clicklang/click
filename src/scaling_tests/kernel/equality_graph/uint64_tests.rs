@@ -89,7 +89,12 @@ fn range_values_and_constants_resolve_long_wide_equality_chains() {
                 StoredConditionTerm::uint64_equal(var(size), OldMachineTerm::uint64_constant(37)),
                 true,
             );
-            assert_eq!(facts.wide_constant_from_equalities(&var(0)), Some(37));
+            assert_eq!(
+                facts.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+                    &var(0)
+                )),
+                Some(37)
+            );
             assert!(facts.uint64_values_equal_for_range_resolution(
                 &var(0),
                 &OldMachineTerm::uint64_constant(37)

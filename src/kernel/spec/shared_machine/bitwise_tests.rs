@@ -11,19 +11,30 @@ const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::UInt64,
 ];
 fn value(format: MachineIntegerType, id: u64) -> SpecExpression {
-    SpecExpression::value(format.value_from_term(OldMachineTerm::var(Variable(id))).expect("written test value"))
+    SpecExpression::value(value_of(format, roots::int32_var(Variable(id))))
 }
 fn literal(format: MachineIntegerType, n: i64) -> SpecExpression {
-    SpecExpression::value(format.value_from_term(
-        crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap(),
-    ).expect("written test value"))
+    SpecExpression::value(value_of(format, constant_word(format, &n.into()).unwrap()))
 }
-fn input(format: MachineIntegerType, term: &OldMachineTerm, shared: bool) -> SpecValue {
+fn input(format: MachineIntegerType, term: &KernelTerm, shared: bool) -> SpecValue {
     if shared {
-        KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term)).into()
+        term.with_machine_observation_type(format).into()
     } else {
-        format.value_from_term(term.clone()).expect("written test value").into()
+        value_of(format, term.clone()).into()
     }
+}
+/// `left op right` at `format`, with the operator's constructor folds.
+fn folded(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_folded(
+        format,
+        op,
+        [left, right].map(MachineOperandView::Shared),
+    )
 }
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -35,24 +46,16 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
             let terms = |f: MachineIntegerType| {
                 let (lo, hi) = f.format().bounds();
                 let mut v = vec![
-                    OldMachineTerm::var(Variable(995600)),
-                    OldMachineTerm::opaque_conversion(
-                        "bits",
-                        OldMachineTerm::var(Variable(995601)),
-                    ),
+                    roots::int32_var(Variable(995600)),
+                    opaque(f, "bits", Variable(995601)),
                 ];
                 if f.format().bits() >= 32 {
                     let one =
-                        crate::kernel::machine_integer::range::constant_word(f, &1.into()).unwrap();
-                    v.push(OldMachineTerm::written_binary(
-                        f,
-                        MachineBinaryOp::Add,
-                        one.clone(),
-                        one,
-                    ));
+                        constant_word(f, &1.into()).unwrap();
+                    v.push(roots::binary(f, MachineBinaryOp::Add, one.clone(), one));
                 }
                 for n in [lo, hi, 0.into(), 1.into()] {
-                    v.push(crate::kernel::machine_integer::range::constant_word(f, &n).unwrap());
+                    v.push(constant_word(f, &n).unwrap());
                 }
                 v
             };
@@ -64,8 +67,8 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
                         (MachineBinaryOp::BitwiseXor, BitwiseOperation::Xor),
                     ] {
                         let expected = apply_program_bitwise_binary(
-                            a.value_from_term(left.clone()).expect("written test value"),
-                            b.value_from_term(right.clone()).expect("written test value"),
+                            value_of(a, left.clone()),
+                            value_of(b, right.clone()),
                             ExecutionFacts::default(),
                             Vec::new(),
                             &PureFactContext::new(),
@@ -100,16 +103,14 @@ fn bitwise_not_and_annotated_narrow_match_native() {
     let _session = VerificationSession::enter();
     for format in FORMATS {
         for term in [
-            OldMachineTerm::var(Variable(995602)),
-            OldMachineTerm::opaque_conversion("not", OldMachineTerm::var(Variable(995603))),
-            crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap(),
+            roots::int32_var(Variable(995602)),
+            opaque(format, "not", Variable(995603)),
+            constant_word(format, &0.into()).unwrap(),
         ] {
             for shared in [false, true] {
                 let value = input(format, &term, shared);
                 let expected = apply_program_bitwise_not(
-                    format
-                        .value_from_term(term.clone())
-                        .expect("test value admits its written operand"),
+                    value_of(format, term.clone()),
                     ExecutionFacts::default(),
                     Vec::new(),
                 )
@@ -124,7 +125,7 @@ fn bitwise_not_and_annotated_narrow_match_native() {
                 );
             }
             if format.format().bits() < 32 {
-                let operand = SpecExpression::value(format.value_from_term(term).expect("written test value"));
+                let operand = SpecExpression::value(value_of(format, term));
                 for operation in [
                     SpecExpression::BitwiseNot(Box::new(operand.clone())),
                     SpecExpression::BitwiseAnd(
@@ -181,10 +182,12 @@ fn shared_bitwise_smart_constructors_preserve_native_component_normalization() {
     for operand in [
         value(format, 993452),
         SpecExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::opaque_conversion(
+            crate::kernel::RetainedUInt64::from_exact_root(&opaque(
+                MachineIntegerType::UInt64,
                 "opaque_bits",
-                OldMachineTerm::var(Variable(993453)),
-            )),
+                Variable(993453),
+            ))
+            .unwrap(),
         )),
     ] {
         for inner in [
@@ -204,33 +207,60 @@ fn shared_bitwise_smart_constructors_preserve_native_component_normalization() {
 #[test]
 fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(993460));
-    let tag = OldMachineTerm::var(Variable(993461));
+    let word = roots::uint64_var(Variable(993460));
+    let tag = roots::int32_var(Variable(993461));
+    let le = |left: &KernelTerm, right: &KernelTerm| {
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [left, right].map(MachineOperandView::Shared),
+        )
+    };
     let empty = PureFactContext::new();
     let bounded = empty
         .clone()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
+            le(&roots::int32_literal(0), &tag),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
+            le(&tag, &roots::int32_literal(1)),
             true,
         );
     let clear = empty.clone().assume_condition_field(
-        StoredConditionTerm::uint64_equal(
-            OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1)),
-            OldMachineTerm::uint64_constant(0),
+        roots::root_condition::uint64_equal(
+            folded(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseAnd,
+                &word,
+                &roots::uint64_literal(1),
+            ),
+            roots::uint64_literal(0),
         ),
         true,
     );
     for (case, (inner, context)) in [
         (
-            OldMachineTerm::uint64_bitwise_or(word.clone(), OldMachineTerm::uint64_from_int32(tag)),
+            folded(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseOr,
+                &word,
+                &KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::UInt64FromInt32,
+                    MachineIntegerType::Int32,
+                    MachineIntegerType::UInt64,
+                    MachineOperandView::Shared(&tag),
+                ),
+            ),
             bounded,
         ),
         (
-            OldMachineTerm::uint64_add(word, OldMachineTerm::uint64_constant(1)),
+            folded(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                &word,
+                &roots::uint64_literal(1),
+            ),
             clear,
         ),
     ]
@@ -239,7 +269,7 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     {
         let expression = SpecExpression::BitwiseAnd(
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(inner),
+                crate::kernel::RetainedUInt64::from_operator_result(inner).unwrap(),
             ))),
             Box::new(SpecExpression::value(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::literal(!3),
@@ -264,14 +294,22 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
 #[test]
 fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
     let _session = VerificationSession::enter();
-    let word = OldMachineTerm::var(Variable(993462));
-    let low = OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1));
+    let word = roots::uint64_var(Variable(993462));
+    let low = folded(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::BitwiseAnd,
+        &word,
+        &roots::uint64_literal(1),
+    );
     let expression = SpecExpression::BitwiseAnd(
         Box::new(SpecExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::uint64_add(
-                word,
-                OldMachineTerm::uint64_constant(1),
-            )),
+            crate::kernel::RetainedUInt64::from_operator_result(folded(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                &word,
+                &roots::uint64_literal(1),
+            ))
+            .unwrap(),
         ))),
         Box::new(SpecExpression::value(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::literal(!3),
@@ -279,17 +317,17 @@ fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
     );
     for (guard, truth, expected) in [
         (
-            StoredConditionTerm::uint64_equal(OldMachineTerm::uint64_constant(0), low.clone()),
+            roots::root_condition::uint64_equal(roots::uint64_literal(0), low.clone()),
             true,
             1,
         ),
         (
-            StoredConditionTerm::uint64_equal(low.clone(), OldMachineTerm::uint64_constant(0)),
+            roots::root_condition::uint64_equal(low.clone(), roots::uint64_literal(0)),
             false,
             0,
         ),
         (
-            StoredConditionTerm::uint64_equal(low, OldMachineTerm::uint64_constant(1)),
+            roots::root_condition::uint64_equal(low, roots::uint64_literal(1)),
             true,
             0,
         ),
@@ -336,7 +374,7 @@ fn nested_bitwise_evaluator_retains_values_and_unsupported_widths_decline() {
         assert_eq!(native_results(actual), evaluate(&expression, true));
     }
     for f in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-        let x = input(f, &OldMachineTerm::var(Variable(995621)), true);
+        let x = input(f, &roots::int32_var(Variable(995621)), true);
         assert!(bitwise_not(&x, None).is_none());
         for op in [
             MachineBinaryOp::BitwiseAnd,
@@ -353,14 +391,12 @@ fn retained_pointer_masks_admit_alignment_with_bounded_exports() {
     let _session = VerificationSession::enter();
     let f = MachineIntegerType::UInt64;
     let pointer = Address::symbolic(Variable(995625));
-    let address = OldMachineTerm::IntegerAddress(
-        Box::new(pointer.clone()),
-        crate::kernel::AddressObjectClass::NONE,
-    );
+    let address =
+        KernelTerm::numeric_address_term(f, &pointer, crate::kernel::AddressObjectClass::NONE);
     let masked = bitwise::apply(
         MachineBinaryOp::BitwiseAnd,
         &input(f, &address, true),
-        &input(f, &OldMachineTerm::uint64_constant(7), true),
+        &input(f, &roots::uint64_literal(7), true),
     )
     .unwrap()
     .value;
@@ -390,7 +426,7 @@ fn retained_pointer_masks_admit_alignment_with_bounded_exports() {
         CompareRelation::Equal,
         [
             MachineOperandView::Shared(&masked),
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            MachineOperandView::Shared(&roots::uint64_literal(0)),
         ],
     );
     assert_eq!(condition.as_pointer_alignment(), Some((&pointer, 8)));

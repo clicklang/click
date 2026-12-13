@@ -39,7 +39,11 @@ fn constant_start_order_path_scales_flat_in_unrelated_constant_bounds() {
                 context = order(context, held, var(762_000 + id));
             }
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.has_exact_order_path(&OldMachineTerm::constant(0), &index, false)
+                context.has_exact_order_path_views(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&index),
+                    false,
+                )
             });
             assert_eq!(proved, hit);
             samples.push((size, work));
@@ -69,7 +73,11 @@ fn constant_start_order_path_scales_linearly_in_chain_length() {
         }
         let target = var(765_000 + length);
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.has_exact_order_path(&OldMachineTerm::constant(0), &target, false)
+            context.has_exact_order_path_views(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&target),
+                false,
+            )
         });
         assert!(proved);
         samples.push((length, work));

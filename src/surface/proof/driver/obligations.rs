@@ -412,10 +412,66 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
-        let is_switch =
-            matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()?;
+        let can_write = matches!(
+            step,
+            ProofStep::Step
+                | ProofStep::StepBind(_)
+                | ProofStep::StepContract(_)
+                | ProofStep::StepCall(_)
+        );
+        let statement = if can_write {
+            driver_proof.execution_frontier_statement()?
+        } else {
+            None
+        };
+        let is_switch = matches!(step, ProofStep::Step)
+            && matches!(statement, Some(ProgramStatement::Switch { .. }));
+        // A direct call on values has no argument domains to recover. With
+        // no live borrow there are no written write bounds either. Prepare
+        // its replay obligations once, before proving any preconditions.
+        let written_call = match statement {
+            Some(
+                ProgramStatement::Call {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    reference_binding: None,
+                    ..
+                }
+                | ProgramStatement::CallResult {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    ..
+                },
+            ) => {
+                !implicit_solve_disabled()
+                    // An inline body can introduce its own reads even when
+                    // every argument is a value. Let its bare step run first.
+                    && !driver_proof.execution_context().is_some_and(|context| {
+                        context.function_environment.get_function(function_name)
+                            .is_some_and(|function| function.has_inline_body())
+                    })
+                    && arguments.iter().all(|arg| {
+                        matches!(
+                            arg,
+                            ProgramExpression::Variable(_) | ProgramExpression::Value(_)
+                        )
+                    })
+                    && driver_proof.execution().is_some_and(|execution| {
+                        execution
+                            .core
+                            .reached_state()
+                            .borrow_ledger()
+                            .is_none_or(|ledger| !ledger.has_active_memory_borrows())
+                    })
+            }
+            _ => false,
+        };
         let prepare = if is_switch {
             Proof::prepare_bare_switch_step
+        } else if written_call {
+            Proof::prepare_written_step
         } else {
             Proof::prepare_step
         };
@@ -469,17 +525,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // a written step proof will check during expansion replay. Keep the
         // bare fast-path requirements for refusal diagnostics when the step
         // genuinely fails to verify.
-        let use_written = !is_switch
-            && matches!(
-                step,
-                ProofStep::Step
-                    | ProofStep::StepBind(_)
-                    | ProofStep::StepContract(_)
-                    | ProofStep::StepCall(_)
-            );
+        let reprepare = can_write && !is_switch && !written_call;
         let bare_refusals = recorded.refusals;
         let bare_recorded = recorded.recorded;
-        let (probe, refusals, recorded) = if use_written {
+        let (probe, refusals, recorded) = if reprepare {
             let (probe, recorded) = driver_proof.prepare_written_step(&step);
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded.refusals, recorded.recorded)
@@ -531,14 +580,38 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             drop(origin);
             drop(timing);
             if retained {
-                // Reprepare against the facts that appear before the step in
-                // the expanded proof. An established bound changes which
-                // requirements the statement still needs written proofs for.
-                return frontier.driver().plan_bare_statement_step(step, false);
+                let driver = frontier.driver();
+                // A store already selected for a written proof needs one
+                // fresh transition at the stronger frontier. Try that proof
+                // directly. Keep the ordinary bare path for refusals and
+                // for a bound that completely discharged the step.
+                if matches!(
+                    frontier.execution_frontier_statement()?,
+                    Some(ProgramStatement::Store { .. } | ProgramStatement::TypedStore { .. })
+                ) {
+                    let (candidate, requirements) = frontier.prepare_written_step(&step);
+                    if candidate.is_ok() && !requirements.recorded.is_empty() {
+                        let open = distinct_requirements(requirements.recorded.clone());
+                        let refs = open.iter().collect::<Vec<_>>();
+                        if let Ok((proved, entries)) = driver
+                            .prove_obligations_by_solve_or_name_the_first_missed(&step, &refs)?
+                        {
+                            return finish_implicit_step(
+                                &frontier,
+                                step,
+                                candidate,
+                                &proved,
+                                &requirements.recorded,
+                                entries,
+                            );
+                        }
+                    }
+                }
+                return driver.plan_bare_statement_step(step, false);
             }
         }
         let open = open.iter().collect::<Vec<_>>();
-        let (proved, mut entries) = match driver_proof
+        let (proved, entries) = match driver_proof
             .driver()
             .prove_obligations_by_solve_or_name_the_first_missed(&step, &open)?
         {
@@ -547,7 +620,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // the fast path's own diagnostic for it; another open
             // obligation it did prove is not what is wrong.
             Err(missed) => {
-                if use_written {
+                if reprepare {
                     let bare_open = distinct_requirements(bare_recorded.clone());
                     let bare_open_refs = bare_open.iter().collect::<Vec<_>>();
                     if let Err(bare_missed) = self
@@ -590,13 +663,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 )?));
             }
         };
-        let stepped = driver_proof.finish_prepared_step(probe, &proved, &recorded)?;
-        let proof = if entries.len() == 1 {
-            StepProofCertificate::By(Box::new(entries.pop().expect("one entry").proof))
-        } else {
-            StepProofCertificate::Requires(entries)
-        };
-        Ok(driver_proof.step_proved_successor(stepped, step, proof))
+        finish_implicit_step(driver_proof, step, probe, &proved, &recorded, entries)
     }
 
     /// Proves each requirement at this pre-state, or returns the index of
@@ -1547,4 +1614,21 @@ fn unproved_step_requirement(
     let goal = crate::surface::printing::source_click_proposition(&spelling.surface);
     Ok(error
         .with_rewritten_place(|reason| Some(format!("{reason}\n  unproved obligation: `{goal}`"))))
+}
+
+fn finish_implicit_step<'a>(
+    driver_proof: &Proof<'a>,
+    step: ProofStep,
+    probe: Result<Proof<'a>, ClickError>,
+    proved: &Proof<'a>,
+    recorded: &[UnresolvedRequirement],
+    mut entries: Vec<StepRequirementCertificate>,
+) -> Result<Proof<'a>, ClickError> {
+    let stepped = driver_proof.finish_prepared_step(probe, proved, recorded)?;
+    let proof = if entries.len() == 1 {
+        StepProofCertificate::By(Box::new(entries.pop().expect("one entry").proof))
+    } else {
+        StepProofCertificate::Requires(entries)
+    };
+    Ok(driver_proof.step_proved_successor(stepped, step, proof))
 }

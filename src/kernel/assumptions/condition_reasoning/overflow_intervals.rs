@@ -5,11 +5,6 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_i64;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
 
-/// An `int32` literal operand root.
-fn int32_word(value: i32) -> KernelTerm {
-    KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(value as u32))
-}
-
 fn is_int32_literal(operand: MachineOperandView<'_>, value: i32) -> bool {
     operand.written_literal_bits() == Some((MachineIntegerType::Int32, u128::from(value as u32)))
 }
@@ -1281,10 +1276,6 @@ mod test_terms {
                 MachineOperandView::Shared(right),
             ],
         )
-    }
-
-    pub(super) fn interval(facts: &PureFactContext, term: &KernelTerm) -> Option<(i64, i64)> {
-        facts.signed_interval_view(MachineOperandView::Shared(term))
     }
 }
 

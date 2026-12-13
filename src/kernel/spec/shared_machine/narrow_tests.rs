@@ -37,18 +37,16 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
     for format in FORMATS {
         let (low, high) = format.format().bounds();
         let mut operands = vec![
-            format.value_from_term(OldMachineTerm::var(Variable(995460))).expect("written test value"),
-            format.value_from_term(OldMachineTerm::opaque_conversion(
-                "narrow_operand",
-                OldMachineTerm::var(Variable(995461)),
-            )).expect("written test value"),
+            value_of(format, roots::int32_var(Variable(995460))),
+            value_of(
+                format,
+                opaque(format, "narrow_operand", Variable(995461)),
+            ),
         ];
         for n in [low.clone(), high.clone(), 0.into(), 1.into()] {
-            operands.push(format.value_from_term(
-                crate::kernel::machine_integer::range::constant_word(format, &n).unwrap(),
-            ).expect("written test value"));
-            operands.push(crate::kernel::int32(
-                crate::kernel::machine_integer::range::constant_word(MachineIntegerType::Int32, &n)
+            operands.push(value_of(format, constant_word(format, &n).unwrap(),));
+            operands.push(roots::int32_value(
+                constant_word(MachineIntegerType::Int32, &n)
                     .unwrap(),
             ));
         }
@@ -74,13 +72,11 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             }
         }
         let native = SpecValue::Native(
-            format
-                .value_from_term(OldMachineTerm::var(Variable(995462)))
-                .expect("test value admits its written operand"),
+            value_of(format, roots::int32_var(Variable(995462))),
         );
         for n in [low - 1u8, high + 1u8] {
-            let outside = crate::kernel::int32(
-                crate::kernel::machine_integer::range::constant_word(MachineIntegerType::Int32, &n)
+            let outside = roots::int32_value(
+                constant_word(MachineIntegerType::Int32, &n)
                     .unwrap(),
             )
             .into();
@@ -98,7 +94,7 @@ fn annotated_narrow_evaluator_retains_nested_results() {
     for format in FORMATS {
         for op in OPS {
             let leaf = SpecExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(995464))).expect("written test value"),
+                value_of(format, roots::int32_var(Variable(995464))),
             );
             let inner = SpecExpression::NarrowArithmetic(
                 Box::new(expression(op, leaf.clone(), leaf.clone())),
