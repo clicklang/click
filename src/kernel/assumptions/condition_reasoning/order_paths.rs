@@ -2423,6 +2423,52 @@ pub(in crate::kernel) fn signed_uint32_term(term: OldMachineTerm) -> OldMachineT
     }
 }
 
+/// The typed signed reading of a `uint32` operand: the source of an existing
+/// `int32 -> uint32` conversion, or an explicit conversion of the operand.
+pub(in crate::kernel) fn signed_uint32_operand(
+    term: MachineOperandView<'_>,
+) -> crate::kernel::SharedMachineIntegerTerm {
+    match signed_uint32_reading(term) {
+        SignedUint32Reading::Existing(source) => source.retain(MachineIntegerType::Int32),
+        SignedUint32Reading::Convert(source) => source
+            .retain(MachineIntegerType::UInt32)
+            .checking_cast_operand(MachineIntegerType::Int32),
+    }
+}
+
+/// [`unsigned_upper_bound_below_sign_bit`] over operand views.
+pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit_views<'a>(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'a>; 2],
+    value: bool,
+) -> Option<(MachineOperandView<'a>, u32, bool)> {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    let constant = |operand: MachineOperandView<'_>| match format {
+        MachineIntegerType::UInt32 => operand.word32_constant().map(u64::from),
+        MachineIntegerType::UInt64 => operand.uint64_constant(),
+        _ => None,
+    };
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
+        return None;
+    }
+    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        _ => return None,
+    };
+    if constant(left).is_some() {
+        return None;
+    }
+    let bound = constant(right)?;
+    let bound = if strict { bound.checked_sub(1)? } else { bound };
+    (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
+}
+
 /// The operand, inclusive bound, and source strictness of a `uint32` upper
 /// bound `x <=u c` (or `x <u c + 1`) held with `value`, in either
 /// orientation or polarity, whose bound `c` lies below the sign bit.
@@ -2508,12 +2554,7 @@ impl PureFactContext {
         if bound > i32::MAX as u32 {
             return None;
         }
-        let signed = match signed_uint32_reading(term) {
-            SignedUint32Reading::Existing(source) => source.retain(MachineIntegerType::Int32),
-            SignedUint32Reading::Convert(source) => source
-                .retain(MachineIntegerType::UInt32)
-                .checking_cast_operand(MachineIntegerType::Int32),
-        };
+        let signed = signed_uint32_operand(term);
         let term = signed.operand_view();
         let (zero, maximum) = (int32_word(0), int32_word(bound as i32));
         let nonnegative = self.decide_written_operand_comparison(
@@ -4746,6 +4787,75 @@ mod shared_byte_rebuild_tests {
 #[cfg(test)]
 mod unsigned_signed_range_tests {
     use super::*;
+
+    #[test]
+    fn unsigned_upper_bound_views_read_typed_roots() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable, uint64_literal, view};
+        use CompareRelation::{GreaterThan, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt32, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let x32 = machine_variable(UInt32, Variable(730_100));
+        let x64 = machine_variable(UInt64, Variable(730_101));
+        let c32 = |bits| machine_literal(UInt32, bits);
+        // (format, relation, bounded term, literal bound, value) -> expected.
+        let cases = [
+            (UInt32, LessThan, &x32, c32(256), true, Some((255, true))),
+            (UInt32, LessEqual, &x32, c32(256), true, Some((256, false))),
+            (
+                UInt32,
+                GreaterThan,
+                &x32,
+                c32(256),
+                false,
+                Some((256, false)),
+            ),
+            (UInt32, LessEqual, &x32, c32(1 << 31), true, None),
+            (
+                UInt32,
+                LessThan,
+                &x32,
+                c32(1 << 31),
+                true,
+                Some((i32::MAX as u32, true)),
+            ),
+            (UInt32, LessThan, &x32, c32(0), true, None),
+            (
+                UInt64,
+                LessThan,
+                &x64,
+                uint64_literal(16),
+                true,
+                Some((15, true)),
+            ),
+            (Int32, LessThan, &x32, c32(16), true, None),
+        ];
+        for (format, relation, term, bound, value, expected) in cases {
+            let found = unsigned_upper_bound_below_sign_bit_views(
+                format,
+                relation,
+                [view(term), view(&bound)],
+                value,
+            );
+            assert_eq!(
+                found.map(|(_, bound, strict)| (bound, strict)),
+                expected,
+                "{format:?} {relation:?} {value}"
+            );
+            if let Some((MachineOperandView::Shared(operand), ..)) = found {
+                assert!(std::ptr::eq(operand, term));
+            }
+        }
+        // A literal on the bounded side is not a range on a term.
+        assert!(
+            unsigned_upper_bound_below_sign_bit_views(
+                UInt32,
+                LessThan,
+                [view(&c32(3)), view(&c32(16))],
+                true,
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn unsigned_small_bound_decision_uses_the_typed_signed_reading() {
