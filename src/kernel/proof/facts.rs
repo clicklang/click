@@ -2600,8 +2600,12 @@ impl PureFactStore {
     }
 
     #[cfg(test)]
-    pub(crate) fn equality_atom_lookup_comparisons(&self, term: &OldMachineTerm) -> usize {
-        let key = bitvector_equality_atom_key(term).expect("test term should be an indexed atom");
+    pub(crate) fn equality_atom_lookup_comparisons<'a>(
+        &self,
+        term: impl Into<MachineOperandView<'a>>,
+    ) -> usize {
+        let key =
+            selected_atoms::root_atom(term.into()).expect("test term should be an indexed atom");
         self.bitvector_equalities_by_atom.lookup_comparisons(&key)
     }
 
@@ -4015,13 +4019,7 @@ mod integer_equality_fact_index_tests {
             }
             facts = facts.with_kernel_checked_fact(alias.clone());
             assert_eq!(facts.load_equalities_mentioning(&goal), vec![alias.clone()]);
-            // TODO(M5-delete): needs root API `equality_atom_lookup_comparisons`
-            // over a root.
-            let comparisons = facts.equality_atom_lookup_comparisons(
-                StoredMachineTerm::from_root(int32_var(Variable(949_001)))
-                    .unwrap()
-                    .old_form(),
-            );
+            let comparisons = facts.equality_atom_lookup_comparisons(&int32_var(Variable(949_001)));
             let height = (u32::BITS - size.leading_zeros()) as usize;
             assert!(comparisons <= 2 * height + 4, "{size}: {comparisons}");
             assert!(

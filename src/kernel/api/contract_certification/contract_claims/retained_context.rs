@@ -437,9 +437,9 @@ mod tests {
         let entry = &entry.closing_entry;
         let fact = |index| {
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    crate::kernel::OldMachineTerm::var(crate::kernel::Variable(index)),
-                    crate::kernel::OldMachineTerm::constant(0),
+                crate::kernel::test_terms::conditions::int32_equal(
+                    crate::kernel::test_terms::int32_variable(index),
+                    crate::kernel::test_terms::int32_literal(0),
                 ),
                 true,
             )

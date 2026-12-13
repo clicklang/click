@@ -199,8 +199,8 @@ fn describe_access_bound_prerequisite(
         ParameterBinding::new(&parameters, &arguments),
     )?;
     let bound = crate::kernel::memory_access_element_bound(memory, pointer, byte_width)?;
-    let spell = |term: &OldMachineTerm| {
-        let spelled = crate::surface::diagnostics::describe_bitvector_with_context(
+    let spell = |term: crate::kernel::MachineOperandView<'_>| {
+        let spelled = crate::surface::diagnostics::describe_machine_operand(
             term,
             ParameterBinding::new(&parameters, &arguments),
         );
@@ -212,7 +212,10 @@ fn describe_access_bound_prerequisite(
             _ => spelled,
         }
     };
-    let (index, count) = (spell(&bound.index), spell(&bound.count));
+    let (index, count) = (
+        spell(bound.index()),
+        spell(crate::kernel::MachineOperandView::Shared(&bound.count)),
+    );
     let element = if bound.stride == byte_width {
         format!("`{object}[{index}]`")
     } else {

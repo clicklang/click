@@ -235,3 +235,21 @@ pub(crate) fn word_call(
 ) -> KernelTerm {
     KernelTerm::machine_word_call(format, name.into(), arguments)
 }
+
+/// The `int32` fold `fold accumulator, item in start..end from initial: body`,
+/// the root an `OldMachineTerm::RangeFold` of `int32` operands imports to.
+pub(crate) fn int32_range_fold(
+    accumulator: Variable,
+    item: Variable,
+    [start, end, initial, body]: [KernelTerm; 4],
+) -> KernelTerm {
+    let int32 = |root: KernelTerm| root.with_machine_observation_type(MachineIntegerType::Int32);
+    crate::kernel::KernelFold::new(
+        crate::kernel::KernelFoldIndex::Int32,
+        accumulator,
+        item,
+        [int32(start), int32(end), int32(initial), int32(body)],
+    )
+    .expect("an int32 fold")
+    .into_term()
+}

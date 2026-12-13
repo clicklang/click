@@ -111,7 +111,7 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
         at: state.observation_point_id(),
         memory: state.memory().clone(),
         pointer: range.base().offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(*binder)),
+            index_view,
             range.element_width(),
             wide,
             wide,

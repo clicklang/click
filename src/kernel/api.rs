@@ -51,9 +51,22 @@ thread_local! {
 /// nothing; a refusal uses it to say which bound it could not show.
 #[derive(Clone, Debug)]
 pub(crate) struct MemoryAccessElementBound {
-    pub(crate) index: OldMachineTerm,
-    pub(crate) count: OldMachineTerm,
+    index: SharedMachineIntegerTerm,
+    pub(crate) count: KernelTerm,
     pub(crate) stride: u32,
+}
+
+impl MemoryAccessElementBound {
+    /// The element index, spelled as the C index it is: a widened index is
+    /// the index it widens (a `uint32` index zero-extends to the 64-bit
+    /// offset).
+    pub(crate) fn index(&self) -> MachineOperandView<'_> {
+        let index = self.index.operand_view();
+        match index.cast() {
+            Some((MachineCastSpelling::UInt64From32, _, _, widened)) => widened,
+            _ => index,
+        }
+    }
 }
 
 pub(crate) fn memory_access_element_bound(
@@ -87,23 +100,12 @@ pub(crate) fn memory_access_element_bound(
     if stride < byte_width {
         return None;
     }
-    // A widened index is spelled as the C index it widens: a `uint32` index
-    // zero-extends to the 64-bit offset.
-    let index = match index.structural_value() {
-        cast_term!(UInt64From32, index) => OldMachineTerm::clone(index),
-        value => value.clone(),
-    };
     Some(MemoryAccessElementBound {
         index,
-        // TODO(M5-delete): U — the refusal describes written words.
-        count: MachineOperandView::Shared(
-            &crate::kernel::reasoning::element_count_from_byte_operand(
-                MachineOperandView::Old(size),
-                stride,
-            )?,
-        )
-        .written_predicate_operand()
-        .into_owned(),
+        count: crate::kernel::reasoning::element_count_from_byte_operand(
+            MachineOperandView::Old(size),
+            stride,
+        )?,
         stride,
     })
 }
@@ -5218,6 +5220,10 @@ pub fn substitute_int32_variable_in_proposition(
     )
 }
 
+// TODO(M5-delete): the instantiation values are written words because the
+// Surface planners that receive them (`surface_certificates`,
+// `smart_closures::search`, `synthesize_surface_machine_expression`) still
+// read and synthesize written words; return roots once they take roots.
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
@@ -8907,6 +8913,9 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     })
 }
 
+// TODO(M5-delete): the rewrite walks written words because
+// `Proposition::written_machine_comparison` hands it written operands; it goes
+// with a root substitution over the comparison's operand views.
 fn rewrite_int32_term_by_exact_equality(
     term: &OldMachineTerm,
     from: &OldMachineTerm,
@@ -9480,104 +9489,137 @@ fn uint32_transitivity(
 /// Unsigned non-strict order followed by strict order is strict order.
 #[cfg(test)]
 pub fn prove_uint32_le_lt_transitive(
-    first: OldMachineTerm,
-    middle: OldMachineTerm,
-    last: OldMachineTerm,
+    first: KernelTerm,
+    middle: KernelTerm,
+    last: KernelTerm,
 ) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_transitivity(
-        StoredConditionTerm::unsigned_less_equal(first.clone(), middle.clone()),
-        StoredConditionTerm::unsigned_less_than(middle, last.clone()),
-        StoredConditionTerm::unsigned_less_than(first, last),
+        conditions::unsigned_less_equal(first.clone(), middle.clone()),
+        conditions::unsigned_less_than(middle, last.clone()),
+        conditions::unsigned_less_than(first, last),
     )
 }
 
 /// `lower < greater` and `greater > lower` are one uint32 order.
 #[cfg(test)]
-pub fn prove_uint32_lt_implies_reversed_gt(
-    lower: OldMachineTerm,
-    greater: OldMachineTerm,
-) -> Theorem {
+pub fn prove_uint32_lt_implies_reversed_gt(lower: KernelTerm, greater: KernelTerm) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_implication(
-        StoredConditionTerm::unsigned_less_than(lower.clone(), greater.clone()),
-        StoredConditionTerm::unsigned_greater_than(greater, lower),
+        conditions::unsigned_less_than(lower.clone(), greater.clone()),
+        conditions::unsigned_greater_than(greater, lower),
     )
 }
 
 /// `greater >= lower` and `lower <= greater` are one uint32 order.
 #[cfg(test)]
-pub fn prove_uint32_ge_implies_reversed_le(
-    greater: OldMachineTerm,
-    lower: OldMachineTerm,
-) -> Theorem {
+pub fn prove_uint32_ge_implies_reversed_le(greater: KernelTerm, lower: KernelTerm) -> Theorem {
+    use crate::kernel::test_terms::conditions;
     uint32_implication(
-        StoredConditionTerm::unsigned_greater_equal(greater.clone(), lower.clone()),
-        StoredConditionTerm::unsigned_less_equal(lower, greater),
+        conditions::unsigned_greater_equal(greater.clone(), lower.clone()),
+        conditions::unsigned_less_equal(lower, greater),
     )
 }
 
 #[cfg(test)]
 mod retained_fold_law_tests {
     use super::*;
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, VerificationSession,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
 
-    fn endpoint(native: &OldMachineTerm) -> SharedIntegerRangeEndpoint {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, native)
-            .unwrap();
-        SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
-            .with_shared_operand(root)
-            .unwrap()
+    /// The fold endpoint holding `root`, observed at the endpoint's `int32`
+    /// carrier.
+    fn endpoint(root: KernelTerm) -> SharedIntegerRangeEndpoint {
+        SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::machine_literal(
+            MachineIntegerType::Int32,
+            0,
+        ))
+        .unwrap()
+        .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
+        .unwrap()
     }
 
     #[test]
-    fn retained_endpoint_shifts_match_the_existing_word_constructors() {
+    fn retained_endpoint_shifts_fold_literal_arithmetic() {
+        use crate::kernel::test_terms::{binary, machine_literal, machine_variable};
+        use MachineBinaryOp::{Add, Subtract};
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let constant = |n| {
-                if format == MachineIntegerType::Int32 {
-                    OldMachineTerm::constant(n as u32)
-                } else {
-                    OldMachineTerm::uint64_constant(n)
-                }
-            };
-            let x = OldMachineTerm::var(Variable(1005000));
-            let raw = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
+            let max = u128::from(if format == MachineIntegerType::Int32 {
+                u64::from(u32::MAX)
+            } else {
+                u64::MAX
+            });
+            let constant = |bits: u128| machine_literal(format, bits);
+            let x = machine_variable(format, Variable(1005000));
+            let raw = |op, a, b| binary(format, op, a, b);
+            let one = || constant(1);
+            // Each endpoint, then the endpoint one after and one before it.
             let mut cases = vec![
-                x.clone(),
-                constant(0),
-                constant(1),
-                constant(u64::MAX),
-                raw(MachineBinaryOp::Add, x.clone(), constant(1)),
-                raw(MachineBinaryOp::Add, constant(1), x.clone()),
-                raw(MachineBinaryOp::Subtract, x, constant(1)),
-                raw(MachineBinaryOp::Add, constant(2), constant(3)),
+                (
+                    x.clone(),
+                    raw(Add, x.clone(), one()),
+                    raw(Subtract, x.clone(), one()),
+                ),
+                (constant(0), constant(1), constant(max)),
+                (constant(1), constant(2), constant(0)),
+                (constant(max), constant(0), constant(max - 1)),
+                (
+                    raw(Add, x.clone(), one()),
+                    raw(Add, raw(Add, x.clone(), one()), one()),
+                    x.clone(),
+                ),
+                (
+                    raw(Add, one(), x.clone()),
+                    raw(Add, raw(Add, one(), x.clone()), one()),
+                    // `int32` subtraction cancels the leading literal too.
+                    if format == MachineIntegerType::Int32 {
+                        x.clone()
+                    } else {
+                        raw(Subtract, raw(Add, one(), x.clone()), one())
+                    },
+                ),
+                (
+                    raw(Subtract, x.clone(), one()),
+                    x.clone(),
+                    raw(Subtract, raw(Subtract, x.clone(), one()), one()),
+                ),
+                // `uint64` reads the constant arithmetic; `int32` reads only
+                // literal roots, so the unfolded sum keeps its node.
+                if format == MachineIntegerType::UInt64 {
+                    (raw(Add, constant(2), constant(3)), constant(6), constant(4))
+                } else {
+                    let sum = raw(Add, constant(2), constant(3));
+                    (
+                        sum.clone(),
+                        raw(Add, sum.clone(), one()),
+                        raw(Subtract, sum, one()),
+                    )
+                },
             ];
             if format == MachineIntegerType::UInt64 {
-                cases.push(OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: MachineIntegerType::Int32,
-                    to: format,
-                    value: Box::new(OldMachineTerm::constant(7)),
-                });
+                // A retained conversion node is not a literal root: the
+                // shift keeps it as the operand.
+                let cast = KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    MachineIntegerType::Int32,
+                    format,
+                    machine_literal(MachineIntegerType::Int32, 7),
+                );
+                cases.push((
+                    cast.clone(),
+                    raw(Add, cast.clone(), one()),
+                    raw(Subtract, cast, one()),
+                ));
             }
-            for native in cases {
-                for operation in [MachineBinaryOp::Add, MachineBinaryOp::Subtract] {
-                    let end = endpoint(&native);
+            for (case, (start, after, before)) in cases.into_iter().enumerate() {
+                for (operation, expected) in [(Add, after.clone()), (Subtract, before.clone())] {
+                    let end = endpoint(start.clone());
                     let exports = KernelTermExport::machine_export_count();
                     let shifted = shifted_fold_endpoint(&end, format, operation);
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    let expected = OldMachineTerm::machine_binary(
-                        format,
-                        operation,
-                        native.clone(),
-                        constant(1),
-                    );
-                    assert_eq!(
-                        shifted.value(),
-                        &expected,
-                        "{format:?} {operation:?}: {native:?}"
+                    assert!(
+                        shifted == endpoint(expected.clone()),
+                        "{format:?} {operation:?}: case {case}"
                     );
                 }
             }

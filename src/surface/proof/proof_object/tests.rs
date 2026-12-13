@@ -7065,7 +7065,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
         assert_eq!(selected, vec![equality_fact.clone()]);
         let comparisons = root
             .facts()
-            .equality_atom_lookup_comparisons(&old_word(&selected_term));
+            .equality_atom_lookup_comparisons(&selected_term);
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         assert!(
             comparisons <= 2 * logarithmic_height + 4,
@@ -7182,9 +7182,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         );
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         for term in [&left, &right] {
-            let comparisons = root
-                .facts()
-                .equality_atom_lookup_comparisons(&old_word(term));
+            let comparisons = root.facts().equality_atom_lookup_comparisons(term);
             assert!(
                 comparisons <= 2 * logarithmic_height + 4,
                 "size {size} equality lookup made {comparisons} key comparisons"

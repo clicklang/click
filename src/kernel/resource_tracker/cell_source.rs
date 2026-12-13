@@ -955,19 +955,23 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_300));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
+                0,
+            )),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
+                1 << 33,
+            )),
             4,
         );
         let facts = PureFactContext::new();
-        let signed_index = binary_node!(
+        let signed_index = crate::kernel::test_terms::binary_root!(
             Int32,
             Add,
-            OldMachineTerm::var(Variable(984_301)),
-            OldMachineTerm::var(Variable(984_302)),
+            crate::kernel::test_terms::int32_var(Variable(984_301)),
+            crate::kernel::test_terms::int32_var(Variable(984_302)),
         );
         let signed_access =
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&signed_index), 4);
+            base.offset_by_elements(crate::kernel::MachineOperandView::Shared(&signed_index), 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());
         assert!(!range_structurally_covers_allocation(
             &wide,
@@ -1004,22 +1008,23 @@ mod separated_range_frame_tests {
         PureFactContext,
         Vec<Proposition>,
     ) {
-        let word = |id| OldMachineTerm::var(Variable(id));
+        use crate::kernel::test_terms::{binary_root, conditions, int32_literal, int32_var};
+        let word = |id| int32_var(Variable(id));
         let start = word(9_941_001);
         let loaded_start = word(9_941_002);
         let end = word(9_941_003);
         let index = word(9_941_004);
-        let model_index = binary_node!(Int32, Add, start.clone(), index.clone());
-        let actual_index = binary_node!(Int32, Add, loaded_start.clone(), index);
+        let model_index = binary_root!(Int32, Add, start.clone(), index.clone());
+        let actual_index = binary_root!(Int32, Add, loaded_start.clone(), index);
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let data = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(word(9_941_005), 4),
+            crate::kernel::test_terms::scaled_int32_node(word(9_941_005), 4),
         );
         let backing = MemoryRange::new(
             data.clone(),
-            crate::kernel::MachineOperandView::Old(&start),
-            crate::kernel::MachineOperandView::Old(&end),
+            crate::kernel::MachineOperandView::Shared(&start),
+            crate::kernel::MachineOperandView::Shared(&end),
         );
         let descriptor = MemoryRange::new(
             field.clone(),
@@ -1031,24 +1036,15 @@ mod separated_range_frame_tests {
                 left: Box::new(Resource::Memory(backing)),
                 right: Box::new(Resource::Memory(descriptor)),
             },
+            Proposition::condition_is(conditions::int32_equal(loaded_start, start.clone()), true),
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(loaded_start, start.clone()),
+                conditions::signed_less_equal(start.clone(), model_index.clone()),
                 true,
             ),
+            Proposition::condition_is(conditions::signed_less_than(model_index, end.clone()), true),
+            Proposition::condition_is(conditions::signed_less_equal(int32_literal(0), start), true),
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(start.clone(), model_index.clone()),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(model_index, end.clone()),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(0u32.into(), start),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(end, 1024u32.into()),
+                conditions::signed_less_equal(end, int32_literal(1024)),
                 true,
             ),
         ];
@@ -1059,7 +1055,7 @@ mod separated_range_frame_tests {
         let initial = SymbolicMemory::new();
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
-            data.offset_by_elements(crate::kernel::MachineOperandView::Old(&actual_index), 4),
+            data.offset_by_elements(crate::kernel::MachineOperandView::Shared(&actual_index), 4),
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         (
@@ -1148,20 +1144,20 @@ mod unsigned_index_membership_tests {
 
     /// `base[k]` for an unsigned 64-bit `k`, one byte per element.
     fn byte_at(base: &Address, index: Variable) -> Address {
-        base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(index),
+        base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(index),
             1,
             true,
         ))
     }
 
     fn below(index: Variable, end: u64) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::test_terms::conditions::written_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+                &crate::kernel::test_terms::uint64_var(index),
+                &crate::kernel::test_terms::uint64_literal(end),
             ],
         )
     }
@@ -1188,15 +1184,16 @@ mod unsigned_index_membership_tests {
             upper.root().is_some(),
             "unsigned range bound has a typed root"
         );
-        let word = OldMachineTerm::var(k);
-        let end = OldMachineTerm::uint64_constant(4);
         let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
         assert_eq!(
             (format, relation),
             (MachineIntegerType::UInt64, CompareRelation::LessThan)
         );
-        assert_eq!(left.written_predicate_operand().as_ref(), &word);
-        assert_eq!(right.written_predicate_operand().as_ref(), &end);
+        assert_eq!(left.variable(), Some(&k));
+        assert_eq!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::UInt64, 4))
+        );
 
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)
@@ -1208,12 +1205,12 @@ mod unsigned_index_membership_tests {
         ));
         // `k <= 3` is the same bound written inclusively.
         let inclusive = PureFactContext::new().assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(k)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(3)),
+                    &crate::kernel::test_terms::uint64_var(k),
+                    &crate::kernel::test_terms::uint64_literal(3),
                 ],
             ),
             true,
@@ -1261,16 +1258,16 @@ mod unsigned_index_membership_tests {
         let k = Variable(984_431);
         let range = bytes(&base, 4);
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
-        let signed = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(k),
+        let signed = base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(k),
             1,
             false,
         ));
         assert!(unsigned_index_in_range(&signed, &range).is_none());
         // Four-byte elements of a one-byte range: the scale is not the
         // range's element width.
-        let wide = base.with_offset(AddressOffset::scaled_int64_node(
-            OldMachineTerm::var(k),
+        let wide = base.with_offset(crate::kernel::test_terms::scaled_int64_node(
+            crate::kernel::test_terms::uint64_var(k),
             4,
             true,
         ));
@@ -1293,18 +1290,19 @@ mod empty_range_frame_tests {
     fn empty_frames_cover_every_access_width_but_not_nonempty_ranges() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(9_951_000));
-        let bound = OldMachineTerm::var(Variable(9_951_001));
+        let bound = crate::kernel::test_terms::int32_var(Variable(9_951_001));
+        let wide_bound = crate::kernel::test_terms::uint64_var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
             MemoryRange::new(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&bound),
-                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Shared(&bound),
+                crate::kernel::MachineOperandView::Shared(&bound),
             ),
             MemoryRange::new_wide(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&bound),
-                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Shared(&wide_bound),
+                crate::kernel::MachineOperandView::Shared(&wide_bound),
                 4,
             ),
         ];
@@ -1316,8 +1314,12 @@ mod empty_range_frame_tests {
             ),
             MemoryRange::new_wide(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::uint64_literal(0),
+                ),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::uint64_literal(1),
+                ),
                 4,
             ),
         ];
