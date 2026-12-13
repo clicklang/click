@@ -6088,6 +6088,13 @@ impl<'a> TermRewrite<'a> {
                     } else if let Some(result) =
                         crate::kernel::wrap_exact_machine_value(format, rewritten)
                     {
+                        // TODO(M5-delete): this fallback only refuses. A rewrite that
+                        // yields a value rewraps its root above; the fallback and
+                        // `bits()` go with V's engine.
+                        assert!(
+                            !cfg!(test),
+                            "a rewritten integer value retains its shared root"
+                        );
                         result
                     } else {
                         self.unsupported_integer_scope = true;
