@@ -1,6 +1,3 @@
-use crate::kernel::test_terms::{
-    int32_literal, int32_var, integer_observation, read_word, root_condition,
-};
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
@@ -11,15 +8,16 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
         let format = MachineIntegerType::Int32;
         let mut root =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(993211));
-        let target = integer_observation(format, int32_var(Variable(993212))).unwrap();
+        let target =
+            IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(993212))).unwrap();
         let mut facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    root_condition::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         0u32.into(),
-                        int32_var(Variable(994000 + index)),
+                        OldMachineTerm::var(Variable(994000 + index)),
                     ),
                     true,
                 );
@@ -71,7 +69,7 @@ fn shared_read_order_bucket_ignores_unrelated_addresses() {
             let memory = crate::kernel::intern_memory(
                 SymbolicMemory::new().with_block(format!("order-retained_state-{index}"), 0),
             );
-            let read = read_word(
+            let read = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 Box::new(address),
                 LoadKind::Int32,
@@ -79,7 +77,7 @@ fn shared_read_order_bucket_ignores_unrelated_addresses() {
             let shared = KernelTermImport::default()
                 .machine_arithmetic(MachineIntegerType::Int32, &read)
                 .unwrap();
-            let upper = int32_literal(20);
+            let upper = OldMachineTerm::constant(20);
             let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,

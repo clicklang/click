@@ -1,7 +1,9 @@
 use super::*;
 use crate::instrumentation::measure_deterministic_work;
 use crate::kernel::MachineBinaryOp;
-use crate::kernel::test_terms::{int32_literal, int32_value, int32_var, scaled_int32_root, stored};
+use crate::kernel::test_terms::{
+    int32_literal, int32_value, int32_var, read_root, scaled_int32_root, stored,
+};
 
 #[test]
 fn algebraic_read_substitution_matches_legacy_selection_and_work() {
@@ -187,19 +189,24 @@ fn inferred_cell_version_is_reselected_after_index_substitution() {
 
         let replacement = int32_literal(0);
         let rewrite = |point: &ProgramPoint| {
-            let read = crate::kernel::eval::select_exact_scalar_cell(point, &source, kind, 4)
-                .written_scalar(kind);
+            let cell = crate::kernel::eval::select_exact_scalar_cell(point, &source, kind, 4);
+            let written = cell.written_read(kind);
+            let (point, address, _) = written.written_read_parts();
+            let read = crate::kernel::test_terms::stored(read_root(
+                MachineIntegerType::Int32,
+                point.clone(),
+                address.clone(),
+                kind,
+            ));
             measure_deterministic_work(|| {
-                substitute_bitvector_variable(&read, binder, &replacement)
+                substitute_bitvector_variable_in_word(&read, binder, &replacement)
             })
         };
         let (result, work) = rewrite(&inferred);
         let exact = after.for_exact_read();
         let (explicit, _) = rewrite(&exact);
         for (value, expected) in [(result, cell_version), (explicit, exact)] {
-            let (selected, address, _) = MachineOperandView::Old(&value)
-                .written_read_parts()
-                .unwrap();
+            let (selected, address, _) = value.operand_view().written_read_parts().unwrap();
             assert_eq!(address, &cell);
             assert_eq!(selected, &expected);
         }

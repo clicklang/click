@@ -3,7 +3,6 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::test_terms::{folded_add, int32_literal, root_condition};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -11,12 +10,12 @@ use crate::kernel::test_terms::{folded_add, int32_literal, root_condition};
 fn condition_fact_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let sum = |value| folded_add(value, int32_literal(1));
+        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let source = less_than(sum(var(0)), var(9000));
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                root_condition::int32_equal(var(index), var(index + 1)),
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
                 true,
             );
         }

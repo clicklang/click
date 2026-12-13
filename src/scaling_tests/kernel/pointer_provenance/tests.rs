@@ -1,6 +1,5 @@
 // Deterministic scaling coverage for the independent provenance index.
 use super::*;
-use crate::kernel::test_terms::{int32_var, root_condition, uint64_literal};
 use crate::kernel::*;
 
 #[test]
@@ -96,9 +95,9 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                root_condition::uint64_equal(
-                    int32_var(Variable(993_000 + index)),
-                    uint64_literal(index),
+                StoredConditionTerm::uint64_equal(
+                    OldMachineTerm::var(Variable(993_000 + index)),
+                    OldMachineTerm::uint64_constant(index),
                 ),
                 true,
             );
@@ -145,9 +144,9 @@ fn packed_word_contract_lookup_and_scope_ignore_unrelated_words() {
         )
     };
     let reconstructed = |id| {
-        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(int32_var(
-            Variable(id),
-        )))
+        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(id)),
+        ))
         .complete_word(Address::symbolic(Variable(id + 1)));
         let value = crate::kernel::eval::cast_program_value_to_type(
             word,
