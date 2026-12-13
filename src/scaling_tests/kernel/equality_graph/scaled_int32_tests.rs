@@ -93,8 +93,11 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         );
         assert!(
             graph.knows_bool_value(
-                crate::kernel::test_terms::root_condition::int32_equal(scalar(1), crate::kernel::test_terms::int32_literal(0))
-                    .producer_view(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    scalar(1),
+                    crate::kernel::test_terms::int32_literal(0)
+                )
+                .producer_view(),
                 false
             )
         );

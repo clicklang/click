@@ -4,12 +4,6 @@
 
 use super::*;
 
-// The old-word form of the parent module's `var`, which these scaling tests
-// still use.
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-
 /// Interning a narrow cast adds its rule-K7' word from the operand's class:
 /// constant work per cast, so `size` distinct casts, and a chain of `size`
 /// nested casts (each operand a sum over a narrow cast), intern in work linear in
@@ -17,7 +11,7 @@ fn var(id: u64) -> OldMachineTerm {
 /// at every level.
 fn assert_narrow_cast_work(size: u64) {
     let _session = VerificationSession::enter();
-    let mut chain = var(174_000);
+    let mut chain = var(Ty::Int32, 174_000);
     for level in 0..size {
         let destination = if level % 2 == 0 { Ty::Int16 } else { Ty::UInt8 };
         // Each level adds one to the previous cast's widening.
@@ -25,21 +19,24 @@ fn assert_narrow_cast_work(size: u64) {
             chain
         } else {
             let previous = if level % 2 == 0 { Ty::UInt8 } else { Ty::Int16 };
-            OldMachineTerm::machine_integer_cast(previous, Ty::UInt32, chain)
+            cast(previous, Ty::UInt32, chain)
         };
-        chain = OldMachineTerm::machine_integer_cast(
+        chain = cast(
             Ty::UInt32,
             destination,
-            OldMachineTerm::add(word, OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::folded_add(word, int32_literal(1)),
         );
     }
     let graph = EqualityGraph::default();
     let ((), casts) = crate::instrumentation::measure_deterministic_work(|| {
         for i in 0..size {
-            let cast =
-                OldMachineTerm::machine_integer_cast(Ty::UInt32, Ty::UInt8, var(175_000 + i));
-            let widened = OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::UInt32, cast);
-            let mask = OldMachineTerm::bitwise_and(var(175_000 + i), OldMachineTerm::constant(255));
+            let narrowed = cast(Ty::UInt32, Ty::UInt8, var(Ty::Int32, 175_000 + i));
+            let widened = cast(Ty::UInt8, Ty::UInt32, narrowed);
+            let mask = int32_op(
+                Op::BitwiseAnd,
+                var(Ty::Int32, 175_000 + i),
+                int32_literal(255),
+            );
             assert!(graph.are_int32_equal(&widened, &mask));
         }
     });
@@ -49,16 +46,16 @@ fn assert_narrow_cast_work(size: u64) {
         Ty::Int16
     };
     let ((), chain_work) = crate::instrumentation::measure_deterministic_work(|| {
-        let chain = OldMachineTerm::machine_integer_cast(last, Ty::UInt32, chain.clone());
-        assert!(!graph.are_int32_equal(&chain, &var(174_000)));
+        let chain = cast(last, Ty::UInt32, chain.clone());
+        assert!(!graph.are_int32_equal(&chain, &var(Ty::Int32, 174_000)));
     });
     // The chain's `int32` widening is σ of its `uint32` one (the
     // sibling relation): σ distributes down the chain once, a constant
     // per level. Measured at the three smaller sizes, which bound it.
     if size <= 256 {
         let ((), cross_work) = crate::instrumentation::measure_deterministic_work(|| {
-            let chain = OldMachineTerm::machine_integer_cast(last, Ty::Int32, chain.clone());
-            assert!(!graph.are_int32_equal(&chain, &var(174_001)));
+            let chain = cast(last, Ty::Int32, chain.clone());
+            assert!(!graph.are_int32_equal(&chain, &var(Ty::Int32, 174_001)));
         });
         assert!(
             cross_work < 2600 * size as usize,

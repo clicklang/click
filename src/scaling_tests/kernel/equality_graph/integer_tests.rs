@@ -1,27 +1,23 @@
 use super::*;
 use crate::kernel::test_terms::click_call;
 
-// The old-word forms of the parent module's `cached` and `count`, which this
-// scaling test still uses: built from roots, the query's work at 64
-// unrelated equalities differs from its work at 16 (72 vs 70 units).
-fn cached(model: &AlgebraicTerm) -> I {
-    I::from_machine(
-        M::Int32,
-        OldMachineTerm::ClickFunctionApplication {
-            name: "cached".into(),
-            arguments: vec![PureFunctionArgument::algebraic(model.clone())],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        },
-    )
-    .unwrap()
-}
-fn count(model: &AlgebraicTerm) -> I {
-    I::add(I::constant_i64(1), cached(model))
-}
-
 #[test]
+// TODO(M5-delete): root form's query work changes with unrelated equalities
+// (root `cached`/`count`: 70 units at 16, 72 at 64); reported to coordinator.
 fn integer_known_fact_queries_ignore_unrelated_equalities() {
     let _session = crate::kernel::VerificationSession::enter();
+    let cached = |model: &AlgebraicTerm| {
+        I::from_machine(
+            M::Int32,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "cached".into(),
+                arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        )
+        .unwrap()
+    };
+    let count = |model: &AlgebraicTerm| I::add(I::constant_i64(1), cached(model));
     let ty = model_type(
         "IntegerScaling",
         AlgebraicValueType::Program(ProgramType::Int32),

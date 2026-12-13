@@ -57,7 +57,10 @@ fn int32_addition_nested_registration_and_literal_propagation_scale() {
                 let mut graph = EqualityGraph::default();
                 graph.add_int32_equality(&term, &var(10));
                 graph.add_int32_equality(&var(1), &crate::kernel::test_terms::int32_literal(0));
-                assert!(graph.are_int32_equal(&var(10), &crate::kernel::test_terms::int32_literal(size as u32)));
+                assert!(graph.are_int32_equal(
+                    &var(10),
+                    &crate::kernel::test_terms::int32_literal(size as u32)
+                ));
             })
         });
         assert!(work < 200 * size as usize, "size={size}, work={work}");

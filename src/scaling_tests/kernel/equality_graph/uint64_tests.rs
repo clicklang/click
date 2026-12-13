@@ -4,28 +4,6 @@
 
 use super::*;
 
-// The old-word forms of the parent module's helpers, which these scaling
-// tests still use.
-fn packed(value: &OldMachineTerm, parent: &Address) -> OldMachineTerm {
-    OldMachineTerm::written_binary(
-        MachineIntegerType::UInt64,
-        MachineBinaryOp::Add,
-        OldMachineTerm::IntegerAddress(
-            Box::new(parent.clone()),
-            crate::kernel::AddressObjectClass::NONE,
-        ),
-        OldMachineTerm::written_binary(
-            MachineIntegerType::UInt64,
-            MachineBinaryOp::BitwiseAnd,
-            value.clone(),
-            OldMachineTerm::uint64_constant(1),
-        ),
-    )
-}
-fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
-}
-
 #[test]
 fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
     let _session = VerificationSession::enter();
@@ -33,14 +11,12 @@ fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
     for size in [16_u64, 64, 256, 1024] {
         let mut graph = EqualityGraph::default();
         for i in 0..size {
-            graph.add_uint64_equality(
-                &OldMachineTerm::var(Variable(i)),
-                &OldMachineTerm::var(Variable(i + 10_000)),
-            );
+            graph.add_uint64_equality(&uint64_var(Variable(i)), &uint64_var(Variable(i + 10_000)));
         }
-        let bits = OldMachineTerm::var(Variable(960_004));
-        let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
-            .expect("numeric test address");
+        let bits = uint64_var(Variable(960_004));
+        let decoded =
+            Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&bits))
+                .expect("numeric test address");
         assert!(graph.are_uint64_equal(&raw_address(&decoded), &bits));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -66,14 +42,11 @@ fn wide_congruence_queries_do_not_scan_unrelated_equalities() {
         let _session = VerificationSession::enter();
         let p = Address::symbolic(Variable(940_001));
         let q = Address::symbolic(Variable(940_002));
-        let a = OldMachineTerm::var(Variable(940_003));
-        let b = OldMachineTerm::var(Variable(940_004));
+        let a = uint64_var(Variable(940_003));
+        let b = uint64_var(Variable(940_004));
         let mut graph = EqualityGraph::default();
         for i in 0..size {
-            graph.add_uint64_equality(
-                &OldMachineTerm::var(Variable(i)),
-                &OldMachineTerm::var(Variable(i + 10_000)),
-            );
+            graph.add_uint64_equality(&uint64_var(Variable(i)), &uint64_var(Variable(i + 10_000)));
         }
         graph.add_uint64_equality(&a, &packed(&b, &p));
         graph.add_equality(&p, &q);
@@ -98,28 +71,27 @@ fn range_values_and_constants_resolve_long_wide_equality_chains() {
     use crate::kernel::PureFactContext;
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let var = |i| OldMachineTerm::var(Variable(950_000 + i));
+        let var = |i| uint64_var(Variable(950_000 + i));
         let mut facts = PureFactContext::new();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
-                facts = facts.clone().assume_condition_field(
-                    StoredConditionTerm::uint64_equal(var(i), var(i + 1)),
-                    true,
-                );
+                facts = facts
+                    .clone()
+                    .assume_condition_field(root_condition::uint64_equal(var(i), var(i + 1)), true);
             }
             facts = facts.clone().assume_condition_field(
-                StoredConditionTerm::uint64_equal(var(size), OldMachineTerm::uint64_constant(37)),
+                root_condition::uint64_equal(var(size), uint64_literal(37)),
                 true,
             );
             assert_eq!(
-                facts.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
-                    &var(0)
-                )),
+                facts.wide_constant_from_equalities_view(
+                    crate::kernel::MachineOperandView::Shared(&var(0))
+                ),
                 Some(37)
             );
-            assert!(facts.uint64_values_equal_for_range_resolution(
-                &var(0),
-                &OldMachineTerm::uint64_constant(37)
+            assert!(facts.uint64_values_equal_for_range_resolution_views(
+                crate::kernel::MachineOperandView::Shared(&var(0)),
+                crate::kernel::MachineOperandView::Shared(&uint64_literal(37)),
             ));
         });
         assert!(work < 300 * size as usize, "size={size}, work={work}");
@@ -150,14 +122,12 @@ fn an_aliased_read_uses_its_store_equation_without_scanning_unrelated_cells_or_a
         let read_at = Address::symbolic(Variable(979_999));
         context = context.assume_proposition(alias(&read_at, &cell(size)));
         let read = word(&memory, &read_at, 8);
-        let stored = OldMachineTerm::uint64_constant(size);
+        let stored = uint64_literal(size);
         context = context.assume_proposition(
             crate::kernel::memory_history::store_value_equation(
                 memory.memory(),
                 &cell(size),
-                &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                    stored.clone(),
-                )),
+                &uint64_value(stored.clone()),
             )
             .unwrap(),
         );
@@ -191,14 +161,16 @@ fn an_aliased_read_of_a_stored_word_carrier_uses_its_store_equation() {
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(i)),
             );
         }
-        let stored = OldMachineTerm::uint64_add(
-            OldMachineTerm::var(Variable(978_000)),
-            OldMachineTerm::uint64_constant(1),
+        let stored = KernelTerm::machine_binary_folded(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            [
+                crate::kernel::MachineOperandView::Shared(&uint64_var(Variable(978_000))),
+                crate::kernel::MachineOperandView::Shared(&uint64_literal(1)),
+            ],
         );
-        let carrier = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            stored.clone(),
-        ))
-        .complete_word(Address::symbolic(Variable(978_001)));
+        let carrier =
+            uint64_value(stored.clone()).complete_word(Address::symbolic(Variable(978_001)));
         assert!(matches!(carrier, ProgramValue::PointerInteger(_)));
         memory = memory.store(cell(size), carrier.clone());
         let memory = intern_memory(memory);
@@ -248,7 +220,7 @@ fn a_late_alias_rechecks_only_the_reads_of_its_own_address_class() {
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(i)),
             );
             let read = word(&intern_memory(memory.clone()), &read_at, 8);
-            assert!(!graph.are_uint64_equal(&read, &OldMachineTerm::uint64_constant(99)));
+            assert!(!graph.are_uint64_equal(&read, &uint64_literal(99)));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             graph.add_equality(
@@ -262,10 +234,7 @@ fn a_late_alias_rechecks_only_the_reads_of_its_own_address_class() {
         unrelated = Some(work);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             graph.add_equality(&Address::symbolic(Variable(974_002)), &read_at);
-            graph.are_uint64_equal(
-                &OldMachineTerm::uint64_constant(1),
-                &OldMachineTerm::uint64_constant(1),
-            );
+            graph.are_uint64_equal(&uint64_literal(1), &uint64_literal(1));
         });
         related.push((size, work));
     }
@@ -284,24 +253,26 @@ fn a_recorded_address_fact_is_found_through_its_word_class_without_scanning() {
     let mut previous = None;
     for size in [16_u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let word = |i: u64| OldMachineTerm::var(Variable(975_000 + i));
+        let word = |i: u64| uint64_var(Variable(975_000 + i));
         let mut context = PureFactContext::new();
         for i in 0..size {
             context = context.assume_proposition(fact(word(i), word(i + 2_000)));
         }
         let read = word(9_000);
         let recorded = word(9_001);
-        let address = OldMachineTerm::integer_address(Address::symbolic(Variable(976_000)));
+        let address = integer_address(&Address::symbolic(Variable(976_000)));
         context = context
             .assume_proposition(fact(recorded.clone(), address))
             .assume_proposition(fact(read.clone(), recorded.clone()));
         let (endpoints, work) = crate::instrumentation::measure_deterministic_work(|| {
             context
                 .equality_graph
-                .wide_equation_endpoints_equal_to(crate::kernel::MachineOperandView::Old(&read))
+                .wide_equation_endpoints_equal_to(crate::kernel::MachineOperandView::Shared(&read))
         });
         assert!(
-            endpoints.contains(&MachineAtom::uint64(recorded)),
+            endpoints
+                .iter()
+                .any(|member| member.operand_view().variable() == Some(&Variable(975_000 + 9_001))),
             "{endpoints:?}"
         );
         if let Some(previous) = previous {
@@ -317,24 +288,20 @@ fn a_recorded_address_fact_is_found_through_its_word_class_without_scanning() {
 #[test]
 fn shared_wide_endpoint_queries_reuse_growing_prefixes() {
     use crate::kernel::{
-        IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView as V,
+        IntegerTerm, KernelTerm, KernelTermExport, MachineOperandView as V,
         SharedMachineIntegerTerm,
     };
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let name = OldMachineTerm::var(Variable(984101));
-        let mut root = KernelTermImport::default()
-            .machine_arithmetic(ty, &name)
-            .unwrap();
+        let name = uint64_var(Variable(984101));
+        let mut root = name.clone();
         let base = root.clone();
-        let one = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::uint64_constant(1))
-            .unwrap();
+        let one = uint64_literal(1);
         let observe =
             |root| IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
-        let address = OldMachineTerm::integer_address(Address::symbolic(Variable(984102)));
+        let address = integer_address(&Address::symbolic(Variable(984102)));
         let mut context = PureFactContext::new().assume_proposition(fact(name.clone(), address));
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -437,32 +404,29 @@ fn machine_observation_round_trips_retain_growing_shared_operands() {
 
 #[test]
 fn machine_observation_round_trip_ignores_unrelated_equalities() {
-    use crate::kernel::{IntegerTerm, SharedMachineIntegerTerm};
+    use crate::kernel::IntegerTerm;
     let mut samples = Vec::new();
     for size in [16_u64, 64, 256] {
         let _session = VerificationSession::enter();
         let mut graph = EqualityGraph::default();
         for index in 0..size {
             graph.add_uint64_equality(
-                &OldMachineTerm::var(Variable(980000 + index)),
-                &OldMachineTerm::var(Variable(981000 + index)),
+                &uint64_var(Variable(980000 + index)),
+                &uint64_var(Variable(981000 + index)),
             );
         }
-        let source = OldMachineTerm::PureFunctionApplication {
-            name: "opaque_round_trip_scaling".into(),
-            arguments: vec![OldMachineTerm::var(Variable(989831))],
-        };
-        let converted = OldMachineTerm::IntegerToMachine {
-            destination: MachineIntegerType::UInt64,
-            value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt64,
-                source.clone(),
-            ))
-            .into(),
-        };
+        let source = word_call(
+            MachineIntegerType::UInt64,
+            "opaque_round_trip_scaling",
+            vec![int32_var(Variable(989831))],
+        );
+        let converted = integer_to_machine(
+            MachineIntegerType::UInt64,
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::UInt64, source.clone())),
+        );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(graph.are_uint64_equal(&converted, &source));
-            assert!(!graph.are_uint64_equal(&converted, &OldMachineTerm::var(Variable(989832))));
+            assert!(!graph.are_uint64_equal(&converted, &uint64_var(Variable(989832))));
         });
         samples.push(work);
     }

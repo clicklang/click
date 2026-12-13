@@ -3,23 +3,8 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-
-// The old-word forms of the parent module's helpers, which these scaling
-// tests still use.
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-fn address(id: u64) -> Address {
-    Address::new("array".into(), AddressOffset::scale_int32(var(id), 4))
-}
-fn load(point: &crate::kernel::ProgramPoint, pointer: &Address, bytes: u32) -> OldMachineTerm {
-    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-        point,
-        pointer,
-        crate::kernel::LoadKind::Int32,
-        bytes,
-    ))
-}
+use crate::kernel::MachineOperandView as V;
+use crate::kernel::test_terms::{int32_literal, int32_var, machine_variable, retained_int32};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -86,7 +71,10 @@ fn int32_load_nested_registration_and_late_closure_are_iterative_and_scale() {
             for _ in 0..size {
                 value = load(
                     &point,
-                    &Address::new("array".into(), AddressOffset::scale_int32(value, 4)),
+                    &Address::new(
+                        "array".into(),
+                        crate::kernel::test_terms::scale_int32_root(value, 4),
+                    ),
                     4,
                 );
             }
@@ -120,21 +108,25 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
         let before = SymbolicMemory::new();
         let execution = before.with_block("local:raw-read", 8).store(
             SymbolicMemory::local_pointer("raw-read"),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+            ProgramValue::Int32(retained_int32(int32_literal(0))),
         );
         let load = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&(intern_memory_ref(memory))),
                 Box::new(field.clone()),
                 crate::kernel::LoadKind::Int32,
             )
         };
-        let backing = owner.with_offset(AddressOffset::scale_int32(load(&execution), 4));
+        let backing = owner.with_offset(crate::kernel::test_terms::scale_int32_root(
+            load(&execution),
+            4,
+        ));
         let after = execution.clone().store(
-            backing.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&var(88))),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            backing.offset_by_int32_elements(V::Shared(&var(88))),
+            ProgramValue::Int32(retained_int32(int32_literal(7))),
         );
-        let selected = owner.with_offset(AddressOffset::scale_int32(load(&after), 4));
+        let selected =
+            owner.with_offset(crate::kernel::test_terms::scale_int32_root(load(&after), 4));
         let mut graph = EqualityGraph::default();
         for extra in 0..size {
             graph.add_int32_equality(&var(10_000 + 2 * extra), &var(10_001 + 2 * extra));
@@ -169,39 +161,47 @@ fn registering_a_signed_16_or_128_bit_read_costs_what_its_unsigned_read_costs() 
         for size in [4_u64, 64, 512] {
             let _session = crate::kernel::VerificationSession::enter();
             let memory = memory();
-            let read = |kind| {
-                OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at(memory.memory()),
-                    &address(1),
-                    kind,
-                    bytes,
-                ))
+            let read = |format, kind| {
+                machine_variable(
+                    format,
+                    crate::kernel::eval::load_variable_for_exact_cell(
+                        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
+                        &address(1),
+                        kind,
+                        bytes,
+                    ),
+                )
             };
-            let (signed, unsigned) = (read(signed_kind), read(unsigned_kind));
+            let (signed, unsigned) = (read(to, signed_kind), read(from, unsigned_kind));
             let graph = EqualityGraph::default();
             {
                 let mut state = graph.state.lock().expect("equality graph");
                 for index in 0..size {
                     // Unrelated classes, and a growing class of the address.
-                    state.terms.add_typed_equality(
+                    state.terms.add_machine_equality(
                         width,
-                        &var(600_000 + index),
-                        &var(700_000 + index),
+                        [
+                            V::Shared(&machine_variable(from, Variable(600_000 + index))),
+                            V::Shared(&machine_variable(from, Variable(700_000 + index))),
+                        ],
                     );
-                    state
-                        .terms
-                        .add_int32_equality(&var(1), &var(800_000 + index));
+                    state.terms.add_machine_equality(
+                        W::Bits32,
+                        [V::Shared(&var(1)), V::Shared(&var(800_000 + index))],
+                    );
                 }
             }
-            let measure = |term: &OldMachineTerm| {
+            let measure = |term: &KernelTerm| {
                 let branch = graph.clone();
                 let mut state = branch.state.lock().expect("equality graph");
                 crate::instrumentation::measure_deterministic_work(|| {
-                    state.terms.register_typed(width, term)
+                    state.terms.machine_classes(width, [V::Shared(term)])
                 })
                 .1
             };
-            let written = OldMachineTerm::machine_integer_cast(from, to, unsigned.clone());
+            let written = unsigned
+                .with_machine_observation_type(from)
+                .checking_machine_cast(from, to);
             // Warm the session's read observations, so each sample below is
             // the graph's own work.
             for term in [&unsigned, &signed, &written] {
@@ -233,7 +233,7 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
         let load = |address: &Address, bytes| {
-            OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+            int32_var(crate::kernel::eval::load_variable_for_exact_cell(
                 &point,
                 address,
                 crate::kernel::LoadKind::Int32,
@@ -248,7 +248,7 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
         let mut graph = EqualityGraph::default();
         graph.add_equality(&Address::loaded_value_at(&point, &field), &arena);
         let named_read = |address: &Address| {
-            let value = Address::loaded(&load(address, 8)).unwrap();
+            let value = Address::loaded_from_operand(V::Shared(&load(address, 8))).unwrap();
             graph.register_pointer_read_definition_at(&value, &point, address);
             value
         };
@@ -256,10 +256,8 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
         let direct = named_read(&arena.offset_by_bytes(8));
         let indirect = named_read(&named_arena.offset_by_bytes(8));
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let direct =
-                direct.offset_by_elements(crate::kernel::MachineOperandView::Old(&var(940_063)), 4);
-            let indirect = indirect
-                .offset_by_elements(crate::kernel::MachineOperandView::Old(&var(940_063)), 4);
+            let direct = direct.offset_by_elements(V::Shared(&var(940_063)), 4);
+            let indirect = indirect.offset_by_elements(V::Shared(&var(940_063)), 4);
             graph.are_int32_equal(&load(&direct, 4), &load(&indirect, 4))
         });
         assert!(equal);

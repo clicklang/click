@@ -4,16 +4,6 @@
 
 use super::*;
 
-// The old-word forms of the parent module's helpers, which these scaling
-// tests still use.
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-
-fn cast(source: Ty, destination: Ty, value: OldMachineTerm) -> OldMachineTerm {
-    OldMachineTerm::machine_integer_cast(source, destination, value)
-}
-
 const SIZES: [u64; 4] = [16, 64, 256, 1024];
 
 /// Work at each of [`SIZES`] grows at most linearly: from one size to the
@@ -34,23 +24,23 @@ fn assert_linear(name: &str, work: &[usize], slope: usize) {
 
 /// A chain of `size` 64-bit signed operations under its unsigned reading,
 /// and the unsigned chain over the operands' readings.
-fn reinterpreted_chain(size: u64) -> (OldMachineTerm, OldMachineTerm) {
+fn reinterpreted_chain(size: u64) -> (KernelTerm, KernelTerm) {
     use crate::kernel::MachineBinaryOp as Op;
     let ops = [Op::Add, Op::Multiply, Op::BitwiseXor, Op::Subtract];
-    let mut signed = var(182_000);
-    let mut unsigned = OldMachineTerm::uint64_from_int64(var(182_000));
+    let mut signed = var(Ty::Int64, 182_000);
+    let mut unsigned = legacy(E::UInt64FromInt64, &var(Ty::Int64, 182_000));
     for index in 0..size {
         let op = ops[index as usize % ops.len()];
-        let operand = var(182_001 + index);
-        signed = OldMachineTerm::machine_binary(Ty::Int64, op, signed, operand.clone());
-        unsigned = OldMachineTerm::machine_binary(
+        let operand = var(Ty::Int64, 182_001 + index);
+        signed = binary(Ty::Int64, op, &signed, &operand);
+        unsigned = binary(
             Ty::UInt64,
             op,
-            unsigned,
-            OldMachineTerm::uint64_from_int64(operand),
+            &unsigned,
+            &legacy(E::UInt64FromInt64, &operand),
         );
     }
-    (OldMachineTerm::uint64_from_int64(signed), unsigned)
+    (legacy(E::UInt64FromInt64, &signed), unsigned)
 }
 
 /// σ over a chain of `n` operations distributes in work linear in `n`:
@@ -89,17 +79,19 @@ fn class_triggered_distribution_scales_with_merges() {
         let (inputs, built) = crate::instrumentation::measure_deterministic_work(|| {
             (0..size)
                 .map(|index| {
-                    let value = |slot: u64| var(183_000 + 3 * index + slot);
+                    let value = |slot: u64| var(Ty::UInt64, 183_000 + 3 * index + slot);
                     let left = value(0);
                     let right = value(1);
                     let third = value(2);
-                    let low = OldMachineTerm::uint32_from_64(left.clone());
-                    let wide_sum = OldMachineTerm::uint64_add(right.clone(), third.clone());
-                    let low_sum = OldMachineTerm::add(
-                        OldMachineTerm::uint32_from_64(right.clone()),
-                        OldMachineTerm::uint32_from_64(third),
+                    let low_word = low(&left);
+                    let wide_sum = binary(
+                        Ty::UInt64,
+                        crate::kernel::MachineBinaryOp::Add,
+                        &right,
+                        &third,
                     );
-                    (left, right, low, wide_sum, low_sum)
+                    let low_sum = folded_add(low(&right), low(&third));
+                    (left, right, low_word, wide_sum, low_sum)
                 })
                 .collect::<Vec<_>>()
         });
@@ -140,15 +132,15 @@ fn truncation_of_promoted_arithmetic_is_linear() {
     let mut work = Vec::new();
     for size in SIZES {
         let _session = VerificationSession::enter();
-        let chain = |base: OldMachineTerm| {
+        let chain = |base: KernelTerm| {
             let mut term = base;
             for index in 0..size {
                 let op = ops[index as usize % ops.len()];
-                term = OldMachineTerm::machine_binary(Ty::Int32, op, term, var(184_010 + index));
+                term = binary(Ty::Int32, op, &term, &var(Ty::Int32, 184_010 + index));
             }
             cast(Ty::UInt32, Ty::UInt8, term)
         };
-        let (a, c) = (var(184_000), var(184_001));
+        let (a, c) = (var(Ty::Int32, 184_000), var(Ty::Int32, 184_001));
         let (left, right) = (chain(a.clone()), chain(c.clone()));
         let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
             let mut graph = EqualityGraph::default();
@@ -178,9 +170,12 @@ fn wide_cast_composition_scales_with_selected_chain_not_unrelated_classes() {
             let _session = VerificationSession::enter();
             let mut graph = EqualityGraph::default();
             for i in 0..unrelated {
-                graph.add_int32_equality(&var(195_000 + 2 * i), &var(195_001 + 2 * i));
+                graph.add_int32_equality(
+                    &var(Ty::Int32, 195_000 + 2 * i),
+                    &var(Ty::Int32, 195_001 + 2 * i),
+                );
             }
-            let original = var(196_100);
+            let original = var(Ty::Int64, 196_100);
             let mut term = cast(Ty::Int64, Ty::UInt128, original.clone());
             let mut format = Ty::UInt128;
             for _ in 0..size {
@@ -207,25 +202,25 @@ fn wide_cast_composition_scales_with_selected_chain_not_unrelated_classes() {
 
 /// A chain of `size` native `uint8` operations, and C's spelling of the same
 /// chain: each step promoted to `int32` and narrowed back.
-fn narrow_chain(size: u64) -> (OldMachineTerm, OldMachineTerm) {
+fn narrow_chain(size: u64) -> (KernelTerm, KernelTerm) {
     use crate::kernel::MachineBinaryOp as Op;
     // Not `^`: the 32-bit constructor flattens and orders an exclusive-or
     // chain, so C's spelling of a chain is not the narrow chain's shape.
     let ops = [Op::Add, Op::Multiply, Op::Subtract];
-    let mut native = var(184_000);
-    let mut promoted = var(184_000);
+    let mut native = var(Ty::UInt8, 184_000);
+    let mut promoted = var(Ty::UInt8, 184_000);
     for index in 0..size {
         let op = ops[index as usize % ops.len()];
-        let operand = var(184_001 + index);
-        native = OldMachineTerm::machine_binary(Ty::UInt8, op, native, operand.clone());
+        let operand = var(Ty::UInt8, 184_001 + index);
+        native = binary(Ty::UInt8, op, &native, &operand);
         promoted = cast(
             Ty::Int32,
             Ty::UInt8,
-            OldMachineTerm::machine_binary(
+            binary(
                 Ty::Int32,
                 op,
-                cast(Ty::UInt8, Ty::Int32, promoted),
-                cast(Ty::UInt8, Ty::Int32, operand),
+                &cast(Ty::UInt8, Ty::Int32, promoted),
+                &cast(Ty::UInt8, Ty::Int32, operand),
             ),
         );
     }
@@ -246,9 +241,12 @@ fn native_narrow_promotion_is_linear_in_the_operation_chain() {
         let (equal, units) = crate::instrumentation::measure_deterministic_work(|| {
             let graph = EqualityGraph::default();
             let mut state = graph.state.lock().expect("equality graph");
-            state
-                .terms
-                .are_typed_equal(crate::kernel::CarrierWidth::Bits8, &native, &promoted)
+            are_typed_equal(
+                &mut state.terms,
+                crate::kernel::CarrierWidth::Bits8,
+                &native,
+                &promoted,
+            )
         });
         assert!(equal, "size {size}");
         work.push(units);
@@ -269,19 +267,22 @@ fn widened_native_narrow_operators_are_linear() {
     let mut work = Vec::new();
     for size in SIZES {
         let _session = VerificationSession::enter();
-        let widen = |term: OldMachineTerm| cast(Ty::UInt8, Ty::Int32, term);
+        let widen = |term: KernelTerm| cast(Ty::UInt8, Ty::Int32, term);
         let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
             let graph = EqualityGraph::default();
             for index in 0..size {
                 let op = ops[index as usize % ops.len()];
-                let (a, b) = (var(185_000 + 2 * index), var(185_001 + 2 * index));
-                let native = OldMachineTerm::machine_binary(Ty::UInt8, op, a.clone(), b.clone());
+                let (a, b) = (
+                    var(Ty::UInt8, 185_000 + 2 * index),
+                    var(Ty::UInt8, 185_001 + 2 * index),
+                );
+                let native = binary(Ty::UInt8, op, &a, &b);
                 let right = if op == Op::ShiftLeft { b } else { widen(b) };
-                let masked = OldMachineTerm::machine_binary(
+                let masked = binary(
                     Ty::Int32,
                     Op::BitwiseAnd,
-                    OldMachineTerm::machine_binary(Ty::Int32, op, widen(a), right),
-                    OldMachineTerm::constant(255),
+                    &binary(Ty::Int32, op, &widen(a), &right),
+                    &int32_literal(255),
                 );
                 assert!(
                     graph.are_int32_equal(&widen(native), &masked),
@@ -296,17 +297,17 @@ fn widened_native_narrow_operators_are_linear() {
 
 /// A chain of `size` 32-bit operations over `int32` operands and the same
 /// chain at `uint32` over the operands' σ: σ of the first is the second.
-fn sign_cast32_chain(size: u64) -> (OldMachineTerm, OldMachineTerm) {
+fn sign_cast32_chain(size: u64) -> (KernelTerm, KernelTerm) {
     use crate::kernel::MachineBinaryOp as Op;
     let ops = [Op::Add, Op::Multiply, Op::BitwiseAnd, Op::Subtract];
-    let sigma = |value| OldMachineTerm::sign_cast32(Ty::Int32, Ty::UInt32, value);
-    let mut signed = var(186_000);
-    let mut unsigned = sigma(var(186_000));
+    let sigma = |value| cast(Ty::Int32, Ty::UInt32, value);
+    let mut signed = var(Ty::Int32, 186_000);
+    let mut unsigned = sigma(var(Ty::Int32, 186_000));
     for index in 0..size {
         let op = ops[index as usize % ops.len()];
-        let operand = var(186_001 + index);
-        signed = OldMachineTerm::machine_binary(Ty::Int32, op, signed, operand.clone());
-        unsigned = OldMachineTerm::machine_binary(Ty::UInt32, op, unsigned, sigma(operand));
+        let operand = var(Ty::Int32, 186_001 + index);
+        signed = binary(Ty::Int32, op, &signed, &operand);
+        unsigned = binary(Ty::UInt32, op, &unsigned, &sigma(operand));
     }
     (sigma(signed), unsigned)
 }
@@ -348,13 +349,16 @@ fn sign_cast32_distribution_is_linear_in_the_operation_chain() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn sign_cast32_inverse_is_constant_work_per_cast() {
-    let sigma = |source: Ty, destination: Ty, value| {
-        OldMachineTerm::sign_cast32(source, destination, value)
-    };
+    let sigma = |source: Ty, destination: Ty, value| cast(source, destination, value);
     let mut work = Vec::new();
     for size in SIZES {
         let _session = VerificationSession::enter();
-        let pair = |index: u64| (var(187_000 + 2 * index), var(187_001 + 2 * index));
+        let pair = |index: u64| {
+            (
+                var(Ty::Int32, 187_000 + 2 * index),
+                var(Ty::Int32, 187_001 + 2 * index),
+            )
+        };
         // The same facts and queries with no σ: `u_i == x_i`.
         let ((), plain) = crate::instrumentation::measure_deterministic_work(|| {
             let mut graph = EqualityGraph::default();
@@ -404,15 +408,15 @@ fn uint32_and_int32_chains_cost_alike() {
         let mut units_at = Vec::new();
         for format in [Ty::Int32, Ty::UInt32] {
             let _session = VerificationSession::enter();
-            let chain = |base: OldMachineTerm| {
+            let chain = |base: KernelTerm| {
                 let mut term = base;
                 for index in 0..size {
                     let op = ops[index as usize % ops.len()];
-                    term = OldMachineTerm::machine_binary(format, op, term, var(188_010 + index));
+                    term = binary(format, op, &term, &var(Ty::Int32, 188_010 + index));
                 }
                 term
             };
-            let (a, b) = (var(188_000), var(188_001));
+            let (a, b) = (var(Ty::Int32, 188_000), var(Ty::Int32, 188_001));
             let (left, right) = (chain(a.clone()), chain(b.clone()));
             let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut graph = EqualityGraph::default();
@@ -445,20 +449,23 @@ fn a_widening_of_a_constant_class_folds_with_constant_work() {
             let _session = VerificationSession::enter();
             let mut graph = EqualityGraph::default();
             for i in 0..unrelated {
-                graph.add_int32_equality(&var(198_000 + 2 * i), &var(198_001 + 2 * i));
+                graph.add_int32_equality(
+                    &var(Ty::Int32, 198_000 + 2 * i),
+                    &var(Ty::Int32, 198_001 + 2 * i),
+                );
             }
-            let first = var(199_000);
+            let first = var(Ty::Int32, 199_000);
             let widened = cast(Ty::Int32, Ty::UInt64, first.clone());
-            assert!(!graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(u64::MAX)));
+            assert!(!graph.are_uint64_equal(&widened, &uint64_literal(u64::MAX)));
             let (equal, units) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut previous = first.clone();
                 for index in 1..=size {
-                    let next = var(199_000 + index);
+                    let next = var(Ty::Int32, 199_000 + index);
                     graph.add_int32_equality(&previous, &next);
                     previous = next;
                 }
-                graph.add_int32_equality(&previous, &OldMachineTerm::constant(u32::MAX));
-                graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(u64::MAX))
+                graph.add_int32_equality(&previous, &int32_literal(u32::MAX));
+                graph.are_uint64_equal(&widened, &uint64_literal(u64::MAX))
             });
             assert!(equal, "size {size}, unrelated {unrelated}");
             work.push(units);

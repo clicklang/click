@@ -5,27 +5,6 @@
 use super::*;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
-// The old-word forms of the parent module's helpers, which these scaling
-// tests still use. (Built from roots, the 512-deep nested application in
-// `nested_application_registration_and_late_merge_scale_with_expression_size`
-// overflows the stack.)
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
-}
-fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
-    OldMachineTerm::ClickFunctionApplication {
-        name: name.into(),
-        arguments,
-        declared: crate::kernel::DeclaredResultType::int32(),
-    }
-}
-fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
-    PureFunctionArgument::Value(crate::kernel::int32(term))
-}
-fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
-}
-
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
@@ -55,7 +34,18 @@ fn fact_lookup_does_not_scan_unrelated_facts() {
 }
 
 #[test]
+// TODO(M5-delete): root form overflows the stack: a 512-deep `click_call`
+// application chain over `int32_value` arguments; reported to coordinator.
 fn nested_application_registration_and_late_merge_scale_with_expression_size() {
+    let var = |id: u64| OldMachineTerm::var(Variable(id));
+    let call = |name: &str, arguments: Vec<PureFunctionArgument>| {
+        OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments,
+            declared: crate::kernel::DeclaredResultType::int32(),
+        }
+    };
+    let scalar = |term: OldMachineTerm| PureFunctionArgument::Value(crate::kernel::int32(term));
     let mut costs = Vec::new();
     for size in [8usize, 32, 128, 512] {
         let nested = |mut value| {
@@ -95,14 +85,14 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut facts = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(var(61000), var(61001)),
+                crate::kernel::test_terms::conditions::signed_add_overflows(var(61000), var(61001)),
                 false,
             );
             for index in 0..size {
                 facts = facts
                     .assume_proposition(eq(var(61000), var(62000 + index)))
                     .assume_condition_field(
-                        StoredConditionTerm::signed_add_overflows(
+                        crate::kernel::test_terms::conditions::signed_add_overflows(
                             var(63000 + index),
                             var(64000 + index),
                         ),
@@ -110,8 +100,11 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
                     );
                 assert_eq!(
                     facts.decide_boolean_operand(
-                        StoredConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
-                            .producer_view()
+                        crate::kernel::test_terms::conditions::signed_add_overflows(
+                            var(62000 + index),
+                            var(61001)
+                        )
+                        .producer_view()
                     ),
                     Some(false)
                 );

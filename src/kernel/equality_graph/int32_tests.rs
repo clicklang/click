@@ -2,8 +2,8 @@ use super::*;
 use crate::kernel::MachineOperandView as V;
 use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::{
-    binary_root, folded_add, int32_literal, int32_value, int32_var, old_word, read_word,
-    retained_uint32, root_condition, scale_int32_root, scaled_int32_root, uint32_literal,
+    binary_root, folded_add, int32_literal, int32_value, int32_var, read_word, retained_uint32,
+    root_condition, scale_int32_root, scaled_int32_root, uint32_literal,
 };
 
 fn var(id: u64) -> KernelTerm {
@@ -25,26 +25,35 @@ fn byte_of(value: KernelTerm) -> KernelTerm {
 
 /// The resolved value of a load, if any, is `expected`; `None` expects no
 /// resolution.
-// TODO(M5-delete): needs root API `resolve_memory_load_operand` (its result's
-// operand is private to the assumptions module).
 fn resolves_to(
     context: &PureFactContext,
     load: &KernelTerm,
     expected: Option<&KernelTerm>,
 ) -> bool {
-    context.resolve_memory_load_term(&old_word(load)) == expected.map(old_word)
+    let word = |root: &KernelTerm| {
+        crate::kernel::StoredMachineTerm::from_root(root.clone())
+            .expect("a machine producer")
+            .old_form()
+            .clone()
+    };
+    // TODO(M5-delete): needs root API `resolve_memory_load_operand` (its
+    // result's operand is private to the assumptions module).
+    context.resolve_memory_load_term(&word(load)) == expected.map(word)
 }
 
 /// Whether a load resolves to some value.
-// TODO(M5-delete): needs root API `resolve_memory_load_operand`.
 fn resolves(context: &PureFactContext, load: &KernelTerm) -> bool {
-    context.resolve_memory_load_term(&old_word(load)).is_some()
+    let load = crate::kernel::StoredMachineTerm::from_root(load.clone()).expect("a load");
+    // TODO(M5-delete): needs root API `resolve_memory_load_operand`.
+    context.resolve_memory_load_term(load.old_form()).is_some()
 }
 
 /// Whether two sums are proven equal addend by addend.
-// TODO(M5-delete): needs root API `bitvector_add_terms_proven_equal` over views.
 fn add_terms_equal(context: &PureFactContext, left: &KernelTerm, right: &KernelTerm) -> bool {
-    context.bitvector_add_terms_proven_equal(&old_word(left), &old_word(right))
+    let [left, right] = [left, right]
+        .map(|root| crate::kernel::StoredMachineTerm::from_root(root.clone()).expect("a sum"));
+    // TODO(M5-delete): needs root API `bitvector_add_terms_proven_equal` over views.
+    context.bitvector_add_terms_proven_equal(left.old_form(), right.old_form())
 }
 
 fn unsigned_composition(value: KernelTerm) -> KernelTerm {

@@ -1,7 +1,7 @@
 //! Native 8- and 16-bit nodes: their constructors, widths and congruence.
 //! Nothing produces them yet; these pin their meaning before producers do.
 use super::*;
-use crate::kernel::test_terms::{machine_literal, machine_variable, old_word, read_root};
+use crate::kernel::test_terms::{machine_literal, machine_variable, read_root};
 use crate::kernel::{
     CarrierWidth as W, KernelTermNode, MachineBinaryOp as Op, MachineIntegerType as Ty,
     MachineOperandView as V,
@@ -15,6 +15,13 @@ fn var(format: Ty, id: u64) -> KernelTerm {
 /// width, the term `narrow_constant` builds.
 fn constant(format: Ty, bits: u128) -> KernelTerm {
     machine_literal(format, bits & format.format().mask())
+}
+
+/// The integral conversion `machine_integer_cast` builds.
+fn cast(source: Ty, destination: Ty, value: KernelTerm) -> KernelTerm {
+    value
+        .with_machine_observation_type(source)
+        .checking_machine_cast(source, destination)
 }
 
 /// `left op right` at `format`, folded as `machine_binary` folds it.
@@ -88,18 +95,20 @@ fn a_narrow_operator_has_its_own_width() {
         (Ty::UInt16, W::Bits16),
     ] {
         let sum = binary(format, Op::Add, var(format, 1), constant(format, 1));
+        let stored_sum = crate::kernel::StoredMachineTerm::from_root(sum).unwrap();
         // TODO(M5-delete): needs root API `term_width` over a root.
         assert_eq!(
-            crate::kernel::term_width(&old_word(&sum)),
+            crate::kernel::term_width(stored_sum.old_form()),
             Ok(Some(width)),
             "{format:?}"
         );
         // Division reads a sign and stays promoted.
         let quotient =
             crate::kernel::test_terms::binary(format, Op::Divide, var(format, 1), var(format, 2));
+        let stored_quotient = crate::kernel::StoredMachineTerm::from_root(quotient).unwrap();
         // TODO(M5-delete): needs root API `term_width` over a root.
         assert!(
-            crate::kernel::term_width(&old_word(&quotient)).is_err(),
+            crate::kernel::term_width(stored_quotient.old_form()).is_err(),
             "{format:?}"
         );
     }
