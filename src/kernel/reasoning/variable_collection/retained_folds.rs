@@ -933,6 +933,69 @@ mod tests {
         result
     }
 
+    /// A float root's readers: its expression and capture variables are
+    /// `free`, and it has no Integer variable or binder. The program value
+    /// `value` holding the root reports the same through its argument.
+    fn assert_float_reader_modes(root: &KernelTerm, value: ProgramValue, free: &[u64]) {
+        let argument = PureFunctionArgument::Value(value);
+        for mode in [
+            FoldVariableRead::IntegerFree,
+            FoldVariableRead::ExpressionFree,
+            FoldVariableRead::MachineCapture,
+            FoldVariableRead::IntegerBinders,
+            FoldVariableRead::MachineBinders,
+        ] {
+            let expected = match mode {
+                FoldVariableRead::ExpressionFree | FoldVariableRead::MachineCapture => {
+                    free.iter().copied().map(Variable).collect()
+                }
+                _ => BTreeSet::new(),
+            };
+            let actual = common_variables(root, mode, &mut Default::default())
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            assert_eq!(actual, expected, "{mode:?}: {root:?}");
+            let mut through_argument = BTreeSet::new();
+            collect_argument(
+                &argument,
+                mode,
+                &mut through_argument,
+                &mut SeenTerms::default(),
+            );
+            assert_eq!(through_argument, expected, "argument {mode:?}: {root:?}");
+        }
+    }
+
+    const FLOATS: [crate::kernel::KernelFloatType; 2] = [
+        crate::kernel::KernelFloatType::Float32,
+        crate::kernel::KernelFloatType::Float64,
+    ];
+
+    fn float_variable(format: crate::kernel::KernelFloatType, variable: u64) -> KernelTerm {
+        KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(variable),
+        )
+    }
+
+    /// `-(left / *base)` at `format`, over the float variable 999933 and the
+    /// read at the symbolic address 999934.
+    fn float_quotient(format: crate::kernel::KernelFloatType) -> KernelTerm {
+        let read = KernelTerm::float_read(
+            format,
+            ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
+            Address::symbolic(Variable(999934)).shared().clone(),
+        );
+        let quotient = KernelTerm::float_binary(
+            format,
+            crate::kernel::FloatBinaryOperator::Divide,
+            [float_variable(format, 999933), read],
+        )
+        .unwrap();
+        KernelTerm::float_negate(format, quotient).unwrap()
+    }
+
     #[test]
     fn float_readers_preserve_state_address_and_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -946,34 +1009,17 @@ mod tests {
         );
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(999812)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999813)), 4),
+            crate::kernel::test_terms::scaled_int32_node(
+                crate::kernel::test_terms::int32_var(Variable(999813)),
+                4,
+            ),
         );
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let argument = PureFunctionArgument::Value(format.value(OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(pointer.clone()),
-                format.load_kind(),
-            )));
-            let root = KernelTermImport::default().argument(&argument);
+        for format in FLOATS {
+            let root =
+                KernelTerm::float_read(format, ProgramPoint::at(&memory), pointer.shared().clone());
             assert!(matches!(root.node(), KernelTermNode::FloatRead(_)));
-            for mode in [
-                FoldVariableRead::IntegerFree,
-                FoldVariableRead::ExpressionFree,
-                FoldVariableRead::MachineCapture,
-                FoldVariableRead::IntegerBinders,
-                FoldVariableRead::MachineBinders,
-            ] {
-                let mut expected = BTreeSet::new();
-                collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                let actual = common_variables(&root, mode, &mut Default::default())
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(actual, expected, "{format:?} {mode:?}");
-            }
+            // The read's state contributes nothing: only its address does.
+            assert_float_reader_modes(&root, format.retain(root.clone()), &[999812, 999813]);
             assert!(!root.has_cached_native_argument());
         }
     }
@@ -981,127 +1027,53 @@ mod tests {
     #[test]
     fn float_arithmetic_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let left = Box::new(OldMachineTerm::var(Variable(999933)));
-            let right = Box::new(OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Box::new(Address::symbolic(Variable(999934))),
-                format.load_kind(),
-            ));
-            let native = format.written_negate(
-                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
-            );
-            let argument = PureFunctionArgument::Value(format.value(native));
-            let root = KernelTermImport::default().argument(&argument);
-            for mode in [
-                FoldVariableRead::IntegerFree,
-                FoldVariableRead::ExpressionFree,
-                FoldVariableRead::MachineCapture,
-                FoldVariableRead::IntegerBinders,
-                FoldVariableRead::MachineBinders,
-            ] {
-                let mut expected = BTreeSet::new();
-                collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                let actual = common_variables(&root, mode, &mut Default::default())
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(actual, expected, "{format:?} {mode:?}");
-            }
+        for format in FLOATS {
+            let root = float_quotient(format);
+            assert_float_reader_modes(&root, format.retain(root.clone()), &[999933, 999934]);
         }
     }
 
     #[test]
     fn float_conversion_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let left = Box::new(OldMachineTerm::var(Variable(999933)));
-            let right = Box::new(OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Box::new(Address::symbolic(Variable(999934))),
-                format.load_kind(),
-            ));
-            let native = format.written_negate(
-                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
-            );
-            let (name, target) = match format {
-                crate::kernel::KernelFloatType::Float32 => (
-                    "c_float32_to_float64",
-                    crate::kernel::KernelFloatType::Float64,
-                ),
-                crate::kernel::KernelFloatType::Float64 => (
-                    "c_float64_to_float32",
-                    crate::kernel::KernelFloatType::Float32,
-                ),
+        for format in FLOATS {
+            let target = match format {
+                crate::kernel::KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float64,
+                crate::kernel::KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float32,
             };
-            let integer = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_int32",
-                    crate::kernel::program_type_spelling(format.program_type())
-                ),
-                native.clone(),
+            let converted =
+                KernelTerm::float_convert(target, format.program_type(), float_quotient(format))
+                    .unwrap();
+            assert_float_reader_modes(
+                &converted,
+                target.retain(converted.clone()),
+                &[999933, 999934],
             );
-            let native = OldMachineTerm::opaque_conversion(name, native);
-            for argument in [
-                PureFunctionArgument::Value(target.value(native)),
-                PureFunctionArgument::Value(crate::kernel::int32(integer)),
-            ] {
-                let root = KernelTermImport::default().argument(&argument);
-                for mode in [
-                    FoldVariableRead::IntegerFree,
-                    FoldVariableRead::ExpressionFree,
-                    FoldVariableRead::MachineCapture,
-                    FoldVariableRead::IntegerBinders,
-                    FoldVariableRead::MachineBinders,
-                ] {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                    let actual = common_variables(&root, mode, &mut Default::default())
-                        .iter()
-                        .copied()
-                        .collect::<BTreeSet<_>>();
-                    assert_eq!(actual, expected, "{format:?} {mode:?}");
-                }
-            }
+            let integer = KernelTerm::numeric_float_convert(
+                ProgramType::Int32,
+                format.program_type(),
+                float_quotient(format),
+            )
+            .unwrap();
+            assert_float_reader_modes(
+                &integer,
+                crate::kernel::test_terms::machine_value(
+                    MachineIntegerType::Int32,
+                    integer.clone(),
+                ),
+                &[999933, 999934],
+            );
         }
     }
 
     #[test]
     fn float_atom_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let constant = match format {
-                crate::kernel::KernelFloatType::Float32 => OldMachineTerm::constant(0),
-                crate::kernel::KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
-            };
-            for native in [OldMachineTerm::var(Variable(999803)), constant] {
-                let argument = PureFunctionArgument::Value(format.value(native));
-                let root = KernelTermImport::default().argument(&argument);
-                for mode in [
-                    FoldVariableRead::IntegerFree,
-                    FoldVariableRead::ExpressionFree,
-                    FoldVariableRead::MachineCapture,
-                    FoldVariableRead::IntegerBinders,
-                    FoldVariableRead::MachineBinders,
-                ] {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                    let actual = common_variables(&root, mode, &mut Default::default())
-                        .iter()
-                        .copied()
-                        .collect::<BTreeSet<_>>();
-                    assert_eq!(actual, expected, "{format:?} {mode:?}");
-                }
-            }
+        for format in FLOATS {
+            let variable = float_variable(format, 999803);
+            assert_float_reader_modes(&variable, format.retain(variable.clone()), &[999803]);
+            let literal = format.literal_from_bits(0);
+            assert_float_reader_modes(&literal, format.retain(literal.clone()), &[]);
         }
     }
 
@@ -1955,16 +1927,13 @@ mod mixed_argument_tests {
                 pointer,
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
-                        "bool_variables".into(),
-                        vec![PureFunctionArgument::Integer(
-                            IntegerTerm::Variable(Variable(1008513)).into(),
-                        )],
-                    )),
-                ),
+            PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+                StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
+                    "bool_variables".into(),
+                    vec![PureFunctionArgument::Integer(
+                        IntegerTerm::Variable(Variable(1008513)).into(),
+                    )],
+                )),
             )),
         ];
         for connection in [false, true] {
