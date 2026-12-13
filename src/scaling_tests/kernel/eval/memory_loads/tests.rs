@@ -2115,10 +2115,12 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
     let start =
         ExecutionState::new().with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 32));
     let write = |state: &ExecutionState, offset, value| {
-        state.clone().with_memory(state.memory().clone().store(
-            cell.offset_by_bytes(offset),
-            crate::kernel::uint8(OldMachineTerm::constant(value)),
-        ))
+        state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(cell.offset_by_bytes(offset), crate::kernel::uint8(value)),
+        )
     };
     let low = write(&start, 0, 1);
     let high_pointer_byte = write(&low, 7, 2);

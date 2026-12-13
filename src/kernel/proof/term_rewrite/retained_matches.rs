@@ -949,9 +949,7 @@ mod tests {
         let mut to = from.clone();
         to.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))],
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(7))],
         };
         let binding = KernelTerm::variable(ty.clone(), Variable(996_032));
         let original = KernelMatch::new(
@@ -1508,7 +1506,10 @@ mod tests {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
                 bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(2)),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(2),
+                    ),
                 ))],
                 body: source.clone(),
             }],

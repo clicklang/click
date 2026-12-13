@@ -1050,8 +1050,8 @@ fn theorem_symbolic_value(
         InterfaceType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
         InterfaceType::Int64(_) => MachineIntegerType::Int64.symbolic_value(variable),
         InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
-        InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        InterfaceType::Float32 => crate::kernel::float32(variable),
+        InterfaceType::Float64 => crate::kernel::float64(variable),
         InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
             Address::symbolic_function(variable),
             interface_type.to_kernel_type(),
@@ -5026,12 +5026,8 @@ pub(super) fn largest_constant_argument(application: &ClickFunctionApplication) 
 fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTerm> {
     let value = match ty {
         None => return Some(SyntaxTerm::IntegerLiteral(value.to_string())),
-        Some(ConstantType::Int8) => {
-            crate::kernel::int8(OldMachineTerm::constant(i8::try_from(value).ok()? as u32))
-        }
-        Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
-            u8::try_from(value).ok()?,
-        ))),
+        Some(ConstantType::Int8) => crate::kernel::int8(i8::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt8) => crate::kernel::uint8(u32::from(u8::try_from(value).ok()?)),
         Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
         Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
         Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),

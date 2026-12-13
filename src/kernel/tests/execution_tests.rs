@@ -1231,8 +1231,14 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
         ExecutionState::new(),
         caller,
         vec![
-            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_001)))),
-            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_002)))),
+            ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::UInt8,
+                Variable(80_001),
+            ))),
+            ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::UInt8,
+                Variable(80_002),
+            ))),
         ],
         PureFactContext::new(),
         ExecutionEnvironment::new().with_function((helper).with_inline_body()),
@@ -1470,7 +1476,10 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         "indexed",
         Vec::new(),
         program_return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(reserved),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                reserved,
+            ),
         ))),
     );
     let environment = ExecutionEnvironment::new().with_function(indexed_function);

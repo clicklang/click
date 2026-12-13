@@ -293,9 +293,12 @@ fn early_return_paths_share_guard_fact_storage() {
         let execution = prove_symbolic_program_function_execution_paths(
             ExecutionState::new(),
             function,
-            vec![ProgramExpression::value(int32(OldMachineTerm::var(
-                Variable(960_000),
-            )))],
+            vec![ProgramExpression::value(int32(
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(960_000),
+                ),
+            ))],
             PureFactContext::new(),
         );
         assert!(
@@ -881,8 +884,20 @@ fn symbolic_execution_stops_without_needed_overflow_fact() {
     let left = Variable(20);
     let right = Variable(21);
     let state = ExecutionState::new()
-        .with_local("left", int32(OldMachineTerm::var(left)))
-        .with_local("right", int32(OldMachineTerm::var(right)));
+        .with_local(
+            "left",
+            int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                left,
+            )),
+        )
+        .with_local(
+            "right",
+            int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                right,
+            )),
+        );
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -922,7 +937,11 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::var(b)).into(),
+                    value: int32(crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        b
+                    ))
+                    .into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -945,7 +964,11 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::var(a)).into(),
+                    value: int32(crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        a
+                    ))
+                    .into(),
                     state: Box::new(state),
                 },
             }),
@@ -3728,9 +3751,12 @@ fn symbolic_caller_state() -> ExecutionState {
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
 /// value the caller state holds, which is what makes M0 that value.
 fn symbolic_entry_arguments() -> Vec<ProgramExpression> {
-    vec![ProgramExpression::value(int32(OldMachineTerm::var(
-        Variable(31_000),
-    )))]
+    vec![ProgramExpression::value(int32(
+        crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            Variable(31_000),
+        ),
+    ))]
 }
 
 /// The contexts of the ranking members a call step emitted, in order.

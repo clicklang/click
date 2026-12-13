@@ -858,15 +858,17 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
-            crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [
-                    &OldMachineTerm::var(Variable(999962)),
-                    &OldMachineTerm::constant(0x3f80_0000),
-                ],
+        SpecPureFunctionArgument::Value(SpecExpression::value(
+            crate::kernel::KernelFloatType::Float32.value(
+                crate::kernel::KernelFloatType::Float32.written_binary(
+                    FloatBinaryOperator::Add,
+                    [
+                        &OldMachineTerm::var(Variable(999962)),
+                        &OldMachineTerm::constant(0x3f80_0000),
+                    ],
+                ),
             ),
-        ))),
+        )),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
             algebraic,
         )))),
@@ -1027,7 +1029,10 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
+    let pointer = crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+        crate::kernel::MachineIntegerType::Int32,
+        variable,
+    ));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",

@@ -3288,7 +3288,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let Some(witnessed) = attempt::candidate_outcome(search_input.driver().apply_step(
             ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                ProgramExpression::value(crate::kernel::int32(0)),
             ))),
         ))?
         else {
@@ -4230,7 +4230,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         == Some(bound) =>
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::uint32(
-                    OldMachineTerm::uint32_constant(bound + 1),
+                    bound + 1,
                 )))
             }
             SyntaxTerm::IntegerLiteral(literal)
@@ -10395,7 +10395,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // source-backed existential requirements without searching ambient
         // facts.
         candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(0),
         )));
         for value in candidates {
             check_verification_deadline()?;
@@ -11364,7 +11364,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left: source.clone(),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::int32(OldMachineTerm::constant(constant_u32(*value))),
+                    crate::kernel::int32(constant_u32(*value)),
                 )),
             };
             let scope = search_input.driver().open_have(surface.clone()).ok()?;
@@ -11974,7 +11974,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         };
                         let positive = SyntaxProposition::Comparison {
                             left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::uint32(OldMachineTerm::uint32_constant(0)),
+                                crate::kernel::uint32(0),
                             )),
                             operator: ComparisonOperator::LessThan,
                             right: difference.clone(),
@@ -12963,7 +12963,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             crate::kernel::MachineOperandView::from(word).written_word32() =>
                         {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::int32(OldMachineTerm::constant(bits)),
+                                crate::kernel::int32(bits),
                             )))
                         }
                         word if let Some((MachineIntegerType::UInt64, bits)) =

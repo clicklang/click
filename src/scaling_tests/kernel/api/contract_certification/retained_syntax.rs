@@ -87,7 +87,9 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
         }
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "numeric_boundary".into(),
-            arguments: vec![A::Value(crate::kernel::float32(source))],
+            arguments: vec![A::Value(
+                crate::kernel::KernelFloatType::Float32.value(source),
+            )],
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root =

@@ -5142,11 +5142,11 @@ pub(in crate::surface) mod float_value_tests {
             let other = KernelTerm::variable(ty.clone(), Variable(985_902));
             let constant = literal(match format {
                 KernelFloatType::Float32 => {
-                    crate::kernel::float32(OldMachineTerm::constant(0x3fc0_0000))
+                    crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x3fc0_0000))
                 }
-                KernelFloatType::Float64 => {
-                    crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff8_0000_0000_0000))
-                }
+                KernelFloatType::Float64 => crate::kernel::float64(
+                    crate::kernel::FloatWord::uint64_bits(0x3ff8_0000_0000_0000),
+                ),
             });
             let read = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
             let negate = KernelTerm::float_negate(format, var.clone()).expect("negate");
@@ -5180,9 +5180,9 @@ pub(in crate::surface) mod float_value_tests {
                 let widen = |operand| {
                     KernelTerm::float_convert(format, ProgramType::Float32, operand).expect("widen")
                 };
-                let single_literal = literal(crate::kernel::float32(OldMachineTerm::constant(
-                    0x3fc0_0000,
-                )));
+                let single_literal = literal(crate::kernel::float32(
+                    crate::kernel::FloatWord::int32_bits(0x3fc0_0000),
+                ));
                 roots.push((
                     "widen",
                     widen(KernelTerm::variable(single, Variable(985_904))),
@@ -5198,7 +5198,7 @@ pub(in crate::surface) mod float_value_tests {
         }
         shapes.push((
             "Float32/imported".into(),
-            crate::kernel::float32(OldMachineTerm::add(
+            crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::add(
                 OldMachineTerm::var(Variable(985_905)),
                 OldMachineTerm::constant(1),
             )),

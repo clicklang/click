@@ -1186,7 +1186,10 @@ mod tests {
             None,
         )];
         let arguments = [ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            ),
         ))];
         render::enter_ambient_naming(
             crate::surface::ParameterBinding::new(&parameters, &arguments),

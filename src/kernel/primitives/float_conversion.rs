@@ -251,7 +251,7 @@ fn float_to_integer_value(
     Some(match target_type {
         ProgramType::UInt8 => crate::kernel::uint8(value as u32),
         ProgramType::UInt16 => crate::kernel::uint16(value as u32),
-        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value as u32)),
+        ProgramType::UInt32 => crate::kernel::uint32(value as u32),
         ProgramType::UInt64 => ProgramValue::uint64_literal(value),
         _ => unreachable!(),
     })

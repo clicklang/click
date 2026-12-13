@@ -474,35 +474,35 @@ fn floating_point_constant_conversions_round_in_integer_space() {
                 crate::kernel::program_expression::uint64_literal(16_777_217),
                 ProgramType::Float32,
             ),
-            crate::kernel::float32(old_word(&int32_literal(0x4b80_0000))),
+            crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x4b80_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::uint64_literal(9_007_199_254_740_993),
                 ProgramType::Float64,
             ),
-            crate::kernel::float64(old_word(&uint64_literal(0x4340_0000_0000_0000))),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x4340_0000_0000_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::float64_literal(0x3ff0_0000_1000_0000),
                 ProgramType::Float32,
             ),
-            crate::kernel::float32(old_word(&int32_literal(0x3f80_0000))),
+            crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x3f80_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::float32_literal(0x3fc0_0000),
                 ProgramType::Float64,
             ),
-            crate::kernel::float64(old_word(&uint64_literal(0x3ff8_0000_0000_0000))),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x3ff8_0000_0000_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::int64_literal(-16_777_217),
                 ProgramType::Float32,
             ),
-            crate::kernel::float32(old_word(&int32_literal(0xcb80_0000))),
+            crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0xcb80_0000)),
         ),
     ];
 
@@ -732,7 +732,7 @@ fn floating_point_conditions_follow_ieee_ordering_and_classification() {
 #[test]
 fn symbolic_floating_conditions_split_and_preserve_float_truthiness() {
     let variable = Variable(901);
-    let state = ExecutionState::new().with_local("value", float32(old_word(&int32_var(variable))));
+    let state = ExecutionState::new().with_local("value", float32(variable));
     let outcomes = |condition| {
         prove_symbolic_program_condition_evaluation(
             state.clone(),
@@ -873,36 +873,36 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(
-            3.0f32.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(3.0f32.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::subtract(
             crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(
-            (-1.0f32).to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits((-1.0f32).to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::multiply(
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(
-            3.0f32.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(3.0f32.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::divide(
             crate::kernel::program_expression::float32_literal(3.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(
-            1.5f32.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(1.5f32.to_bits(),)
+        ))
     );
 
     assert_eq!(
@@ -910,41 +910,43 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(
-            3.0f64.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(3.0f64.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::multiply(
             crate::kernel::program_expression::float64_literal(1.5f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(
-            3.0f64.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(3.0f64.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::divide(
             crate::kernel::program_expression::float64_literal(3.0f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(
-            1.5f64.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(1.5f64.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::float_negate(
             crate::kernel::program_expression::float32_literal(0x8000_0000)
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(0))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(0)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::float_negate(
             crate::kernel::program_expression::float64_literal(0)
         )),
-        ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(
-            0x8000_0000_0000_0000,
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(0x8000_0000_0000_0000,)
+        ))
     );
 }
 
@@ -959,10 +961,16 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
             proposition => panic!("unexpected floating arithmetic theorem {proposition:?}"),
         }
     };
-    let f32_value =
-        |bits| ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(bits))));
-    let f64_value =
-        |bits| ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(bits))));
+    let f32_value = |bits| {
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(bits),
+        ))
+    };
+    let f64_value = |bits| {
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(bits),
+        ))
+    };
 
     // The halfway case rounds to the even significand; an exact ulp reaches
     // the next representable value.
@@ -1084,7 +1092,7 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
 #[test]
 fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     let variable = Variable(902);
-    let state = ExecutionState::new().with_local("value", float32(old_word(&int32_var(variable))));
+    let state = ExecutionState::new().with_local("value", float32(variable));
     let expression = crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("value"),
         crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
@@ -1128,18 +1136,18 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(crate::kernel::float64(old_word(&uint64_literal(
-            3.5f64.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(3.5f64.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::add(
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::int32_literal(2)
         )),
-        ExpressionOutcome::Value(crate::kernel::float32(old_word(&int32_literal(
-            3.5f32.to_bits(),
-        ))))
+        ExpressionOutcome::Value(crate::kernel::float32(
+            crate::kernel::FloatWord::int32_bits(3.5f32.to_bits(),)
+        ))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::less_than(
@@ -1156,9 +1164,15 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     let f64_variable = Variable(904);
     let integer_variable = Variable(905);
     let state = ExecutionState::new()
-        .with_local("f32", float32(old_word(&int32_var(f32_variable))))
-        .with_local("f64", float64(old_word(&int32_var(f64_variable))))
-        .with_local("integer", int32_value(int32_var(integer_variable)));
+        .with_local("f32", float32(f32_variable))
+        .with_local("f64", float64(f64_variable))
+        .with_local(
+            "integer",
+            int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                integer_variable,
+            )),
+        );
 
     let theorem = prove_program_expression_evaluation(
         state.clone(),
@@ -4190,11 +4204,13 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         // destination's canonical carrier. Its identity with the operand,
         // which holds exactly where the obligations do, is the fact the cast
         // files beside them.
-        let checked = int8(OldMachineTerm::machine_integer_cast(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineIntegerType::Int8,
-            old_word(&value.clone()),
-        ));
+        let checked = crate::kernel::MachineIntegerType::Int8
+            .value_from_term(OldMachineTerm::machine_integer_cast(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::MachineIntegerType::Int8,
+                value.clone(),
+            ))
+            .unwrap();
         assert_eq!(result, Some(checked.clone()));
         assert_eq!(obligations.len(), 2 - mask.count_ones() as usize);
         // It is filed as values and as the 32-bit word comparison of the
@@ -4246,18 +4262,25 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         assert!(obligations.is_empty());
         assert_eq!(
             modular,
-            Some(int8(OldMachineTerm::machine_integer_cast(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::MachineIntegerType::Int8,
-                old_word(&value.clone()),
-            )))
+            Some(
+                crate::kernel::MachineIntegerType::Int8
+                    .value_from_term(OldMachineTerm::machine_integer_cast(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::MachineIntegerType::Int8,
+                        value.clone(),
+                    ))
+                    .unwrap()
+            )
         );
     }
 }
 
 #[test]
 fn signed_byte_arithmetic_promotes_with_range_facts() {
-    let value = ProgramExpression::value(int8(old_word(&int32_var(Variable(817)))));
+    let value = ProgramExpression::value(int8(crate::kernel::StoredMachineTerm::variable(
+        crate::kernel::MachineIntegerType::Int8,
+        Variable(817),
+    )));
     let expression = ProgramExpression::Subtract(
         Box::new(ProgramExpression::Multiply(
             Box::new(value),
@@ -4557,7 +4580,9 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             ProgramType::Int32Pointer,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
-            ProgramExpression::value(crate::kernel::float32(old_word(&int32_literal(0)))),
+            ProgramExpression::value(crate::kernel::float32(
+                crate::kernel::FloatWord::int32_bits(0),
+            )),
             ProgramType::Int32,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
@@ -4615,10 +4640,13 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
 fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
     for (index, source) in [
         crate::kernel::test_terms::int32_variable_value(983_101),
-        crate::kernel::uint32(old_word(&int32_var(Variable(983_102)))),
-        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_root(int32_var(
-            Variable(983_103),
-        ))),
+        crate::kernel::uint32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt32,
+            Variable(983_102),
+        )),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            OldMachineTerm::var(Variable(983_103)),
+        )),
         crate::kernel::test_terms::uint64_variable_value(983_104),
         crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(983_105)),
         crate::kernel::MachineIntegerType::UInt128.symbolic_value(Variable(983_106)),

@@ -1870,7 +1870,7 @@ impl<'a> Proof<'a> {
                 .is_some()
             {
                 return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(OldMachineTerm::constant(value)),
+                    int32(value),
                 )));
             }
         }

@@ -135,19 +135,83 @@ use contract_certification::contract_resource_condition_cases;
 #[cfg(test)]
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
-pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(bits.into()))
+/// An `int32` value holding `bits`: a literal word, a typed producer, or a
+/// stored operand (see [`machine_value`]).
+pub fn int32(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    machine_value(MachineIntegerType::Int32, bits.into())
 }
 
-/// The C `bool` value of a `bool` cell whose byte is the `uint8` term
+/// `input` as an operand of the 8-, 16- or 32-bit `format`. An operand
+/// already of `format` is kept. Otherwise a 32-bit literal is respelled as
+/// the literal of `format` (at a narrow format, the value its word
+/// sign- or zero-extends), a variable is the same variable at `format`, and
+/// any other producer is its root observed at `format`.
+fn machine_operand(format: MachineIntegerType, input: StoredMachineTerm) -> StoredMachineTerm {
+    if input.format() == format {
+        return input;
+    }
+    let view = input.operand_view();
+    let root = if let Some(word) = view.written_word32_bits()
+        && (format.format().bits() < 32 || format == MachineIntegerType::UInt32)
+    {
+        debug_assert!(
+            format.format().bits() == 32 || {
+                let word = constant_u32(word);
+                let value = MachineIntegerConstant::from_term_bits(
+                    format.format(),
+                    u128::from(word) & format.format().mask(),
+                );
+                value.to_i128()
+                    == Some(if format.format().is_signed() {
+                        i128::from(word as i32)
+                    } else {
+                        i128::from(word)
+                    })
+            },
+            "{word:#x} is not the word of a {format:?} value",
+        );
+        KernelTerm::written_machine_literal(format, word & format.format().mask())
+    } else if let Some(root) = input.root()
+        && let KernelTermNode::Variable(variable) = root.node()
+    {
+        KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
+    } else {
+        input
+            .into_value()
+            .common_operand()
+            .with_machine_observation_type(format)
+    };
+    StoredMachineTerm::from_root(root).expect("a machine integer operand")
+}
+
+/// The program value of the 8-, 16- or 32-bit `format` holding `input`,
+/// taken at `format` by [`machine_operand`].
+fn machine_value(format: MachineIntegerType, input: StoredMachineTerm) -> ProgramValue {
+    machine_operand(format, input).into_value().into_native()
+}
+
+/// The C `bool` value of a `bool` cell whose byte is the `uint8` operand
 /// `byte`: the byte rule (Stage 5), the `Bool` `byte != 0` at `uint8`,
-/// carried as its cast (rule C1).
-pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
-    let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
-    ProgramValue::from_written_bool(OldMachineTerm::bool_word_as(
-        MachineIntegerType::UInt8,
-        &byte,
-    ))
+/// carried as its cast (rule C1). A byte that is itself the cast of a `Bool`
+/// carries that `Bool`, and the `uint8` literal 0 or 1 is its truth.
+pub fn bool_value(byte: impl Into<StoredMachineTerm>) -> ProgramValue {
+    let format = MachineIntegerType::UInt8;
+    let byte = machine_operand(format, byte.into());
+    let view = byte.operand_view();
+    let truth = if let Some((_, condition)) = view.boolean_conversion() {
+        condition
+    } else if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = view.written_literal_bits() {
+        StoredConditionTerm::constant(bits != 0)
+    } else {
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        StoredConditionTerm::machine_compare(
+            format,
+            CompareRelation::Equal,
+            [view, MachineOperandView::Shared(&zero)],
+        )
+        .negated()
+    };
+    ProgramValue::of_stored_bool(truth)
 }
 
 pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
@@ -269,104 +333,210 @@ pub(crate) fn program_narrow_integer_range(
     Some((operand, lower, upper))
 }
 
-/// An `int8` value. A 32-bit constant given for it is read as its value's
-/// word (`OldMachineTerm::in_narrow_format`).
-pub fn int8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::Int8),
-    ))
+/// An `int8` value. A 32-bit literal given for it is read as its value's
+/// word, and a variable is taken at `int8` (see [`machine_operand`]).
+pub fn int8(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    machine_value(MachineIntegerType::Int8, bits.into())
 }
 
 /// An `int16` value; see [`int8`].
-pub fn int16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::Int16),
-    ))
+pub fn int16(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    machine_value(MachineIntegerType::Int16, bits.into())
 }
 
 /// A `uint8` value; see [`int8`].
-pub fn uint8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::UInt8),
-    ))
+pub fn uint8(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt8, bits.into())
 }
 
 /// A `uint16` value; see [`int8`].
-pub fn uint16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-        bits.into().in_narrow_format(MachineIntegerType::UInt16),
-    ))
+pub fn uint16(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt16, bits.into())
 }
 
-/// A `uint32` value. A root 32-bit constant takes the `uint32` format
-/// (`OldMachineTerm::in_format32`), so it prints as itself.
+/// A `uint32` value. A 32-bit literal takes the `uint32` format, so it
+/// prints as itself, and a variable is taken at `uint32`.
 #[track_caller]
-pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
+pub fn uint32(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+    use crate::kernel::machine_integer::format_audit;
     let bits = bits.into();
-    if crate::kernel::machine_integer::format_audit::is_sign_free_word_operator(&bits) {
-        crate::kernel::machine_integer::format_audit::record(
-            crate::kernel::machine_integer::format_audit::WordIdentity::UInt32OperatorAtInt32,
+    let view = bits.operand_view();
+    if bits.format() == MachineIntegerType::Int32
+        && (matches!(
+            view.binary(),
+            Some((
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::ShiftLeft
+                    | MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr
+                    | MachineBinaryOp::BitwiseXor,
+                _,
+            ))
+        ) || matches!(view.unary(), Some((MachineIntegerType::Int32, _, _))))
+    {
+        format_audit::record(
+            format_audit::WordIdentity::UInt32OperatorAtInt32,
             std::panic::Location::caller(),
         );
     }
-    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-        bits.in_format32(crate::kernel::MachineIntegerType::UInt32),
-    ))
+    machine_value(MachineIntegerType::UInt32, bits)
 }
 
-/// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
-/// and a refused symbolic input is returned to its caller.
-pub fn int64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
-    let bits = bits.into();
-    if let Some(literal) = bits.written_word32_bits() {
-        return Ok(ProgramValue::int64_literal(i64::from(
-            constant_u32(literal) as i32,
-        )));
-    }
-    crate::kernel::RetainedInt64::from_exact_word(bits.clone())
-        .map(ProgramValue::Int64)
-        .ok_or(bits)
+/// A written signed 64-bit value. A 32-bit literal is sign-extended and a
+/// variable is taken at `int64`; a refused input is returned to its caller.
+pub fn int64(bits: impl Into<StoredMachineTerm>) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::Int64, bits.into())
+}
+
+/// A written unsigned 64-bit value. A 32-bit literal is zero-extended and a
+/// variable is taken at `uint64`; a refused input is returned to its caller.
+pub fn uint64(bits: impl Into<StoredMachineTerm>) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::UInt64, bits.into())
+}
+
+/// The 64-bit `format` value holding `input`. An operand of another format
+/// is admitted only as a 32-bit literal or a variable; the retained 64-bit
+/// word decides which producers it admits.
+fn word64(
+    format: MachineIntegerType,
+    input: StoredMachineTerm,
+) -> Result<ProgramValue, StoredMachineTerm> {
+    let signed = format == MachineIntegerType::Int64;
+    let input = if input.format() == format {
+        input
+    } else if let Some(word) = input.operand_view().written_word32_bits() {
+        let word = constant_u32(word);
+        return Ok(if signed {
+            ProgramValue::int64_literal(i64::from(word as i32))
+        } else {
+            ProgramValue::uint64_literal(u64::from(word))
+        });
+    } else if let Some(root) = input.root()
+        && let KernelTermNode::Variable(variable) = root.node()
+    {
+        StoredMachineTerm::variable(format, *variable)
+    } else {
+        return Err(input);
+    };
+    // A rooted operand is admitted from its root. A written producer is
+    // admitted by its own output: a refused producer has no 64-bit word.
+    let admitted = match input.root() {
+        Some(root) if signed => {
+            crate::kernel::RetainedInt64::from_exact_root(root).map(ProgramValue::Int64)
+        }
+        Some(root) => {
+            crate::kernel::RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64)
+        }
+        None => match input.clone().into_value() {
+            ExecutionValue::Native(value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_))) => {
+                Some(value)
+            }
+            _ => None,
+        },
+    };
+    admitted.ok_or(input)
 }
 
 #[test]
 fn int64_ingress_sign_extends_a_literal_and_refuses_a_wide_word() {
     let _session = crate::kernel::VerificationSession::enter();
-    let negative = int64(OldMachineTerm::constant(-1i32 as u32)).expect("a signed literal");
+    let negative = int64(-1i32 as u32).expect("a signed literal");
     let (carrier, operand) = negative.written_integer_operand().unwrap();
-    assert_eq!(carrier, crate::kernel::MachineIntegerType::Int64);
+    assert_eq!(carrier, MachineIntegerType::Int64);
     assert_eq!(
         operand.written_literal_bits(),
         Some((carrier, u128::from(u64::MAX)))
     );
-    let wide = OldMachineTerm::machine_constant(
-        crate::kernel::MachineIntegerConstant::from_bits(
-            crate::kernel::MachineIntegerType::UInt128.format(),
-            1u128 << 96,
-        )
-        .unwrap(),
-    );
+    let wide = StoredMachineTerm::from_root(KernelTerm::written_machine_literal(
+        MachineIntegerType::UInt128,
+        1u128 << 96,
+    ))
+    .unwrap();
     assert_eq!(int64(wide.clone()), Err(wide));
 }
 
-/// A written unsigned 64-bit value. The original input is returned on refusal.
-pub fn uint64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
-    let bits = bits.into();
-    if let Some(literal) = bits.written_word32_bits() {
-        return Ok(ProgramValue::uint64_literal(u64::from(constant_u32(
-            literal,
-        ))));
+/// The written word of a floating-point value, the input of [`float32`]
+/// and [`float64`]. A literal's carrier is part of its identity: a `float32`
+/// literal is written at `int32` or `uint32`, a `float64` literal at
+/// `uint64`.
+#[derive(Clone, Debug)]
+pub enum FloatWord {
+    Literal {
+        carrier: MachineIntegerType,
+        bits: u128,
+    },
+    Variable(Variable),
+    Root(KernelTerm),
+}
+
+impl FloatWord {
+    /// A `float32` literal written as the `int32` word `bits`.
+    pub fn int32_bits(bits: u32) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::Int32,
+            bits: bits.into(),
+        }
     }
-    crate::kernel::RetainedUInt64::from_exact_word(bits.clone())
-        .map(ProgramValue::UInt64)
-        .ok_or(bits)
+
+    /// A `float32` literal written as the `uint32` word `bits`.
+    pub fn uint32_bits(bits: u32) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::UInt32,
+            bits: bits.into(),
+        }
+    }
+
+    /// A `float64` literal written as the `uint64` word `bits`.
+    pub fn uint64_bits(bits: u64) -> Self {
+        Self::Literal {
+            carrier: MachineIntegerType::UInt64,
+            bits: bits.into(),
+        }
+    }
+
+    fn root(self, format: crate::kernel::KernelFloatType) -> KernelTerm {
+        match self {
+            Self::Literal { carrier, bits } => format
+                .literal_at(carrier, bits)
+                .unwrap_or_else(|| panic!("a {format:?} literal written at {carrier:?}")),
+            Self::Variable(variable) => {
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable)
+            }
+            Self::Root(root) => {
+                assert_eq!(
+                    root.ty(),
+                    &KernelType::Program(format.program_type()),
+                    "a {format:?} producer"
+                );
+                root
+            }
+        }
+    }
 }
 
-pub fn float32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    crate::kernel::KernelFloatType::Float32.value(bits.into())
+impl From<Variable> for FloatWord {
+    fn from(variable: Variable) -> Self {
+        Self::Variable(variable)
+    }
 }
 
-pub fn float64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    crate::kernel::KernelFloatType::Float64.value(bits.into())
+impl From<KernelTerm> for FloatWord {
+    fn from(root: KernelTerm) -> Self {
+        Self::Root(root)
+    }
+}
+
+pub fn float32(bits: impl Into<FloatWord>) -> ProgramValue {
+    let format = crate::kernel::KernelFloatType::Float32;
+    format.retain(bits.into().root(format))
+}
+
+pub fn float64(bits: impl Into<FloatWord>) -> ProgramValue {
+    let format = crate::kernel::KernelFloatType::Float64;
+    format.retain(bits.into().root(format))
 }
 
 /// True when `pointer` addresses within a live heap allocation of `memory`,

@@ -156,10 +156,16 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         for index in 0..size {
             state = state.with_local(
                 format!("a_{index:04}"),
-                crate::kernel::bool_value(OldMachineTerm::var(Variable(2000 + index as u64))),
+                crate::kernel::bool_value(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::UInt8,
+                    Variable(2000 + index as u64),
+                )),
             );
         }
-        let value = crate::kernel::bool_value(OldMachineTerm::var(Variable(9000)));
+        let value = crate::kernel::bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(9000),
+        ));
         let ProgramValue::Bool(term) = &value else {
             unreachable!()
         };
@@ -1599,9 +1605,13 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
             state =
                 state.with_aggregate_local(format!("owner{owner}"), layout.clone(), cell(owner, 0));
         }
-        let held = memory
-            .clone()
-            .store(cell(size / 2, 2), int32(OldMachineTerm::var(variable)));
+        let held = memory.clone().store(
+            cell(size / 2, 2),
+            int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            )),
+        );
         let mut recorded = RecordedStates::new();
         recorded.insert(point(0), state.clone().with_memory(memory));
         recorded.insert(point(1), state.clone().with_memory(held));

@@ -1714,9 +1714,11 @@ mod tests {
             Some((MachineIntegerType::Int64, _))
         ));
         let address_word = OldMachineTerm::object_pointer_address(cell.clone(), None);
-        let ProgramValue::UInt64(projected) =
-            crate::kernel::api::uint64(address_word.clone()).expect("explicit numeric address")
-        else {
+        let ProgramValue::UInt64(projected) = crate::kernel::api::uint64(StoredMachineTerm::new(
+            MachineIntegerType::UInt64,
+            address_word.clone(),
+        ))
+        .expect("explicit numeric address") else {
             panic!("numeric address must remain a plain word");
         };
         assert_eq!(projected.export_written_word(), Some(address_word));
@@ -3852,8 +3854,8 @@ mod protocol_value_tests {
                 OldMachineTerm::uint32_constant(7),
             )),
             ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ];
         for value in &values {
             let stored = StoredProgramValue::from(value.clone());
@@ -5169,7 +5171,9 @@ mod checked_uint64_constructor_tests {
         let read = KernelMemoryRead::at(site.clone(), &address).written_read(kind);
         let word = read.clone().into_word();
         let exports = KernelTermExport::machine_export_count();
-        let ProgramValue::UInt64(value) = crate::kernel::uint64(word.clone()).unwrap() else {
+        let ProgramValue::UInt64(value) =
+            crate::kernel::uint64(StoredMachineTerm::new(carrier, word.clone())).unwrap()
+        else {
             panic!("UInt64 admission");
         };
         assert_eq!(value.written_read().unwrap().identity(), read.identity());
@@ -5184,10 +5188,8 @@ mod checked_uint64_constructor_tests {
         );
         let float_read = KernelMemoryRead::at(site, &address).written_read(LoadKind::Float64);
         let unsupported = float_read.into_word();
-        assert_eq!(
-            crate::kernel::uint64(unsupported.clone()),
-            Err(unsupported.clone())
-        );
+        let stored = StoredMachineTerm::new(carrier, unsupported.clone());
+        assert_eq!(crate::kernel::uint64(stored.clone()), Err(stored));
         assert!(
             Address::from_integer_address(crate::kernel::MachineOperandView::Old(&unsupported))
                 .is_none()
@@ -5203,7 +5205,8 @@ mod checked_uint64_constructor_tests {
         let variable =
             crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, LoadKind::Bits64, 8);
         let word = OldMachineTerm::var(variable);
-        assert_eq!(crate::kernel::uint64(word.clone()), Err(word.clone()));
+        let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone());
+        assert_eq!(crate::kernel::uint64(stored.clone()), Err(stored));
 
         let exports = KernelTermExport::machine_export_count();
         let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
@@ -5282,6 +5285,7 @@ mod checked_uint64_constructor_tests {
         let word = old_word(994_605, MachineIntegerType::UInt64);
         let other = old_word(994_606, MachineIntegerType::UInt64);
         let wrong = old_word(994_605, MachineIntegerType::Int64);
+        let wrong = StoredMachineTerm::new(MachineIntegerType::UInt64, wrong);
         assert_eq!(crate::kernel::uint64(wrong.clone()), Err(wrong));
 
         let size = AllocationSize::new(word.clone(), AllocationSizeKind::UInt64);

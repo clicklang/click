@@ -1469,7 +1469,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     claim_label: &str,
     tactic_index: usize,
 ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
-    let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+    let zero = crate::kernel::int32(0);
     let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
     let requested_resource = match result {
         Some(_) => lower_resource_clause_at_state_with_assumptions(
@@ -2112,7 +2112,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 parameter_binding,
                 state,
                 state,
-                FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+                FixedStateResult::Native(&crate::kernel::int32(0)),
                 available_pure_facts,
                 &surface,
                 spec_definitions,
@@ -4956,7 +4956,7 @@ fn fold_composite_resource_for_proof_with_closure(
 ) -> Result<CheckedResourceFold, ClickError> {
     let facts = ProofResourcePureFacts::new(facts);
     let outcome = FunctionOutcome::Return {
-        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
+        value: crate::kernel::int32(0).into(),
         state: Box::new(state),
     };
     let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(

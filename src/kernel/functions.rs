@@ -12378,7 +12378,7 @@ fn string_literal_instance_constant(
             MachineIntegerType::Int64,
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
-        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        ProgramType::UInt32 => crate::kernel::uint32(value),
         ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,
     })

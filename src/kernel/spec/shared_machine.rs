@@ -884,7 +884,10 @@ mod tests {
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
             Box::new(SpecExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(990005)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(990005),
+                ),
             )))
         };
         let expression = SpecExpression::Add(operand(), operand());
@@ -1090,7 +1093,10 @@ mod tests {
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
             Box::new(SpecExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(990002)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(990002),
+                ),
             )))
         };
         let unsigned = || {

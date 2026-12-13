@@ -20,7 +20,7 @@ impl Index {
     }
     fn literal(self, value: i64) -> E {
         E::ProgramExpression(ProgramExpression::value(match self {
-            Self::Signed => int32(OldMachineTerm::constant(value as u32)),
+            Self::Signed => int32(value as u32),
             Self::Unsigned => crate::kernel::ProgramValue::uint64_literal(value as u64),
         }))
     }

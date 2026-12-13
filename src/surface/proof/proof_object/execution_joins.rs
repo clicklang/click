@@ -4348,7 +4348,10 @@ mod progress_tests {
         let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
         let function = parsed.to_kernel_function();
         let arguments = [ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(Variable(71_000)),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                Variable(71_000),
+            ),
         ))];
         let functions = ExecutionEnvironment::new();
         let resources = ResourceEnvironment::new(&[]);
@@ -4488,7 +4491,10 @@ mod progress_tests {
         .expect("test C function should parse");
         let function = parsed_function.to_kernel_function();
         let arguments = vec![ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(Variable(71_000)),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                Variable(71_000),
+            ),
         ))];
         let function_environment = ExecutionEnvironment::new();
         let condition = SyntaxProposition::Comparison {

@@ -10272,7 +10272,10 @@ mod boolean_value_diagnostic_tests {
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::var(variable),
             )),
-            crate::kernel::uint8(OldMachineTerm::var(variable)),
+            crate::kernel::uint8(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::UInt8,
+                variable,
+            )),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt32, held.clone()),
             )),
@@ -10402,12 +10405,8 @@ mod float_diagnostic_tests {
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "scale".into(),
             arguments: vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::constant(3),
-                )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::constant(4),
-                )),
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(3)),
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(4)),
             ],
             declared: crate::kernel::DeclaredResultType::int32(),
         };

@@ -172,7 +172,10 @@ fn read_variable_collection_does_not_walk_the_read_state() {
             last = fresh();
             memory = memory.store(
                 Address::symbolic(cell),
-                crate::kernel::int32(OldMachineTerm::var(last)),
+                crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    last,
+                )),
             );
         }
         let memory = crate::kernel::intern_memory(memory);

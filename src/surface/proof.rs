@@ -272,9 +272,7 @@ mod certificate_tests {
         let mut surface = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("value".to_string()),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(0),
-            ))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
         };
         for _ in 0..=PROGRAM_POINT_ANNOTATION_DEPTH_LIMIT {
             surface = SyntaxProposition::Not(Box::new(surface));

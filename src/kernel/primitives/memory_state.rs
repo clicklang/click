@@ -9935,11 +9935,13 @@ impl ProgramPoint {
     }
 
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
+        crate::kernel::KernelFloatType::Float32
+            .value(self.symbolic_scalar_read(pointer, LoadKind::Float32))
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
+        crate::kernel::KernelFloatType::Float64
+            .value(self.symbolic_scalar_read(pointer, LoadKind::Float64))
     }
 
     /// A logical pointer read retains the whole value when its own read

@@ -25,7 +25,9 @@ fn int(value: u32) -> SpecExpression {
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(ITEM)))
+    SpecExpression::value(crate::kernel::int32(
+        crate::kernel::StoredMachineTerm::variable(crate::kernel::MachineIntegerType::Int32, ITEM),
+    ))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {
