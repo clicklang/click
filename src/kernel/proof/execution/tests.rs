@@ -2186,15 +2186,14 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2208,7 +2207,6 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
@@ -2239,6 +2237,29 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     // was proved under.
     assert_eq!(checked.arm_events(0).len(), 2);
     assert_eq!(checked.arm_events(1).len(), 2);
+
+    // The surface boundary alone cannot authorize a join. Even a
+    // matching condition and state must have a live, exact successor.
+    let mut exited = then_arm.clone();
+    exited.evidence_completed = true;
+    let mut wrong_tail = then_arm.clone();
+    wrong_tail.evidence_source = None;
+    for invalid in [&exited, &wrong_tail] {
+        assert!(
+            CheckedExecutionBranch::check(
+                split.clone(),
+                &root_facts,
+                [&then_theorem, &else_theorem],
+                [&root_facts, &root_facts],
+                &parent,
+                [invalid, &else_arm],
+                &function,
+                &[],
+                [&[], &[]],
+            )
+            .is_err()
+        );
+    }
 
     assert!(
         CheckedExecutionBranch::check(
@@ -2581,15 +2602,14 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2603,7 +2623,6 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
