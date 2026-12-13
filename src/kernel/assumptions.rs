@@ -13041,6 +13041,12 @@ impl ExecutionPureFact {
         &self.proposition
     }
 
+    pub(super) fn is_memory_effect(&self) -> bool {
+        self.transport_theorem().is_some()
+            || self.reference_observation.is_some()
+            || self.certified_store_data().is_some()
+    }
+
     pub(crate) fn is_public(&self) -> bool {
         self.public
     }

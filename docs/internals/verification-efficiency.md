@@ -576,6 +576,14 @@ grows both same-base separation facts and aliases at 4, 16, 64, and 256
 entries. Establishing a missing symbolic separation uses ordinary tactics.
 The legacy interval and alias write guard remains test-only.
 
+Open traces maintain ordered projections for public premises and memory
+effects. A fact can belong to both. Each append preserves the original
+fact object and occurrence order, and a return shares both projections
+and their membership indexes. Edits and context blocks use the ordinary
+filter when a projection is unavailable.
+`early_return_publication_does_not_read_the_shared_prefix` checks four
+forks at 4, 16, 64 and 256 facts and effects apiece.
+
 The following are known violations of the fast-part rule (see also the
 [operation audit ledger](#operation-audit-ledger)).
 Their mechanisms are described here; their cost is not accepted.
@@ -584,9 +592,8 @@ Their mechanisms are described here; their cost is not accepted.
   128-return expansion executes 3.12 billion instructions and the 64-return
   one 1.43 billion (2.2x; 5.85 and 2.07 billion, 2.8x, before the sharing
   above). The rest is per-path or per-step work over the prefix: each step
-  still lists every case fact of its path, each return filters its path's
-  whole fact and effect history into the candidate's public and memory
-  streams, each terminal join visits every path of its arms to record its
+  still lists every case fact of its path, each terminal join visits
+  every path of its arms to record its
   route decision, and completion walks each path's trace from entry. The
   post-execution `have` closers of the claim expansion grow
   `post-execution claim tactics` 2.6x per doubling: each path imports all of

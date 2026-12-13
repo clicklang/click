@@ -204,11 +204,9 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     // survive the public-fact projection. The latter is planning metadata,
     // not an additional path premise, and is consumed when Click constructs
     // the corresponding explicit transport step.
-    facts.persistent_facts().filtered(|fact| {
-        fact.transport_theorem().is_some()
-            || fact.reference_observation.is_some()
-            || fact.certified_store_data().is_some()
-    })
+    facts
+        .persistent_facts()
+        .filtered(ExecutionPureFact::is_memory_effect)
 }
 
 fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Option<bool> {
