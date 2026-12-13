@@ -1,4 +1,8 @@
 use super::*;
+use crate::kernel::test_terms::{
+    binary, int32_literal, int32_value, int32_var, integer_to_machine, root_condition,
+    shared_machine,
+};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 #[test]
@@ -104,9 +108,9 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(920_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut bits = OldMachineTerm::var(Variable(921_000));
+            let mut bits = int32_var(Variable(921_000));
             for i in 0..size {
-                bits = OldMachineTerm::written_binary(
+                bits = binary(
                     MachineIntegerType::Int32,
                     match i % 3 {
                         0 => MachineBinaryOp::Add,
@@ -114,10 +118,10 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
                         _ => MachineBinaryOp::ShiftRight,
                     },
                     bits,
-                    OldMachineTerm::constant(1),
+                    int32_literal(1),
                 );
             }
-            let source = PureFunctionArgument::Value(crate::kernel::int32(bits));
+            let source = PureFunctionArgument::Value(int32_value(bits));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -173,16 +177,16 @@ fn machine_observation_bridge_scales_with_its_explicit_operand() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(940_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut bits = OldMachineTerm::var(Variable(941_000));
+            let mut bits = int32_var(Variable(941_000));
             for _ in 0..size {
-                bits = OldMachineTerm::written_binary(
+                bits = binary(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
                     bits,
-                    OldMachineTerm::constant(1),
+                    int32_literal(1),
                 );
             }
-            let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, bits);
+            let machine = shared_machine(MachineIntegerType::Int32, bits);
             let source: SharedIntegerTerm = IntegerTerm::Machine(machine.clone()).into();
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().integer(&source);
@@ -211,12 +215,10 @@ fn integer_conversion_bridge_scales_with_shared_operand() {
             for _ in 0..size {
                 value = IntegerTerm::Add(value.clone(), value).into();
             }
-            let source = PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::IntegerToMachine {
-                    value,
-                    destination: MachineIntegerType::Int32,
-                },
-            ));
+            let source = PureFunctionArgument::Value(int32_value(integer_to_machine(
+                MachineIntegerType::Int32,
+                value,
+            )));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -245,11 +247,10 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
                     crate::kernel::StoredConditionTerm::constant(false),
                 );
             }
-            let source =
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::Int32,
-                    value: condition,
-                }));
+            let source = PureFunctionArgument::Value(int32_value(OldMachineTerm::BoolCast {
+                to: MachineIntegerType::Int32,
+                value: condition,
+            }));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -1202,18 +1203,11 @@ fn common_boolean_identity_visits_shared_connectives_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let atom = |format| {
-            KernelTermImport::default().stored_condition(
-                &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    format,
-                    CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            964_099,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                    ],
-                ),
-            )
+            KernelTermImport::default().stored_condition(&root_condition::written_comparison(
+                format,
+                CompareRelation::Equal,
+                [&int32_var(Variable(964_099)), &int32_literal(1)],
+            ))
         };
         let mut left = atom(MachineIntegerType::Int32);
         let mut right = atom(MachineIntegerType::UInt32);
@@ -1292,7 +1286,7 @@ fn boolean_substitution_reuses_overlapping_arithmetic_operands() {
             KernelType::Program(format.program_type()),
             Variable(971_151),
         );
-        let zero = KernelTermImport::default().machine(format, &OldMachineTerm::constant(0));
+        let zero = int32_literal(0).with_machine_observation_type(format);
         let mut condition = KernelTerm::boolean_literal(true);
         for _ in 0..size {
             word = KernelTerm::machine_binary_shared(
@@ -1313,9 +1307,7 @@ fn boolean_substitution_reuses_overlapping_arithmetic_operands() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &condition,
                     source,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(
-                        &OldMachineTerm::var(Variable(971_152)),
-                    ),
+                    &int32_var(Variable(971_152)),
                 )
                 .unwrap();
             assert_ne!(result, condition);
@@ -1373,7 +1365,7 @@ fn boolean_transport_keeps_shared_arithmetic_operands() {
                 [operand.clone(), operand],
             );
         }
-        let zero = KernelTermImport::default().machine(format, &OldMachineTerm::constant(0));
+        let zero = int32_literal(0).with_machine_observation_type(format);
         let guard =
             KernelTerm::boolean_comparison_raw(format, CompareRelation::LessThan, [operand, zero]);
         let exports = KernelTermExport::machine_export_count();

@@ -5,6 +5,9 @@
 use super::*;
 #[cfg(not(feature = "fast-gate"))]
 use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    int32_literal, int32_var, root_condition, scale_int32_root, scaled_int32_root,
+};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -12,7 +15,7 @@ fn checked_loadability_ignores_unrelated_free_history() {
     let external = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4),
+            scaled_int32_root(int32_var(Variable(id)), 4),
         )
     };
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
@@ -1047,11 +1050,11 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
 
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(99_700)), 4),
+        scale_int32_root(int32_var(Variable(99_700)), 4),
     );
-    let index = OldMachineTerm::var(Variable(99_701));
+    let index = int32_var(Variable(99_701));
     let write = base.offset_by_bytes(12);
-    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Shared(&index));
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let resources =
@@ -1059,37 +1062,29 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
         let mut context = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(resources))
             .assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    [
-                        crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&index),
-                    ],
+                    [&int32_literal(0), &index],
                 ),
                 true,
             )
             .assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [
-                        crate::kernel::MachineOperandView::Old(&index),
-                        crate::kernel::MachineOperandView::Old(&64.into()),
-                    ],
+                    [&index, &int32_literal(64)],
                 ),
                 true,
             );
         for unrelated in 0..size {
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            100_000 + unrelated,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(&1000.into()),
+                        &int32_var(Variable(100_000 + unrelated)),
+                        &int32_literal(1000),
                     ],
                 ),
                 true,
@@ -1124,7 +1119,7 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_893_000)), 4),
+            scale_int32_root(int32_var(Variable(9_893_000)), 4),
         );
         let outer = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 6);
         let inner = crate::kernel::test_terms::int32_literal_range(base, 2, 4);
@@ -1132,11 +1127,11 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         for index in 0..size {
             let a = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_000 + index * 2)), 4),
+                scale_int32_root(int32_var(Variable(9_894_000 + index * 2)), 4),
             );
             let b = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
+                scale_int32_root(int32_var(Variable(9_894_001 + index * 2)), 4),
             );
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(
