@@ -3068,7 +3068,10 @@ fn shadowed_values_are_kept_and_found_by_keyed_lookups() {
             vec![].into(),
             schema.clone(),
             vec![AlgebraicValue::Program(crate::kernel::int32(
-                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(value)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::Variable(value),
+                ),
             ))]
             .into(),
         )

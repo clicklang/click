@@ -53,7 +53,10 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
         let mut input = call(
             "scalar",
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    variable,
+                ),
             ))],
         );
         let mut expected = call(
@@ -245,7 +248,9 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
         }
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
             let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             output
@@ -302,13 +307,17 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
             .collect::<Vec<_>>();
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
             let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         costs.push(work);
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
             let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         repeated_costs.push(work);

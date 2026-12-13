@@ -4,20 +4,28 @@
 
 use super::*;
 
+fn var(id: u64) -> KernelTerm {
+    crate::kernel::test_terms::int32_variable(id)
+}
+
+fn required_term(quantity: KernelTerm) -> ResourceFact {
+    ResourceFact::own_quantity(
+        Resource::Composite {
+            name: "zero-quantity".into(),
+            arguments: Vec::new().into(),
+        },
+        crate::kernel::test_terms::stored(quantity),
+    )
+}
+
 #[test]
 fn quantity_query_work_is_indexed_over_separately_retained_units() {
     let assumptions = PureFactContext::new();
     let samples = [16_u32, 64, 256, 1024].map(|size| {
-        let context = ResourceContext::new()
-            .unchecked_with_facts((0..size).map(|_| required(OldMachineTerm::constant(1))));
+        let context = ResourceContext::new().unchecked_with_facts((0..size).map(|_| required(1)));
         let ((), work) = crate::persistent::measure_persistent_work(|| {
-            assert!(
-                context.satisfies_fact(&required(OldMachineTerm::constant(size)), &assumptions)
-            );
-            assert!(
-                !context
-                    .satisfies_fact(&required(OldMachineTerm::constant(size + 1)), &assumptions)
-            );
+            assert!(context.satisfies_fact(&required(size), &assumptions));
+            assert!(!context.satisfies_fact(&required(size + 1), &assumptions));
         });
         work
     });
@@ -36,12 +44,15 @@ fn zero_ownership_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                crate::kernel::test_terms::root_condition::int32_equal(var(index), var(index + 1)),
                 true,
             );
         }
         context = context.assume_condition_field(
-            StoredConditionTerm::int32_equal(var(size), OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                var(size),
+                crate::kernel::test_terms::int32_literal(0),
+            ),
             true,
         );
         let empty = ResourceContext::new();
@@ -49,7 +60,7 @@ fn zero_ownership_graph_queries_scale_without_fact_index() {
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                assert!(empty.satisfies_fact(&required(var(index)), &context));
+                assert!(empty.satisfies_fact(&required_term(var(index)), &context));
             }
         });
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -60,8 +71,8 @@ fn zero_ownership_graph_queries_scale_without_fact_index() {
 #[test]
 fn merged_unit_consumption_is_flat_in_unrelated_resources() {
     let assumptions = PureFactContext::new();
-    let one = required(OldMachineTerm::constant(1));
-    let two = required(OldMachineTerm::constant(2));
+    let one = required(1);
+    let two = required(2);
     let unrelated = |index: u32| {
         ResourceFact::own_quantity(
             Resource::Composite {

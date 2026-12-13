@@ -20363,9 +20363,7 @@ impl Parser {
             Some(syntax::PlainChar::Unsigned) => {
                 Ok(crate::kernel::uint8(u32::from(byte)))
             }
-            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(OldMachineTerm::constant(
-                plain.character_value(byte) as i32 as u32,
-            ))),
+            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(plain.character_value(byte) as i32 as u32,)),
             None => Err(self.error(format!(
                 "character constant `'{}'` has a target-dependent value, and no C target is selected here",
                 (byte as char).escape_default()

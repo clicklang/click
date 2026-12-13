@@ -90,11 +90,17 @@ fn rewriting_an_exact_scalar_index_keeps_its_named_point() {
         1,
     ));
     let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-    let new_address = TermRewrite::for_bits_checked(&variable_root, &replacement).pointer(&indexed);
+    let replacement_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+    let new_address =
+        TermRewrite::for_bits_checked(&variable_root, &replacement_replacement).pointer(&indexed);
     assert_ne!(new_address, indexed);
     let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let replacement_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
     assert_eq!(
-        TermRewrite::for_bits_checked(&variable_root, &replacement).bits(&read(indexed)),
+        TermRewrite::for_bits_checked(&variable_root, &replacement_replacement)
+            .bits(&read(indexed)),
         read(new_address)
     );
 }
@@ -277,7 +283,10 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
     let application = call(
         "select",
         vec![PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::var(item),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                item,
+            ),
         ))],
     );
     let observed = OldMachineTerm::ClickFunctionApplication {
@@ -677,7 +686,9 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
             input.set_offset(AddressOffset::constant(displacement));
             let replacement = OldMachineTerm::uint64_constant(value);
             let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
-            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             assert_eq!(output.offset, input.offset);

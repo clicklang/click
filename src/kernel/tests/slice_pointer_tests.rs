@@ -292,7 +292,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert!(empty.pointer_provenance_match(&s.as_ptr(), &t.as_ptr()));
     let equal_counts = empty
         .clone()
-        .assume_condition_field(conditions::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(root_condition::uint64_equal(count(n), count(m)), true);
     assert!(equal_counts.pointer_provenance_match(&s, &t));
     assert!(!equal_counts.pointer_provenance_match(&s, &t.as_ptr()));
     let equality = StoredConditionTerm::written_pointer_equal(&s.clone(), &t.clone());
@@ -312,7 +312,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_ne!(addresses.decide(&equality), Some(true));
     let both = addresses
         .clone()
-        .assume_condition_field(conditions::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(root_condition::uint64_equal(count(n), count(m)), true);
     assert_eq!(both.decide(&equality), Some(true));
 }
 

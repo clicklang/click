@@ -561,9 +561,9 @@ fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> StoredConditio
     let divisor = int32_var(RIGHT);
     match ty {
         MachineIntegerType::Int32 => {
-            conditions::int32_equal(divisor, int32_literal(constant as i32 as u32))
+            root_condition::int32_equal(divisor, int32_literal(constant as i32 as u32))
         }
-        MachineIntegerType::Int64 => conditions::int64_equal(divisor, int64_literal(constant)),
+        MachineIntegerType::Int64 => root_condition::int64_equal(divisor, int64_literal(constant)),
         _ => unreachable!(),
     }
 }

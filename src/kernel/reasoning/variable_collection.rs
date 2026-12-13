@@ -9165,7 +9165,10 @@ mod float_scope_summary_tests {
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Arm".into(),
                         bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            OldMachineTerm::var(Variable(997_320)),
+                            crate::kernel::StoredMachineTerm::variable(
+                                crate::kernel::MachineIntegerType::Int32,
+                                Variable(997_320),
+                            ),
                         ))],
                         binding_names: Default::default(),
                         body: format.written_binary(

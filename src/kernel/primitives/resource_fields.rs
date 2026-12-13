@@ -617,12 +617,12 @@ mod tests {
             AlgebraicValue::Program(ProgramValue::from_written_bool(
                 OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             )),
-            AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
-                0x7fc00123,
-            ))),
-            AlgebraicValue::Program(crate::kernel::float64(OldMachineTerm::uint64_constant(
-                0x8000000000000000,
-            ))),
+            AlgebraicValue::Program(crate::kernel::float32(
+                crate::kernel::FloatWord::uint32_bits(0x7fc00123),
+            )),
+            AlgebraicValue::Program(crate::kernel::float64(
+                crate::kernel::FloatWord::uint64_bits(0x8000000000000000),
+            )),
             AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993303))),
             AlgebraicValue::Program(ProgramValue::typed_pointer(
                 Address::symbolic(Variable(10993304)),
@@ -840,9 +840,9 @@ mod tests {
             ),
             (
                 "float",
-                AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
-                    0x3f800000,
-                ))),
+                AlgebraicValue::Program(crate::kernel::float32(
+                    crate::kernel::FloatWord::uint32_bits(0x3f800000),
+                )),
             ),
             (
                 "call result over a written word",
