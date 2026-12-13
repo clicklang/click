@@ -4540,6 +4540,7 @@ impl PureFactContext {
             .iter()
         {
             for (key, (value, _)) in definitions.iter() {
+                crate::instrumentation::record_deterministic_work(1);
                 fingerprint ^= Self::typed_pointer_read_fingerprint(*variable, key, value);
             }
         }
@@ -10273,14 +10274,6 @@ impl PureFactContext {
         restricted.fact_admission = self.fact_admission.clone();
         restricted.execution_variable_ceiling = self.execution_variable_ceiling.clone();
         restricted.variable_widths = self.variable_widths.clone();
-        restricted
-            .equality_graph
-            .admitted
-            .typed_pointer_read_definitions = self
-            .equality_graph
-            .admitted
-            .typed_pointer_read_definitions
-            .clone();
         let mut stated = Vec::with_capacity(conditions.len());
         for (stored, value, stated_by_proposition) in conditions {
             let proposition = std::sync::Arc::new(condition_source(stored.clone(), *value));
@@ -10300,6 +10293,17 @@ impl PureFactContext {
         // Condition support is replaced next. Reconstructing the inherited
         // graph here would reconstruct unselected ambient edges, then discard it.
         restricted.clear_proposition_facts();
+        // The first fingerprint covers only the selected conditions. Supply
+        // the shared typing index afterwards so rebuilding condition matches
+        // can look up selected load variables without hashing every other read.
+        restricted
+            .equality_graph
+            .admitted
+            .typed_pointer_read_definitions = self
+            .equality_graph
+            .admitted
+            .typed_pointer_read_definitions
+            .clone();
         // Project each selected condition as stated once the proposition
         // projection is cleared: an algebraic equation is stated as `Equal`.
         for stated in stated {

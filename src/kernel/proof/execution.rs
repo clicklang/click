@@ -280,8 +280,8 @@ impl CompletedExecutionFacts {
 ///
 /// Kernel facts name the values and states they relate, so a fact
 /// recorded earlier on a path still holds at its end. A recorded context
-/// that drops or changes a fact, or changes its reasoning policy or resource
-/// compositions, which a fact projection does not show, restarts the
+/// that drops or changes a fact, changes resource compositions, or makes
+/// an incompatible reasoning policy change restarts the
 /// context from that recorded context. A restart folds the trace's case
 /// facts and effects lazily: once as many transitions have recorded since,
 /// or when the path completes, so a path whose heap operations or
@@ -315,14 +315,20 @@ fn path_context_extended_by(
     next: &PureFactContext,
     budget: usize,
 ) -> Option<PureFactContext> {
-    // A prepared statement retains open requirements for the driver;
-    // a branch decision may discharge them immediately. That choice only
-    // controls obligation reporting, so both use the same admitted facts.
+    use crate::kernel::ReasoningPolicy;
+
+    // Exact loop steps defer non-exact checks and prefer symbolic loads.
+    // Prepared statements can also retain obligations for the driver.
+    // These choices govern evaluation of a new statement. They do not
+    // change the facts already checked about particular values and states.
+    // Install the destination policy below before admitting its new facts.
+    let evaluation_choices = ReasoningPolicy::RETAIN_REQUIRED_OBLIGATIONS.fingerprint()
+        | ReasoningPolicy::DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS.fingerprint()
+        | ReasoningPolicy::DEFER_NON_EXACT_CONDITION_REASONING.fingerprint()
+        | ReasoningPolicy::PREFER_SYMBOLIC_EXTERNAL_LOADS.fingerprint();
     let policy_delta =
         previous.reasoning_policy.fingerprint() ^ next.reasoning_policy.fingerprint();
-    let obligation_policy =
-        crate::kernel::ReasoningPolicy::RETAIN_REQUIRED_OBLIGATIONS.fingerprint();
-    if policy_delta & !obligation_policy != 0
+    if policy_delta & !evaluation_choices != 0
         || !previous
             .resource_compositions
             .shares_root_with(&next.resource_compositions)
@@ -12387,6 +12393,13 @@ impl ExecutionProofCore {
         self.evidence_state = Some(joined_state);
         self.evidence_source = source;
         self.evidence_completed = false;
+        // The checked join establishes its successor context on the
+        // common trace. The next split can extend it by the new facts
+        // instead of admitting every earlier interface again in both arms.
+        let successor = successor_facts.assumptions();
+        self.publication_case_facts
+            .cover_context(&successor.execution_fact_projection);
+        self.advance_path_context(successor);
         Ok(interface_effect_facts)
     }
 
