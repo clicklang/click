@@ -232,6 +232,7 @@ impl StoredConditionTerm {
         Self::written_machine_comparison(MachineIntegerType::Int64, relation, [left, right])
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::signed_word64_order(CompareRelation::LessThan, left, right)
     }
@@ -243,10 +244,6 @@ impl StoredConditionTerm {
     #[cfg(test)]
     pub(crate) fn int64_signed_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::signed_word64_order(CompareRelation::GreaterThan, left, right)
-    }
-
-    pub(crate) fn int64_signed_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
-        Self::signed_word64_order(CompareRelation::GreaterEqual, left, right)
     }
 
     pub(super) fn word32_compare(
