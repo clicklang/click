@@ -1036,9 +1036,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     pub(crate) fn into_stored(self) -> StoredMachineTerm {
         let carrier = Self::FORMAT;
         match self.0 {
-            WideWordProducer::Read(_, read) => {
-                StoredMachineTerm(RetainedProgramValue::from_machine_read(carrier, read))
-            }
+            WideWordProducer::Read(_, read) => StoredMachineTerm::from_written_read(carrier, read),
             WideWordProducer::Call(root) | WideWordProducer::Atom(root, _) => {
                 StoredMachineTerm::from_root(root).expect("wide result")
             }
@@ -1389,7 +1387,9 @@ impl StoredMachineTerm {
         carrier: MachineIntegerType,
         read: WrittenMachineRead,
     ) -> Self {
-        Self(RetainedProgramValue::from_machine_read(carrier, read))
+        // The read is stored as its root, so a rewrite walks it as one.
+        Self::from_root(KernelTerm::from_owned_machine_read(carrier, read))
+            .expect("machine read root")
     }
 
     pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
@@ -1551,6 +1551,12 @@ impl std::hash::Hash for StoredMachineTerm {
         if let Some((MachineIntegerType::UInt64, read)) = self.0.written_machine_read() {
             let (load, kind) = read.identity();
             ExactWrittenKey::Read(load, kind).hash(h);
+        } else if self.format() == MachineIntegerType::UInt64
+            && let Some(read) = self.root().and_then(KernelTerm::owned_integer_read)
+        {
+            // A read stored as its root hashes as the read it names.
+            let (load, kind) = read.borrowed_identity();
+            ExactWrittenKey::Read(load.clone(), kind).hash(h);
         } else if let Some(atom) = self.0.written_machine_atom() {
             atom.hash(h);
         } else if let Some(arithmetic) = self.0.written_arithmetic() {
