@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 
 /// Builds the exact and indexed widened mixed calls of
 /// `cast_of_equal_mixed_calls_keeps_each_written_array_read` in a fresh
@@ -170,7 +171,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let native = SharedPureApplication::intern_fixture(
         "f".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995800))),
+            crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_var(Variable(995800)))),
         ))],
     );
     let retained = SharedPureApplication::intern_fixture(
@@ -240,7 +241,7 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
                 variant: "Arm".into(),
                 bindings: vec![],
                 binding_names: Default::default(),
-                body: OldMachineTerm::var(Variable(996_108)),
+                body: old_word(&int32_var(Variable(996_108))),
             }],
         };
         let arguments = vec![
@@ -295,7 +296,7 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
     let bare = Variable(996_110);
     let nested = OldMachineTerm::PureFunctionApplication {
         name: "unsized_child".into(),
-        arguments: vec![OldMachineTerm::var(bare), source.clone()],
+        arguments: vec![old_word(&int32_var(bare)), source.clone()],
     };
     let literal = OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 6);
     for (words, has_unsized_child) in [(vec![literal], false), (vec![nested, source], true)] {
@@ -304,7 +305,7 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
             arguments: words,
         };
         let arguments = vec![
-            PureFunctionArgument::Value(crate::kernel::int32(word)),
+            PureFunctionArgument::Value(int32_value(word)),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
         let application = SharedPureApplication::intern_fixture("mixed_caller".into(), arguments.clone());
@@ -444,12 +445,9 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let calls = [before, after].map(|memory| {
         SharedPureApplication::intern_fixture(
             "read_arg".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(pointer.clone()),
-                    LoadKind::Int32,
-                ),
+            vec![PureFunctionArgument::Value(int32_read_value(
+                ProgramPoint::at(&memory),
+                pointer.clone(),
             ))],
         )
     });
@@ -487,7 +485,7 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
         let application = SharedPureApplication::intern_fixture(
             "numeric_call".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995820))),
+                crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_var(Variable(995820)))),
             ))],
         );
         let root = KernelTermImport::default().machine_call(format, &application);
@@ -511,15 +509,12 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
     for warm in [false, true] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let argument = crate::kernel::binary_node!(
-            Int32,
-            Add,
-            OldMachineTerm::var(Variable(995942)),
-            OldMachineTerm::constant(1)
+        let argument = int32_binary(crate::kernel::MachineBinaryOp::Add, int32_var(Variable(995942)),
+            int32_literal(1)
         );
         let application = SharedPureApplication::intern_fixture(
             "native_then_shared".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(argument))],
+            vec![PureFunctionArgument::Value(int32_value(argument))],
         );
         let imported = KernelTermImport::default().machine_call(format, &application);
         if warm {
@@ -554,9 +549,9 @@ fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
         let application = SharedPureApplication::intern_fixture(
             "fingerprinted_argument".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_var(Variable(
                     995_806,
-                ))),
+                )))),
             ))],
         );
         let argument = KernelTerm::written_call_argument(&application, 0);
@@ -583,7 +578,7 @@ fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
     let build = || {
         let import = KernelTerm::owned_imported_scalar(
             ProgramType::Int32,
-            OldMachineTerm::var(Variable(995_808)),
+            old_word(&int32_var(Variable(995_808))),
         );
         let descriptor = KernelTerm::native_descriptor(PureFunctionArgument::Integer(
             IntegerTerm::constant_i64(7).into(),
@@ -844,7 +839,7 @@ fn root_formed_algebraic_arguments_compare_and_hash_by_key_without_export() {
     };
     let payload = |id| {
         AlgebraicValue::Program(ProgramValue::Int32(RetainedInt32::from_written_word(
-            OldMachineTerm::var(Variable(id)),
+            old_word(&int32_var(Variable(id))),
         )))
     };
     // Variables, a nullary constructor, and constructors over distinct
@@ -955,7 +950,7 @@ fn root_formed_algebraic_call_arguments_import_and_connect_without_export() {
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         Proposition::condition_is(
-            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, CompareRelation::Equal, [crate::kernel::MachineOperandView::Old(&call), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))]),
+            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, CompareRelation::Equal, [MachineOperandView::Old(&call), view(&int32_literal(0))]),
             true,
         )
     };
@@ -1029,7 +1024,7 @@ fn an_unsized_argument_call_imports_to_its_one_written_call_root() {
     let format = MachineIntegerType::UInt64;
     let call = OldMachineTerm::PureFunctionApplication {
         name: "opaque_word".into(),
-        arguments: vec![OldMachineTerm::var(Variable(997_812))],
+        arguments: vec![old_word(&int32_var(Variable(997_812)))],
     };
     let first = KernelTermImport::default().machine(format, &call);
     let second = KernelTermImport::default().machine(format, &call);

@@ -1,3 +1,6 @@
+// TODO(M5-delete): A. These tests compare exact_pointer_offset_i64_with_guards
+// results through structural_value() against old-form constructors; they go
+// with the old form once the offset reconstruction returns roots.
 use super::*;
 use crate::kernel::{KernelTermExport, KernelType, MachineBinaryOp};
 
