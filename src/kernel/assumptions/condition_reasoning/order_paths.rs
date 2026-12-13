@@ -25,6 +25,24 @@ fn retained_folds_with_identical_outer_operands(
     }) == Some(true)
 }
 
+/// The scaled `int32` index offset `value * 4` of a comparison operand, as
+/// the producer of an index offset builds it: a literal folds to its
+/// displacement.
+fn scaled_int32_offset(value: MachineOperandView<'_>) -> Option<AddressOffset> {
+    const BYTES: i64 = 4;
+    match value {
+        // TODO(M5-delete): X; a written index word scales as written.
+        MachineOperandView::Old(word) => Some(AddressOffset::scale_int32(word.clone(), BYTES)),
+        MachineOperandView::Shared(_) => Some(match value.written_word32() {
+            Some(bits) => AddressOffset::constant(i64::from(bits as i32) * BYTES),
+            None => <AddressOffset as crate::kernel::OffsetTree>::int32_scaled(
+                crate::kernel::eval::canonicalized_offset_index(value)?,
+                BYTES,
+            ),
+        }),
+    }
+}
+
 impl PureFactContext {
     #[cfg(test)]
     /// Whether one recorded strict order fact separates `left` from `right`
@@ -566,8 +584,7 @@ impl PureFactContext {
         }
     }
 
-    /// The order rules of a machine comparison. Orders read the operands as
-    /// they are; the equality rules still read the written words.
+    /// The order rules of a machine comparison, over the operands as they are.
     fn decide_machine_order_rules(
         &self,
         condition: BooleanOperandView<'_>,
@@ -579,11 +596,7 @@ impl PureFactContext {
         use MachineIntegerType as Ty;
         match (format, relation) {
             (Ty::Int64 | Ty::Int32 | Ty::UInt32, CompareRelation::Equal) => {
-                let written = operands.map(MachineOperandView::written_predicate_operand);
-                self.decide_written_machine_equality_rules(
-                    format,
-                    written.each_ref().map(|word| word.as_ref()),
-                )
+                self.decide_machine_equality_rules(format, operands)
             }
             (Ty::UInt32, _) => {
                 let (relation, [lower, upper]) =
@@ -595,17 +608,15 @@ impl PureFactContext {
         }
     }
 
-    // TODO(M5-delete): native equality rules read native-only helpers
-    // (additive cancellation, fold equality, uint64 value equality).
-    fn decide_written_machine_equality_rules(
+    fn decide_machine_equality_rules(
         &self,
         format: MachineIntegerType,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        let operands = [left, right].map(MachineOperandView::Old);
+        let [left, right] = operands;
         match format {
             MachineIntegerType::Int64 => {
-                if self.uint64_values_known_equal(left, right) {
+                if self.equality_graph.are_uint64_equal(left, right) {
                     return Some(true);
                 }
                 if let Some(pointer_condition) = address_equality_as_pointer_equality(operands) {
@@ -617,27 +628,23 @@ impl PureFactContext {
                     return self.decide_pointer_alignment(pointer, alignment);
                 }
                 self.decide_uint64_equality_extras_views(
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
+                    left,
+                    right,
                     &mut crate::kernel::eval::pointer_tags::UsedFacts::new(),
                 )
             }
-            _ if left == right => Some(true),
+            _ if left.same_predicate_operand(right) => Some(true),
             _ => {
-                let left = left.clone();
-                let right = right.clone();
-                if self.bitvector_add_terms_proven_equal(&left, &right)
-                    || self.count_fold_split_terms_proven_equal(&left, &right)
-                    || self.range_fold_terms_alpha_equivalent(&left, &right)
+                if self.bitvector_add_terms_proven_equal(left, right)
+                    || self.count_fold_split_terms_proven_equal(left, right)
+                    || self.range_fold_terms_alpha_equivalent(left, right)
                 {
                     return Some(true);
                 }
 
                 if let Some((left, right)) =
                     crate::kernel::reasoning::shared_bitvector_equality_cancellation(
-                        format,
-                        MachineOperandView::Old(&left),
-                        MachineOperandView::Old(&right),
+                        format, left, right,
                     )
                 {
                     return self.decide_boolean_operand(
@@ -650,98 +657,58 @@ impl PureFactContext {
                     );
                 }
 
-                if let Some(equal) = self.exact_signed_intervals_equal_views(
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ) {
+                if let Some(equal) = self.exact_signed_intervals_equal_views(left, right) {
                     return Some(equal);
                 }
 
-                if self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(left.clone(), right.clone()),
-                    true,
-                ) || self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(right.clone(), left.clone()),
-                    true,
-                ) || self.memory_loads_proven_equal(&left, &right)
-                    || self.has_condition_fact(
-                        StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
-                        true,
-                    ) && self.has_condition_fact(
-                        StoredConditionTerm::signed_greater_equal(left.clone(), right.clone()),
-                        true,
+                let int32 = |relation, operands| {
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        relation,
+                        operands,
                     )
-                    || self.has_condition_fact(
-                        StoredConditionTerm::address_offset_equal(
-                            &AddressOffset::scale_int32(left.clone(), 4),
-                            &AddressOffset::scale_int32(right.clone(), 4),
-                        ),
-                        true,
-                    )
-                    || self.has_condition_fact(
-                        StoredConditionTerm::address_offset_equal(
-                            &AddressOffset::scale_int32(right.clone(), 4),
-                            &AddressOffset::scale_int32(left.clone(), 4),
-                        ),
-                        true,
-                    )
-                    || self.order_facts_force_equal_views(
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
-                    )
-                    || self.range_facts_force_equal_views(
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
-                    )
+                };
+                let offsets_equal = |[left, right]: [MachineOperandView<'_>; 2]| {
+                    Some(StoredConditionTerm::address_offset_equal(
+                        &scaled_int32_offset(left)?,
+                        &scaled_int32_offset(right)?,
+                    ))
+                };
+                let has_offset_fact = |operands, value| {
+                    offsets_equal(operands)
+                        .is_some_and(|condition| self.has_condition_fact(condition, value))
+                };
+                use CompareRelation::{Equal, GreaterEqual, GreaterThan, LessEqual, LessThan};
+                let forward = [left, right];
+                let backward = [right, left];
+                if self.has_condition_fact(int32(Equal, forward), true)
+                    || self.has_condition_fact(int32(Equal, backward), true)
+                    || self.memory_load_operands_proven_equal(left, right)
+                    || self.has_condition_fact(int32(LessEqual, forward), true)
+                        && self.has_condition_fact(int32(GreaterEqual, forward), true)
+                    || has_offset_fact(forward, true)
+                    || has_offset_fact(backward, true)
+                    || self.order_facts_force_equal_views(left, right)
+                    || self.range_facts_force_equal_views(left, right)
                 {
                     Some(true)
-                } else if self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(left.clone(), right.clone()),
-                    false,
-                ) || self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(right.clone(), left.clone()),
-                    false,
-                ) || bitvector_same_base_nonzero_const_offset(
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ) {
+                } else if self.has_condition_fact(int32(Equal, forward), false)
+                    || self.has_condition_fact(int32(Equal, backward), false)
+                    || bitvector_same_base_nonzero_const_offset(left, right)
+                {
                     Some(false)
-                } else if (self.has_condition_fact(
-                    StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
-                    true,
-                ) && self.has_condition_fact(
-                    StoredConditionTerm::signed_less_than(left.clone(), right.clone()),
-                    false,
-                )) || (self.has_condition_fact(
-                    StoredConditionTerm::signed_greater_equal(left.clone(), right.clone()),
-                    true,
-                ) && self.has_condition_fact(
-                    StoredConditionTerm::signed_greater_than(left.clone(), right.clone()),
-                    false,
-                )) {
+                } else if (self.has_condition_fact(int32(LessEqual, forward), true)
+                    && self.has_condition_fact(int32(LessThan, forward), false))
+                    || (self.has_condition_fact(int32(GreaterEqual, forward), true)
+                        && self.has_condition_fact(int32(GreaterThan, forward), false))
+                {
                     Some(true)
-                } else if self.decide_boolean_operand(
-                    StoredConditionTerm::signed_less_than(left.clone(), right.clone())
-                        .producer_view(),
-                ) == Some(true)
-                    || self.decide_boolean_operand(
-                        StoredConditionTerm::signed_greater_than(left.clone(), right.clone())
-                            .producer_view(),
-                    ) == Some(true)
-                    || self.has_condition_fact(
-                        StoredConditionTerm::address_offset_equal(
-                            &AddressOffset::scale_int32(left.clone(), 4),
-                            &AddressOffset::scale_int32(right.clone(), 4),
-                        ),
-                        false,
-                    )
-                    || self.has_condition_fact(
-                        StoredConditionTerm::address_offset_equal(
-                            &AddressOffset::scale_int32(right.clone(), 4),
-                            &AddressOffset::scale_int32(left.clone(), 4),
-                        ),
-                        false,
-                    )
+                } else if self.decide_boolean_operand(int32(LessThan, forward).producer_view())
+                    == Some(true)
+                    || self.decide_boolean_operand(int32(GreaterThan, forward).producer_view())
+                        == Some(true)
+                    || has_offset_fact(forward, false)
+                    || has_offset_fact(backward, false)
                 {
                     Some(false)
                 } else {
