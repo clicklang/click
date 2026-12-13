@@ -645,9 +645,12 @@ mod producer_tests {
         let crate::kernel::OffsetView::Int32Scaled { index: value, .. } = result.view() else {
             panic!("fold index")
         };
-        let actual = KernelTermExport::machine(value.shared_operand().unwrap()).unwrap();
+        let expected = KernelTermImport::default().machine(MachineIntegerType::Int32, &expected);
         assert_eq!(
-            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&actual, &expected),
+            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
+                value.shared_operand().unwrap(),
+                &expected
+            ),
             Some(true)
         );
     }

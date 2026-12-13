@@ -5998,7 +5998,10 @@ fn range_fold_alpha_identity_separates_a_bound_accumulator_from_a_free_variable(
     assert!(!assumptions.bitvector_terms_proven_equal(&left, &right));
     // Contract certification asks the same question of the same identity.
     assert_eq!(
-        crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&left, &right),
+        crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
+            &KernelTermImport::default().machine(MachineIntegerType::Int32, &left),
+            &KernelTermImport::default().machine(MachineIntegerType::Int32, &right),
+        ),
         Some(false)
     );
 }
@@ -6120,7 +6123,10 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
     assert!(assumptions.range_fold_terms_alpha_equivalent(&left, &right));
     assert!(assumptions.bitvector_terms_proven_equal(&left, &right));
     assert_eq!(
-        crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&left, &right),
+        crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
+            &KernelTermImport::default().machine(MachineIntegerType::Int32, &left),
+            &KernelTermImport::default().machine(MachineIntegerType::Int32, &right),
+        ),
         Some(true)
     );
 
