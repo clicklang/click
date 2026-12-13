@@ -6389,8 +6389,7 @@ fn singleton_bound_through_an_exact_constant_equality_retains_its_premises() {
 fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     let left = int32_var(Variable(940));
     let right = int32_var(Variable(941));
-    let theorem =
-        prove_int32_remainder_to_integer(view(&left.clone()), view(&right.clone()));
+    let theorem = prove_int32_remainder_to_integer(view(&left.clone()), view(&right.clone()));
     let Proposition::Implies(native_defined, rest) = theorem.proposition() else {
         panic!("missing native definedness");
     };
@@ -6488,9 +6487,15 @@ fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
         for value in [0, 1, 2, 65520, 65521, 1 << 31, u32::MAX - 1, u32::MAX] {
             for divisor in [0, 1, 2, 65521, 1 << 31, u32::MAX] {
                 let theorem = if remainder {
-                    prove_uint32_remainder_to_integer(view(&int32_literal(value)), view(&int32_literal(divisor)))
+                    prove_uint32_remainder_to_integer(
+                        view(&int32_literal(value)),
+                        view(&int32_literal(divisor)),
+                    )
                 } else {
-                    prove_uint32_divide_to_integer(view(&int32_literal(value)), view(&int32_literal(divisor)))
+                    prove_uint32_divide_to_integer(
+                        view(&int32_literal(value)),
+                        view(&int32_literal(divisor)),
+                    )
                 };
                 let Proposition::Implies(native_guard, rest) = theorem.proposition() else {
                     panic!("native guard missing");
@@ -6591,7 +6596,11 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
                 u64::MAX - 1,
                 u64::MAX,
             ] {
-                let theorem = prove_uint64_integer_bridge(name, view(&uint64_literal(a)), view(&uint64_literal(b)))
+                let theorem = prove_uint64_integer_bridge(
+                    name,
+                    view(&uint64_literal(a)),
+                    view(&uint64_literal(b)),
+                )
                 .unwrap();
                 let Proposition::Implies(guard, conclusion) = theorem.proposition() else {
                     panic!("missing guard");
@@ -6616,7 +6625,11 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
         }
     }
     assert!(
-        prove_uint64_integer_bridge("uint64_unknown", view(&uint64_literal(0)), view(&uint64_literal(0)))
+        prove_uint64_integer_bridge(
+            "uint64_unknown",
+            view(&uint64_literal(0)),
+            view(&uint64_literal(0))
+        )
         .is_none()
     );
 }
@@ -7344,8 +7357,12 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
             for high in [0, 1, 255, 256, 65535, 65536, maximum] {
                 for theorem in [
                     prove_unsigned_pack_u16_to_integer(ty, view(&word(low)), view(&word(high)))
-                    .unwrap(),
-                    prove_unsigned_pack_u16_high_first_to_integer(ty, view(&word(low)), view(&word(high)))
+                        .unwrap(),
+                    prove_unsigned_pack_u16_high_first_to_integer(
+                        ty,
+                        view(&word(low)),
+                        view(&word(high)),
+                    )
                     .unwrap(),
                 ] {
                     let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
@@ -7384,7 +7401,11 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
         }
     }
     assert!(
-        prove_unsigned_pack_u16_to_integer(MachineIntegerType::Int32, view(&int32_literal(0)), view(&int32_literal(0)))
+        prove_unsigned_pack_u16_to_integer(
+            MachineIntegerType::Int32,
+            view(&int32_literal(0)),
+            view(&int32_literal(0))
+        )
         .is_none()
     );
     // Overlapping fields and a wrapping high field disprove the unguarded rule.
@@ -7485,8 +7506,14 @@ fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
     for &low in &boundaries {
         for &high in &boundaries {
             for theorem in [
-                prove_uint32_unpack_uint16_low(view(&int32_literal(low)), view(&int32_literal(high))),
-                prove_uint32_unpack_uint16_high(view(&int32_literal(low)), view(&int32_literal(high))),
+                prove_uint32_unpack_uint16_low(
+                    view(&int32_literal(low)),
+                    view(&int32_literal(high)),
+                ),
+                prove_uint32_unpack_uint16_high(
+                    view(&int32_literal(low)),
+                    view(&int32_literal(high)),
+                ),
             ] {
                 let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
                     panic!("low bound missing")
@@ -7548,7 +7575,11 @@ fn uint64_unpacking_rules_require_bounded_fields_and_preserve_packed_bits() {
                 "click::integer::uint64_unpack_uint16_low",
                 "click::integer::uint64_unpack_uint16_high",
             ] {
-                let theorem = prove_uint64_integer_bridge(name, view(&uint64_literal(low)), view(&uint64_literal(high)))
+                let theorem = prove_uint64_integer_bridge(
+                    name,
+                    view(&uint64_literal(low)),
+                    view(&uint64_literal(high)),
+                )
                 .unwrap();
                 let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
                     panic!("low bound missing")
