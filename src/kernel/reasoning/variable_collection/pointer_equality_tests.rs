@@ -72,7 +72,7 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 .with_bounds_owner(Some(Address::symbolic(owner)))
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(start),
-                    OldMachineTerm::var(width),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(width)),
                 )))
                 .with_element_count(OldMachineTerm::var(count))
         });

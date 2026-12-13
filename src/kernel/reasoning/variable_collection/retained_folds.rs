@@ -1464,7 +1464,7 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    OldMachineTerm::var(Variable(970_012)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(970_012))),
                 )))
                 .with_element_count(OldMachineTerm::var(Variable(970_013))),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),

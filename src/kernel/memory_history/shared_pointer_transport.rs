@@ -328,12 +328,14 @@ mod tests {
         )
         .with_bounds(Some(SubobjectBounds::new(
             field.clone(),
-            // TODO(M5-delete): X — `SubobjectBounds::new` takes a written word.
+            crate::kernel::MachineOperandView::Old(
+                &// TODO(M5-delete): X — `SubobjectBounds::new` takes a written word.
             crate::kernel::test_terms::old_word(&crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&before),
                 field,
                 LoadKind::Int32,
             )),
+            ),
         )));
         let shared = source.shared().clone();
         let output = transport_pointer(

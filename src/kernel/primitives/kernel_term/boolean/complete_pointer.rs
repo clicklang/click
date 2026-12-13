@@ -290,7 +290,7 @@ mod tests {
             values.push(raw.clone().with_root_bounds());
             values.push(raw.clone().with_bounds(Some(SubobjectBounds::new(
                 Address::symbolic(Variable(999101)),
-                OldMachineTerm::var(Variable(999102)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(999102))),
             ))));
             values.push(
                 raw.clone()

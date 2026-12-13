@@ -9219,7 +9219,7 @@ mod pointer_domain_clause_tests {
         );
         let selected = base.clone().with_bounds(Some(SubobjectBounds::new(
             base.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&base.clone(), &selected),

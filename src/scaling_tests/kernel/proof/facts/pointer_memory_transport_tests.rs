@@ -68,7 +68,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
             );
             let selected = pointer(&before).with_bounds(Some(SubobjectBounds::new(
                 cell.clone(),
-                width.old_form().clone(),
+                crate::kernel::MachineOperandView::Shared(&width),
             )));
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),

@@ -327,8 +327,12 @@ mod scaling_tests {
 fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
     let source = Address::symbolic(Variable(420));
     let target = Address::new("target".into(), AddressOffset::constant(0));
-    let original = Pointer::new(source.clone(), ProgramType::Int32Pointer)
-        .with_bounds(Some(SubobjectBounds::new(source.clone(), 4u32.into())));
+    let original = Pointer::new(source.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+        SubobjectBounds::new(
+            source.clone(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
+    ));
     for mut rewrite in [
         TermRewrite::for_pointer_address_variable(Variable(420), &target),
         TermRewrite::for_pointer_exact(&source, &target),
@@ -340,7 +344,10 @@ fn numeric_pointer_rewrites_preserve_origin_and_selected_bounds() {
         assert_eq!(result.address(), &target);
         assert_eq!(result.provenance(), original.provenance());
         assert_eq!(result.bounds_owner(), original.bounds_owner());
-        assert_eq!(*result.bounds().unwrap().width(), 4u32.into());
+        assert_eq!(
+            *result.bounds().unwrap().width(),
+            crate::kernel::test_terms::machine_literal(crate::kernel::MachineIntegerType::Int32, 4)
+        );
         assert_eq!(result.bounds().unwrap().start(), &target);
         assert_ne!(
             result,
@@ -402,8 +409,12 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
         &storage,
     );
     let target_base = Address::new(AddressBase::Heap(424_102), AddressOffset::constant(0));
-    let target = Pointer::new(target_base.clone(), ProgramType::Int32Pointer)
-        .with_bounds(Some(SubobjectBounds::new(target_base, 4u32.into())));
+    let target = Pointer::new(target_base.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+        SubobjectBounds::new(
+            target_base,
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
+    ));
     let relationship = |value: &Pointer| Proposition::ResourceContains {
         parent: Box::new(Resource::Composite {
             name: "holder".into(),
@@ -533,7 +544,10 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
     );
     let target_address = Address::symbolic(Variable(916_212));
     let target = Pointer::new(target_address.clone(), ProgramType::UInt8Pointer).with_bounds(Some(
-        SubobjectBounds::new(target_address.clone(), 4u32.into()),
+        SubobjectBounds::new(
+            target_address.clone(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
     ));
     let shifted = source
         .clone()
@@ -552,7 +566,7 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
         .clone()
         .with_bounds(Some(SubobjectBounds::new(
             source.address().offset_by_bytes(1),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         )))
         .with_address(source.address().offset_by_bytes(1));
     let ProgramValue::Pointer(narrowed) = TermRewrite::for_pointer_value_exact(&source, &target)
@@ -564,7 +578,7 @@ fn displaced_symbolic_pointer_rewrite_keeps_selected_bounds() {
         narrowed.bounds(),
         Some(&SubobjectBounds::new(
             target_address.offset_by_bytes(1),
-            1u32.into()
+            crate::kernel::MachineOperandView::Old(&1u32.into())
         ))
     );
 
@@ -594,7 +608,7 @@ fn displaced_program_argument_rewrite_inherits_known_replacement_bounds() {
     let base = parameter(916_242);
     let target = base.clone().with_bounds(Some(SubobjectBounds::new(
         base.address().clone(),
-        4u32.into(),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
     )));
     let input = source
         .clone()
@@ -645,8 +659,12 @@ fn displaced_original_pointer_keeps_its_bounds_beside_a_view_equality() {
 #[test]
 fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
     let numeric = Address::symbolic(Variable(916_261));
-    let original = Pointer::new(numeric.clone(), ProgramType::UInt8Pointer)
-        .with_bounds(Some(SubobjectBounds::new(numeric.clone(), 4u32.into())));
+    let original = Pointer::new(numeric.clone(), ProgramType::UInt8Pointer).with_bounds(Some(
+        SubobjectBounds::new(
+            numeric.clone(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
+    ));
     let memory = intern_memory(SymbolicMemory::new());
     let source = Pointer::from_read(
         numeric.clone(),
@@ -669,7 +687,10 @@ fn displaced_copy_keeps_a_domain_not_named_by_the_full_equality() {
     assert_eq!(actual.bounds_owner(), original.bounds_owner());
     assert_eq!(
         actual.bounds(),
-        Some(&SubobjectBounds::new(target.address().clone(), 4u32.into()))
+        Some(&SubobjectBounds::new(
+            target.address().clone(),
+            crate::kernel::MachineOperandView::Old(&4u32.into())
+        ))
     );
 }
 

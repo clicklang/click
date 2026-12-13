@@ -2488,7 +2488,7 @@ fn pointer_storage_keys_preserve_the_complete_native_identity_tuple() {
     for width in [0, 1, 8] {
         values.push(pointer.clone().with_bounds(Some(SubobjectBounds::new(
             other.clone(),
-            OldMachineTerm::constant(width),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(width)),
         ))));
     }
     for offset in [

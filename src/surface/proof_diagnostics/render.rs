@@ -4429,7 +4429,7 @@ mod tests {
         let left = Pointer::new(address.clone(), ProgramType::Int32Pointer);
         let right = left.clone().with_bounds(Some(SubobjectBounds::new(
             address,
-            OldMachineTerm::uint64_constant(4),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(4)),
         )));
         let goal = Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(&left, &right),

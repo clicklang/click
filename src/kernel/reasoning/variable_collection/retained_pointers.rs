@@ -442,7 +442,7 @@ mod tests {
         .with_bounds_owner(Some(Address::symbolic(Variable(1001012))))
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(1001013)),
-            OldMachineTerm::var(Variable(1001014)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(1001014))),
         )));
         let shared = source.shared().clone();
         for mode in MODES {
