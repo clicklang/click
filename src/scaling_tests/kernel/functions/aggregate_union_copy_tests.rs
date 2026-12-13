@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, retained_uint32};
 
 // A private argument copy must not manufacture read permission or turn
 // an unwritten source object into an initialized parameter.
@@ -97,9 +98,7 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
                 &source,
                 ProgramType::UInt32,
                 count,
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    7u32.into(),
-                )),
+                ProgramValue::UInt32(retained_uint32(int32_literal(7))),
                 false,
                 false,
                 &PureFactContext::new(),
@@ -117,28 +116,22 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         let last = destination.offset_by_bytes((count - 1) * 4);
         assert_eq!(
             copied.known_value(&last),
-            Some(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
-            ))
+            Some(ProgramValue::UInt32(retained_uint32(int32_literal(7))))
         );
         let changed = copied.store(
             source.offset_by_bytes((count - 1) * 4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                9u32.into(),
-            )),
+            ProgramValue::UInt32(retained_uint32(int32_literal(9))),
         );
         assert_eq!(
             changed.known_value(&last),
-            Some(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
-            ))
+            Some(ProgramValue::UInt32(retained_uint32(int32_literal(7))))
         );
         samples.push(work);
         // An unplaced store invalidates the compact source run and its
         // concrete last-lane override. The immutable copy is disjoint,
         // and every forgotten source byte remains initialized.
         let unplaced = source.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(925_002))),
+            crate::kernel::MachineOperandView::Shared(&int32_var(Variable(925_002))),
             4,
         );
         let (forgotten, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -152,9 +145,7 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         assert!(forgotten.has_initialized_bytes_at(&source, count * 4));
         assert_eq!(
             forgotten.known_value(&last),
-            Some(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
-            ))
+            Some(ProgramValue::UInt32(retained_uint32(int32_literal(7))))
         );
         samples.push(work);
         let (unknown, work) = crate::instrumentation::measure_deterministic_work(|| {

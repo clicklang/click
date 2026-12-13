@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 #[test]
 fn fixed_state_frames_borrow_growing_published_results_without_exports() {
@@ -35,7 +36,7 @@ fn fixed_state_frames_borrow_growing_published_results_without_exports() {
         }
         previous = Some(work);
         assert_eq!(frame.result.unwrap().to_stored().shared(), Some(&root));
-        let native = crate::kernel::int32(17);
+        let native = int32_literal_value(17);
         let legacy = FixedStateFrame::new(&state, &state, Some(&native), &recorded);
         assert!(
             matches!(legacy.result, Some(FixedStateResult::Native(borrowed)) if std::ptr::eq(borrowed, &native))

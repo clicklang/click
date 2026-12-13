@@ -14,10 +14,10 @@ fn guarded_conjunction_chains_scale_with_their_length() {
         let conjunct = |k: u32| SpecProposition::Comparison {
             left: SpecExpression::Add(
                 Box::new(value(k)),
-                Box::new(SpecExpression::value(crate::kernel::int32(1))),
+                Box::new(SpecExpression::value(int32_literal_value(1))),
             ),
             operator: ComparisonOperator::GreaterThan,
-            right: SpecExpression::value(crate::kernel::int32(0)),
+            right: SpecExpression::value(int32_literal_value(0)),
         };
         let proposition = (0..conjuncts)
             .map(conjunct)
@@ -59,7 +59,7 @@ fn operation_definedness_scales_with_expression_depth() {
         for _ in 0..depth {
             expression = SpecExpression::Add(
                 Box::new(expression),
-                Box::new(SpecExpression::value(crate::kernel::int32(1))),
+                Box::new(SpecExpression::value(int32_literal_value(1))),
             );
         }
         let proposition = SpecProposition::OperationDefined(expression);
@@ -99,13 +99,13 @@ fn guarded_conjunction_chains_past_the_limit_are_refused_by_name() {
                 left: if owes {
                     SpecExpression::Add(
                         Box::new(value(k)),
-                        Box::new(SpecExpression::value(crate::kernel::int32(1))),
+                        Box::new(SpecExpression::value(int32_literal_value(1))),
                     )
                 } else {
                     value(k)
                 },
                 operator: ComparisonOperator::GreaterThan,
-                right: SpecExpression::value(crate::kernel::int32(0)),
+                right: SpecExpression::value(int32_literal_value(0)),
             })
             .reduce(|left, right| SpecProposition::And(Box::new(left), Box::new(right)))
             .unwrap()
