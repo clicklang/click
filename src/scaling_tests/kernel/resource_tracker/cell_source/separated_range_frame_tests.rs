@@ -36,7 +36,7 @@ fn model_start_membership_ignores_unrelated_order_bounds() {
             OldMachineTerm::var(Variable(9_941_002)),
             OldMachineTerm::var(Variable(9_941_004)),
         );
-        let access = data.offset_by_elements(index, 4);
+        let access = data.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
         PureFactContext::reset_exact_order_evidence_visits();
         let (membership, work) = crate::instrumentation::measure_deterministic_work(|| {
             PointerInRangeEvidence::for_pointer(&access, &range, &context)

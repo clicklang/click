@@ -539,8 +539,12 @@ fn cell_effect(
                     range,
                     assumptions,
                 )?;
-                let last_pointer =
-                    pointer.offset_by_elements(OldMachineTerm::constant(bytes / width - 1), width);
+                let last_pointer = pointer.offset_by_elements(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                        bytes / width - 1,
+                    )),
+                    width,
+                );
                 let last = super::cell_source::PointerInRangeEvidence::for_pointer(
                     &last_pointer,
                     range,
@@ -603,8 +607,12 @@ fn cell_effect(
                     &range,
                     assumptions,
                 )?;
-                let last_pointer =
-                    pointer.offset_by_elements(OldMachineTerm::constant(bytes / width - 1), width);
+                let last_pointer = pointer.offset_by_elements(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                        bytes / width - 1,
+                    )),
+                    width,
+                );
                 let last = super::cell_source::PointerInRangeEvidence::for_pointer(
                     &last_pointer,
                     &range,

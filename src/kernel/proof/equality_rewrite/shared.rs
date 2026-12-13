@@ -2464,7 +2464,8 @@ mod tests {
         assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
 
         let index = OldMachineTerm::var(Variable(1006200));
-        let indexed = pointer.offset_by_int32_elements(index.clone());
+        let indexed =
+            pointer.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
         let read = crate::kernel::eval::load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &indexed,

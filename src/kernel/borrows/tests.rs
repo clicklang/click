@@ -4381,7 +4381,7 @@ fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
         .assume_condition_field(
             crate::kernel::StoredConditionTerm::address_equal(
                 &alias.clone(),
-                &base.offset_by_elements(offset.clone(), 1),
+                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&offset), 1),
             ),
             true,
         )

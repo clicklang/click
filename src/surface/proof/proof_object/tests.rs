@@ -4502,7 +4502,10 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
         substitute_int32_variable_in_proposition(
             body,
             **var,
-            OldMachineTerm::var(available_variable),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(available_variable),
+            ),
         ),
     );
     let selected_implication = Proposition::Implies(
@@ -13402,7 +13405,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
             name: "marker".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(2),
+        crate::kernel::StoredMachineTerm::from(2),
     );
     let mut normalized_quantity_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {

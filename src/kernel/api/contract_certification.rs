@@ -3590,8 +3590,12 @@ mod shared_contract_operand_tests {
                 8,
                 RangeIndexKind::UInt64,
             );
-            let expected =
-                base.offset_by_typed_elements(OldMachineTerm::uint64_constant(bits), 8, true, true);
+            let expected = base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(bits)),
+                8,
+                true,
+                true,
+            );
             assert_eq!(range.start_pointer(), expected);
             assert_eq!(range.end_pointer(), expected);
         }

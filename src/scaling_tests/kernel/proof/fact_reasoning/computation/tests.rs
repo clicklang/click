@@ -556,8 +556,10 @@ fn stored_byte_order_uses_only_the_exact_cells() {
             StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::LessThan,
-                read(memory, left_address),
-                read(memory, right_address),
+                [
+                    crate::kernel::MachineOperandView::Old(&read(memory, left_address)),
+                    crate::kernel::MachineOperandView::Old(&read(memory, right_address)),
+                ],
             ),
             true,
         )

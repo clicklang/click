@@ -12,8 +12,10 @@ fn field_root_matching_work(fields: u64, unrelated: u64) -> usize {
             StoredConditionTerm::machine_compare(
                 MachineIntegerType::UInt32,
                 CompareRelation::Equal,
-                word(left),
-                word(right),
+                [
+                    crate::kernel::MachineOperandView::Old(&word(left)),
+                    crate::kernel::MachineOperandView::Old(&word(right)),
+                ],
             ),
             true,
         )
@@ -93,8 +95,10 @@ fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
         StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            left_word,
-            right_word,
+            [
+                crate::kernel::MachineOperandView::Old(&left_word),
+                crate::kernel::MachineOperandView::Old(&right_word),
+            ],
         ),
         true,
     ));

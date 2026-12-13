@@ -6028,8 +6028,10 @@ mod shared_wide_order_evidence_tests {
                         StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
-                            native(987001),
-                            native(987002),
+                            [
+                                crate::kernel::MachineOperandView::Old(&native(987001)),
+                                crate::kernel::MachineOperandView::Old(&native(987002)),
+                            ],
                         )
                     } else {
                         crate::kernel::IntegerComparisonOperator::LessEqual
@@ -6217,8 +6219,10 @@ mod shared_wide_order_evidence_tests {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    a.clone(),
-                    native,
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&native),
+                    ],
                 ),
                 true,
             );
@@ -6349,8 +6353,10 @@ mod contradiction_condition_order_tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    left.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {

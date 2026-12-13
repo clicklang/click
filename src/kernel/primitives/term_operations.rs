@@ -138,14 +138,29 @@ impl StoredConditionTerm {
         word64_alignment(operands)
     }
 
-    /// Construct the comparison at its written machine format, including each width's reductions.
+    /// Construct the comparison at its written machine format, including each
+    /// width's reductions. A pair of written words keeps the written
+    /// constructors; any shared operand takes the same width's view builder.
     pub(crate) fn machine_compare(
         format: MachineIntegerType,
         relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Self {
         use MachineIntegerType as Ty;
+        let [left, right] = operands;
+        let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) else {
+            return match format {
+                Ty::Int32 | Ty::UInt32 => Self::word32_compare_views(format, relation, operands),
+                Ty::Int64 | Ty::UInt64 if relation == CompareRelation::Equal => {
+                    Self::word64_equal_views(operands)
+                }
+                Ty::Int64 => Self::signed_word64_order_views(relation, left, right),
+                Ty::UInt64 => Self::unsigned_word64_order_views(relation, left, right),
+                _ => Self::machine_compare_views(format, relation, operands),
+            };
+        };
+        // TODO(M5-delete): the written pair keeps the old constructors.
+        let (left, right) = (left.clone(), right.clone());
         match format {
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int128 | Ty::UInt128 => {
                 Self::shared_machine_comparison(format, relation, left, right)
@@ -171,7 +186,14 @@ impl StoredConditionTerm {
             MachineOperandView::Old(right),
         ] = operands
         {
-            return Self::machine_compare(format, relation, left.clone(), right.clone());
+            return Self::machine_compare(
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
+            );
         }
         let arguments =
             operands.map(|operand| KernelTerm::retained_machine_operand(format, operand));
@@ -4776,8 +4798,8 @@ impl Address {
 
     /// Numeric LP64 reconstruction. This application is only an address;
     /// a complete C word carries its independent provenance beside it.
-    pub(crate) fn from_integer_address(bits: OldMachineTerm) -> Option<Self> {
-        if bits.uint64_as_const() == Some(0) {
+    pub(crate) fn from_integer_address(bits: MachineOperandView<'_>) -> Option<Self> {
+        if bits.uint64_constant() == Some(0) {
             return Some(Self::null());
         }
         RetainedUInt64::from_numeric_address_word(bits).map(Self::from_nonzero_word_address)
@@ -4801,7 +4823,9 @@ impl Address {
                 return Some(Self::from_nonzero_word_address(bits.clone()));
             }
         }
-        Self::from_integer_address(crate::kernel::spec::program_value_bitvector_term(value)?)
+        Self::from_integer_address(MachineOperandView::Old(
+            &crate::kernel::spec::program_value_bitvector_term(value)?,
+        ))
     }
 
     /// The address a `uint64` word names, valid by construction: null for
@@ -4945,7 +4969,10 @@ impl Address {
             && !other.base.is_possibly_empty_heap()
     }
     #[cfg(test)]
-    pub(in crate::kernel) fn offset_by_int32_elements(&self, elements: OldMachineTerm) -> Self {
+    pub(in crate::kernel) fn offset_by_int32_elements(
+        &self,
+        elements: MachineOperandView<'_>,
+    ) -> Self {
         self.offset_by_elements(elements, 4)
     }
 
@@ -4982,29 +5009,22 @@ impl Address {
 
     pub(in crate::kernel) fn offset_by_elements(
         &self,
-        elements: OldMachineTerm,
+        elements: MachineOperandView<'_>,
         byte_width: u32,
     ) -> Self {
-        self.with_offset(AddressOffset::add(
-            self.offset.clone(),
-            AddressOffset::scale_int32(elements, i64::from(byte_width)),
-        ))
+        self.offset_by_typed_elements(elements, byte_width, false, false)
     }
 
     pub(in crate::kernel) fn offset_by_typed_elements(
         &self,
-        elements: OldMachineTerm,
+        elements: MachineOperandView<'_>,
         byte_width: u32,
         unsigned: bool,
         wide: bool,
     ) -> Self {
         self.with_offset(AddressOffset::add(
             self.offset.clone(),
-            if wide {
-                AddressOffset::scale_int64(elements, i64::from(byte_width), unsigned)
-            } else {
-                AddressOffset::scale_int32(elements, i64::from(byte_width))
-            },
+            scaled_index_offset(elements, i64::from(byte_width), unsigned, wide),
         ))
     }
 
@@ -7168,4 +7188,73 @@ mod retained_value_acceptance_tests {
             }
         }
     }
+}
+
+/// The displacement of `elements` elements of `byte_width` bytes, read as a
+/// signed 32-bit index or, when `wide`, a 64-bit one (`unsigned` or signed).
+/// A literal index folds to its constant displacement, and a widened 32-bit
+/// index, alone or times a literal stride, keeps its exact 32-bit scale.
+fn scaled_index_offset(
+    elements: MachineOperandView<'_>,
+    byte_width: i64,
+    unsigned: bool,
+    wide: bool,
+) -> AddressOffset {
+    use MachineIntegerType::{Int32, Int64};
+    let root = match elements {
+        // TODO(M5-delete): a written word keeps the old smart scaling.
+        MachineOperandView::Old(word) if wide => {
+            return AddressOffset::scale_int64(word.clone(), byte_width, unsigned);
+        }
+        MachineOperandView::Old(word) => {
+            return AddressOffset::scale_int32(word.clone(), byte_width);
+        }
+        MachineOperandView::Shared(root) => root,
+    };
+    if let Some(offset) =
+        AddressOffset::fold_retained_literal_index(elements, byte_width, wide.then_some(unsigned))
+    {
+        return offset;
+    }
+    if !wide {
+        let index =
+            SharedMachineIntegerTerm::from_shared(Int32, root.with_machine_observation_type(Int32))
+                .expect("an int32 element index");
+        return AddressOffset::int32_scaled(index, byte_width);
+    }
+    if !unsigned {
+        if let Some((MachineCastSpelling::Int64From32, _, _, index)) = elements.cast()
+            && u32::try_from(byte_width).is_ok()
+        {
+            return scaled_index_offset(index, byte_width, false, false);
+        }
+        if let Some((Int64, MachineBinaryOp::Multiply, [left, right])) = elements.binary() {
+            for (index, stride) in [(left, right), (right, left)] {
+                if let (
+                    Some((MachineCastSpelling::Int64From32, _, _, index)),
+                    Some((Int64, stride)),
+                ) = (index.cast(), stride.written_literal_bits())
+                    && let Ok(stride) = u32::try_from(constant_i64(stride))
+                    && let Some(width) = i64::from(stride).checked_mul(byte_width)
+                    && u32::try_from(width).is_ok()
+                {
+                    return scaled_index_offset(index, width, false, false);
+                }
+            }
+        }
+    }
+    let constant = if unsigned {
+        elements
+            .uint64_constant()
+            .and_then(|value| i64::try_from(value).ok())
+    } else {
+        elements.int64_constant()
+    };
+    if let Some(value) = constant.and_then(|value| value.checked_mul(byte_width)) {
+        return AddressOffset::constant(value);
+    }
+    let index =
+        SharedMachineIntegerTerm::from_shared(Int64, root.with_machine_observation_type(Int64))
+            .expect("an int64 element index");
+    AddressOffset::int64_scaled(index, byte_width, unsigned)
 }

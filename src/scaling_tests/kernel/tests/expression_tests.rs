@@ -421,8 +421,10 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
                 StoredConditionTerm::machine_compare(
                     width,
                     CompareRelation::Equal,
-                    OldMachineTerm::var(divisor),
-                    zero,
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(divisor)),
+                        crate::kernel::MachineOperandView::Old(&zero),
+                    ],
                 ),
                 true,
             );

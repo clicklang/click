@@ -2954,8 +2954,10 @@ mod tests {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        native.clone(),
-                        bound.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&native),
+                            crate::kernel::MachineOperandView::Old(&bound),
+                        ],
                     ),
                     true,
                 );
@@ -4112,7 +4114,12 @@ mod integer_reflexivity_tests {
             let accumulator = Variable(seed);
             let item = Variable(seed + 1);
             let pointer = Address::new("listed-fold".into(), AddressOffset::constant(0))
-                .offset_by_typed_elements(OldMachineTerm::var(item), 4, false, false);
+                .offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(item)),
+                    4,
+                    false,
+                    false,
+                );
             integer_fold(
                 int32_index(),
                 accumulator,

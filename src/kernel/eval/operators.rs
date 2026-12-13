@@ -65,29 +65,6 @@ fn folded_word(
     )
 }
 
-/// The comparison `left relation right` at `format` over operand views, with
-/// the reductions `StoredConditionTerm::machine_compare` applies at each
-/// width.
-pub(super) fn compare_views(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [MachineOperandView<'_>; 2],
-) -> StoredConditionTerm {
-    use MachineIntegerType as Ty;
-    let [left, right] = operands;
-    match format {
-        Ty::Int32 | Ty::UInt32 => {
-            StoredConditionTerm::word32_compare_views(format, relation, operands)
-        }
-        Ty::Int64 | Ty::UInt64 if relation == CompareRelation::Equal => {
-            StoredConditionTerm::word64_equal_views(operands)
-        }
-        Ty::Int64 => StoredConditionTerm::signed_word64_order_views(relation, left, right),
-        Ty::UInt64 => StoredConditionTerm::unsigned_word64_order_views(relation, left, right),
-        _ => StoredConditionTerm::machine_compare_views(format, relation, operands),
-    }
-}
-
 /// Whether `left op right` overflows `format`, decided for two literals as
 /// `StoredConditionTerm::machine_overflows` decides it.
 fn overflow_condition(
@@ -227,7 +204,7 @@ fn signed_arithmetic_obligations_keep_the_original_operands_when_a_fact_proves_t
     let two = int32_literal(2);
     let unknown = PureFactContext::new().retaining_written_statement_domains();
     let known = unknown.clone().assume_condition(
-        compare_views(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [&x, &int32_literal(7)].map(MachineOperandView::Shared),
@@ -3490,9 +3467,12 @@ impl PointerIndex {
                 MachineOperandView::Shared(root).retain(MachineIntegerType::Int32),
                 byte_width,
             ),
-            Self::Wide(word, unsigned) => {
-                address.offset_by_typed_elements(word.clone(), byte_width, *unsigned, true)
-            }
+            Self::Wide(word, unsigned) => address.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&word),
+                byte_width,
+                *unsigned,
+                true,
+            ),
         }
     }
 }
@@ -3682,9 +3662,12 @@ fn pointer_offset_by_elements_paths(
         pointer.clone()
     } else {
         match offset {
-            MachineOperandView::Old(offset) => {
-                pointer.offset_by_typed_elements(offset.clone(), byte_width, unsigned, wide)
-            }
+            MachineOperandView::Old(offset) => pointer.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&offset),
+                byte_width,
+                unsigned,
+                wide,
+            ),
             MachineOperandView::Shared(_) => pointer
                 .offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width),
         }
@@ -5840,7 +5823,7 @@ fn retained_uint64_shift_count(
             },
             u128::from(bound),
         );
-        let condition = compare_views(
+        let condition = StoredConditionTerm::machine_compare(
             check_format,
             relation,
             [
@@ -5978,7 +5961,7 @@ fn apply_program_int32_with_valid_shift_count(
             apply_valid_count,
         );
     }
-    let negative_count = compare_views(
+    let negative_count = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::LessThan,
         [
@@ -6059,7 +6042,7 @@ fn apply_program_int32_with_valid_wide_shift_count(
         );
     }
 
-    let negative_count = compare_views(
+    let negative_count = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int64,
         CompareRelation::LessThan,
         [
@@ -6097,7 +6080,7 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        compare_views(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterEqual,
             [
@@ -6109,7 +6092,7 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
             ],
         )
     } else {
-        compare_views(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::Int64,
             CompareRelation::GreaterEqual,
             [
@@ -6155,7 +6138,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        compare_views(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt32,
             CompareRelation::GreaterEqual,
             [
@@ -6167,7 +6150,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
             ],
         )
     } else {
-        compare_views(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             [
@@ -6199,7 +6182,7 @@ fn apply_program_int32_shift_left_valid_count(
     assumptions: &PureFactContext,
     unsigned_count: bool,
 ) -> Vec<ExpressionPath> {
-    let negative_left = compare_views(
+    let negative_left = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::LessThan,
         [
@@ -7823,7 +7806,9 @@ mod held_range_scaling_tests {
                         .assume_proposition(owner_of(&Address::symbolic(Variable(992_100 + index))))
                 })
                 .assume_proposition(owner_of(&base));
-            let pointer = base.offset_by_int32_elements(OldMachineTerm::constant(1));
+            let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::constant(1),
+            ));
             HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(0));
             let (inside, work) = crate::instrumentation::measure_deterministic_work(|| {
                 matches!(
@@ -7971,7 +7956,12 @@ mod pointer_index_root_tests {
             for byte_width in [1, 4] {
                 assert_eq!(
                     PointerIndex::Int32(root.clone()).offset_address(&base, byte_width),
-                    base.offset_by_typed_elements(written.clone(), byte_width, false, false),
+                    base.offset_by_typed_elements(
+                        crate::kernel::MachineOperandView::Old(&written),
+                        byte_width,
+                        false,
+                        false
+                    ),
                     "{source:?} at {byte_width}"
                 );
             }

@@ -1252,7 +1252,9 @@ impl EqualityGraph {
             } else {
                 index.clone()
             };
-            return self.address_class(&base.offset_by_elements(index, width));
+            return self.address_class(
+                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), width),
+            );
         }
         let V::Shared(index) = index else {
             unreachable!()
@@ -4389,7 +4391,7 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_101));
         let index = OldMachineTerm::var(Variable(999_102));
-        let address = base.offset_by_elements(index, 4);
+        let address = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));
         assert!(graph.pointer_at_base(&base, &unrelated).is_none());
@@ -4403,9 +4405,19 @@ mod tests {
             AddressOffset::scale_int32(index(999_400), 1),
         );
         let mixed = bytes
-            .offset_by_typed_elements(index(999_401), 1, true, true)
-            .offset_by_elements(index(999_402), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_403), 1, true, true);
+            .offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index(999_401)),
+                1,
+                true,
+                true,
+            )
+            .offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_402)), 1);
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_403)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&mixed.offset, &wide.offset));
         assert_eq!(
             graph.pointer_at_base_with_wide_index(&mixed, &bytes),
@@ -4418,8 +4430,14 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_300));
         let bytes = Address::symbolic(Variable(999_301));
-        let computed = base.offset_by_elements(index(999_302), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_303), 1, true, true);
+        let computed =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_302)), 1);
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_303)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&computed.offset, &wide.offset));
         assert!(!graph.are_equal(&computed, &wide));
         assert!(
@@ -4899,7 +4917,8 @@ mod tests {
         let read = named_read.as_loaded_value().expect("a typed pointer read");
         assert_eq!(read.defining_address, p);
         assert_eq!(read.displacement, AddressOffset::constant(0));
-        let scalar_indexed_address = p.offset_by_elements(cell_bits, 8);
+        let scalar_indexed_address =
+            p.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(scalar_indexed_address.as_loaded_value().is_none());
         assert_ne!(scalar_indexed_address, named_read);
         assert_ne!(scalar_indexed_address, from_p);
@@ -5323,7 +5342,8 @@ mod tests {
         ));
         // Arithmetic resemblance supplies no read identity: an address
         // indexed by the cell's scalar is not the read.
-        let scalar_indexed = base.offset_by_elements(cell_bits, 8);
+        let scalar_indexed =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(!graph.are_equal(
             &scalar_indexed.offset_by_bytes(24),
             &model.offset_by_bytes(24)

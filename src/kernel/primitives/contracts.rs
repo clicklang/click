@@ -3655,10 +3655,16 @@ impl MemoryRange {
         let base = pointer.with_offset(base_offset);
         let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
-            RangeIndexKind::Int32 => base.offset_by_elements(index, element_width),
-            RangeIndexKind::UInt64 => {
-                base.offset_by_typed_elements(index, element_width, true, true)
-            }
+            RangeIndexKind::Int32 => base.offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+            ),
+            RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+                true,
+                true,
+            ),
         };
         if &reconstructed != pointer {
             return None;
@@ -4444,10 +4450,16 @@ pub(crate) fn range_element_address(
         MachineOperandView::Shared(root) => root,
         MachineOperandView::Old(input) => {
             return match kind {
-                RangeIndexKind::Int32 => base.offset_by_elements(input.clone(), element_width),
-                RangeIndexKind::UInt64 => {
-                    base.offset_by_typed_elements(input.clone(), element_width, true, true)
-                }
+                RangeIndexKind::Int32 => base.offset_by_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                ),
+                RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                    true,
+                    true,
+                ),
             };
         }
     };
@@ -5459,7 +5471,12 @@ mod guarded_quantified_cell_tests {
 
     /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
-        base.offset_by_typed_elements(OldMachineTerm::var(index()), 1, true, true)
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            1,
+            true,
+            true,
+        )
     }
 
     fn parameter() -> Address {
@@ -5556,7 +5573,10 @@ mod guarded_quantified_cell_tests {
             }
         }
 
-        let moving_cell = cell.offset_by_elements(OldMachineTerm::var(index()), 8);
+        let moving_cell = cell.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            8,
+        );
         let read =
             KernelTerm::scalar_read_descriptor(format, &point.for_exact_read(), &moving_cell, kind)
                 .unwrap();

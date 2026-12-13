@@ -960,7 +960,8 @@ mod wide_range_reader_tests {
             OldMachineTerm::var(Variable(984_301)),
             OldMachineTerm::var(Variable(984_302)),
         );
-        let signed_access = base.offset_by_elements(signed_index, 4);
+        let signed_access =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&signed_index), 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());
         assert!(!range_structurally_covers_allocation(
             &wide,
@@ -1044,7 +1045,7 @@ mod separated_range_frame_tests {
         let initial = SymbolicMemory::new();
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
-            data.offset_by_elements(actual_index, 4),
+            data.offset_by_elements(crate::kernel::MachineOperandView::Old(&actual_index), 4),
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         (

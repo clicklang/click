@@ -241,9 +241,10 @@ impl IteratedMemory {
 
     /// The address of the guard cell at `index`.
     pub(crate) fn guard_cell(&self, index: &OldMachineTerm) -> Address {
-        self.guard
-            .base
-            .offset_by_elements(index.clone(), self.guard.cell_width)
+        self.guard.base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&index),
+            self.guard.cell_width,
+        )
     }
 
     /// The guard cells of every index in the range.

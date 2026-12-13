@@ -98,8 +98,10 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
         StoredConditionTerm::machine_compare(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            left,
-            right,
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         )
     };
     let work = [4_u64, 16, 64].map(|count| {

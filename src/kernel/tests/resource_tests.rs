@@ -2906,7 +2906,7 @@ fn resource_common_descendant_visits_only_branch_local_changes() {
             name: "mergeable".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(2),
+        crate::kernel::StoredMachineTerm::from(2),
     );
     let left = root
         .clone()
@@ -5500,7 +5500,7 @@ fn owned_pieces_over_displaced_bases_rejoin_where_they_abut() {
         .unchecked_with_facts([
             own(&x, constant(0), i.clone()),
             own(
-                &x.offset_by_int32_elements(i.clone()),
+                &x.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&i)),
                 constant(0),
                 constant(1),
             ),
@@ -5581,7 +5581,7 @@ fn owned_pieces_over_displaced_bases_that_may_not_abut_stay_apart() {
         [
             own(&x, constant(0), OldMachineTerm::add(i.clone(), constant(1))),
             own(
-                &x.offset_by_int32_elements(i.clone()),
+                &x.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&i)),
                 constant(1),
                 constant(2),
             ),
@@ -6465,7 +6465,10 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
     );
     let required = MemoryRange::new_wide(
         base.offset_by_typed_elements(
-            OldMachineTerm::uint64_subtract(whole.clone(), taken.clone()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                whole.clone(),
+                taken.clone(),
+            )),
             4,
             true,
             true,
@@ -6494,7 +6497,12 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
     );
     assert!(!covers(&available, &required, &only_count));
     let offset_suffix = MemoryRange::new_wide(
-        base.offset_by_typed_elements(taken.clone(), 4, true, true),
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&taken),
+            4,
+            true,
+            true,
+        ),
         OldMachineTerm::uint64_constant(0),
         OldMachineTerm::uint64_subtract(whole.clone(), taken.clone()),
         4,
@@ -6525,7 +6533,12 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
     );
     assert!(!covers(&available, &wrong_count, &facts));
     let wrapped = MemoryRange::new_wide(
-        base.offset_by_typed_elements(OldMachineTerm::uint64_constant(u64::MAX), 4, true, true),
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX)),
+            4,
+            true,
+            true,
+        ),
         OldMachineTerm::uint64_constant(0),
         OldMachineTerm::uint64_constant(2),
         4,
@@ -6538,7 +6551,12 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
         4,
     );
     let part = MemoryRange::new_wide(
-        base.offset_by_typed_elements(OldMachineTerm::uint64_constant(1), 4, true, true),
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+            4,
+            true,
+            true,
+        ),
         OldMachineTerm::uint64_constant(0),
         OldMachineTerm::uint64_constant(2),
         4,
@@ -6934,7 +6952,12 @@ fn native_range_coverage_checks_complete_signed_observations() {
         (index.clone(), false),
         (index.clone(), true),
     ] {
-        let selected = base.offset_by_typed_elements(observation, 4, wide, wide);
+        let selected = base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&observation),
+            4,
+            wide,
+            wide,
+        );
         assert!(access_facts.pointer_access_in_wide_range(&selected, 4, &available));
         assert!(!PureFactContext::new().pointer_access_in_wide_range(&selected, 4, &available));
     }
@@ -6990,7 +7013,10 @@ fn native_owned_fragments_supply_indexed_writes() {
     }
     let facts = PureFactContext::new();
     for index in 0..3 {
-        let pointer = base.offset_by_elements(OldMachineTerm::constant(index), 4);
+        let pointer = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
+            4,
+        );
         assert_eq!(
             resources.memory_write_range(&pointer, 4, &facts).cloned(),
             Some(range(index as u64, index as u64 + 1))
@@ -7006,7 +7032,10 @@ fn native_owned_fragments_supply_indexed_writes() {
             .expect("all three owned fragments cover the complete request");
         assert!(remaining.facts().is_empty());
     }
-    let outside = base.offset_by_elements(OldMachineTerm::constant(3), 4);
+    let outside = base.offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
+        4,
+    );
     assert!(resources.memory_write_range(&outside, 4, &facts).is_none());
     let viewed = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::View(Resource::Memory(range(0, 3))));

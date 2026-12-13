@@ -990,12 +990,7 @@ fn root_formed_algebraic_call_arguments_import_and_connect_without_export() {
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         Proposition::condition_is(
-            StoredConditionTerm::machine_compare(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                call,
-                OldMachineTerm::constant(0),
-            ),
+            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, CompareRelation::Equal, [crate::kernel::MachineOperandView::Old(&call), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))]),
             true,
         )
     };

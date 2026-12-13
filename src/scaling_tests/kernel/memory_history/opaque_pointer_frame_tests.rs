@@ -225,7 +225,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             LoadKind::Bits64,
         );
         let value = Pointer::from_read(
-            Address::from_integer_address(bits.clone())
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
                 .expect("test value reconstructs a numeric address"),
             ProgramType::VoidPointer,
             &before,
@@ -420,8 +420,10 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
         // This is the actual read producer, not a warm-up of the query:
         // its provenance names the pre-observation version of the word.
         let value = Pointer::from_read(
-            Address::from_integer_address(OldMachineTerm::uint64_constant(8))
-                .expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::uint64_constant(8),
+            ))
+            .expect("test value reconstructs a numeric address"),
             ProgramType::Int32Pointer,
             &before,
             &field,

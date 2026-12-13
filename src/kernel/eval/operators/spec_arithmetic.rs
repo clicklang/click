@@ -86,7 +86,7 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
         if division == SpecDivision::CDefined {
             let zero = KernelTerm::machine_word(format, 0);
             domain.push(Proposition::condition_is(
-                compare_views(
+                StoredConditionTerm::machine_compare(
                     format,
                     crate::kernel::CompareRelation::Equal,
                     [
@@ -352,7 +352,7 @@ fn apply_spec_shift_with_count_width(
         }
     };
     if !unsigned_count {
-        require_false(compare_views(
+        require_false(StoredConditionTerm::machine_compare(
             count_format,
             crate::kernel::CompareRelation::LessThan,
             [
@@ -361,7 +361,7 @@ fn apply_spec_shift_with_count_width(
             ],
         ));
     }
-    require_false(compare_views(
+    require_false(StoredConditionTerm::machine_compare(
         count_format,
         crate::kernel::CompareRelation::GreaterEqual,
         [
@@ -384,7 +384,7 @@ fn apply_spec_shift_with_count_width(
     };
     if op == MachineBinaryOp::ShiftLeft && matches!(width, ScalarWidth::Int32 | ScalarWidth::Int64)
     {
-        require_false(compare_views(
+        require_false(StoredConditionTerm::machine_compare(
             width.format(),
             crate::kernel::CompareRelation::LessThan,
             [

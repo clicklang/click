@@ -650,12 +650,14 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         crate::kernel::StoredConditionTerm::machine_compare(
             M::UInt8,
             crate::kernel::CompareRelation::LessEqual,
-            OldMachineTerm::literal_word(M::UInt8, 48),
-            OldMachineTerm::ClickFunctionApplication {
-                name: "decimal_digit".into(),
-                arguments: vec![PureFunctionArgument::SharedMachine(index)],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            },
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::literal_word(M::UInt8, 48)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::ClickFunctionApplication {
+                    name: "decimal_digit".into(),
+                    arguments: vec![PureFunctionArgument::SharedMachine(index)],
+                    declared: crate::kernel::DeclaredResultType::int32(),
+                }),
+            ],
         )
     };
     let premise = bound(observed);

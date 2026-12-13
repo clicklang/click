@@ -362,7 +362,7 @@ mod tests {
         let (left, right) = terms();
         let entry = PureFactContext::new().retaining_written_statement_domains();
         let known = entry.clone().assume_condition(
-            compare_views(
+            StoredConditionTerm::machine_compare(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 views(&right, &int32_literal(2)),
@@ -429,7 +429,11 @@ mod tests {
             let zero = KernelTerm::machine_word(format, 0);
             let defined = Proposition::And(
                 Box::new(Proposition::condition_is(
-                    compare_views(format, CompareRelation::Equal, views(&right, &zero)),
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        CompareRelation::Equal,
+                        views(&right, &zero),
+                    ),
                     false,
                 )),
                 Box::new(exclusion.clone()),

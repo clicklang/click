@@ -2838,8 +2838,10 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        expression.clone(),
-                        right.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&expression),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
                     ),
                     truth,
                 );

@@ -58,7 +58,7 @@ fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
                 true,
             )
     };
-    let at_j = base.offset_by_elements(j.clone(), 4);
+    let at_j = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&j), 4);
     let within = |pointer: &Address, bytes: u32, owned: &[MemoryRange], facts: &PureFactContext| {
         storage_write_within_owned_footprint(pointer, bytes, owned, facts)
     };

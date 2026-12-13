@@ -2137,8 +2137,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     StoredConditionTerm::machine_compare(
                         machine.ty(),
                         CompareRelation::Equal,
-                        machine.value().clone(),
-                        constant,
+                        [
+                            crate::kernel::MachineOperandView::Old(&machine.value().clone()),
+                            crate::kernel::MachineOperandView::Old(&constant),
+                        ],
                     )
                     .producer_view(),
                 ) == Some(false)

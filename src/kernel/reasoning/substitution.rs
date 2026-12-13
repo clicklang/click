@@ -6660,8 +6660,10 @@ mod machine_integer_substitution_tests {
                 StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    read(pointer),
-                    value.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&read(pointer)),
+                        crate::kernel::MachineOperandView::Old(&value),
+                    ],
                 ),
                 true,
             )

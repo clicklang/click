@@ -17,7 +17,8 @@ fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
             );
         }
         let bits = OldMachineTerm::var(Variable(960_004));
-        let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
+        let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+            .expect("numeric test address");
         assert!(graph.are_uint64_equal(&raw_address(&decoded), &bits));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {

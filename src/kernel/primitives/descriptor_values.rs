@@ -1172,7 +1172,35 @@ impl RetainedUInt64 {
     /// A numeric address can preserve a raw load name without selecting any read.
     /// Keep this spelling at the address boundary; general scalar admission
     /// still requires a registered read producer for reserved names.
-    pub(in crate::kernel) fn from_numeric_address_word(word: OldMachineTerm) -> Option<Self> {
+    pub(in crate::kernel) fn from_numeric_address_word(
+        word: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        let root = match word {
+            // TODO(M5-delete): a written word keeps its old admission.
+            MachineOperandView::Old(word) => {
+                return Self::from_numeric_address_old_word(word.clone());
+            }
+            MachineOperandView::Shared(root) => {
+                root.with_machine_observation_type(MachineIntegerType::UInt64)
+            }
+        };
+        if matches!(
+            root.node(),
+            KernelTermNode::MachineBinary {
+                format: MachineIntegerType::UInt64,
+                operator: MachineBinaryOp::Add,
+                ..
+            }
+        ) {
+            return match RetainedArithmeticWord::from_numeric_address_addition(root) {
+                Ok(address) => Some(Self(WideWordProducer::Arithmetic(address))),
+                Err(root) => Self::from_operator_result(root).ok(),
+            };
+        }
+        Self::from_operator_result(root).ok()
+    }
+
+    fn from_numeric_address_old_word(word: OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::RetainedVariable(variable) = &word
             && crate::kernel::is_load_variable(variable.variable())
         {
@@ -3311,8 +3339,10 @@ impl StoredConditionTerm {
             Self::machine_compare(
                 format,
                 relation,
-                left.term(format).into_owned(),
-                right.term(format).into_owned(),
+                [
+                    crate::kernel::MachineOperandView::Old(&left.term(format).into_owned()),
+                    crate::kernel::MachineOperandView::Old(&right.term(format).into_owned()),
+                ],
             )
         })
     }
@@ -5151,10 +5181,13 @@ mod checked_uint64_constructor_tests {
             panic!("UInt64 admission");
         };
         assert_eq!(value.written_read().unwrap().identity(), read.identity());
-        let decoded = Address::from_integer_address(word).unwrap();
+        let decoded =
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word)).unwrap();
         assert_eq!(decoded, Address::from_registered_word_address(value));
         assert_eq!(
-            Address::from_integer_address(OldMachineTerm::uint64_constant(0)),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::uint64_constant(0)
+            )),
             Some(Address::null())
         );
         let float_read = KernelMemoryRead::at(site, &address).written_read(LoadKind::Float64);
@@ -5163,7 +5196,10 @@ mod checked_uint64_constructor_tests {
             crate::kernel::uint64(unsupported.clone()),
             Err(unsupported.clone())
         );
-        assert!(Address::from_integer_address(unsupported).is_none());
+        assert!(
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&unsupported))
+                .is_none()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -5178,7 +5214,8 @@ mod checked_uint64_constructor_tests {
         assert_eq!(crate::kernel::uint64(word.clone()), Err(word.clone()));
 
         let exports = KernelTermExport::machine_export_count();
-        let decoded = Address::from_integer_address(word.clone()).expect("raw numeric address");
+        let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+            .expect("raw numeric address");
         let root = KernelTerm::integer_pointer_word(&decoded);
         let operand = MachineOperandView::Shared(&root);
         assert_eq!(operand.variable(), Some(&variable));
@@ -5204,8 +5241,10 @@ mod checked_uint64_constructor_tests {
         );
         for root in [variable_add, zero] {
             let value = RetainedUInt64::from_written_operator(root.clone()).unwrap();
-            let legacy =
-                Address::from_integer_address(value.export_written_word().unwrap()).unwrap();
+            let legacy = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &value.export_written_word().unwrap(),
+            ))
+            .unwrap();
             let exports = KernelTermExport::machine_export_count();
             let actual = Address::from_numeric_program_word(&ProgramValue::UInt64(value)).unwrap();
             assert_eq!(actual, legacy);
