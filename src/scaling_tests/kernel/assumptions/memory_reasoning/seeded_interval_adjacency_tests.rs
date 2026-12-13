@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, stored};
 
 #[test]
 fn materialized_run_adjacency_preserves_holes_and_scales() {
@@ -42,7 +43,7 @@ fn materialized_run_adjacency_preserves_holes_and_scales() {
                     point: Default::default(),
                     memory,
                     base: base.clone(),
-                    bytes: crate::kernel::StoredMachineTerm::from(size + 1),
+                    bytes: stored(int32_literal(size + 1)),
                     wide: false,
                 };
                 let derivation = crate::kernel::search::ProofSearch::derive_atomic_proposition(

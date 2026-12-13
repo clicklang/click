@@ -5976,7 +5976,7 @@ impl RewrittenScalarRead {
 
     pub(in crate::kernel) fn operand(self, format: MachineIntegerType) -> KernelTerm {
         match self {
-            Self::Cell(cell, kind) => cell.scalar_operand(format, kind),
+            Self::Cell(cell, kind) => cell.selected_scalar_operand(format, kind),
             Self::Value(value) => {
                 KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
             }

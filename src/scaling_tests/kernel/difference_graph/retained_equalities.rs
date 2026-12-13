@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::int32_var;
 #[test]
 fn retained_equality_aliases_reuse_one_coordinate_across_growing_prefixes() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
@@ -15,7 +16,7 @@ fn retained_equality_aliases_reuse_one_coordinate_across_growing_prefixes() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut root =
                 KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993251));
-            let y = OldMachineTerm::var(Variable(993252));
+            let y = int32_var(Variable(993252));
             let mut facts = DifferenceGraph::new();
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -28,7 +29,7 @@ fn retained_equality_aliases_reuse_one_coordinate_across_growing_prefixes() {
                     let alias = condition_for_operand_views(
                         format,
                         CompareRelation::Equal,
-                        [V::Shared(&root), V::Old(&y)],
+                        [V::Shared(&root), V::Shared(&y)],
                     );
                     assert_eq!(facts.decide_stored(&alias), None);
                     facts.assume_stored_condition(&alias, true);

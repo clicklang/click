@@ -4472,11 +4472,18 @@ impl<'a> TermRewrite<'a> {
         source: crate::kernel::MachineIntegerType,
         destination: crate::kernel::MachineIntegerType,
     ) -> Option<OldMachineTerm> {
-        let (bounds, carrier) =
-            crate::kernel::assumptions::narrowed_cast_identity(rewritten, source, destination)?;
+        let (bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+            crate::kernel::MachineOperandView::Old(rewritten),
+            source,
+            destination,
+        )?;
+        let carrier = crate::kernel::assumptions::narrowed_cast_written_carrier(rewritten, source);
         if let Some(collected) = &mut self.collected_conditions {
-            let (original_bounds, _) =
-                crate::kernel::assumptions::narrowed_cast_identity(original, source, destination)?;
+            let (original_bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+                crate::kernel::MachineOperandView::Old(original),
+                source,
+                destination,
+            )?;
             collected.extend(
                 original_bounds
                     .into_iter()
@@ -4490,8 +4497,11 @@ impl<'a> TermRewrite<'a> {
             return None;
         }
         self.conditions?;
-        let (original_bounds, _) =
-            crate::kernel::assumptions::narrowed_cast_identity(original, source, destination)?;
+        let (original_bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+            crate::kernel::MachineOperandView::Old(original),
+            source,
+            destination,
+        )?;
         let holds = |condition: &StoredConditionTerm| {
             crate::instrumentation::record_deterministic_work(1);
             self.exact_guard_value(condition) == Some(true)
@@ -6174,6 +6184,13 @@ impl<'a> TermRewrite<'a> {
                     } else if let Some(result) =
                         crate::kernel::wrap_exact_machine_value(format, rewritten)
                     {
+                        // TODO(M5-delete): this fallback only refuses. A rewrite that
+                        // yields a value rewraps its root above; the fallback and
+                        // `bits()` go with V's engine.
+                        assert!(
+                            !cfg!(test),
+                            "a rewritten integer value retains its shared root"
+                        );
                         result
                     } else {
                         self.unsupported_integer_scope = true;

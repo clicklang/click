@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, integer_observation, word_call};
 use crate::kernel::{
     IntegerTerm, KernelTerm, KernelType, MachineBinaryOp, ProgramType, SharedMachineIntegerTerm,
     Variable,
@@ -12,11 +13,8 @@ fn conversion_root_queries_retain_shared_prefixes() {
         let ty = MachineIntegerType::Int32;
         let mut term =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982100));
-        let narrow = IntegerTerm::from_machine(
-            MachineIntegerType::Int8,
-            OldMachineTerm::var(Variable(982101)),
-        )
-        .unwrap();
+        let narrow =
+            integer_observation(MachineIntegerType::Int8, int32_var(Variable(982101))).unwrap();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
                 term = KernelTerm::arithmetic_binary(
@@ -59,12 +57,13 @@ fn cast_rule_keeps_shared_operand_prefixes() {
             let _session = crate::kernel::VerificationSession::enter();
             let mut term =
                 KernelTerm::variable(KernelType::Program(source.program_type()), Variable(982107));
-            let opaque = IntegerTerm::from_machine(
+            let opaque = integer_observation(
                 source,
-                OldMachineTerm::PureFunctionApplication {
-                    name: "cast_opaque_word".to_string(),
-                    arguments: vec![OldMachineTerm::var(Variable(982108))],
-                },
+                word_call(
+                    MachineIntegerType::Int32,
+                    "cast_opaque_word",
+                    vec![int32_var(Variable(982108))],
+                ),
             )
             .unwrap();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -213,7 +213,12 @@ impl PureFactContext {
         let mut upper: Option<(i64, IndexedSignedOrderBoundEvidence)> = None;
         for source in self
             .checked_order_bounds
-            .constant_evidence_sources(&OldMachineTerm::var(variable))
+            .constant_evidence_sources(MachineOperandView::Shared(
+                &crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                    variable,
+                ),
+            ))
             .into_iter()
             .flatten()
         {
@@ -1042,8 +1047,11 @@ impl PureFactContext {
         let (format, operator, [left, right]) = condition.float_comparison()?;
         let (left, right) = (left.written_operand()?, right.written_operand()?);
         if left != right
-            && !super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                left, right, self,
+            // TODO(M5-delete): float comparison operands are read as written words.
+            && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+                self,
             )
         {
             return None;
@@ -2871,7 +2879,9 @@ impl PureFactContext {
             return false;
         };
         let term = OldMachineTerm::var(variable);
-        let Some((lower, upper)) = self.indexed_constant_interval(&term) else {
+        let Some((lower, upper)) = self
+            .indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&term), false)
+        else {
             return false;
         };
         let (lower, upper) =

@@ -2746,30 +2746,15 @@ fn substituted_range_span(
     let (Int32, Subtract, endpoints) = count.binary()? else {
         return None;
     };
-    let substitute = |term: &OldMachineTerm| {
-        crate::kernel::reasoning::substitute_bitvector_variable(term, from, to)
-    };
-    if let [Old(end), Old(start)] = endpoints {
-        let count = binary_node!(Int32, Subtract, substitute(end), substitute(start));
-        return Some(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            match width {
-                Some(width) => {
-                    binary_node!(Int32, Multiply, count, width.literal()?)
-                }
-                None => count,
-            },
-        ));
-    }
     let endpoints = endpoints.map(|endpoint| {
         let word = match endpoint {
-            Old(term) => StoredMachineTerm::from_written_word(Int32, substitute(term)),
-            Shared(root) => crate::kernel::reasoning::substitute_bitvector_variable_in_word(
-                &StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint"),
-                from,
-                to,
-            ),
+            // TODO(M5-delete): a rootless byte count's endpoints (S).
+            Old(term) => StoredMachineTerm::from_written_word(Int32, term.clone()),
+            Shared(root) => {
+                StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint")
+            }
         };
+        let word = crate::kernel::reasoning::substitute_bitvector_variable_in_word(&word, from, to);
         word.root().cloned().unwrap_or_else(|| {
             KernelTermImport::for_exact_field_inputs().machine(Int32, word.old_form())
         })
@@ -4242,7 +4227,7 @@ mod integer_equality_fact_index_tests {
                 assert_eq!(
                     facts
                         .assumptions()
-                        .signed_order_bound_entries(&measure)
+                        .signed_order_bound_views(MachineOperandView::Old(&measure))
                         .count(),
                     1
                 );

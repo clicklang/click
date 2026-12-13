@@ -43,7 +43,7 @@ impl PureFactContext {
         let right_key = key(MachineOperandView::Old(right));
         let separated = |endpoint: &OldMachineTerm| {
             self.signed_order_bounds
-                .get(endpoint)
+                .get_operand(MachineOperandView::Old(endpoint))
                 .is_some_and(|bounds| {
                     bounds.operand_keys().any(|(lower, upper, strict, _)| {
                         strict
@@ -251,7 +251,9 @@ impl PureFactContext {
         // costs one lookup, not the filing of the fact set the walk reads.
         let has_unsigned_bound = self
             .uint32_order_bounds
-            .get(&crate::kernel::eval::canonical_term(term))
+            .get_operand(MachineOperandView::Old(
+                &crate::kernel::eval::canonical_term(term),
+            ))
             .is_some_and(|bounds| bounds.operand_keys().any(|(_, _, _, below)| below));
         let target = OldMachineTerm::constant(target);
         has_unsigned_bound
@@ -646,7 +648,10 @@ impl PureFactContext {
                     );
                 }
 
-                if let Some(equal) = self.exact_signed_intervals_equal(&left, &right) {
+                if let Some(equal) = self.exact_signed_intervals_equal_views(
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ) {
                     return Some(equal);
                 }
 

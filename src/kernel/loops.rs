@@ -8610,8 +8610,10 @@ fn run_slots_clear_of_loop_summaries(
             // This run optimization uses signed intervals. A native summary
             // falls back to forgetting the run rather than reading its low word.
             let (start, end) = range.int32_bounds()?;
-            let (start_low, _) = assumptions.signed_interval(start)?;
-            let (_, end_high) = assumptions.signed_interval(end)?;
+            let (start_low, _) =
+                assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(start))?;
+            let (_, end_high) =
+                assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(end))?;
             let clamp = |value: i64| value.clamp(0, i64::from(count)) as u32;
             let mut missed = IndexIntervals::default();
             missed.insert_range(0, clamp(start_low));

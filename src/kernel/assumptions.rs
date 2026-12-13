@@ -149,8 +149,6 @@ pub(in crate::kernel) mod exact_propagation;
 pub(in crate::kernel) mod observation_comparisons;
 pub(in crate::kernel) mod retained_order_bounds;
 pub(in crate::kernel) mod shared_condition_variables;
-#[cfg(test)]
-pub(in crate::kernel) mod test_terms;
 pub(in crate::kernel) mod variable_chains;
 use super::equality_graph::EqualityGraph;
 #[cfg(test)]
@@ -163,8 +161,10 @@ use super::machine_integer::definedness::{
 };
 pub(in crate::kernel) use condition_reasoning::cancel_common_offset_addends;
 
-pub(in crate::kernel) use condition_reasoning::narrowed_cast_identity;
 pub(in crate::kernel) use condition_reasoning::order_view_at_format;
+pub(in crate::kernel) use condition_reasoning::{
+    narrowed_cast_identity, narrowed_cast_written_carrier,
+};
 
 mod separation_classes;
 pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
@@ -14185,7 +14185,7 @@ mod integer_observation_tests {
         );
         let facts = PureFactContext::new().assume_proposition(source.clone());
         assert_eq!(
-            facts.signed_interval_past_exclusions(&x),
+            facts.signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Old(&x)),
             Some((-2147483647, 2147483647))
         );
         let overflow =
@@ -14206,7 +14206,9 @@ mod integer_observation_tests {
             );
         }
         assert_eq!(
-            PureFactContext::new().signed_interval_past_exclusions(&word(1879)),
+            PureFactContext::new().signed_interval_past_exclusions_view(
+                crate::kernel::MachineOperandView::Old(&word(1879))
+            ),
             Some((i64::from(i32::MIN), i64::from(i32::MAX)))
         );
     }
