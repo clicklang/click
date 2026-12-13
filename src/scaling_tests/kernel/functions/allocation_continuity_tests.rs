@@ -238,7 +238,10 @@ fn uint64_allocation_size_graph_queries_scale_without_fact_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let var = |id| OldMachineTerm::var(Variable(id));
         let allocation_size = |value| {
-            AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::UInt64, OldMachineTerm::uint64_add(value, OldMachineTerm::uint64_constant(1))))
+            AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_add(value, OldMachineTerm::uint64_constant(1)),
+            ))
         };
         let base = external_pointer(930_030);
         let input_size = allocation_size(var(0));
