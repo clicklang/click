@@ -240,6 +240,8 @@ pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
 #[cfg(test)]
+pub(in crate::kernel) use contracts::memory_range_byte_count_guard_views;
+#[cfg(test)]
 pub(crate) use contracts::memory_range_byte_count_guards;
 pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
