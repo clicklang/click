@@ -187,8 +187,9 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
         original, replacement,
         "native equality observes the argument ID"
     );
-    let mapped = AllocationSize::int32(original)
-        .map_stored_bytes(|word| crate::kernel::StoredMachineTerm::from_written_word(word.format(), replacement));
+    let mapped = AllocationSize::int32(original).map_stored_bytes(|word| {
+        crate::kernel::StoredMachineTerm::from_written_word(word.format(), replacement)
+    });
     // Both argument forms import to one root, so the rewrite keeps the
     // replacement's value; its written payload is not retained.
     let OldMachineTerm::ClickFunctionApplication { name, .. } = mapped.bytes() else {

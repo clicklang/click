@@ -3141,7 +3141,9 @@ mod owned_integer_tests {
 /// kind has one importer; none is tried before another.
 fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> KernelTerm {
     let root = match word {
-        OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => leaf.root().clone(),
+        OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
+            leaf.root().clone()
+        }
         OldMachineTerm::RetainedVariable(variable) => variable.root().clone(),
         OldMachineTerm::RetainedBinary {
             format,
@@ -3216,8 +3218,10 @@ fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> Kerne
             KernelTerm::bool_cast(to, value.kernel_operand()).expect("Bool operand")
         }
         ref call @ OldMachineTerm::PureFunctionApplication { ref name, .. }
-            if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
-                .is_some() =>
+            if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
+                name,
+            )
+            .is_some() =>
         {
             KernelTermImport::default()
                 .float_to_machine(carrier, call)
