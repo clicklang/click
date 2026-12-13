@@ -17691,6 +17691,15 @@ pub struct PropositionDerivation {
     pub(super) rule: PropositionDerivationRule,
 }
 
+/// An order edge's endpoint as its producer handed it over: a written
+/// word's key, or a root. A root is keyed only where an endpoint is matched,
+/// so retaining an edge interns nothing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum OrderStepEndpoint {
+    Written(super::assumptions::checked_scalar_facts::ScalarOperandKey),
+    Root(KernelTerm),
+}
+
 /// One exact signed-order edge retained by an atomic derivation.
 ///
 /// The edge is oriented from `lower` to `upper`; `strict` distinguishes `<`
@@ -17698,8 +17707,8 @@ pub struct PropositionDerivation {
 /// instead of rediscovering it from an unordered premise set.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedOrderDerivationStep {
-    pub(super) lower: super::assumptions::checked_scalar_facts::ScalarOperandKey,
-    pub(super) upper: super::assumptions::checked_scalar_facts::ScalarOperandKey,
+    pub(super) lower: OrderStepEndpoint,
+    pub(super) upper: OrderStepEndpoint,
     pub(super) strict: bool,
     pub(super) premise: Proposition,
 }
