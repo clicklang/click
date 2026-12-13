@@ -1556,7 +1556,7 @@ impl super::ProofSearch<PureFactContext> {
             if reasoning_interrupted() {
                 return None;
             }
-            let witness = OldMachineTerm::var(variable);
+            let witness = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
             let instantiated =
                 try_substitute_bitvector_variable_in_proposition(body, var, &witness)?;
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(

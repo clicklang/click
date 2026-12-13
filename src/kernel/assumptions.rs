@@ -10619,7 +10619,10 @@ impl PropositionDerivation {
                     return false;
                 };
                 let mut witness_variables = BTreeSet::new();
-                collect_bitvector_variables(witness, &mut witness_variables);
+                crate::kernel::reasoning::collect_operand_bitvector_variables(
+                    MachineOperandView::Shared(witness),
+                    &mut witness_variables,
+                );
                 if witness_variables.contains(var) {
                     return false;
                 }
@@ -10648,7 +10651,10 @@ impl PropositionDerivation {
                 equality,
                 body,
             } => {
-                let variable_term = OldMachineTerm::var(*variable);
+                let variable_term = KernelTerm::variable(
+                    KernelType::Program(crate::kernel::ProgramType::Int32),
+                    *variable,
+                );
                 let constant = signed_i64_bitvector_constant(*value);
                 let Ok(expected) =
                     crate::kernel::reasoning::substitute_machine_constant_in_pure_proposition(
@@ -10661,7 +10667,11 @@ impl PropositionDerivation {
                 };
                 expected != self.conclusion
                     && body.conclusion == expected
-                    && equality.checks(&variable_term, &constant, available)
+                    && equality.checks_views(
+                        MachineOperandView::Shared(&variable_term),
+                        MachineOperandView::Shared(&constant),
+                        available,
+                    )
                     && body.check(available)
             }
             PropositionDerivationRule::RefutedDisjunction { disjunction } => {
