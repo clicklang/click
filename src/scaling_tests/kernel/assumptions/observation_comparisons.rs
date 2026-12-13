@@ -110,7 +110,11 @@ fn observed_call_condition(
     let left = IntegerTerm::Machine(
         crate::kernel::SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
     );
-    let right = IntegerTerm::from_machine(format, bound.clone()).unwrap();
+    let right = IntegerTerm::from_machine(
+        format,
+        crate::kernel::MachineOperandView::Old(&bound.clone()),
+    )
+    .unwrap();
     match relation {
         CompareRelation::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)

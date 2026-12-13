@@ -163,7 +163,11 @@ mod tests {
                 OldMachineTerm::int64_constant(8),
             ),
         ] {
-            let operand = IntegerTerm::from_machine(ty, word.clone()).unwrap();
+            let operand = IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&word.clone()),
+            )
+            .unwrap();
             let quotient = machine(
                 ty,
                 representation_quotient(ty, word.clone(), divisor.clone()),

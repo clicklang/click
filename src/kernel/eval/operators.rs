@@ -1338,7 +1338,10 @@ fn apply_program_int128_multiply(
             ty => MachineIntegerType::from_program_type(ty)?,
         };
         let observed = match crate::kernel::spec::program_value_bitvector_input(&value)? {
-            MachineOperandView::Old(term) => IntegerTerm::from_machine(ty, term.clone())?,
+            MachineOperandView::Old(term) => IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&term.clone()),
+            )?,
             MachineOperandView::Shared(root) => {
                 IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(ty, root.clone())?)
             }
@@ -1362,7 +1365,10 @@ pub(super) fn retained_wide_multiply_operands(
     right: (MachineIntegerType, MachineOperandView<'_>),
 ) -> Option<[IntegerTerm; 2]> {
     let observe = |(format, operand): (MachineIntegerType, MachineOperandView<'_>)| match operand {
-        MachineOperandView::Old(word) => IntegerTerm::from_machine(format, word.clone()),
+        MachineOperandView::Old(word) => IntegerTerm::from_machine(
+            format,
+            crate::kernel::MachineOperandView::Old(&word.clone()),
+        ),
         MachineOperandView::Shared(root)
             if format != MachineIntegerType::Int128 || format.accepts_wide_operand(operand) =>
         {
@@ -1582,7 +1588,10 @@ pub(super) fn matching_wide_integer_operands(
         return None;
     }
     let observe = |operand: MachineOperandView<'_>| match operand {
-        MachineOperandView::Old(word) => IntegerTerm::from_machine(format, word.clone()),
+        MachineOperandView::Old(word) => IntegerTerm::from_machine(
+            format,
+            crate::kernel::MachineOperandView::Old(&word.clone()),
+        ),
         MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
             operand.observe(format)
         }

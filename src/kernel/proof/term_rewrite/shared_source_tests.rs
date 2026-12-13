@@ -113,7 +113,10 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
         item,
         IntegerTerm::from_machine(
             format,
-            OldMachineTerm::add(source_variable.clone(), OldMachineTerm::var(other)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                source_variable.clone(),
+                OldMachineTerm::var(other),
+            )),
         )
         .unwrap(),
     );
@@ -278,8 +281,16 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     let source = OldMachineTerm::integer_address(Address::symbolic(Variable(992560)));
     let replacement = OldMachineTerm::integer_address(Address::symbolic(Variable(992561)));
     let sum = |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
-    let input = IntegerTerm::from_machine(format, sum(source.clone())).unwrap();
-    let expected = IntegerTerm::from_machine(format, sum(replacement.clone())).unwrap();
+    let input = IntegerTerm::from_machine(
+        format,
+        crate::kernel::MachineOperandView::Old(&sum(source.clone())),
+    )
+    .unwrap();
+    let expected = IntegerTerm::from_machine(
+        format,
+        crate::kernel::MachineOperandView::Old(&sum(replacement.clone())),
+    )
+    .unwrap();
     let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
     let replacement_replacement =
         crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);

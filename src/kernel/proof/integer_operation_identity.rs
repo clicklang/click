@@ -119,16 +119,25 @@ mod tests {
     ) -> (Vec<Proposition>, Proposition, IntegerTerm) {
         let left = OldMachineTerm::var(Variable(171_001));
         let right = OldMachineTerm::var(Variable(171_002));
-        let observe =
-            |value: &OldMachineTerm| IntegerTerm::from_machine(ty, value.clone()).unwrap();
+        let observe = |value: &OldMachineTerm| {
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&value.clone()))
+                .unwrap()
+        };
         let value = if subtract {
             IntegerTerm::subtract(observe(&left), observe(&right))
         } else {
             IntegerTerm::add(observe(&left), observe(&right))
         };
-        let observed =
-            IntegerTerm::from_machine(ty, operation(ty, subtract, left.clone(), right.clone()))
-                .unwrap();
+        let observed = IntegerTerm::from_machine(
+            ty,
+            crate::kernel::MachineOperandView::Old(&operation(
+                ty,
+                subtract,
+                left.clone(),
+                right.clone(),
+            )),
+        )
+        .unwrap();
         (
             vec![
                 le(IntegerTerm::constant(lo), value.clone()),
@@ -229,12 +238,25 @@ mod tests {
         );
         // The stated value must be the operation's own: a sum is not a difference.
         let difference = IntegerTerm::subtract(
-            IntegerTerm::from_machine(Ty::Int32, left.clone()).unwrap(),
-            IntegerTerm::from_machine(Ty::Int32, right.clone()).unwrap(),
+            IntegerTerm::from_machine(
+                Ty::Int32,
+                crate::kernel::MachineOperandView::Old(&left.clone()),
+            )
+            .unwrap(),
+            IntegerTerm::from_machine(
+                Ty::Int32,
+                crate::kernel::MachineOperandView::Old(&right.clone()),
+            )
+            .unwrap(),
         );
         let observed = IntegerTerm::from_machine(
             Ty::Int32,
-            operation(Ty::Int32, false, left.clone(), right.clone()),
+            crate::kernel::MachineOperandView::Old(&operation(
+                Ty::Int32,
+                false,
+                left.clone(),
+                right.clone(),
+            )),
         )
         .unwrap();
         let wrong = equal(observed.clone(), difference);
@@ -245,9 +267,15 @@ mod tests {
             (Ty::UInt32, Ty::Int64),
             (Ty::UInt64, Ty::Int64),
         ] {
-            let Some(observed) =
-                IntegerTerm::from_machine(ty, operation(other, false, left.clone(), right.clone()))
-            else {
+            let Some(observed) = IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&operation(
+                    other,
+                    false,
+                    left.clone(),
+                    right.clone(),
+                )),
+            ) else {
                 continue;
             };
             let forged = equal(observed, value.clone());
@@ -257,9 +285,11 @@ mod tests {
         let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.format().bounds().1);
         assert!(check_rule(vec![0, 1], &goal, &unsigned).is_err());
         // A multiplication is not an addition.
-        let product =
-            IntegerTerm::from_machine(Ty::Int32, binary_node!(Int32, Multiply, left, right))
-                .unwrap();
+        let product = IntegerTerm::from_machine(
+            Ty::Int32,
+            crate::kernel::MachineOperandView::Old(&binary_node!(Int32, Multiply, left, right)),
+        )
+        .unwrap();
         let forged = equal(product, value);
         assert!(check_rule(vec![0, 1], &forged, &premises).is_err());
         let Proposition::ConditionIs(condition, true) = goal.clone() else {

@@ -600,7 +600,11 @@ fn shared_successor_transport_uses_ordinary_dispatch_without_export() {
     .unwrap();
     let query = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
         IntegerTerm::Machine(shared.clone()),
-        IntegerTerm::from_machine(MachineIntegerType::Int32, y).unwrap(),
+        IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&y),
+        )
+        .unwrap(),
     );
     let exports = KernelTermExport::machine_export_count();
     assert_eq!(
@@ -622,7 +626,9 @@ fn range_membership_retains_shared_order_path_sources() {
         let ty = MachineIntegerType::Int32;
         let mut root =
             KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(998801));
-        let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
+        let observe = |term: OldMachineTerm| {
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&term)).unwrap()
+        };
         let mut facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

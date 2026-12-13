@@ -3470,8 +3470,23 @@ impl IntegerTerm {
         }
     }
 
+    /// The Integer observation of a machine operand at `ty`: a literal is its
+    /// value, and any other operand its observation
+    /// ([`MachineOperandView::observe`]).
     #[track_caller]
-    pub fn from_machine(ty: MachineIntegerType, value: OldMachineTerm) -> Option<Self> {
+    pub(crate) fn from_machine(
+        ty: MachineIntegerType,
+        value: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<Self> {
+        value.observe(ty)
+    }
+
+    /// TODO(M5-delete): the written-word observation, until written operands are gone.
+    #[track_caller]
+    pub(crate) fn from_written_machine(
+        ty: MachineIntegerType,
+        value: OldMachineTerm,
+    ) -> Option<Self> {
         if ty.format().bits() == 128 && !ty.accepts_wide_term(&value) {
             return None;
         }
@@ -3523,7 +3538,7 @@ impl IntegerTerm {
                 && ty.format().bits() <= 32
                 && ty.format().contains(destination.format()) =>
             {
-                Self::from_machine(*destination, value)
+                Self::from_written_machine(*destination, value)
             }
             _ => Some(Self::Machine(SharedMachineIntegerTerm::intern(ty, value))),
         }
@@ -4606,11 +4621,11 @@ mod tests {
         let observe = |condition| {
             IntegerTerm::from_machine(
                 format,
-                OldMachineTerm::If {
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::If {
                     condition,
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(zero.clone()),
-                },
+                }),
             )
             .expect("conditional observation")
         };
@@ -5928,7 +5943,7 @@ mod tests {
         assert_eq!(
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::constant(u32::MAX)
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX))
             )
             .and_then(|v| v.as_const().cloned()),
             Some(BigInt::from(-1))
@@ -5936,7 +5951,7 @@ mod tests {
         assert_eq!(
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt32,
-                OldMachineTerm::constant(u32::MAX)
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX))
             )
             .and_then(|v| v.as_const().cloned()),
             Some(BigInt::from(u32::MAX))
@@ -5944,19 +5959,22 @@ mod tests {
         assert_eq!(
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(u64::MAX)
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX))
             )
             .and_then(|v| v.as_const().cloned()),
             Some(BigInt::from(u64::MAX))
         );
         assert!(
-            IntegerTerm::from_machine(MachineIntegerType::UInt8, OldMachineTerm::constant(256))
-                .is_none()
+            IntegerTerm::from_machine(
+                MachineIntegerType::UInt8,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(256))
+            )
+            .is_none()
         );
         assert!(
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::int64_constant(i64::MAX)
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(i64::MAX))
             )
             .is_none()
         );

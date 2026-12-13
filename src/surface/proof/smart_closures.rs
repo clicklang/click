@@ -144,9 +144,11 @@ fn incompatible_machine_offsets(
                     {
                         break;
                     }
-                    let Some(value) = IntegerTerm::from_machine(format, right.as_ref().clone())
-                        .and_then(|term| term.as_const().cloned())
-                    else {
+                    let Some(value) = IntegerTerm::from_machine(
+                        format,
+                        crate::kernel::MachineOperandView::Old(&right.as_ref().clone()),
+                    )
+                    .and_then(|term| term.as_const().cloned()) else {
                         break;
                     };
                     delta += if *op == MachineBinaryOp::Subtract {
@@ -5762,17 +5764,21 @@ mod synthesized_literal_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let index = Variable(71_220);
         let pivot = OldMachineTerm::var(Variable(71_221));
-        let observe = |value| {
+        let observe = |value: crate::kernel::MachineOperandView<'_>| {
             crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, value).unwrap()
         };
         let bound = |amount| {
             Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                    observe(OldMachineTerm::var(index)),
-                    observe(OldMachineTerm::add_at(
-                        MachineIntegerType::Int32,
-                        pivot.clone(),
-                        OldMachineTerm::constant(amount),
+                    observe(crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::var(index),
+                    )),
+                    observe(crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::add_at(
+                            MachineIntegerType::Int32,
+                            pivot.clone(),
+                            OldMachineTerm::constant(amount),
+                        ),
                     )),
                 ),
                 true,
@@ -6011,24 +6017,34 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
         MachineIntegerType::UInt64,
     ] {
         let base = OldMachineTerm::var(Variable(981_772));
-        let observe = |value| IntegerTerm::from_machine(format, value).unwrap();
+        let observe = |value: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(format, value).unwrap()
+        };
         let three =
             crate::kernel::machine_integer::range::constant_word(format, &3.into()).unwrap();
-        let plus_three = observe(OldMachineTerm::logical_machine_binary(
-            format,
-            MachineBinaryOp::Add,
-            base.clone(),
-            three,
+        let plus_three = observe(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::logical_machine_binary(
+                format,
+                MachineBinaryOp::Add,
+                base.clone(),
+                three,
+            ),
         ));
         let plus_three: crate::kernel::SharedIntegerTerm = plus_three.into();
-        let exact_three: crate::kernel::SharedIntegerTerm =
-            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(3.into())).into();
-        let exact_four: crate::kernel::SharedIntegerTerm =
-            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(4.into())).into();
+        let exact_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
+            observe(crate::kernel::MachineOperandView::Old(&base.clone())),
+            IntegerTerm::constant(3.into()),
+        )
+        .into();
+        let exact_four: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
+            observe(crate::kernel::MachineOperandView::Old(&base.clone())),
+            IntegerTerm::constant(4.into()),
+        )
+        .into();
         assert!(!incompatible_machine_offsets(&plus_three, &exact_three));
         assert!(incompatible_machine_offsets(&plus_three, &exact_four));
         let modulo_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
-            observe(base),
+            observe(crate::kernel::MachineOperandView::Old(&base)),
             IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.format().bits())),
         )
         .into();
@@ -6059,7 +6075,10 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
         IntegerTerm::Machine(machine) => machine,
         _ => unreachable!("an observation"),
     };
-    let (inner, outer) = (observe(inner), observe(outer));
+    let (inner, outer) = (
+        observe(crate::kernel::MachineOperandView::Old(&inner)),
+        observe(crate::kernel::MachineOperandView::Old(&outer)),
+    );
     let shared = |machine: &crate::kernel::SharedMachineIntegerTerm| {
         crate::kernel::SharedIntegerTerm::from(IntegerTerm::Machine(machine.clone()))
     };

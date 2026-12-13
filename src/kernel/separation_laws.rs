@@ -318,7 +318,7 @@ pub(crate) fn prove_separation_rebase(
     // indices, where a native zero comparison would simplify to `true`.
     let nonnegative = crate::kernel::IntegerComparisonOperator::LessEqual.written_lookup(
         &IntegerTerm::constant_i64(0).into(),
-        &IntegerTerm::from_machine(format, lo.clone())
+        &IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&lo.clone()))
             .expect("rebase admits machine integer bounds")
             .into(),
     );

@@ -13,7 +13,9 @@ use crate::kernel::OldMachineTerm;
 #[test]
 fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
     let word = OldMachineTerm::var(Variable(168_010));
-    let observation = |ty, value| IntegerTerm::from_machine(ty, value).unwrap();
+    let observation = |ty, value: crate::kernel::MachineOperandView<'_>| {
+        IntegerTerm::from_machine(ty, value).unwrap()
+    };
     let equal = |left, right| {
         Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
@@ -22,7 +24,10 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
     };
     for source in [Ty::UInt8, Ty::UInt16, Ty::Int8, Ty::Int16] {
         let narrow = OldMachineTerm::machine_integer_cast(Ty::Int32, source, word.clone());
-        let original = observation(source, narrow.clone());
+        let original = observation(
+            source,
+            crate::kernel::MachineOperandView::Old(&narrow.clone()),
+        );
         let bounds = |lo: num_bigint::BigInt, hi: num_bigint::BigInt| {
             vec![
                 le(IntegerTerm::constant(lo), original.clone()),
@@ -36,7 +41,13 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
                 continue;
             }
             let widened = OldMachineTerm::machine_integer_cast(source, destination, narrow.clone());
-            let goal = equal(observation(destination, widened), original.clone());
+            let goal = equal(
+                observation(
+                    destination,
+                    crate::kernel::MachineOperandView::Old(&widened),
+                ),
+                original.clone(),
+            );
             let mut premises = bounds(lo.clone(), hi.clone());
             // Measure ambient premises separately from the selected operands'
             // one-time cache preparation.
@@ -77,7 +88,13 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
                     OldMachineTerm::constant(1),
                 ),
             ] {
-                let goal = equal(observation(destination, carrier), original.clone());
+                let goal = equal(
+                    observation(
+                        destination,
+                        crate::kernel::MachineOperandView::Old(&carrier),
+                    ),
+                    original.clone(),
+                );
                 assert!(
                     check_rule(vec![0, 1], &goal, &bounds(lo.clone(), hi.clone())).is_err(),
                     "{source:?} -> {destination:?}"
@@ -109,10 +126,10 @@ fn integer_conversion_identity_ignores_unrelated_premises_and_operand_size() {
             }
             let converted = IntegerTerm::from_machine(
                 destination,
-                OldMachineTerm::IntegerToMachine {
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerToMachine {
                     value: z.clone().into(),
                     destination,
-                },
+                }),
             )
             .unwrap();
             let goal = equal(converted, z.clone());

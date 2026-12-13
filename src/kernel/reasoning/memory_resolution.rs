@@ -5618,10 +5618,16 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
     use crate::kernel::{IntegerTerm, MachineIntegerType};
     let wide = OldMachineTerm::var(Variable(81001));
     let narrow = OldMachineTerm::var(Variable(81002));
-    let observed_wide =
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, wide.clone()).unwrap();
-    let observed_narrow =
-        IntegerTerm::from_machine(MachineIntegerType::Int32, narrow.clone()).unwrap();
+    let observed_wide = IntegerTerm::from_machine(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineOperandView::Old(&wide.clone()),
+    )
+    .unwrap();
+    let observed_narrow = IntegerTerm::from_machine(
+        MachineIntegerType::Int32,
+        crate::kernel::MachineOperandView::Old(&narrow.clone()),
+    )
+    .unwrap();
     let fact = crate::kernel::IntegerComparisonOperator::Equal
         .written(observed_wide.clone().into(), observed_narrow.clone().into());
     let native = |width| AddressOffset::scale_int64(wide.clone(), width, true);

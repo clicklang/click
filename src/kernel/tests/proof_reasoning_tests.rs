@@ -6531,8 +6531,13 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     let Proposition::Implies(integer_nonzero, conclusion) = rest.as_ref() else {
         panic!("missing mathematical domain");
     };
-    let observe =
-        |term| IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&term)).unwrap();
+    let observe = |term| {
+        IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&old_word(&term)),
+        )
+        .unwrap()
+    };
     assert_eq!(
         integer_nonzero.as_ref(),
         &Proposition::condition_is(

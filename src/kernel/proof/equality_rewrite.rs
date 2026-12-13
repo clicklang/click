@@ -3191,11 +3191,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 if value == *machine.value() {
                     return term.clone();
                 }
-                IntegerTerm::from_machine(machine.ty(), value.clone())
-                    .unwrap_or_else(|| {
-                        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(machine.ty(), value))
-                    })
-                    .into()
+                IntegerTerm::from_machine(
+                    machine.ty(),
+                    crate::kernel::MachineOperandView::Old(&value.clone()),
+                )
+                .unwrap_or_else(|| {
+                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(machine.ty(), value))
+                })
+                .into()
             }
             IntegerNode::Application(application) => {
                 // Rewrite scalar arguments, preserving captured array memory
@@ -4343,8 +4346,12 @@ mod tests {
         let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_002)).into();
         let bound: SharedIntegerTerm = IntegerTerm::constant_i64(10).into();
         for ty in [Int32, UInt32, Int64, UInt64] {
-            let source: SharedIntegerTerm =
-                IntegerTerm::from_machine(ty, word.clone()).unwrap().into();
+            let source: SharedIntegerTerm = IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&word.clone()),
+            )
+            .unwrap()
+            .into();
             let cited = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal
                     .written(source.clone(), target.clone()),
@@ -4440,9 +4447,12 @@ mod tests {
         let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_102)).into();
         let bound: SharedIntegerTerm = IntegerTerm::constant_i64(10).into();
         for source_ty in [Int32, UInt32, Int64, UInt64] {
-            let source: SharedIntegerTerm = IntegerTerm::from_machine(source_ty, word.clone())
-                .unwrap()
-                .into();
+            let source: SharedIntegerTerm = IntegerTerm::from_machine(
+                source_ty,
+                crate::kernel::MachineOperandView::Old(&word.clone()),
+            )
+            .unwrap()
+            .into();
             let cited = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal
                     .written(source.clone(), target.clone()),
@@ -4499,7 +4509,11 @@ mod tests {
     fn integer_observation_rewrite_keeps_quantifier_capture_checks() {
         let variable = Variable(74_151);
         let word = OldMachineTerm::var(variable);
-        let source = IntegerTerm::from_machine(MachineIntegerType::Int32, word.clone()).unwrap();
+        let source = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&word.clone()),
+        )
+        .unwrap();
         let cited = integer_equality(source, IntegerTerm::var(Variable(74_152)));
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
@@ -4525,14 +4539,21 @@ mod tests {
         let i = OldMachineTerm::var(Variable(1007180));
         let count = OldMachineTerm::var(Variable(1007181));
         let start = OldMachineTerm::var(Variable(1007182));
-        let observe = |value| IntegerTerm::from_machine(ty, value).unwrap();
+        let observe = |value: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(ty, value).unwrap()
+        };
         let cited = integer_equality(
-            observe(i.clone()),
-            IntegerTerm::add(observe(start.clone()), observe(count.clone())),
+            observe(crate::kernel::MachineOperandView::Old(&i.clone())),
+            IntegerTerm::add(
+                observe(crate::kernel::MachineOperandView::Old(&start.clone())),
+                observe(crate::kernel::MachineOperandView::Old(&count.clone())),
+            ),
         );
         let goal = integer_equality(
-            observe(OldMachineTerm::subtract(i, count)),
-            observe(start.clone()),
+            observe(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::subtract(i, count),
+            )),
+            observe(crate::kernel::MachineOperandView::Old(&start.clone())),
         );
         let before = KernelTermExport::machine_export_count();
         let result = rewrite_with_admitted_equality(&goal, &cited).unwrap();
@@ -4946,7 +4967,8 @@ mod tests {
             true,
         );
         let observed = |ty, term: &OldMachineTerm| {
-            IntegerTerm::from_machine(ty, term.clone()).expect("a symbolic observation")
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&term.clone()))
+                .expect("a symbolic observation")
         };
         for equality in [
             Proposition::condition_is(
@@ -4977,15 +4999,19 @@ mod tests {
         let index = OldMachineTerm::var(Variable(9901));
         let value = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::var(Variable(9902)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(9902))),
         )
         .unwrap();
         let other = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::var(Variable(9903)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(9903))),
         )
         .unwrap();
-        let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, index.clone()).unwrap();
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&index.clone()),
+        )
+        .unwrap();
         let rhs = IntegerTerm::add(
             IntegerTerm::constant_i64(1),
             IntegerTerm::multiply(IntegerTerm::constant_i64(255), observed),
@@ -5177,10 +5203,13 @@ mod tests {
             };
             assert_eq!(
                 facts
-                    .check_equality_rewrite(&goal(read.clone()), &cited)
+                    .check_equality_rewrite(
+                        &goal(crate::kernel::MachineOperandView::Old(&read.clone())),
+                        &cited
+                    )
                     .unwrap()
                     .proposition(),
-                &goal(replacement.clone())
+                &goal(crate::kernel::MachineOperandView::Old(&replacement.clone()))
             );
         }
         assert!(
@@ -5201,7 +5230,9 @@ mod tests {
         let x = OldMachineTerm::var(Variable(193_022));
         let y = OldMachineTerm::var(Variable(193_023));
         let cited = equality(x.clone(), y.clone());
-        let observe = |value| IntegerTerm::from_machine(MachineIntegerType::UInt32, value).unwrap();
+        let observe = |value: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(MachineIntegerType::UInt32, value).unwrap()
+        };
         use IntegerComparisonOperator as Op;
         for operator in [
             Op::LessThan,
@@ -5210,19 +5241,20 @@ mod tests {
             Op::GreaterEqual,
             Op::NotEqual,
         ] {
-            let term =
-                |value| IntegerTerm::add(observe(value), IntegerTerm::constant_i64(4294967295i64));
+            let term = |value: crate::kernel::MachineOperandView<'_>| {
+                IntegerTerm::add(observe(value), IntegerTerm::constant_i64(4294967295i64))
+            };
             for truth in [false, true] {
                 let goal = Proposition::condition_is(
                     operator.written(
-                        term(x.clone()).into(),
+                        term(crate::kernel::MachineOperandView::Old(&x.clone())).into(),
                         IntegerTerm::constant_i64(8589934590i64).into(),
                     ),
                     truth,
                 );
                 let expected = Proposition::condition_is(
                     operator.written(
-                        term(y.clone()).into(),
+                        term(crate::kernel::MachineOperandView::Old(&y.clone())).into(),
                         IntegerTerm::constant_i64(8589934590i64).into(),
                     ),
                     truth,
@@ -5456,8 +5488,13 @@ mod tests {
         );
         // One bitvector carrier can be observed at several widths and signs.
         // Equalities between its int64 observations grant no cross-type match.
-        let observe =
-            |ty| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(193_015))).unwrap();
+        let observe = |ty| {
+            IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(193_015))),
+            )
+            .unwrap()
+        };
         let wide = integer_equality(observe(MachineIntegerType::Int64), y.clone());
         for ty in [
             MachineIntegerType::Int32,
@@ -5489,11 +5526,11 @@ mod tests {
         let observe = |memory: SymbolicMemory| {
             IntegerTerm::from_machine(
                 MachineIntegerType::Int64,
-                OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                     Box::new(pointer.clone()),
                     LoadKind::Bits64,
-                ),
+                )),
             )
             .unwrap()
         };

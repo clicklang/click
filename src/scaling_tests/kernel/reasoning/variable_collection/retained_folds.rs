@@ -229,7 +229,7 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let machine = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::var(Variable(979101)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(979101))),
         )
         .unwrap();
         let mut operand = KernelTerm::integer_operation(

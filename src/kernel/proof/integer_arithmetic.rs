@@ -1062,7 +1062,9 @@ mod tests {
     fn machine_item(item: u64) -> IntegerTerm {
         IntegerTerm::from_machine(
             crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::OldMachineTerm::var(Variable(item)),
+            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::var(Variable(
+                item,
+            ))),
         )
         .expect("a symbolic Int32 item should be a machine observation")
     }

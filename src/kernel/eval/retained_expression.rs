@@ -4733,8 +4733,11 @@ mod tests {
                 )))
             };
             let against_zero = ProgramExpression::LessThan(operand(), literal(0));
-            let observed =
-                IntegerTerm::from_machine(format, OldMachineTerm::var(variable)).unwrap();
+            let observed = IntegerTerm::from_machine(
+                format,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+            )
+            .unwrap();
             let opposite = crate::kernel::IntegerComparisonOperator::GreaterEqual
                 .condition(observed.clone(), IntegerTerm::constant(0.into()));
             let assumptions = PureFactContext::new()

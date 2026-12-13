@@ -1885,17 +1885,17 @@ mod condition_output_tests {
             IntegerTerm::constant_i64(7),
             IntegerTerm::from_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(10993726)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993726))),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt64,
-                OldMachineTerm::var(Variable(10993727)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993727))),
             )
             .unwrap(),
             IntegerTerm::from_machine(
                 MachineIntegerType::UInt128,
-                OldMachineTerm::var(Variable(10993729)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993729))),
             )
             .unwrap(),
             IntegerTerm::Add(
@@ -2106,7 +2106,9 @@ mod native_observation_tests {
             let value = source.symbolic_value(Variable(997_200 + index as u64));
             let written = IntegerTerm::from_machine(
                 source,
-                program_value_bitvector_term(&value).expect("written word"),
+                crate::kernel::MachineOperandView::Old(
+                    &program_value_bitvector_term(&value).expect("written word"),
+                ),
             );
             assert_eq!(SpecValue::Native(value).observe(), written, "{source:?}");
         }

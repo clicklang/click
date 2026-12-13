@@ -1254,13 +1254,21 @@ mod tests {
                 OldMachineTerm::machine_integer_cast(source, destination, x.clone()),
                 lowered
             );
-            let operand = IntegerTerm::from_machine(source, x.clone()).unwrap();
+            let operand = IntegerTerm::from_machine(
+                source,
+                crate::kernel::MachineOperandView::Old(&x.clone()),
+            )
+            .unwrap();
             let IntegerTerm::Machine(machine) = &operand else {
                 unreachable!()
             };
             let widened = machine.cast_operand(destination);
             assert_eq!(widened.value(), &lowered);
-            let observed = IntegerTerm::from_machine(destination, lowered).unwrap();
+            let observed = IntegerTerm::from_machine(
+                destination,
+                crate::kernel::MachineOperandView::Old(&lowered),
+            )
+            .unwrap();
             assert_eq!(
                 observed.value_read() == operand.value_read(),
                 preserving,

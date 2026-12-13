@@ -241,13 +241,19 @@ mod tests {
     fn a_narrow_observation_of_a_word_sum_records_it() {
         let a = OldMachineTerm::var(Variable(1));
         let plain = capture(|| {
-            let _ = IntegerTerm::from_machine(MachineIntegerType::UInt8, a.clone());
+            let _ = IntegerTerm::from_machine(
+                MachineIntegerType::UInt8,
+                crate::kernel::MachineOperandView::Old(&a.clone()),
+            );
         });
         assert!(plain.is_empty(), "{plain:?}");
         let lines = capture(|| {
             let _ = IntegerTerm::from_machine(
                 MachineIntegerType::UInt8,
-                OldMachineTerm::add(a.clone(), OldMachineTerm::constant(1)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    a.clone(),
+                    OldMachineTerm::constant(1),
+                )),
             );
         });
         assert_eq!(kinds(&lines), vec!["narrow-value-as-word"], "{lines:?}");

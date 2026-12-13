@@ -711,12 +711,14 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
         expr::int32_literal(1),
         expr::int32_literal(0),
     );
-    let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
+    let observe = |term: crate::kernel::MachineOperandView<'_>| {
+        IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap()
+    };
     let exact = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
-        observe(x),
+        observe(crate::kernel::MachineOperandView::Old(&x)),
         IntegerTerm::subtract(
             IntegerTerm::constant_i64(i64::from(i32::MAX)),
-            observe(y.clone()),
+            observe(crate::kernel::MachineOperandView::Old(&y.clone())),
         ),
     );
     let nonnegative =

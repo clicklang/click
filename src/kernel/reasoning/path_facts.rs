@@ -3317,7 +3317,7 @@ mod native_observation_guard_tests {
             _ => unreachable!(),
         };
         let observed = crate::kernel::IntegerComparisonOperator::Equal.condition(
-            IntegerTerm::from_machine(ty, value).unwrap(),
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&value)).unwrap(),
             IntegerTerm::constant_i64(0),
         );
         (native, observed)
@@ -3349,7 +3349,11 @@ mod native_observation_guard_tests {
             let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual
                 .condition(left.as_ref().clone(), right.as_ref().clone());
             let other = crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(912_802))).unwrap(),
+                IntegerTerm::from_machine(
+                    ty,
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(912_802))),
+                )
+                .unwrap(),
                 IntegerTerm::constant_i64(0),
             );
             for truth in [false, true] {

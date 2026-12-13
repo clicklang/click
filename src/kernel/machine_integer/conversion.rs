@@ -1020,7 +1020,10 @@ mod shared_operand_tests {
             && *destination == machine.ty()
             && through.format().bits() <= 32
             && through.format().contains(destination.format())
-            && let Some(peeled) = IntegerTerm::from_machine(machine.ty(), inner.as_ref().clone())
+            && let Some(peeled) = IntegerTerm::from_machine(
+                machine.ty(),
+                crate::kernel::MachineOperandView::Old(&inner.as_ref().clone()),
+            )
             && let Some(format) = legacy_cast_reference(&peeled, original)
         {
             return Some(format);
@@ -1212,7 +1215,11 @@ mod shared_operand_tests {
             }
             for destination in super::super::FORMATS {
                 for word in &words {
-                    let original = IntegerTerm::from_machine(source, word.clone()).unwrap();
+                    let original = IntegerTerm::from_machine(
+                        source,
+                        crate::kernel::MachineOperandView::Old(&word.clone()),
+                    )
+                    .unwrap();
                     let mut candidates = vec![
                         word.clone(),
                         OldMachineTerm::var(Variable(982106)),
@@ -1223,9 +1230,10 @@ mod shared_operand_tests {
                         candidates.push(low);
                     }
                     for candidate in candidates {
-                        let Some(observed) =
-                            IntegerTerm::from_machine(destination, candidate.clone())
-                        else {
+                        let Some(observed) = IntegerTerm::from_machine(
+                            destination,
+                            crate::kernel::MachineOperandView::Old(&candidate.clone()),
+                        ) else {
                             continue;
                         };
                         assert_eq!(
@@ -1333,16 +1341,27 @@ mod shared_operand_tests {
         let source = MachineIntegerType::Int8;
         let destination = MachineIntegerType::Int32;
         let word = OldMachineTerm::var(Variable(982102));
-        let original = IntegerTerm::from_machine(source, word.clone()).unwrap();
-        let other =
-            IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(982103))).unwrap();
+        let original = IntegerTerm::from_machine(
+            source,
+            crate::kernel::MachineOperandView::Old(&word.clone()),
+        )
+        .unwrap();
+        let other = IntegerTerm::from_machine(
+            source,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(982103))),
+        )
+        .unwrap();
         let widened = OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: source,
             to: destination,
             value: Box::new(word),
         };
-        let observed = IntegerTerm::from_machine(destination, widened).unwrap();
+        let observed = IntegerTerm::from_machine(
+            destination,
+            crate::kernel::MachineOperandView::Old(&widened),
+        )
+        .unwrap();
         assert!(narrow_widening(&observed, &original));
         assert!(!narrow_widening(&observed, &other));
     }

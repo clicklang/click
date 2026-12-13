@@ -1731,7 +1731,9 @@ mod tests {
         let input = IntegerTerm::Machine(
             SharedMachineIntegerTerm::from_shared(format, imported(format, native)).unwrap(),
         );
-        let expected = IntegerTerm::from_machine(format, expected).unwrap();
+        let expected =
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&expected))
+                .unwrap();
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(TermRewrite::empty().integer(&input), expected);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -2059,13 +2061,16 @@ mod tests {
             SharedMachineIntegerTerm::from_shared(format, imported(format, source.clone()))
                 .unwrap(),
         );
-        let expected =
-            IntegerTerm::from_machine(format, replacement.clone()).unwrap_or_else(|| {
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    format,
-                    replacement.clone(),
-                ))
-            });
+        let expected = IntegerTerm::from_machine(
+            format,
+            crate::kernel::MachineOperandView::Old(&replacement.clone()),
+        )
+        .unwrap_or_else(|| {
+            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                format,
+                replacement.clone(),
+            ))
+        });
         let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
         let replacement_replacement =
             crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);

@@ -69,7 +69,11 @@ fn structural_read_comparison_forms_scale_with_selected_observations() {
                     Box::new(address(index)),
                     LoadKind::Int32,
                 );
-                let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
+                let observed = IntegerTerm::from_machine(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineOperandView::Old(&read),
+                )
+                .unwrap();
                 Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::Equal
                         .condition(observed, IntegerTerm::constant_i64(37)),

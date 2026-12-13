@@ -13,7 +13,9 @@ fn operand_type(value: &ProgramValue) -> Option<MachineIntegerType> {
 fn observe(value: &ProgramValue, ty: MachineIntegerType) -> Option<IntegerTerm> {
     IntegerTerm::from_machine(
         ty,
-        crate::kernel::spec::program_value_bitvector_term(value)?,
+        crate::kernel::MachineOperandView::Old(&crate::kernel::spec::program_value_bitvector_term(
+            value,
+        )?),
     )
 }
 

@@ -356,7 +356,12 @@ mod shared_query_tests {
                     let as_written =
                         (machine.ty().format().bits() == ty.format().bits()).then_some(word);
                     as_written.into_iter().chain([widened]).find(|word| {
-                        IntegerTerm::from_machine(ty, word.clone()).as_ref() == Some(side)
+                        IntegerTerm::from_machine(
+                            ty,
+                            crate::kernel::MachineOperandView::Old(&word.clone()),
+                        )
+                        .as_ref()
+                            == Some(side)
                     })
                 }
                 IntegerTerm::Constant(value) => range::constant_word(ty, value),
@@ -407,7 +412,10 @@ mod shared_query_tests {
                 },
             ];
             for word in words {
-                let Some(observed) = IntegerTerm::from_machine(format, word) else {
+                let Some(observed) = IntegerTerm::from_machine(
+                    format,
+                    crate::kernel::MachineOperandView::Old(&word),
+                ) else {
                     continue;
                 };
                 for operation in Operation::ALL {
@@ -635,9 +643,11 @@ mod shared_query_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.has_cached_machine_leaf());
 
-            let legacy =
-                IntegerTerm::from_machine(format, KernelTermExport::machine(&root).unwrap())
-                    .unwrap();
+            let legacy = IntegerTerm::from_machine(
+                format,
+                crate::kernel::MachineOperandView::Old(&KernelTermExport::machine(&root).unwrap()),
+            )
+            .unwrap();
             assert_eq!(mathematical(&observed), mathematical(&legacy));
             let legacy_bound = IntegerOperationRangeBound {
                 exact: Operation::Add

@@ -2003,7 +2003,7 @@ impl<'a> MachineOperandView<'a> {
                     )?,
                 ))
             }
-            Self::Old(value) => IntegerTerm::from_machine(ty, value.clone()),
+            Self::Old(value) => IntegerTerm::from_written_machine(ty, value.clone()),
         }
     }
 
@@ -2457,8 +2457,16 @@ mod tests {
                         (
                             ty,
                             operation.exact(
-                                IntegerTerm::from_machine(ty, a.clone()).unwrap(),
-                                IntegerTerm::from_machine(ty, b.clone()).unwrap(),
+                                IntegerTerm::from_machine(
+                                    ty,
+                                    crate::kernel::MachineOperandView::Old(&a.clone()),
+                                )
+                                .unwrap(),
+                                IntegerTerm::from_machine(
+                                    ty,
+                                    crate::kernel::MachineOperandView::Old(&b.clone()),
+                                )
+                                .unwrap(),
                             ),
                         )
                     });
@@ -2471,8 +2479,14 @@ mod tests {
                 );
                 let view = observation.operand_view();
                 let (_, _, [a, b]) = view.binary().unwrap();
-                assert_eq!(a.observe(ty), IntegerTerm::from_machine(ty, left));
-                assert_eq!(b.observe(ty), IntegerTerm::from_machine(ty, right));
+                assert_eq!(
+                    a.observe(ty),
+                    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left))
+                );
+                assert_eq!(
+                    b.observe(ty),
+                    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&right))
+                );
                 for upper in [false, true] {
                     let result = bounds::operation_bound(&observation, upper);
                     assert_eq!(
@@ -2516,7 +2530,10 @@ mod tests {
             }
             assert_eq!(
                 actual,
-                IntegerTerm::from_machine(observed_ty, boxed.clone())
+                IntegerTerm::from_machine(
+                    observed_ty,
+                    crate::kernel::MachineOperandView::Old(&boxed.clone())
+                )
             );
         }
     }
@@ -2545,9 +2562,16 @@ mod cast_tests {
                 OldMachineTerm::sign_cast32(outer, inner, a.clone()),
             );
             assert!(twice.sign_cast32_operand().is_some(), "kept as written");
-            let observed = IntegerTerm::from_machine(outer, twice.clone())
-                .expect("σ(σ(a)) is observable at its format");
-            let operand = IntegerTerm::from_machine(outer, a.clone()).unwrap();
+            let observed = IntegerTerm::from_machine(
+                outer,
+                crate::kernel::MachineOperandView::Old(&twice.clone()),
+            )
+            .expect("σ(σ(a)) is observable at its format");
+            let operand = IntegerTerm::from_machine(
+                outer,
+                crate::kernel::MachineOperandView::Old(&a.clone()),
+            )
+            .unwrap();
             assert_ne!(observed, operand, "the observation keeps its σ nodes");
             assert_eq!(observed.value_read(), operand.value_read());
             let root = KernelTermImport::default()
@@ -2753,7 +2777,10 @@ mod cast_tests {
                         }
                         assert_eq!(
                             MachineOperandView::Shared(&root).observe(observed),
-                            IntegerTerm::from_machine(observed, boxed.clone()),
+                            IntegerTerm::from_machine(
+                                observed,
+                                crate::kernel::MachineOperandView::Old(&boxed.clone())
+                            ),
                             "observation {observed:?}: {boxed:?}"
                         );
                     }
@@ -2819,7 +2846,10 @@ mod cast_tests {
             for observed in FORMATS {
                 assert_eq!(
                     MachineOperandView::Shared(&root).observe(observed),
-                    IntegerTerm::from_machine(observed, boxed.clone())
+                    IntegerTerm::from_machine(
+                        observed,
+                        crate::kernel::MachineOperandView::Old(&boxed.clone())
+                    )
                 );
             }
         }

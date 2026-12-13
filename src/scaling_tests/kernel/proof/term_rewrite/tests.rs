@@ -2277,7 +2277,11 @@ fn retained_rewrite_sources_do_not_expand_growing_dags() {
         let mut source =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(992550));
         let replacement = OldMachineTerm::var(Variable(992551));
-        let expected = IntegerTerm::from_machine(format, replacement.clone()).unwrap();
+        let expected = IntegerTerm::from_machine(
+            format,
+            crate::kernel::MachineOperandView::Old(&replacement.clone()),
+        )
+        .unwrap();
         let exports = KernelTermExport::machine_export_count();
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
