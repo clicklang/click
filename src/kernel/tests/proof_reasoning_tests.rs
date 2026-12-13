@@ -1311,12 +1311,12 @@ fn signed_order_derivation_retains_its_exact_edge_path() {
         condition_as_order_fact(condition.producer_view(), *value).unwrap()
     };
     assert_eq!(path.len(), 2);
-    assert_eq!(edge(&path[0]).0, old_word(&left));
-    assert_eq!(edge(&path[0]).1, old_word(&middle));
+    assert_eq!(edge(&path[0]).0.shared_operand(), Some(&left));
+    assert_eq!(edge(&path[0]).1.shared_operand(), Some(&middle));
     assert!(!edge(&path[0]).2);
     assert_eq!(path[0].premise(), &first);
-    assert_eq!(edge(&path[1]).0, old_word(&middle));
-    assert_eq!(edge(&path[1]).1, old_word(&right));
+    assert_eq!(edge(&path[1]).0.shared_operand(), Some(&middle));
+    assert_eq!(edge(&path[1]).1.shared_operand(), Some(&right));
     assert!(edge(&path[1]).2);
     assert_eq!(path[1].premise(), &second);
     assert!(derivation.check(&assumptions));
@@ -1349,8 +1349,8 @@ fn signed_order_derivation_retains_the_exact_negative_polarity_premise() {
         condition_as_order_fact(condition.producer_view(), *value).unwrap()
     };
     assert_eq!(path.len(), 1);
-    assert_eq!(edge(&path[0]).0, old_word(&right));
-    assert_eq!(edge(&path[0]).1, old_word(&left));
+    assert_eq!(edge(&path[0]).0.shared_operand(), Some(&right));
+    assert_eq!(edge(&path[0]).1.shared_operand(), Some(&left));
     assert!(edge(&path[0]).2);
     assert_eq!(path[0].premise(), &premise);
     assert!(derivation.check(&assumptions));

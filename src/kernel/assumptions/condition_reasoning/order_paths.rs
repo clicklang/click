@@ -633,16 +633,17 @@ impl PureFactContext {
                 }
 
                 if let Some((left, right)) =
-                    bitvector_equality_after_additive_cancellation(&left, &right)
+                    crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                        format,
+                        MachineOperandView::Old(&left),
+                        MachineOperandView::Old(&right),
+                    )
                 {
                     return self.decide_boolean_operand(
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::Equal,
-                            [
-                                crate::kernel::MachineOperandView::Old(&left),
-                                crate::kernel::MachineOperandView::Old(&right),
-                            ],
+                            [left.operand_view(), right.operand_view()],
                         )
                         .producer_view(),
                     );
@@ -1235,8 +1236,8 @@ impl PureFactContext {
             let (lower, upper, strict) =
                 condition_as_order_fact(condition.producer_view(), *value)?;
             Some(SignedOrderDerivationStep::from_views(
-                MachineOperandView::Old(&lower),
-                MachineOperandView::Old(&upper),
+                lower.operand_view(),
+                upper.operand_view(),
                 strict,
                 step.premise,
             ))
