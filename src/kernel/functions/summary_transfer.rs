@@ -6,6 +6,10 @@ use super::*;
 /// must bind its input clause to the call's checked reservation.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(in crate::kernel) struct SummaryResourceTransferRule {
+    // Adoption on return considers only instance families with exactly
+    // one output, in declaration order. All binder names remain reserved.
+    pub(super) binders: BTreeSet<InstanceId>,
+    pub(super) unique_instance_outputs: Vec<usize>,
     pub(super) inputs_by_output: BTreeMap<usize, usize>,
     pub(super) inputs_by_child: BTreeMap<Vec<usize>, usize>,
     pub(super) projected_inputs: BTreeMap<Vec<usize>, usize>,
@@ -31,6 +35,21 @@ impl SummaryResourceTransferRule {
         }
         let mut remaining = inputs.values().map(VecDeque::len).sum::<usize>();
         let mut rule = Self::default();
+        rule.binders.extend(
+            interface
+                .resource_requires()
+                .iter()
+                .chain(interface.resource_ensures())
+                .filter_map(ResourceSpec::instance_identity),
+        );
+        let mut counts = BTreeMap::new();
+        for shape in interface
+            .resource_ensures()
+            .iter()
+            .filter_map(instance_binder_shape)
+        {
+            *counts.entry(shape).or_insert(0usize) += 1;
+        }
         // Model fields are post-state, while the borrowed head's immutable
         // arguments and exclusive binder retain their entry identity.
         let borrowed_instances = interface
@@ -73,6 +92,9 @@ impl SummaryResourceTransferRule {
             })
             .collect::<BTreeSet<_>>();
         for (index, output) in interface.resource_ensures().iter().enumerate() {
+            if instance_binder_shape(output).is_some_and(|shape| counts[&shape] == 1) {
+                rule.unique_instance_outputs.push(index);
+            }
             if output.role() == ResourceTransferRole::Borrow
                 && !output.is_view()
                 && output.guard().is_none()

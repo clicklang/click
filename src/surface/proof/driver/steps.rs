@@ -58,7 +58,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .map(|branch| branch.state.facts.assumptions().read_equality_checkpoint())
             })
             .flatten();
-        if let Some(execution) = driver_proof.execution() {
+        // At function exit core.state is the saved caller. The returned
+        // facts belong to the outcome, which synchronizes its own resources
+        // when selected. Importing them into the caller replays every store.
+        if let Some(execution) = driver_proof.execution()
+            && !execution.core.frontier.is_at_function_exit()
+        {
             execution
                 .core
                 .state
@@ -92,6 +97,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         });
         if let Ok(next) = &result
             && let Some(execution) = next.execution()
+            && !execution.core.frontier.is_at_function_exit()
         {
             execution
                 .core

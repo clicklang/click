@@ -7662,8 +7662,12 @@ impl ExecutionProofCore {
                 })
                 .flatten()
         });
-        let (facts, cases, effects, lagging) =
-            extended.unwrap_or_else(|| (context.clone(), 0, 0, Some(1)));
+        let (facts, cases, effects, lagging) = extended.unwrap_or_else(|| {
+            // Establish the initial prefix once, before any paths fork.
+            // Deferring it as a restart would leave every early return
+            // to fold the same entry facts independently.
+            (context.clone(), 0, 0, self.path_context.as_ref().map(|_| 1))
+        });
         let mut built = CheckedPathContext {
             recorded: context.clone(),
             facts,
