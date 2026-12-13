@@ -2358,6 +2358,23 @@ fn raise_operand_word(
     }
 }
 
+/// A pointer-width `int32` cell value as the scaled offset it stands for:
+/// a literal folds into its displacement, any other root is the scaled index.
+fn int32_scaled_offset(word: MachineOperandView<'_>, byte_width: i64) -> Option<AddressOffset> {
+    use crate::kernel::OffsetTree as _;
+    if let Some(bits) = word.word32_constant() {
+        return Some(AddressOffset::constant(i64::from(bits as i32) * byte_width));
+    }
+    let MachineOperandView::Shared(word) = word else {
+        return None;
+    };
+    let index = crate::kernel::SharedMachineIntegerTerm::from_shared(
+        MachineIntegerType::Int32,
+        word.with_machine_observation_type(MachineIntegerType::Int32),
+    )?;
+    Some(AddressOffset::int32_scaled(index, byte_width))
+}
+
 /// Whether a root is a scalar read of a described cell.
 fn is_descriptor_read(term: &crate::kernel::KernelTerm) -> bool {
     term.written_read_descriptor().is_some()
@@ -6142,7 +6159,7 @@ fn raise_machine_variable(
     if state.population_entry_count(variable).is_some()
         || state.population_with_entry_count(variable).is_some()
     {
-        return synthesize_population_entry_count(&old, parameter_binding, state);
+        return synthesize_population_entry_count(variable, parameter_binding, state);
     }
     if let Some((_, pointer)) = crate::kernel::registered_load_for_variable(&variable) {
         return raise_load_minted_variable(
@@ -10013,9 +10030,9 @@ pub(super) fn synthesize_surface_resource_subject(
     // such as a generic `sizeof(T)` carries no format of its own, so the
     // range supplies the interpretation.
     let wide = range.has_wide_bounds();
-    let raise_bound = |bound: &OldMachineTerm| {
+    let raise_bound = |bound: MachineOperandView<'_>| {
         if wide
-            && let OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Bits64) = bound
+            && let Some((point, cell, crate::kernel::LoadKind::Bits64)) = bound.written_read_parts()
             && point.read_version_id().is_some()
         {
             return synthesize_typed_word_read(
@@ -10027,7 +10044,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 bound_variables,
             );
         }
-        raise_old_word(
+        raise_operand_word(
             Some(range.kind().machine_format()),
             bound,
             parameter_binding,
@@ -10035,7 +10052,8 @@ pub(super) fn synthesize_surface_resource_subject(
             bound_variables,
         )
     };
-    let (range_start, range_end) = range.bound_terms();
+    let (range_start, range_end) = range.retained_bounds();
+    let (range_start, range_end) = (range_start.operand_view(), range_end.operand_view());
     let Some(surface_start) = raise_bound(range_start) else {
         unspelled("start bound");
         return None;
@@ -10065,10 +10083,12 @@ pub(super) fn synthesize_surface_resource_subject(
                 if owner.base != semantic_base || owner.layout.size().bytes() != Some(width) {
                     return None;
                 }
+                // TODO(M5-delete): `MemoryRange::from_pointer_value` takes written bounds.
+                let (start, end) = range.bound_terms();
                 let named_range = crate::kernel::MemoryRange::from_pointer_value(
                     &owner.pointer,
-                    range_start.clone(),
-                    range_end.clone(),
+                    start.clone(),
+                    end.clone(),
                     width,
                 );
                 (named_range == *range).then_some(())?;
@@ -10829,13 +10849,13 @@ fn synthesize_parameter_field_pointer_value(
                 // Struct pointer fields are represented in contract memory
                 // by their pointer-width scalar offset.
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
-                    let Some(word) = value.export_written_word() else {
+                    let Some(offset) = int32_scaled_offset(
+                        value.operand_view(),
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    ) else {
                         continue;
                     };
-                    AddressOffset::scale_int32(
-                        word,
-                        i64::from(value_type.pointee_type()?.byte_width()),
-                    )
+                    offset
                 }
                 _ => continue,
             };
@@ -10876,13 +10896,13 @@ fn synthesize_parameter_field_pointer_value(
             let loaded_offset = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
-                    let Some(word) = value.export_written_word() else {
+                    let Some(offset) = int32_scaled_offset(
+                        value.operand_view(),
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    ) else {
                         continue;
                     };
-                    AddressOffset::scale_int32(
-                        word,
-                        i64::from(value_type.pointee_type()?.byte_width()),
-                    )
+                    offset
                 }
                 _ => continue,
             };
@@ -11095,7 +11115,7 @@ fn synthesize_cell_place(
     // domain to decode. Spell the load at that numerical address directly.
     if matches!(value_type, ProgramType::UInt64 | ProgramType::Pointer)
         && let Some(word) = pointer.shared().integer_address_operand()
-        && let Some((MachineIntegerType::UInt64, word)) = word.old_form().written_integer_operand()
+        && let Some((MachineIntegerType::UInt64, word)) = word.value().written_machine()
         && matches!(word.binary(), Some((_, MachineBinaryOp::BitwiseAnd, _)))
         && let Some(word) = raise_written_word(word, parameter_binding, state, bound_variables)
     {
@@ -11752,12 +11772,11 @@ fn bitvector_spells_uint32(
 /// count is spelled with every argument of the member in order,
 /// `old(count(R(a, k)))`.
 fn synthesize_population_entry_count(
-    term: &OldMachineTerm,
+    variable: Variable,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let variable = term.written_variable()?;
-    if let Some(entry) = state.population_entry_count(*variable)
+    if let Some(entry) = state.population_entry_count(variable)
         && let Some(member) = &entry.member
     {
         // A member count a lock acquired is not its entry value.
@@ -11788,7 +11807,7 @@ fn synthesize_population_entry_count(
             }),
         ))));
     }
-    let population = state.population_with_entry_count(*variable)?;
+    let population = state.population_with_entry_count(variable)?;
     let anchor = population.arguments().only_pointer()?;
     let anchor = synthesize_surface_pointer_expression(
         anchor.address(),
@@ -11813,13 +11832,13 @@ fn synthesize_population_entry_count(
     // A total a lock acquired is the count once the lock returns, where its
     // control holds the population's authority: the exit of the region the
     // lock started at.
-    if let Some(point) = state.population_count_acquired_point(*variable) {
+    if let Some(point) = state.population_count_acquired_point(variable) {
         return SYNTHESIS_RECORDED_POINTS.with(|slot| {
             Some(SyntaxTerm::At {
                 selector: slot
                     .borrow()
                     .as_ref()?
-                    .acquired_total_point(*variable, point)?,
+                    .acquired_total_point(variable, point)?,
                 expression: Box::new(count),
             })
         });
@@ -12056,7 +12075,7 @@ fn raise_integer_address_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (MachineIntegerType::UInt64, word) = word.old_form().written_integer_operand()? else {
+    let (MachineIntegerType::UInt64, word) = word.value().written_machine()? else {
         return None;
     };
     let masked = match word.binary() {
@@ -12296,11 +12315,7 @@ fn synthesize_bitvector_holding(
         return Some(Some(recorded));
     }
     if let Some(variable) = term.variable()
-        && let Some(count) = synthesize_population_entry_count(
-            &OldMachineTerm::var(*variable),
-            parameter_binding,
-            state,
-        )
+        && let Some(count) = synthesize_population_entry_count(*variable, parameter_binding, state)
     {
         return Some(Some(count));
     }
@@ -12543,11 +12558,8 @@ fn synthesize_local_aggregate_field(
     });
     let cell = match (recorded, term) {
         (Some(cell), _) => cell,
-        (None, MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, _))) => {
-            cell.address().clone()
-        }
-        (None, MachineOperandView::Old(_)) => return None,
         (None, MachineOperandView::Shared(_)) => term.written_read_point()?.1,
+        (None, _) => term.written_read_parts()?.1.clone(),
     };
     let (name, field, index) = state.locals().aggregate_element_at(&cell)?;
     let ExpressionOutcome::Value(value) = state.memory().load(&cell) else {
@@ -13622,7 +13634,7 @@ fn named_element_pointer(
         }
         return None;
     };
-    if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
+    if pointer_indices::literal_bits(index.operand_view()) == Some((MachineIntegerType::Int32, 0)) {
         return Some(SyntaxTerm::ProgramExpression(name));
     }
     let format = match direct_element_displacement(pointer, base).map(AddressOffset::view) {
@@ -14261,12 +14273,9 @@ fn synthesize_pointer_equality_operand(
         .and_then(|source| synthesize_raw_pointer_view(source, value.program_type()))
     {
         let word = if let Some(operand) = value.integer_cast_operand() {
-            operand
-                .old_form()
-                .written_integer_operand()
-                .and_then(|(_, word)| {
-                    raise_written_word(word, parameter_binding, state, bound_variables)
-                })
+            operand.value().written_machine().and_then(|(_, word)| {
+                raise_written_word(word, parameter_binding, state, bound_variables)
+            })
         } else {
             raise_integer_address(value.address(), parameter_binding, state, bound_variables)
         };
@@ -14299,7 +14308,7 @@ fn synthesize_pointer_equality_operand(
         // would default to `int64` and lower with a conversion.
         let root = match operand.producer_root() {
             Some(root) => root,
-            None => match operand.old_form().written_integer_operand()? {
+            None => match operand.value().written_machine()? {
                 (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) => root.clone(),
                 (MachineIntegerType::UInt64, MachineOperandView::Old(word)) => {
                     crate::kernel::KernelTermImport::for_exact_field_inputs()

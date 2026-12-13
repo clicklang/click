@@ -28,17 +28,12 @@ pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
         return true;
     }
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal {
-        // TODO(M5-delete): TermRewrite::normalize_algebraic still takes the written algebraic form.
-        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left.old_form());
-        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right.old_form());
+        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left);
+        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right);
         if reduced_left.is_some() || reduced_right.is_some() {
             return normalizes_context_free_reduced(&Proposition::Equal(
-                Term::Algebraic(reduced_left.map(Into::into).unwrap_or_else(|| left.clone())),
-                Term::Algebraic(
-                    reduced_right
-                        .map(Into::into)
-                        .unwrap_or_else(|| right.clone()),
-                ),
+                Term::Algebraic(reduced_left.unwrap_or_else(|| left.clone())),
+                Term::Algebraic(reduced_right.unwrap_or_else(|| right.clone())),
             ));
         }
     }

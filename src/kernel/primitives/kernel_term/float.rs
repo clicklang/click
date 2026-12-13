@@ -50,6 +50,11 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         FloatOperandView::Shared(&self.root)
     }
 
+    /// The read this float was loaded by, if it is a read.
+    pub(crate) fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+        self.root.float_read_parts()
+    }
+
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         self.root.float_written_word().expect("written float")
     }

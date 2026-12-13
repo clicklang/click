@@ -508,8 +508,11 @@ impl WrittenWordSlot {
             Self::MixedCall(call) => {
                 KernelTermImport::for_exact_field_inputs().machine_call(result, &call.application())
             }
-            // Deletion blocker: a narrow address keeps its written word.
-            Self::Address(..) => transitional_written_import(result, self.written()),
+            // C evaluation refuses a pointer-to-integer cast narrower than 64
+            // bits as `RuntimeError::PointerConversion`.
+            Self::Address(..) => {
+                unreachable!("integer address observed at machine format {result:?}")
+            }
             // Deletion blockers: a compound stores its written word natively,
             // and these slots have no structured constructor yet.
             Self::Compound(_) | Self::FloatArithmetic(..) | Self::Produced(_) | Self::Call(_) => {
@@ -801,13 +804,16 @@ mod tests {
                     format,
                     WrittenWordInput::Word(WrittenWordSlot::from(word.clone())),
                 );
-                // A whole 64-bit address word is its address observation.
-                if name == "address" && matches!(format, Ty::Int64 | Ty::UInt64) {
-                    assert_eq!(
-                        root,
-                        KernelTermImport::for_exact_field_inputs().machine(format, &word),
-                        "{name} as {format:?}"
-                    );
+                // A whole 64-bit address word is its address observation. C
+                // evaluation builds no narrower address word.
+                if name == "address" {
+                    if matches!(format, Ty::Int64 | Ty::UInt64) {
+                        assert_eq!(
+                            root,
+                            KernelTermImport::for_exact_field_inputs().machine(format, &word),
+                            "{name} as {format:?}"
+                        );
+                    }
                     continue;
                 }
                 let KernelTermNode::WrittenMachine(written) = root.node() else {

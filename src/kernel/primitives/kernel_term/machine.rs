@@ -1501,6 +1501,9 @@ impl KernelTermImport {
         }
         let node = match term {
             Old::PureFunctionApplication { name, arguments } => {
+                // TODO(M5-delete): substitution to roots (T). Old substitution
+                // builds unsized call arguments, which have no machine format;
+                // C evaluation builds call arguments from typed values.
                 return self
                     .machine_word_call(result, name, arguments)
                     .unwrap_or_else(|| KernelTerm::imported_scalar(result.program_type(), term));
@@ -1599,9 +1602,26 @@ impl KernelTermImport {
                 destination: *to,
                 operand: self.machine(*from, value),
             },
-            // Unrecognized untyped intrinsics, wrong-sort float inputs and
-            // read/address descriptors not admitted above keep exact payloads.
-            Old::FloatArithmetic(_) | Old::MemoryLoad(..) | Old::IntegerAddress(..) => {
+            // C evaluation never observes float arithmetic at an integer
+            // format: a float-to-integer conversion is a `c_float*_to_*` call
+            // that `float_to_machine` admits above, and an integer read of a
+            // float cell (type punning through a cast pointer or a union) is
+            // refused as `RuntimeError::LoadTypeMismatch`, because
+            // `LoadKind::read_cell` decodes no float into an integer kind.
+            Old::FloatArithmetic(_) => {
+                unreachable!("float arithmetic observed at machine format {result:?}")
+            }
+            // C evaluation refuses a pointer-to-integer cast narrower than 64
+            // bits as `RuntimeError::PointerConversion`; every integer address
+            // it builds is 64-bit and is admitted above.
+            Old::IntegerAddress(..) => {
+                unreachable!("integer address observed at machine format {result:?}")
+            }
+            // TODO(M5-delete): index roots (scale_int32/scaled_int32_node/
+            // SharedMachineIntegerTerm::index). A read whose scaled index has
+            // no root is not admitted by `scalar_read`; once every index is a
+            // root, every read address is exact.
+            Old::MemoryLoad(..) => {
                 return KernelTerm::imported_scalar(result.program_type(), term);
             }
         };

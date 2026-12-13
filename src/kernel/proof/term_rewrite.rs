@@ -3361,13 +3361,16 @@ impl<'a> TermRewrite<'a> {
         result
     }
 
-    pub(crate) fn normalize_algebraic(term: &AlgebraicTerm) -> Option<AlgebraicTerm> {
+    pub(crate) fn normalize_algebraic(term: &StoredAlgebraicTerm) -> Option<StoredAlgebraicTerm> {
+        // TODO(M5-delete): V. The algebraic rewrite still walks the written
+        // form; it goes when `algebraic()` takes roots.
+        let term = term.old_form();
         if !term.is_well_formed() {
             return None;
         }
         let mut rewrite = Self::empty();
         let result = rewrite.algebraic(term);
-        (rewrite.refusal().is_none() && rewrite.changed).then_some(result)
+        (rewrite.refusal().is_none() && rewrite.changed).then(|| result.into())
     }
 
     pub(crate) fn new(from: &'a AlgebraicTerm, to: &'a AlgebraicTerm) -> Self {

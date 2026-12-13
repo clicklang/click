@@ -5,6 +5,7 @@ use super::*;
 impl StoredConditionTerm {
     /// The two ordinary equalities describing the exceptional signed quotient
     /// or remainder pair. C promotes narrow operands before reaching this helper.
+    #[cfg(test)]
     pub(crate) fn signed_division_exception_tests(
         format: MachineIntegerType,
         left: &OldMachineTerm,
@@ -48,6 +49,7 @@ fn signed_division_exception_constants(format: MachineIntegerType) -> [OldMachin
 }
 
 impl Proposition {
+    #[cfg(test)]
     pub(crate) fn signed_division_exclusion(
         format: MachineIntegerType,
         left: &OldMachineTerm,
@@ -83,6 +85,7 @@ impl Proposition {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_division_defined(
         format: MachineIntegerType,
         left: &OldMachineTerm,

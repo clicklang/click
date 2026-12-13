@@ -43,16 +43,16 @@ pub(in crate::kernel) fn owes_read_definedness(obligations: &[ProofObligation]) 
 pub(in crate::kernel) fn explicit_signed_elements(
     base: Address,
     ty: ProgramType,
-    i: OldMachineTerm,
-    j: OldMachineTerm,
+    i: KernelTerm,
+    j: KernelTerm,
     facts: PureFactContext,
 ) -> PureFactContext {
     let law = crate::kernel::prove_separation_elements(
         Pointer::new(base, ty.pointer_to().unwrap()),
         ty.byte_width(),
         MachineIntegerType::Int32,
-        i,
-        j,
+        crate::kernel::test_terms::old_word(&i),
+        crate::kernel::test_terms::old_word(&j),
     );
     let Proposition::Implies(premise, conclusion) = law.proposition() else {
         panic!("elements law has one premise");
@@ -321,40 +321,40 @@ fn kernel_source_reads_no_environment_variable() {
 
 fn memory_range(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> MemoryRange {
-    MemoryRange::new(base, start.into(), end.into())
+    crate::kernel::test_terms::int32_range(base, start.into_int32_root(), end.into_int32_root())
 }
 
 fn view_memory_fact(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceFact {
     ResourceFact::view_memory(memory_range(base, start, end))
 }
 
 fn own_memory_fact(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceFact {
     ResourceFact::own_memory(memory_range(base, start, end))
 }
 
 fn view_memory_context(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(view_memory_fact(base, start, end))
 }
 
 fn own_memory_context(
     base: Address,
-    start: impl Into<OldMachineTerm>,
-    end: impl Into<OldMachineTerm>,
+    start: impl crate::kernel::test_terms::Int32Operand,
+    end: impl crate::kernel::test_terms::Int32Operand,
 ) -> ResourceContext {
     ResourceContext::new().unchecked_with_fact(own_memory_fact(base, start, end))
 }
