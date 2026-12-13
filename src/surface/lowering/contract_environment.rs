@@ -297,8 +297,7 @@ pub(in crate::surface) fn offset_pointer_by_elements(
     // Contract and execution indices retain the same shared structure,
     // including a loaded index's state and read kind. The common producer
     // unwraps transitional registered names before constructing that index.
-    let mut discarded_facts = crate::kernel::ExecutionFacts::new();
-    let elements = crate::kernel::canonicalized_offset_index_term(elements, &mut discarded_facts);
+    let elements = crate::kernel::canonicalized_offset_index_term(elements);
     pointer.with_offset(add_pointer_offset(
         pointer.offset.clone(),
         scale_int32_offset(elements, i64::from(element_width)),

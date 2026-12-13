@@ -847,11 +847,7 @@ mod tests {
             let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
             let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
             assert_eq!(written.value().written_variable(), Some(&name));
-            let mut facts = crate::kernel::ExecutionFacts::new();
-            let index = crate::kernel::canonicalized_offset_index_term(
-                OldMachineTerm::var(name),
-                &mut facts,
-            );
+            let index = crate::kernel::canonicalized_offset_index_term(OldMachineTerm::var(name));
             assert_eq!(index, descriptor);
             let offset = if wide {
                 AddressOffset::scaled_int64_node(index, 4, true)

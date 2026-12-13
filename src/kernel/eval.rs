@@ -136,7 +136,6 @@ pub(crate) use memory_loads::canonical_form_of_load;
 pub(crate) use memory_loads::canonical_root;
 pub(in crate::kernel) use memory_loads::canonical_selected_read_value;
 pub(crate) use memory_loads::canonical_term;
-pub(crate) use memory_loads::canonicalized_offset_index_term;
 pub(crate) use memory_loads::check_canonical_at_creation;
 #[cfg(test)]
 pub(crate) use memory_loads::count_canonical_at_creation_violations;
@@ -225,6 +224,7 @@ pub(super) use memory_loads::{
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
+pub(crate) use memory_loads::{canonicalized_offset_index, canonicalized_offset_index_term};
 pub(in crate::kernel) use memory_loads::{
     indexed_comparison_read_point, select_graph_scalar_reads,
 };

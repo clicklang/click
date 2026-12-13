@@ -62,16 +62,14 @@ impl<'a> ScalarReadDescriptor<'a> {
         })
     }
 
-    fn written(self) -> std::borrow::Cow<'a, OldMachineTerm> {
-        self.input.map_or_else(
-            || {
-                std::borrow::Cow::Owned(
-                    crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
-                        .written_scalar(self.kind),
-                )
-            },
-            std::borrow::Cow::Borrowed,
-        )
+    fn read(self) -> WrittenMachineRead {
+        match self.input {
+            Some(word) => {
+                WrittenMachineRead::from_word(word.clone()).expect("a descriptor's input is a read")
+            }
+            None => crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
+                .written_read(self.kind),
+        }
     }
 
     fn holds_integer_arithmetic(self) -> bool {
@@ -106,7 +104,7 @@ impl<'a> ScalarReadDescriptor<'a> {
     /// Only a read of this same cell, or a variable naming such a read, can
     /// select another version. Integer arithmetic keeps its operator when
     /// atomic loads are canonicalized, irrespective of its children.
-    fn comparison_source(self, bits: &OldMachineTerm) -> Option<WrittenMachineRead> {
+    fn comparison_source(self, read: &WrittenMachineRead) -> Option<WrittenMachineRead> {
         let original_pointer = self.address();
         let original_kind = self.kind;
         if !self.point.is_entry_read()
@@ -119,17 +117,22 @@ impl<'a> ScalarReadDescriptor<'a> {
         {
             return None;
         }
-        let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(bits);
+        let canonical = crate::kernel::memory_history::structural_read_value(read);
         let same_cell = |candidate: &WrittenMachineRead| {
             let (_, address, kind) = candidate.written_read_parts();
             address == original_pointer && kind == original_kind
         };
-        if let Some(variable) = canonical.written_variable() {
+        if let Some(variable) = canonical
+            .as_ref()
+            .and_then(crate::kernel::memory_history::RootReadValue::as_variable)
+        {
             return registered_load_read_for_variable(variable).filter(same_cell);
         }
-        let canonical = WrittenMachineRead::from_word(canonical)
-            .ok()
-            .filter(same_cell)?;
+        let canonical = match &canonical {
+            Some(value) => value.as_read()?.into_owned(),
+            None => read.clone(),
+        };
+        let canonical = Some(canonical).filter(same_cell)?;
         let (point, address, _) = canonical.written_read_parts();
         point
             .seen_memory()
@@ -184,16 +187,9 @@ pub(super) fn select_comparison_identity(
 ) -> (ScalarReadComparisonIdentity, Option<u32>) {
     let original_pointer = read.address();
     let narrow_bytes = read.narrow_bytes();
-    let bits = read.written();
-    let selected = read.comparison_source(&bits);
-    let (memory, pointer, kind) = selected.as_ref().map_or_else(
-        || {
-            MachineOperandView::Old(&bits)
-                .read_point()
-                .expect("selected scalar read")
-        },
-        WrittenMachineRead::written_read_parts,
-    );
+    let written = read.read();
+    let selected = read.comparison_source(&written);
+    let (memory, pointer, kind) = selected.as_ref().unwrap_or(&written).written_read_parts();
     let bytes = narrow_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
         .unchanged_since(pointer, bytes)

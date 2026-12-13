@@ -1365,7 +1365,7 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
 }
 
 /// The structural pass of the root walk over a stored root.
-fn structural_root(root: &KernelTerm) -> KernelTerm {
+pub(in crate::kernel) fn structural_root(root: &KernelTerm) -> KernelTerm {
     canonicalize_root_at_stage(root, RootStage::Structural, |read, carrier, _| {
         structural_arithmetic_read(read, carrier)
     })
@@ -1400,6 +1400,8 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
     // was. Resolving it here would force every slot of a compact run to expand.
+    // TODO(M5-delete): X root node for a Boolean or float cell value and a
+    // wide pointer's written element count; integer cells take the root walk.
     let scalar = |term: &OldMachineTerm| {
         if matches!(term, OldMachineTerm::MemoryLoad(..)) {
             term.clone()
@@ -1508,6 +1510,8 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 .insert((key, *program_type), value);
             continue;
         }
+        // TODO(M5-delete): X root node for a Boolean or float cell value and
+        // a wide pointer's written element count.
         let mapped = match value.native() {
             ProgramValue::PointerInteger(record) => {
                 ProgramValue::PointerInteger(PointerIntegerValue {
@@ -2111,8 +2115,7 @@ impl CheckedLoadEquality {
                 };
                 match &self.evidence {
                     CheckedLoadEqualityEvidence::Canonical => {
-                        crate::kernel::eval::canonical_term(&left.clone().into_word())
-                            == crate::kernel::eval::canonical_term(&right.clone().into_word())
+                        reads_have_one_canonical_value(left, right)
                     }
                     CheckedLoadEqualityEvidence::MemoryDag(evidence) => evidence
                         .checks_read_parts(left.written_read_parts(), right.written_read_parts()),
@@ -4996,6 +4999,40 @@ pub(in crate::kernel) fn canonicalize_atomic_written_read(
     result
 }
 
+/// The structural pass of a bare read, as the written pass resolves a read
+/// word: the value its chain of cells resolves to, or `None` when the read
+/// is its own value. An integer read shares its read key's memo slot.
+pub(in crate::kernel) fn structural_read_value(read: &WrittenMachineRead) -> Option<RootReadValue> {
+    let (point, address, kind) = read.written_read_parts();
+    match kind.written_integer_format() {
+        Some(carrier) => Some(canonicalize_atomic_written_read(
+            read,
+            &canonical_written_read_key(read),
+            carrier,
+        )),
+        // A float or algebraic cell holds no machine-integer value.
+        None => canonicalize_root_read(point, address, kind, read.borrowed_identity().0),
+    }
+}
+
+impl RootReadValue {
+    /// The read this value is, when it is a read.
+    pub(in crate::kernel) fn as_read(&self) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        match self {
+            Self::Read(_, read) | Self::Produced(_, read) => Some(std::borrow::Cow::Borrowed(read)),
+            Self::Operand(root) => root.held_written_machine_read(),
+        }
+    }
+
+    /// The variable this value is, when it is a variable.
+    pub(in crate::kernel) fn as_variable(&self) -> Option<&Variable> {
+        let Self::Operand(root) = self else {
+            return None;
+        };
+        MachineOperandView::Shared(root).variable()
+    }
+}
+
 fn atomic_load_memo_hit<T>(
     key: &CanonicalWordKey,
     inspect: impl FnOnce(&CanonicalWordMemo) -> T,
@@ -5729,21 +5766,6 @@ impl CanonicalReadValue {
             Self::Written(word) => CanonicalWordMemo::Word(word.clone().into()),
         }
     }
-
-    fn same_written_value(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::RetainedRead(_, left), Self::RetainedRead(_, right)) => left == right,
-            (Self::Written(left), Self::Written(right)) => left == right,
-            (Self::RetainedOperand(left), Self::RetainedOperand(right)) => left
-                .operand_view()
-                .same_predicate_operand(right.operand_view()),
-            (Self::RetainedOperand(retained), Self::Written(written))
-            | (Self::Written(written), Self::RetainedOperand(retained)) => retained
-                .operand_view()
-                .same_predicate_operand(MachineOperandView::Old(written)),
-            _ => false,
-        }
-    }
 }
 
 /// The stored whole slice supplies its own count producer. Only a completed
@@ -5953,20 +5975,40 @@ fn canonicalize_root_read(
     }
 }
 
-fn canonical_read_values_equal(left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
-    let (left_point, left_address, left_kind) = left.written_read_parts();
-    let (right_point, right_address, right_kind) = right.written_read_parts();
-    let same_value = match (
-        crate::kernel::eval::canonical_selected_read_value(left),
-        crate::kernel::eval::canonical_selected_read_value(right),
+/// Whether two reads have one comparison form. An integer read is a
+/// machine-integer root and takes the root walk; a float or algebraic read
+/// has no root form yet. Reads of an integer and a non-integer kind are
+/// reads of two kinds, never one value.
+fn reads_have_one_canonical_value(left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
+    let root = |read: &WrittenMachineRead, carrier| {
+        crate::kernel::eval::canonical_root(&KernelTerm::from_owned_machine_read(
+            carrier,
+            read.clone(),
+        ))
+    };
+    match (
+        left.borrowed_identity().1.written_integer_format(),
+        right.borrowed_identity().1.written_integer_format(),
     ) {
-        (Some(left), Some(right)) => left.same_written_value(&right),
-        _ => {
+        (Some(left_carrier), Some(right_carrier)) => {
+            let left = root(left, left_carrier);
+            let right = root(right, right_carrier);
+            MachineOperandView::Shared(&left)
+                .same_predicate_operand(MachineOperandView::Shared(&right))
+        }
+        // TODO(M5-delete): X root node for a float or algebraic read
+        (None, None) => {
             crate::kernel::canonical_term(&left.clone().into_word())
                 == crate::kernel::canonical_term(&right.clone().into_word())
         }
-    };
-    same_value
+        _ => false,
+    }
+}
+
+fn canonical_read_values_equal(left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
+    let (left_point, left_address, left_kind) = left.written_read_parts();
+    let (right_point, right_address, right_kind) = right.written_read_parts();
+    reads_have_one_canonical_value(left, right)
         && left_address == right_address
         && left_kind == right_kind
         && !crate::kernel::reasoning::loads_lack_recorded_equality(
@@ -8940,18 +8982,32 @@ fn cell_lookup_guard_refuses_reentry_and_keeps_the_outer_lookup() {
 pub(super) fn condition_with_canonicalized_loads(
     condition: &crate::kernel::StoredConditionTerm,
 ) -> Option<crate::kernel::StoredConditionTerm> {
-    use crate::kernel::MachineOperandView;
-    let (format, relation, [left, right]) = condition.written_comparison_operands()?;
-    let operator = BitvectorComparisonOp::Compare(format, relation);
+    let (format, relation, operands) = condition.producer_view().comparison()?;
     if !matches!(
-        operator,
-        BitvectorComparisonOp::Compare(MachineIntegerType::Int32, _)
-            | BitvectorComparisonOp::Compare(MachineIntegerType::UInt32, CompareRelation::Equal)
+        (format, relation),
+        (MachineIntegerType::Int32, _) | (MachineIntegerType::UInt32, CompareRelation::Equal)
     ) {
         return None;
     }
-    let operands = [left, right].map(canonicalize_atomic_loads_deep);
-    Some(operator.build_written(operands.each_ref().map(MachineOperandView::Old)))
+    // A retained operand takes the root walk's structural pass; a written
+    // operand is still a written word.
+    enum Structural {
+        Root(KernelTerm),
+        // TODO(M5-delete): X root node for a written comparison operand
+        Written(OldMachineTerm),
+    }
+    let operands = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => Structural::Root(structural_root(root)),
+        MachineOperandView::Old(word) => Structural::Written(canonicalize_atomic_loads_deep(word)),
+    });
+    Some(StoredConditionTerm::written_machine_comparison(
+        format,
+        relation,
+        operands.each_ref().map(|operand| match operand {
+            Structural::Root(root) => MachineOperandView::Shared(root),
+            Structural::Written(word) => MachineOperandView::Old(word),
+        }),
+    ))
 }
 
 #[cfg(test)]
