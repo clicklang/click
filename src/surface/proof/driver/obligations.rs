@@ -531,14 +531,38 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             drop(origin);
             drop(timing);
             if retained {
-                // Reprepare against the facts that appear before the step in
-                // the expanded proof. An established bound changes which
-                // requirements the statement still needs written proofs for.
-                return frontier.driver().plan_bare_statement_step(step, false);
+                let driver = frontier.driver();
+                // A store already selected for a written proof needs one
+                // fresh transition at the stronger frontier. Try that proof
+                // directly. Keep the ordinary bare path for refusals and
+                // for a bound that completely discharged the step.
+                if matches!(
+                    frontier.execution_frontier_statement()?,
+                    Some(ProgramStatement::Store { .. } | ProgramStatement::TypedStore { .. })
+                ) {
+                    let (candidate, requirements) = frontier.prepare_written_step(&step);
+                    if candidate.is_ok() && !requirements.recorded.is_empty() {
+                        let open = distinct_requirements(requirements.recorded.clone());
+                        let refs = open.iter().collect::<Vec<_>>();
+                        if let Ok((proved, entries)) = driver
+                            .prove_obligations_by_solve_or_name_the_first_missed(&step, &refs)?
+                        {
+                            return finish_implicit_step(
+                                &frontier,
+                                step,
+                                candidate,
+                                &proved,
+                                &requirements.recorded,
+                                entries,
+                            );
+                        }
+                    }
+                }
+                return driver.plan_bare_statement_step(step, false);
             }
         }
         let open = open.iter().collect::<Vec<_>>();
-        let (proved, mut entries) = match driver_proof
+        let (proved, entries) = match driver_proof
             .driver()
             .prove_obligations_by_solve_or_name_the_first_missed(&step, &open)?
         {
@@ -590,13 +614,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 )?));
             }
         };
-        let stepped = driver_proof.finish_prepared_step(probe, &proved, &recorded)?;
-        let proof = if entries.len() == 1 {
-            StepProofCertificate::By(Box::new(entries.pop().expect("one entry").proof))
-        } else {
-            StepProofCertificate::Requires(entries)
-        };
-        Ok(driver_proof.step_proved_successor(stepped, step, proof))
+        finish_implicit_step(driver_proof, step, probe, &proved, &recorded, entries)
     }
 
     /// Proves each requirement at this pre-state, or returns the index of
@@ -1547,4 +1565,21 @@ fn unproved_step_requirement(
     let goal = crate::surface::printing::source_click_proposition(&spelling.surface);
     Ok(error
         .with_rewritten_place(|reason| Some(format!("{reason}\n  unproved obligation: `{goal}`"))))
+}
+
+fn finish_implicit_step<'a>(
+    driver_proof: &Proof<'a>,
+    step: ProofStep,
+    probe: Result<Proof<'a>, ClickError>,
+    proved: &Proof<'a>,
+    recorded: &[UnresolvedRequirement],
+    mut entries: Vec<StepRequirementCertificate>,
+) -> Result<Proof<'a>, ClickError> {
+    let stepped = driver_proof.finish_prepared_step(probe, proved, recorded)?;
+    let proof = if entries.len() == 1 {
+        StepProofCertificate::By(Box::new(entries.pop().expect("one entry").proof))
+    } else {
+        StepProofCertificate::Requires(entries)
+    };
+    Ok(driver_proof.step_proved_successor(stepped, step, proof))
 }
