@@ -1100,9 +1100,11 @@ fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut Ca
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
     } else {
-        // Other stored roots retain their producer's reading. In particular a
-        // top-level machine call keeps its shared machine argument carriers.
-        collect_bitvector_carriers(value.old_form(), variables);
+        // Other stored roots (calls, Integer and written conversions) are
+        // walked as machine roots, so a top-level machine call keeps its
+        // shared machine argument carriers.
+        let root = value.root().expect("a stored machine word is root-backed");
+        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
     }
 }
 
@@ -5648,20 +5650,18 @@ impl<'a> TermRewrite<'a> {
         word: &StoredMachineTerm,
         format: MachineIntegerType,
     ) -> StoredMachineTerm {
-        // A rootless mixed call still rewrites its written form below: its
-        // root would key the call's arguments differently from its payload.
-        if let Some(root) = word.root().cloned().or_else(|| word.rewrite_root()) {
-            if let Some(rewritten) = self.shared_machine_operand(&root) {
-                return StoredMachineTerm::from_value(
-                    rewritten.with_machine_observation_type(format).into(),
-                )
-                .expect("rewritten machine operand");
-            }
-            if self.refusal().is_some() {
-                return word.clone();
+        let root = word.root().expect("a stored machine word is root-backed");
+        match self.shared_machine_operand(root) {
+            Some(rewritten) => StoredMachineTerm::from_value(
+                rewritten.with_machine_observation_type(format).into(),
+            )
+            .expect("rewritten machine operand"),
+            // The walker declines only with a refusal, which the caller reads.
+            None => {
+                debug_assert!(self.refusal().is_some(), "an unrefused stored word walk");
+                word.clone()
             }
         }
-        StoredMachineTerm::from_written_word(format, self.bits(word.old_form()))
     }
 
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
