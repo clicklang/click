@@ -3025,17 +3025,12 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
         else {
             continue;
         };
-        resolved = if let Some(root) = load.integer_operand() {
-            substitute_bitvector_variable_in_proposition(&resolved, variable, &root)
-        } else {
-            // TODO(M5-delete): Y (memory_history) — a written load origin
-            // has no root yet.
-            let word = load.into_word();
-            let replacement = crate::kernel::proof::term_rewrite::machine_replacement_root(
-                MachineOperandView::Old(&word),
-            );
-            substitute_bitvector_variable_in_proposition(&resolved, variable, &replacement)
-        };
+        // A bitvector load variable names an integer read, whose root is its
+        // selected read at the kind's own format.
+        let root = load
+            .integer_operand()
+            .expect("a bitvector load variable names an integer read");
+        resolved = substitute_bitvector_variable_in_proposition(&resolved, variable, &root);
     }
     resolved
 }
