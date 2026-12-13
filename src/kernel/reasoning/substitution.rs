@@ -3539,137 +3539,14 @@ pub(in crate::kernel) fn collect_execution_statement_bound_variables(
     statement: &ProgramStatement,
     variables: &mut BTreeSet<Variable>,
 ) {
-    match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                collect_program_expression_bound_variables(expression, variables);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression)
-        | ProgramStatement::Assert {
-            condition: expression,
-            ..
-        }
-        | ProgramStatement::LoopTest {
-            condition: expression,
-            ..
-        }
-        | ProgramStatement::StepValue { expression, .. } => {
-            collect_program_expression_bound_variables(expression, variables)
-        }
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => {
-            for argument in arguments {
-                collect_program_expression_bound_variables(argument, variables);
-            }
-        }
-        ProgramStatement::HeapAllocate { bytes, .. } => {
-            collect_program_expression_bound_variables(bytes, variables)
-        }
-        ProgramStatement::HeapFree { pointer } => {
-            collect_program_expression_bound_variables(pointer, variables)
-        }
-        ProgramStatement::Seq(statements) => {
-            for statement in statements.iter() {
-                collect_execution_statement_bound_variables(statement, variables);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_execution_statement_bound_variables(try_body, variables);
-            collect_execution_statement_bound_variables(handler, variables);
-        }
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            collect_program_expression_bound_variables(pointer, variables);
-            collect_program_expression_bound_variables(value, variables);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            collect_program_expression_bound_variables(target, variables);
-            collect_program_expression_bound_variables(source, variables);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            collect_program_expression_bound_variables(target, variables);
-            collect_program_expression_bound_variables(operand, variables);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_bound_variables(condition, variables);
-            collect_execution_statement_bound_variables(then_branch, variables);
-            collect_execution_statement_bound_variables(else_branch, variables);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            invariant,
-            invariant_checks,
-            effect_checks,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                collect_program_expression_bound_variables(condition, variables);
-            }
-            for proposition in invariant {
-                collect_proposition_bound_variables(proposition, variables);
-            }
-            for check in invariant_checks {
-                collect_spec_proposition_bound_variables(check.proposition(), variables);
-            }
-            for check in effect_checks {
-                collect_loop_effect_bound_variables(check.effect(), variables);
-            }
-            collect_execution_statement_bound_variables(body, variables);
-            if let Some(test) = test {
-                collect_execution_statement_bound_variables(&test.statement, variables);
-            }
-            if let Some(update) = update {
-                collect_execution_statement_bound_variables(update, variables);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            collect_program_expression_bound_variables(expression, variables);
-            for case in cases {
-                collect_execution_statement_bound_variables(&case.body, variables);
-            }
-        }
-    }
+    use super::variable_collection::{StatementInput::*, visit_statement_inputs};
+    visit_statement_inputs(statement, &mut |input| match input {
+        Expression(expression) => collect_program_expression_bound_variables(expression, variables),
+        Invariant(proposition) => collect_proposition_bound_variables(proposition, variables),
+        Check(proposition) => collect_spec_proposition_bound_variables(proposition, variables),
+        Effect(effect) => collect_loop_effect_bound_variables(effect, variables),
+        Measure(_) => {}
+    });
 }
 
 fn collect_loop_effect_bound_variables(effect: &LoopEffect, variables: &mut BTreeSet<Variable>) {
@@ -3779,42 +3656,7 @@ fn collect_resource_spec_bound_variables(
         collect_program_expression_bound_variables(lo, variables);
         collect_program_expression_bound_variables(hi, variables);
     }
-    match resource.term() {
-        ResourceTerm::Instance { resource, .. } => {
-            collect_resource_term_bound_variables(resource, variables)
-        }
-        ResourceTerm::PopulationAuthority { protected, .. } => {
-            collect_resource_spec_bound_variables(&protected.resource, variables)
-        }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
-            collect_program_expression_bound_variables(mutex, variables)
-        }
-        ResourceTerm::MutexUse {
-            mutex, protected, ..
-        } => {
-            collect_program_expression_bound_variables(mutex, variables);
-            if let Some(protected) = protected {
-                collect_resource_spec_bound_variables(&protected.resource, variables);
-            }
-        }
-        ResourceTerm::Publication { flag, payload, .. } => {
-            collect_program_expression_bound_variables(flag, variables);
-            collect_resource_spec_bound_variables(&payload.resource, variables);
-        }
-        ResourceTerm::Memory(segment) => collect_memory_segment_bound_variables(segment, variables),
-        ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
-            for argument in arguments {
-                if let Some(argument) = argument.as_program() {
-                    collect_program_expression_bound_variables(argument, variables);
-                }
-            }
-        }
-        ResourceTerm::Iterated(spec) => {
-            for expression in spec.expressions() {
-                collect_program_expression_bound_variables(expression, variables);
-            }
-        }
-    }
+    collect_resource_term_bound_variables(resource.term(), variables);
     if let ResourceQuantity::Count(quantity) = resource.quantity() {
         collect_program_expression_bound_variables(quantity, variables);
     }
