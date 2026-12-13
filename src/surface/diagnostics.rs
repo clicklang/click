@@ -2921,13 +2921,13 @@ pub(super) fn describe_memory_range(
     if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
         let describe_bound = |bound: &StoredMachineTerm| {
             let operand = bound.operand_view();
-            // A written range bound names its field in this diagnostic.
-            // Retaining the read descriptor also makes its point available
-            // to the proof printer, which has a separate spelling policy.
-            if bound.root().is_none()
-                && matches!(operand, MachineOperandView::Shared(_))
-                && operand.read_kind().is_some()
-            {
+            // A written range bound names its field in this diagnostic,
+            // whether the read is stored rootless or as its descriptor
+            // root: a callee's bound is read at the call, so the field is
+            // the caller's current spelling of it. Retaining the read
+            // descriptor also makes its point available to the proof
+            // printer, which has a separate spelling policy.
+            if matches!(operand, MachineOperandView::Shared(_)) && operand.read_kind().is_some() {
                 return describe_machine_operand(operand, parameter_binding);
             }
             describe_machine_word(operand, MachineIntegerType::UInt64, parameter_binding)
