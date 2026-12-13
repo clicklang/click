@@ -7349,7 +7349,7 @@ fn evaluate_resource_count_paths(
                             obligations,
                         });
                     };
-                    let operands = [symbolic.entry_count.operand_view(), (&quantity).into()];
+                    let operands = [symbolic.entry_count.operand_view(), quantity.operand_view()];
                     let [entry, quantity] = operands;
                     let operator = match produce {
                         true => {
@@ -7424,16 +7424,16 @@ fn evaluate_resource_count_paths(
                 if let Some((base, quantity)) = creation.observed_symbolic_batch(&anchor.base, name)
                 {
                     facts.push(ExecutionPureFact::certified(
-                        Proposition::signed_arithmetic_domain(
+                        Proposition::signed_arithmetic_domain_views(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
-                            &OldMachineTerm::constant(base),
-                            quantity.old_form(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(base)),
+                            quantity.operand_view(),
                         ),
                     ));
                 }
                 Ok(SpecExpressionPath {
-                    value: crate::kernel::int32(count).into(),
+                    value: count.into_value(),
                     facts,
                     obligations,
                 })

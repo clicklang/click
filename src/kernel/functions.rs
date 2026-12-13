@@ -23709,19 +23709,22 @@ fn matches_member_exchange(
                                 .imported_member_delta_since_entry(description)
                                 .is_some_and(|(produce, actual)| {
                                     (!produce
-                                        || crate::kernel::quantity_comparison_holds(
+                                        || crate::kernel::quantity_comparison_holds_views(
                                             assumptions,
                                             MachineIntegerType::Int32,
                                             CompareRelation::Equal,
-                                            &actual,
-                                            &OldMachineTerm::constant(0),
+                                            [
+                                                actual.operand_view(),
+                                                crate::kernel::MachineOperandView::Shared(
+                                                    &crate::kernel::KernelTerm::int32_literal(0),
+                                                ),
+                                            ],
                                         ))
-                                        && crate::kernel::quantity_comparison_holds(
+                                        && crate::kernel::quantity_comparison_holds_views(
                                             assumptions,
                                             MachineIntegerType::Int32,
                                             CompareRelation::Equal,
-                                            &actual,
-                                            expected,
+                                            [actual.operand_view(), expected.into()],
                                         )
                                 })
                         })
@@ -23735,19 +23738,22 @@ fn matches_member_exchange(
                     .imported_member_delta_since_entry(description)
                     .is_some_and(|(actual_produce, actual_quantity)| {
                         (actual_produce == produce
-                            || crate::kernel::quantity_comparison_holds(
+                            || crate::kernel::quantity_comparison_holds_views(
                                 assumptions,
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                &actual_quantity,
-                                &OldMachineTerm::constant(0),
+                                [
+                                    actual_quantity.operand_view(),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &crate::kernel::KernelTerm::int32_literal(0),
+                                    ),
+                                ],
                             ))
-                            && crate::kernel::quantity_comparison_holds(
+                            && crate::kernel::quantity_comparison_holds_views(
                                 assumptions,
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                &actual_quantity,
-                                expected_quantity,
+                                [actual_quantity.operand_view(), expected_quantity.into()],
                             )
                     })
             } else {
