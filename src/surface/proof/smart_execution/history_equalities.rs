@@ -59,6 +59,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             end: None,
         };
         let have = |proposition, step| ProofStep::Have {
+            name: None,
             proposition,
             proof: Box::new(
                 ProofCertificate::from_steps(vec![step]).expect("an ordinary preservation step"),
@@ -674,6 +675,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let equal_case = ProofCertificate::from_steps(vec![
                 ProofStep::Have {
+                    name: None,
                     proposition: SyntaxProposition::Not(Box::new(order.clone())),
                     proof: Box::new(refute_order.clone()),
                 },
@@ -860,6 +862,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             goal,
             vec![
                 ProofStep::Have {
+                    name: None,
                     proposition: equality,
                     proof: Box::new(preserve),
                 },
@@ -1071,6 +1074,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let records = view.fixed_state.recorded_states;
         let have = |proposition, step| ProofStep::Have {
+            name: None,
             proposition,
             proof: Box::new(
                 ProofCertificate::from_steps(vec![step]).expect("an ordinary preservation step"),

@@ -414,12 +414,100 @@ impl<'a> Proof<'a> {
         )
     }
 
+    /// Compose checked proposition values with new clauses. Leave every
+    /// subtree without a citation intact for ordinary state-aware lowering.
+    /// Use an explicit stack as for logical substitution in the parser.
+    fn lower_named_formula(
+        &self,
+        surface: &SyntaxProposition,
+        description: &str,
+        mode: PropositionLoweringMode,
+    ) -> Result<Option<Proposition>, ClickError> {
+        use SyntaxProposition as S;
+        if !self.has_named_facts() {
+            return Ok(None);
+        }
+        // A state selector changes where expressions read the program.
+        // A bound proposition contains no reads left to evaluate.
+        if let S::At {
+            selector,
+            proposition,
+        } = surface
+            && let Some(fact) = self.named_fact(proposition)
+        {
+            let point = S::At {
+                selector: selector.clone(),
+                proposition: Box::new(crate::surface::bool_truth(crate::surface::bool_literal(
+                    true,
+                ))),
+            };
+            self.lower_proposition_in_mode(&point, description, mode)?;
+            return Ok(Some(fact.clone()));
+        }
+        if !matches!(surface, S::Not(_) | S::And(..) | S::Or(..) | S::Implies(..)) {
+            return Ok(self.named_fact(surface).cloned());
+        }
+        let mut pending = vec![(surface, false)];
+        let mut values: Vec<Option<Proposition>> = Vec::new();
+        while let Some((node, finish)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match node {
+                S::Not(body) if !finish => {
+                    pending.push((node, true));
+                    pending.push((body, false));
+                }
+                S::Not(_) => {
+                    let child = values.pop().expect("negation operand");
+                    values.push(child.map(|fact| match fact {
+                        Proposition::ConditionIs(condition, value) => {
+                            Proposition::condition_is(condition, !value)
+                        }
+                        other => Proposition::Not(Box::new(other)),
+                    }));
+                }
+                S::And(a, b) | S::Or(a, b) | S::Implies(a, b) => {
+                    if !finish {
+                        pending.push((node, true));
+                        pending.push((b, false));
+                        pending.push((a, false));
+                        continue;
+                    }
+                    let right = values.pop().expect("right operand");
+                    let left = values.pop().expect("left operand");
+                    if left.is_none() && right.is_none() {
+                        values.push(None);
+                        continue;
+                    }
+                    let operand = |value: Option<Proposition>, written: &SyntaxProposition| {
+                        value
+                            .map_or_else(
+                                || self.lower_proposition_in_mode(written, description, mode),
+                                Ok,
+                            )
+                            .map(Box::new)
+                    };
+                    let (left, right) = (operand(left, a)?, operand(right, b)?);
+                    values.push(Some(match node {
+                        S::And(..) => Proposition::And(left, right),
+                        S::Or(..) => Proposition::Or(left, right),
+                        _ => Proposition::Implies(left, right),
+                    }));
+                }
+                _ => values.push(self.named_fact(node).cloned()),
+            }
+        }
+        Ok(values.pop().expect("one formula"))
+    }
+
     fn lower_proposition_in_mode(
         &self,
         surface: &SyntaxProposition,
         description: &str,
         mode: PropositionLoweringMode,
     ) -> Result<Proposition, ClickError> {
+        if let Some(fact) = self.lower_named_formula(surface, description, mode)? {
+            return Ok(fact);
+        }
         let allow_recorded = mode == PropositionLoweringMode::Ordinary;
         let is_conjunct_label = mode == PropositionLoweringMode::ConjunctLabel;
         match self.context.as_ref() {
@@ -683,6 +771,11 @@ impl<'a> Proof<'a> {
         surface: &SyntaxProposition,
         description: &str,
     ) -> Result<(Proposition, Option<crate::kernel::LoweringIntroductions>), ClickError> {
+        if let Some(fact) =
+            self.lower_named_formula(surface, description, PropositionLoweringMode::Direct)?
+        {
+            return Ok((fact, None));
+        }
         match self.context.as_ref() {
             // A pure goal may resolve through a recorded requirement
             // correspondence, which carries no lowering of its own; only a
@@ -977,6 +1070,35 @@ impl<'a> Proof<'a> {
         ),
         ClickError,
     > {
+        // Under a quantifier the normal binder-aware lowerer needs a
+        // proposition value. Use a spelling of the saved kernel value that
+        // round-trips here, never the old expression in the current state.
+        if self.has_named_facts()
+            && matches!(
+                proposition,
+                SyntaxProposition::ForAll { .. }
+                    | SyntaxProposition::Exists { .. }
+                    | SyntaxProposition::RangeAll { .. }
+                    | SyntaxProposition::RangeAny { .. }
+            )
+        {
+            let mut names = BinderSet::new();
+            collect_click_proposition_referenced_binders(proposition, &mut names);
+            for name in names {
+                if substitutions.contains_key(&name) {
+                    continue;
+                }
+                let reference = SyntaxProposition::Value(name.reference());
+                if let Some(fact) = self.named_fact(&reference) {
+                    let written = self.structural_goal_spelling(fact).ok_or_else(|| {
+                        self.step_error(format!(
+                            "cannot express the captured fact `{name}` under this quantifier"
+                        ))
+                    })?;
+                    substitutions.insert(name, SyntaxTerm::Proposition(Box::new(written)));
+                }
+            }
+        }
         let mut values = PersistentBinderMap::default();
         substitutions.retain(|name, value| match value {
             SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {

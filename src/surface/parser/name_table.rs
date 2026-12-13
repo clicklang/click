@@ -394,8 +394,8 @@ pub(super) struct NameTable {
     /// load.
     pub(super) arm_binding_types: BTreeMap<String, AlgebraicFieldType>,
     /// The facts `have name: P` named, visible from the `have` to the end
-    /// of its block, nested blocks included. A citation by name is read as
-    /// the proposition, exactly as if it were restated there.
+    /// of its block. The parser needs their binder shapes for `obtain`.
+    /// A citation keeps the name and the checker supplies its meaning.
     pub(super) fact_names: BTreeMap<String, SyntaxProposition>,
     /// What each scoped binding replaced, undone when its block ends.
     pub(super) undo: Vec<ShadowRestore>,

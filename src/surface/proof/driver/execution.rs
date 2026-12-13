@@ -395,6 +395,7 @@ fn return_if_fact_join(
     });
     Some(PostExecutionTactic::ReturnJoin {
         have: ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(vec![split]),
         },
@@ -445,6 +446,7 @@ fn return_cases_fact_join(
     let assertions = ensuring.unwrap_or_default();
     Some(PostExecutionTactic::ReturnJoin {
         have: ProofHave {
+            name: None,
             proposition: return_interface_facts(assertions),
             proof: SourceProof::Script(vec![ProofTactic::Cases(split)]),
         },
@@ -465,6 +467,7 @@ fn return_match_fact_join(
     }
     Some(PostExecutionTactic::ReturnJoin {
         have: ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(vec![ProofTactic::Match(Arc::new(split))]),
         },
@@ -503,6 +506,7 @@ fn close_return_group_arm_interface(
         index,
         source_index,
         tactic: ProofTactic::Have(ProofHave {
+            name: None,
             proposition: return_interface_facts(interface),
             proof: SourceProof::Script(vec![ProofTactic::Close]),
         }),
@@ -861,6 +865,7 @@ fn group_return_match_arms(
             index,
             source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence + arm + 1,
             tactic: ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: belongs,
                 proof: SourceProof::Script(vec![
                     ProofTactic::Rewrite(equality),
@@ -1481,6 +1486,7 @@ pub(in crate::surface::proof) fn apply_source_step_proofs<'a>(
                 solve(
                     proof,
                     &ProofHave {
+                        name: None,
                         proposition,
                         proof: SourceProof::Script(body.clone()),
                     },
@@ -1556,6 +1562,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             Some(PostExecutionTactic::ResourceStepProved(tactic.clone()))
         }
         ProofTactic::ApplyFact(fact) => Some(PostExecutionTactic::Have(ProofHave {
+            name: None,
             proposition: crate::surface::proof::driver::fact_application_parts(fact).1,
             proof: SourceProof::Script(vec![
                 ProofTactic::ApplyFact(fact.clone()),

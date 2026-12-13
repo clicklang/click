@@ -474,6 +474,7 @@ pub(super) struct ProofScope<'a> {
 #[derive(Clone)]
 enum ProofScopeStructure {
     Have {
+        name: Option<String>,
         proposition: SyntaxProposition,
         kernel: Proposition,
     },
@@ -519,11 +520,19 @@ impl CheckedFocusedTransition {
     }
 }
 
+/// The kernel proposition fixes the meaning. The written form supplies
+/// binder names and program-point selectors for projection and printing.
+struct NamedFact {
+    kernel: Proposition,
+    written: SyntaxProposition,
+}
+
 /// Proof-local surface names introduced by checked refinements such as
 /// `choose`. The persistent map makes forks and one local binding logarithmic;
 /// the counter is branch-local scalar freshness state.
 #[derive(Clone, Default)]
 struct ProofLocals {
+    named_facts: PersistentBinderMap<Arc<NamedFact>>,
     values: PersistentBinderMap<SyntaxTerm>,
     value_names: binding_names::BindingNames,
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -3271,6 +3280,33 @@ impl<'a> Proof<'a> {
             .locals()
             .checked_lowerings
             .recorded_surface(fact)
+    }
+
+    pub(super) fn has_named_facts(&self) -> bool {
+        !self.state.locals().named_facts.is_empty()
+    }
+
+    pub(super) fn named_fact(&self, surface: &SyntaxProposition) -> Option<&Proposition> {
+        self.fact_binding(surface).map(|binding| &binding.kernel)
+    }
+
+    pub(super) fn fact_spelling<'s>(
+        &'s self,
+        surface: &'s SyntaxProposition,
+    ) -> &'s SyntaxProposition {
+        self.fact_binding(surface)
+            .map_or(surface, |binding| &binding.written)
+    }
+
+    fn fact_binding(&self, surface: &SyntaxProposition) -> Option<&NamedFact> {
+        let SyntaxProposition::Value(SyntaxTerm::Binding(name)) = surface else {
+            return None;
+        };
+        self.state
+            .locals()
+            .named_facts
+            .get(name.as_str())
+            .map(AsRef::as_ref)
     }
 
     pub(super) fn local_surface_facts(&self) -> &SurfacePropositionMap {

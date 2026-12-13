@@ -7,6 +7,7 @@ apply_close_invariants_body
 apply_execution_statement_step
 apply_execution_steps_within
 apply_have_step
+apply_named_have_step
 apply_prepared_theorem
 apply_range_fold_steps
 prove_application_obligation

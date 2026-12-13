@@ -332,6 +332,7 @@ pub(super) fn instantiation_guard_tactics(
                 None => *surface_guard,
             };
             tactics.push(ProofTactic::Have(ProofHave {
+                name: None,
                 proposition,
                 proof: SourceProof::Script(vec![ProofTactic::Deduce(ProofDeduce {
                     premises: evidence.clone(),
@@ -944,6 +945,7 @@ pub(super) fn statement_preservation_steps(
             expression: Box::new(read.clone()),
         };
         steps.push(ProofStep::Have {
+            name: None,
             proposition: SyntaxProposition::Comparison {
                 left: at(ProgramPointKind::Exit),
                 operator: ComparisonOperator::Equal,
@@ -1086,6 +1088,7 @@ fn read_preservation_steps(
         selected
     };
     let have = |proposition, steps| ProofStep::Have {
+        name: None,
         proposition,
         proof: Box::new(ProofCertificate::from_steps(steps).expect("ordinary preservation proof")),
     };
@@ -1648,6 +1651,7 @@ pub(super) fn viewability_restriction_steps(
             return Some((
                 vec![
                     ProofStep::Have {
+                        name: None,
                         proposition: intermediate,
                         proof: Box::new(
                             ProofCertificate::from_steps(steps).expect("ordinary view restriction"),
@@ -1718,6 +1722,7 @@ pub(super) fn viewability_restriction_steps(
                 return None;
             }
             steps.push(ProofStep::Have {
+                name: None,
                 proposition: bound.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
@@ -1727,6 +1732,7 @@ pub(super) fn viewability_restriction_steps(
         }
         narrow_range = true;
         steps.push(ProofStep::Have {
+            name: None,
             proposition: containment.clone(),
             proof: Box::new(
                 ProofCertificate::from_steps(vec![
@@ -2660,6 +2666,7 @@ pub(super) fn plan_recorded_int32_equal_one_predecessor(
         plan_explicit_one_le_predecessor(goal, &[(one_le_kernel, one_le_surface.clone())])?;
     let mut tactics = Vec::with_capacity(predecessor_tactics.len() + 1);
     tactics.push(ProofTactic::Have(ProofHave {
+        name: None,
         proposition: one_le_surface,
         proof: SourceProof::Script(equality_tactics),
     }));
@@ -3744,6 +3751,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
     };
     Some(vec![
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition: increment,
             proof: SourceProof::Script(vec![
                 int32_increment_definedness_application(value, surface),
@@ -3751,6 +3759,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
             ]),
         }),
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition: equal(value_plus_one.clone(), one_plus_value.clone()),
             proof: SourceProof::Script(vec![
                 ProofStep::ApplyPlannedTheorem {
@@ -3901,6 +3910,7 @@ fn int32_definedness_by_integer_bounds(
     listed.push(range.clone());
     let have = |proposition: SyntaxProposition, proof: Vec<ProofTactic>| {
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(proof),
         })
@@ -4218,6 +4228,7 @@ pub(super) fn plan_pointer_advanced_load_equality(
         };
         return Some(vec![
             ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: index_surface.clone(),
                 proof: SourceProof::Script(index_proof),
             }),

@@ -1728,6 +1728,7 @@ impl<'a> Proof<'a> {
             )?
             .ok_or_else(|| self.step_error("range-fold law has no source equation"))?;
         steps.push(ProofStep::Have {
+            name: None,
             proposition: conclusion,
             proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact])?),
         });

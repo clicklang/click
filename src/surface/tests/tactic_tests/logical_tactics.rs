@@ -438,6 +438,7 @@ fn parses_local_have_proof_tactic() {
     assert!(matches!(
         &tactics[0],
         ProofTactic::Have(ProofHave {
+            name: None,
             proof: SourceProof::Script(script),
             ..
         }) if script.as_slice() == [ProofTactic::Close]
@@ -1556,6 +1557,7 @@ fn explicit_mid_execution_witness_certificate_checks_and_expands() {
         matches!(
             tactic,
             ProofTactic::Have(ProofHave {
+                name: None,
                 proof: SourceProof::Script(body),
                 ..
             }) if matches!(

@@ -1308,7 +1308,7 @@ impl<'a> Proof<'a> {
         }
         // The opened body is spelled as written, under the names just bound,
         // for premise lookups; see `ProofLocals::surface_facts`.
-        let mut written_body = Some(&binding.proposition);
+        let mut written_body = Some(self.fact_spelling(&binding.proposition));
         let mut substitutions = BTreeMap::new();
         let mut range_body = None;
         for (output, click_type) in &binding.bindings {
@@ -1407,7 +1407,7 @@ impl<'a> Proof<'a> {
             region: CodeRegionRef::Function,
             kind: ProgramPointKind::Entry,
         });
-        if !matches!(&binding.proposition, SyntaxProposition::At { selector, .. } if *selector == entry_selector)
+        if !matches!(self.fact_spelling(&binding.proposition), SyntaxProposition::At { selector, .. } if *selector == entry_selector)
         {
             return Ok(None);
         }
@@ -2475,8 +2475,12 @@ impl<'a> Proof<'a> {
         let surface = self.substitute_fixed_state_locals_in_proposition(source)?;
         let quantified =
             self.lower_cited_surface_proposition(&surface, "`instantiate` quantified fact")?;
-        let (mut state, mut residual, mut written) =
-            self.instantiate_one(source, quantified, Some(&surface), first)?;
+        let (mut state, mut residual, mut written) = self.instantiate_one(
+            source,
+            quantified,
+            Some(self.fact_spelling(&surface)),
+            first,
+        )?;
         if remaining.is_empty() {
             return Ok(state);
         }
@@ -2853,6 +2857,9 @@ impl<'a> Proof<'a> {
             Vec<ProgramExpression>,
         ),
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        if self.named_fact(surface_equality).is_some() {
+            return Err(self.step_error("a rewrite requires explicit equality operands"));
+        }
         // Name both sides: a rewrite that finds nothing to replace is
         // almost always an equality whose left side lowered to a different
         // term than the goal's (a load of another width, a value where the

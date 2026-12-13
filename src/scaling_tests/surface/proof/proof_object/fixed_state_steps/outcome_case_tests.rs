@@ -134,6 +134,7 @@ fn branch_decision_lookup_does_not_scan_history_and_refuses_conflicts() {
 fn flat_haves_before_a_case_use_linear_work_and_constant_traversal_stack() {
     for size in [32, 128, 512] {
         let have = ProofHave {
+            name: None,
             proposition: SyntaxProposition::PredicateCall {
                 name: "proved".into(),
                 arguments: vec![],

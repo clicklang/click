@@ -1130,6 +1130,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             proof = super::super::without_implicit_solve(|| match step {
                 ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: body,
                 } => {

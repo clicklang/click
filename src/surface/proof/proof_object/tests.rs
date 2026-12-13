@@ -2053,6 +2053,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
         complete.certificate().steps(),
         &[
             ProofStep::Have {
+                name: None,
                 proposition: proposition.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -2066,6 +2067,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
     assert!(
         root.driver()
             .apply_step(ProofStep::Have {
+                name: None,
                 proposition: proposition.clone(),
                 proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Intro]).unwrap()),
             })
@@ -2080,6 +2082,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
     let checked_have = root
         .driver()
         .apply_step(ProofStep::Have {
+            name: None,
             proposition: proposition.clone(),
             proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()),
         })
@@ -2092,6 +2095,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
         complete.certificate().steps(),
         &[
             ProofStep::Have {
+                name: None,
                 proposition,
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -2540,6 +2544,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             complete.certificate().steps(),
             &[
                 ProofStep::Have {
+                    name: None,
                     proposition: proposition.clone(),
                     proof: Box::new(
                         ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -2553,6 +2558,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
         let complete = root
             .driver()
             .apply_step(ProofStep::Have {
+                name: None,
                 proposition: proposition.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
@@ -2571,6 +2577,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             complete.certificate().steps(),
             &[
                 ProofStep::Have {
+                    name: None,
                     proposition: proposition.clone(),
                     proof: Box::new(
                         ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -4767,6 +4774,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 .driver()
                 .try_authoritative_linear_script_leaving_open(
                     &[ProofTactic::Have(ProofHave {
+                        name: None,
                         proposition: premise.clone(),
                         proof: SourceProof::Script(vec![ProofTactic::Solve]),
                     })],
@@ -5863,6 +5871,7 @@ fn nested_have_closes_with_known_after_apply() {
         }
         .to_proof_tactic(),
         ProofTactic::Have(ProofHave {
+            name: None,
             proposition: conclusion.clone(),
             proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         }),
@@ -6083,6 +6092,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
                 [ProofStep::Have {
                     proposition: retained,
                     proof,
+                    ..
                 }] if retained == &premise
                     && proof.steps() == [ProofStep::CloseByFact]
             ));
@@ -6322,6 +6332,7 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
         );
         let tactics = [
             ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: premise.clone(),
                 proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
             }),
@@ -6710,6 +6721,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
             &[
                 known_have_step(extracted.clone()),
                 ProofStep::Have {
+                    name: None,
                     proposition: source.clone(),
                     proof: Box::new(
                         ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -8981,7 +8993,9 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
         ),
         "symbolic-subtract" => match steps {
             [
-                ProofStep::Have { proposition, proof },
+                ProofStep::Have {
+                    proposition, proof, ..
+                },
                 ProofStep::CloseByFact,
             ] if *proposition == surface_subtract_goal => {
                 matches!(
@@ -10824,6 +10838,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![
                         ProofStep::Have {
+                            name: None,
                             proposition: reflexive.clone(),
                             proof: Box::new(
                                 ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
@@ -10975,6 +10990,7 @@ fn execution_transport_forks_without_copying_unrelated_state() {
         assert_eq!(
             successor.certificate().steps(),
             &[ProofStep::Have {
+                name: None,
                 proposition: surface.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
@@ -11144,6 +11160,7 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
                 ProofStep::Have {
                     proposition,
                     proof,
+                    ..
                 },
             ] if proposition == &source
                 && matches!(proof.steps(), [ProofStep::CloseByFact])
@@ -12779,6 +12796,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
                 ProofStep::Have {
                     proposition,
                     proof,
+                    ..
                 },
             ] if proposition == &reflexive
                 && proof.steps() == [ProofStep::CloseByFact]
@@ -15804,6 +15822,7 @@ fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shad
 
 fn known_have_step(proposition: SyntaxProposition) -> ProofStep {
     ProofStep::Have {
+        name: None,
         proposition,
         proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()),
     }

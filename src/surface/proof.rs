@@ -436,6 +436,7 @@ mod certificate_tests {
     #[test]
     fn timing_classifies_a_have_with_only_simple_tactics_as_simple() {
         let have = ProofTactic::Have(ProofHave {
+            name: None,
             proposition: SyntaxProposition::Comparison {
                 left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
@@ -455,10 +456,12 @@ mod certificate_tests {
             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
         };
         let smart = ProofTactic::Have(ProofHave {
+            name: None,
             proposition: proposition.clone(),
             proof: SourceProof::Tactic(SmartTactic::Solve),
         });
         let structural = ProofTactic::Have(ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(Vec::new()),
         });
@@ -476,6 +479,7 @@ mod certificate_tests {
     #[test]
     fn post_execution_timing_charges_have_as_control() {
         let have = PostExecutionTactic::Have(ProofHave {
+            name: None,
             proposition: SyntaxProposition::Comparison {
                 left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,

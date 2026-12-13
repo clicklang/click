@@ -3060,14 +3060,28 @@ connected component fails promptly
 The search cites only equalities that raise at that point; a fact
 from an earlier `have` or a proof `if` condition inside a pure theorem has none
 and is not offered. In a pure theorem, an omitted proof of `ensures P` uses the same
-closure and search as `close()`. `have name: P` also names the fact: until the end of
-the enclosing block, `name` stands for `P` wherever a proposition is cited
-whole, as in `deduce(name)` or `have name by close();`, and is
-read as `P` there, so citing it proves exactly what restating `P` proves.
+closure and search as `close()`.
 
-The name is not visible inside the fact's own proof, and expansion writes `P` in
-full
-([`have_names_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/have_names_a_fact.md)).
+`have name: P` binds `name` to the proposition proved at that step. The
+binding starts after its proof and lasts until the enclosing block ends.
+Use it wherever a whole proposition is cited, as in `deduce(name)` or
+`have name by close();`.
+
+For example, suppose `x` is initially 5 and the next C statement assigns 6
+to it.
+
+```click
+have five: x == 5;
+step();
+have five by close();
+have x == 6;
+```
+
+Here `five` still refers to the equality about the original value.
+Writing `x == 5` again would make a claim about the new value. Expansion
+can retain the named binding and its citations so replay keeps the same
+meaning. See [the assignment example](https://github.com/clicklang/click/blob/master/mdtests/have_name_captures_the_checked_fact.md)
+and [named facts in theorems](https://github.com/clicklang/click/blob/master/mdtests/have_names_a_fact.md).
 
 **Failure, checking, and tools:**
 

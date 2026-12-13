@@ -738,6 +738,7 @@ impl<'a> ProofScope<'a> {
                 ProofScopeStructure::Have {
                     proposition,
                     kernel,
+                    ..
                 },
                 true,
             ) if prefix.is_complete() => {
@@ -786,8 +787,15 @@ impl<'a> ProofScope<'a> {
         self.join()
     }
 
-    /// The enclosing-frontier bookkeeping of a checked execution `have`:
-    /// lowering and certificate fact recording.
+    /// Defer binding until the body has proved the proposition.
+    pub(in crate::surface::proof) fn name_have(mut self, binding: Option<String>) -> Self {
+        let ProofScopeStructure::Have { name, .. } = self.structure.as_mut() else {
+            unreachable!("expected have scope")
+        };
+        *name = binding;
+        self
+    }
+
     fn carry_have_into_frontier(
         execution: &mut ExecutionProofState,
         proposition: &SyntaxProposition,
@@ -814,6 +822,7 @@ impl<'a> ProofScope<'a> {
         // the guarded judgment through `completed_loop_entry_goal`.
         match *self.structure {
             ProofScopeStructure::Have {
+                name,
                 proposition,
                 kernel,
             } => {
@@ -875,6 +884,7 @@ impl<'a> ProofScope<'a> {
                         &node,
                         self.root.focused_branch_id(),
                         Arc::new(ProofStep::Have {
+                            name: name.clone(),
                             proposition: proposition.clone(),
                             proof: Box::new(body),
                         }),
@@ -1004,6 +1014,17 @@ impl<'a> ProofScope<'a> {
                     state,
                     node,
                 };
+                if let Some(name) = name {
+                    let mut locals = successor.state.locals().clone();
+                    locals.named_facts.insert(
+                        name,
+                        Arc::new(NamedFact {
+                            kernel: kernel.clone(),
+                            written: self.root.fact_spelling(&proposition).clone(),
+                        }),
+                    );
+                    successor = successor.with_kernel_state(successor.state.with_locals(locals));
+                }
                 for (surface, kernel) in &local_spellings {
                     successor = successor.with_local_surface_fact(surface, kernel)?;
                 }
@@ -1390,6 +1411,7 @@ impl<'a> Proof<'a> {
                     };
                     let tactics = [
                         ProofTactic::Have(ProofHave {
+                            name: None,
                             proposition: proposition.clone(),
                             proof: SourceProof::Script(continuation.to_proof_tactics()),
                         }),
@@ -1518,6 +1540,7 @@ impl<'a> Proof<'a> {
                 &self.node,
                 self.focused_branch_id(),
                 Arc::new(ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: Box::new(body.clone()),
                 }),
@@ -1564,6 +1587,7 @@ impl<'a> Proof<'a> {
                     &retained.node,
                     retained.focused_branch_id(),
                     Arc::new(ProofStep::Have {
+                        name: None,
                         proposition: conclusion.clone(),
                         proof: Box::new(body.clone()),
                     }),

@@ -2159,7 +2159,11 @@ fn expand_declared_resource_tactic_with_nested_proofs(
                 Some(&proposition),
                 resource_definitions,
             )?;
-            Ok(ProofTactic::Have(ProofHave { proposition, proof }))
+            Ok(ProofTactic::Have(ProofHave {
+                name: have.name,
+                proposition,
+                proof,
+            }))
         }
         ProofTactic::Open(open) => Ok(ProofTactic::Open(ProofOpen {
             resource: match open.resource {

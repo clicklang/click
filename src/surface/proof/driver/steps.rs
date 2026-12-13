@@ -221,8 +221,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .apply_step_with_origin_inner(step.clone(), None)
                 });
         }
-        if let ProofStep::Have { proposition, proof } = &step {
-            return driver_proof.driver().apply_have_step(proposition, proof);
+        if let ProofStep::Have {
+            name,
+            proposition,
+            proof,
+        } = &step
+        {
+            return driver_proof
+                .driver()
+                .apply_named_have_step(name.clone(), proposition, proof);
         }
         // A certificate checked step by step, such as an obligation proof in
         // a `step` or `fold` `by` body, carries `both` as its checked arms.
@@ -316,7 +323,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         premise: &crate::surface::proof::smart_closures::CitedPremise,
     ) -> Result<Proof<'a>, ClickError> {
-        let step = ProofStep::Rewrite(premise.spelling.clone());
+        // A citation can stand for a whole fact. A printed rewrite needs
+        // the two operands of the equality in the current proof context.
+        let spelling = if self.proof.named_fact(&premise.spelling).is_some() {
+            self.proof
+                .structural_goal_spelling(&premise.kernel)
+                .ok_or_else(|| {
+                    self.proof
+                        .step_error("cannot spell the cited equality as a rewrite here")
+                })?
+        } else {
+            premise.spelling.clone()
+        };
+        let step = ProofStep::Rewrite(spelling.clone());
         self.observe_step(step, false, |step| {
             let driver_proof = self.proof;
             if driver_proof.focused_discharged() {
@@ -326,7 +345,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 )));
             }
             let mut transition =
-                driver_proof.apply_cited_rewrite_transition(&premise.spelling, &premise.kernel)?;
+                driver_proof.apply_cited_rewrite_transition(&spelling, &premise.kernel)?;
             // As for a written `rewrite`: the cited proposition's state
             // context changed, so no source-epoch projection survives it.
             transition.clear_existential_projection();
@@ -759,6 +778,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         for conclusion in conclusions {
             let Ok(next) = crate::surface::without_implicit_solve(|| {
                 spelled.driver().apply_step(ProofStep::Have {
+                    name: None,
                     proposition: conclusion,
                     proof: Box::new(ProofCertificate::from_validated_steps(vec![
                         ProofStep::CloseByFact,
@@ -785,10 +805,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         proposition: &SyntaxProposition,
         proof: &ProofCertificate,
     ) -> Result<Proof<'a>, ClickError> {
-        let driver_proof = self.proof;
-        let mut scope = driver_proof
+        self.apply_named_have_step(None, proposition, proof)
+    }
+
+    fn apply_named_have_step(
+        &self,
+        name: Option<String>,
+        proposition: &SyntaxProposition,
+        proof: &ProofCertificate,
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut scope = self
+            .proof
             .driver()
-            .open_have_as_written(proposition.clone())?;
+            .open_have_as_written(proposition.clone())?
+            .name_have(name);
         for step in proof.steps() {
             scope = scope.driver().apply_step(step.clone())?;
         }

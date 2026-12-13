@@ -8848,6 +8848,7 @@ pub struct StepRequirementCertificate {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofHave {
+    name: Option<String>,
     proposition: SyntaxProposition,
     proof: SourceProof,
 }

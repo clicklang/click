@@ -1235,6 +1235,7 @@ impl<'a> Proof<'a> {
         let scope = ProofScope {
             root: self.clone(),
             structure: Box::new(ProofScopeStructure::Have {
+                name: None,
                 proposition,
                 kernel: kernel.clone(),
             }),
@@ -1419,6 +1420,7 @@ impl<'a> Proof<'a> {
         let scope = ProofScope {
             root: self.clone(),
             structure: Box::new(ProofScopeStructure::Have {
+                name: None,
                 proposition,
                 kernel,
             }),

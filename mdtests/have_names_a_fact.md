@@ -1,11 +1,8 @@
 # `have name: P` names a fact
 
-A `have` may name its fact. Until the end of the enclosing block, the name
-stands for the proposition wherever a proposition is cited whole: in
-`using { name; }` and `have name by close();`. The
-name is read as `P` where it is cited, so a named fact proves exactly what
-restating `P` there proves. It is not visible inside its own proof, and a
-nested block or an `if` arm ends its names with the block.
+A name refers to the checked proposition for the rest of its block.
+It can be cited in `deduce(name)` and `have name by close();`. Each arm
+can introduce its own local binding.
 
 ```click
 theorem cite_in_using(x: int32) {

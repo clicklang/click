@@ -288,6 +288,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ) -> Result<Proof<'a>, ClickError> {
         let proposition = PropositionArmInterface::new(self.proof, assertions)?.goal;
         let have = ProofHave {
+            name: None,
             proposition,
             proof: SourceProof::Script(vec![split]),
         };
@@ -1332,7 +1333,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = closed;
                 }
                 ProofTactic::Have(have) => {
-                    let scope = proof.driver().open_have(have.proposition.clone())?;
+                    let scope = proof
+                        .driver()
+                        .open_have(have.proposition.clone())?
+                        .name_have(have.name.clone());
                     let source_proof = have.checking_proof();
                     let _origin = source_proof.uses_implicit_tail().then(|| {
                         crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit solve")

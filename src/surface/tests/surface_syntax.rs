@@ -2167,6 +2167,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
         Box::new(comparison(ComparisonOperator::LessThan, 2)),
     );
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
+        name: None,
         proposition,
         proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
@@ -2189,6 +2190,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
         )),
     };
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
+        name: None,
         proposition: quantified,
         proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
@@ -2727,6 +2729,7 @@ fn deduce_premises_retain_declared_resource_argument_types() {
         panic!("expected grouped proof script");
     };
     let ProofTactic::Have(ProofHave {
+        name: None,
         proof: SourceProof::Script(have_tactics),
         ..
     }) = &tactics[0]

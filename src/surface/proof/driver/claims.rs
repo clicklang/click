@@ -415,6 +415,7 @@ fn checked_binary_return_join<'a>(
     if disjunction && partition.is_none() {
         let marker = root.checkpoint();
         let have = ProofHave {
+            name: None,
             proposition: condition.clone(),
             proof: SourceProof::Default,
         };
