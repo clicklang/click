@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn comparing_conversions_of_a_read_reuses_the_native_operand() {
+fn comparing_conversions_of_a_read_reuses_the_shared_operand() {
     use crate::instrumentation::measure_deterministic_work;
     use crate::kernel::{
         Address, KernelIntegerOperator, KernelTerm, KernelTermImport, LoadKind, ProgramPoint,
@@ -27,7 +27,8 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
                     .unwrap();
         }
         let converted = KernelTerm::integer_to_machine(format, input).unwrap();
-        assert!(!converted.is_shared_machine_operand());
+        assert!(converted.is_shared_machine_operand());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let compare = || {
             logical_condition_for_operand_views(
                 format,
@@ -38,6 +39,10 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
         let (cold_condition, cold_work) = measure_deterministic_work(compare);
         let (warm_condition, warm_work) = measure_deterministic_work(compare);
         assert_eq!(cold_condition, warm_condition);
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
         assert!(cold_work <= 16 * size + 32, "size={size}, work={cold_work}");
         assert!(warm_work <= 8, "size={size}, work={warm_work}");
     }

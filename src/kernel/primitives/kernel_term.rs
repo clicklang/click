@@ -925,9 +925,9 @@ impl NodeKey {
         let fingerprint = Self::content_fingerprint(&ty, &node, &declared);
         let arena =
             matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
-        // A fresh legacy identity belongs to its producer. Read observations
-        // still have native consumers. Keep conversion payloads containing them
-        // outside shared observations until their scoped consumers migrate.
+        // Numeric observations may need to normalize selected reads inside a
+        // shared operand. Preserve that information independently of whether
+        // the operand itself can be retained.
         // Inspect immediate children only; retain the result across growing DAGs.
         let opaque_observation_boundary = match &node {
             KernelTermNode::Constructor(constructor) => constructor
@@ -1043,9 +1043,9 @@ impl NodeKey {
             KernelTermNode::FloatConvert { destination, .. } => {
                 MachineIntegerType::from_program_type(*destination).is_some()
             }
-            KernelTermNode::BoolCast { .. } => true,
-            KernelTermNode::IntegerToMachine { .. } => !opaque_observation_boundary,
-            KernelTermNode::ApplicationCount(_)
+            KernelTermNode::BoolCast { .. }
+            | KernelTermNode::IntegerToMachine { .. }
+            | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::MachineObservationInput { .. }
             | KernelTermNode::WrittenMachine(_) => true,
             KernelTermNode::Variable(_) => {
@@ -3331,7 +3331,7 @@ mod tests {
     }
 
     #[test]
-    fn integer_conversion_observations_keep_unmigrated_payloads_outside_the_fragment() {
+    fn integer_conversion_retains_the_root_across_an_opaque_call_argument() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let value = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
@@ -3351,7 +3351,11 @@ mod tests {
         let mut importer = KernelTermImport::default();
         let root = importer.machine(format, &native);
         assert!(root.has_opaque_observation_boundary());
-        assert!(SharedMachineIntegerTerm::from_shared(format, root.clone()).is_none());
+        let exact = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+        let retained = MachineOperandView::Shared(&root).retain(format);
+        assert_eq!(exact.shared_operand(), Some(&root));
+        assert_eq!(retained.shared_operand(), Some(&root));
+        assert!(!retained.has_boxed_operand());
         assert!(importer.machine_arithmetic(format, &native).is_none());
         assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
 
