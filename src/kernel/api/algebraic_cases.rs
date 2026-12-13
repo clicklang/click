@@ -237,7 +237,12 @@ mod tests {
             panic!("constructor equation")
         };
         assert!(*scrutinee == StoredAlgebraicTerm::from(value.clone()));
-        assert!(constructor.constructor_variant().is_some());
+        assert!(
+            constructor
+                .old_form()
+                .checked_constructor_fields()
+                .is_some()
+        );
         assert_eq!(
             constructor.old_form().checked_constructor_fields().unwrap(),
             &[
@@ -575,7 +580,12 @@ mod tests {
             let Proposition::Equal(_, Term::Algebraic(constructor)) = body.as_ref() else {
                 panic!("constructor")
             };
-            assert!(constructor.constructor_variant().is_some());
+            assert!(
+                constructor
+                    .old_form()
+                    .checked_constructor_fields()
+                    .is_some()
+            );
         }
     }
 }
