@@ -841,6 +841,18 @@ impl ContractExitObligations {
         if !empty && !framed {
             return Ok(());
         }
+        // A framed exit checks static storage below. The point already
+        // records whether its entire path from this caller consists of
+        // direct non-static writes. Empty footprints still have to check
+        // writes to preexisting non-static memory.
+        if !empty
+            && outcome
+                .state
+                .path_link()
+                .only_nonstatic_stores_from(context.caller.path_link())
+        {
+            return Ok(());
+        }
         // What the function wrote is what the memory history records from
         // the caller's point to this exit, argument binding included.
         // A loop's iterations that return to its head are on no exit's

@@ -10857,6 +10857,33 @@ fn early_return_expanded_closers(returns: usize) -> String {
     proof
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies four expanded early-return proofs"]
+fn closing_framed_returns_ignores_the_nonstatic_store_prefix() {
+    let costs = [4, 8, 16, 32].map(|returns| {
+        let (_, c) = early_return_project(returns);
+        let proof = early_return_expanded_closers(returns);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&proof, &[("mark.c", c.as_str())])
+            })
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        let closes = samples
+            .iter()
+            .filter(|s| s.tactic.tactic_name == "close")
+            .map(|s| s.work)
+            .collect::<Vec<_>>();
+        assert_eq!(closes.len(), 5 * (returns + 1));
+        // The fifth close checks the write footprint. Summing all five
+        // hides a small linear scan behind the cost of returning ownership.
+        closes.chunks_exact(5).map(|path| path[4]).max().unwrap()
+    });
+    eprintln!("framed return footprint work: {costs:?}");
+    assert!(costs.iter().all(|work| *work <= costs[0] + 4), "{costs:?}");
+}
+
 /// Finishes and certifies the expanded proofs of [`early_return_project`]
 /// and returns each operation the paths share prefixes in, net of the
 /// listing of each path theorem's own premises, which is that theorem's
