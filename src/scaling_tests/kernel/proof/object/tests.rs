@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kernel::StoredConditionTerm;
+use crate::kernel::test_terms::{binary, int32_literal, int32_value, int32_var, root_condition};
 
 #[test]
 fn close_on_exact_contradiction_uses_bounded_work() {
@@ -715,9 +716,9 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
                 )],
             ))),
         };
-        let field = |value| AlgebraicValue::Program(crate::kernel::int32(value));
+        let field = |value| AlgebraicValue::Program(int32_value(value));
         let constructor = |last| {
-            let mut fields = vec![field(OldMachineTerm::constant(0)); count - 1];
+            let mut fields = vec![field(int32_literal(0)); count - 1];
             fields.push(field(last));
             AlgebraicTerm {
                 algebraic_type: ty.clone(),
@@ -730,20 +731,20 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
         let goal = |last| {
             Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::algebraic_equal(
-                    &constructor(OldMachineTerm::constant(0)),
+                    &constructor(int32_literal(0)),
                     &constructor(last),
                 ),
                 false,
             )
         };
-        let distinct = goal(OldMachineTerm::constant(1));
-        let symbolic = goal(OldMachineTerm::var(Variable(970103)));
+        let distinct = goal(int32_literal(1));
+        let symbolic = goal(int32_var(Variable(970103)));
         let mut samples = [Vec::new(), Vec::new()];
         for size in [0, 16, 64, 256] {
             let facts = (0..size)
                 .flat_map(|index| {
                     [
-                        goal(OldMachineTerm::var(Variable(970104 + index))),
+                        goal(int32_var(Variable(970104 + index))),
                         Proposition::Predicate {
                             name: format!("unrelated_{index}"),
                             arguments: vec![],
@@ -1137,13 +1138,13 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
-    let input = OldMachineTerm::var(Variable(996_001));
+    let input = int32_var(Variable(996_001));
     let word = OldMachineTerm::uint64_constant;
     let guard = StoredConditionTerm::machine_compare(
         ty,
         CompareRelation::LessThan,
         [
-            crate::kernel::MachineOperandView::Old(&input),
+            crate::kernel::MachineOperandView::Shared(&input),
             crate::kernel::MachineOperandView::Old(&word(10)),
         ],
     );
@@ -1166,7 +1167,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
                             ty,
                             CompareRelation::LessEqual,
                             [
-                                crate::kernel::MachineOperandView::Old(&input),
+                                crate::kernel::MachineOperandView::Shared(&input),
                                 crate::kernel::MachineOperandView::Old(&word(100 + i)),
                             ],
                         ),
@@ -1496,14 +1497,14 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let _session = crate::kernel::VerificationSession::enter();
         let clause = |id: u64, shared| {
             let leaf = |bound| {
-                let native = StoredConditionTerm::int32_equal(
-                    OldMachineTerm::written_binary(
+                let native = root_condition::int32_equal(
+                    binary(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::MachineBinaryOp::Add,
-                        OldMachineTerm::var(Variable(989_000 + id)),
-                        OldMachineTerm::constant(1),
+                        int32_var(Variable(989_000 + id)),
+                        int32_literal(1),
                     ),
-                    OldMachineTerm::constant(bound),
+                    int32_literal(bound),
                 );
                 Proposition::condition_is(
                     if shared {
