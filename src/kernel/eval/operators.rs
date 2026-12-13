@@ -3328,8 +3328,8 @@ pub(in crate::kernel) fn apply_program_subtract(
             } else {
                 PointerFormationGuard {
                     condition: StoredConditionTerm::int64_signed_subtract_overflows(
-                        OldMachineTerm::int64_constant(0),
-                        offset.clone(),
+                        &OldMachineTerm::int64_constant(0),
+                        &offset,
                     ),
                     value: false,
                 }
@@ -3923,8 +3923,8 @@ fn byte_product_defined(
     }
     // Decided as the multiplication stated it, with exact loads normalized.
     let decided = StoredConditionTerm::signed_multiply_overflows(
-        normalize_exact_memory_loads_in_bitvector(left, assumptions),
-        normalize_exact_memory_loads_in_bitvector(right, assumptions),
+        &normalize_exact_memory_loads_in_bitvector(left, assumptions),
+        &normalize_exact_memory_loads_in_bitvector(right, assumptions),
     );
     if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
         return None;

@@ -821,7 +821,7 @@ fn compatibility_root(
         RootStage::Selection => crate::kernel::eval::select_scalar_reads(&written),
         RootStage::Fused => crate::kernel::eval::canonical_term(&written),
     };
-    KernelTerm::owned_written_machine_operand(carrier, word)
+    KernelTermImport::default().machine(carrier, &word)
 }
 
 fn canonicalize_retained_tree(
@@ -1362,12 +1362,25 @@ fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     })
 }
 
+/// A Boolean cell value with its reads canonicalized by the root walk, its
+/// root kept exactly (a literal is not folded to 0/1).
+fn canonicalize_retained_bool(word: &RetainedBool, preserve_root_read: bool) -> RetainedBool {
+    let view = MachineOperandView::Shared(word.operand_root());
+    if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
+        return word.clone();
+    }
+    let canonical = structural_root(word.operand_root());
+    // The walk keeps a root's type and selects only through admitted reads.
+    RetainedBool::from_exact_root(&canonical).expect("the root walk keeps a Boolean cell's root")
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
     // was. Resolving it here would force every slot of a compact run to expand.
-    // TODO(M5-delete): X root node for a Boolean or float cell value and a
-    // wide pointer's written element count; integer cells take the root walk.
+    // TODO(M5-delete): X root node for a float cell value and a wide
+    // pointer's written element count; integer and Boolean cells take the
+    // root walk.
     let scalar = |term: &OldMachineTerm| {
         if matches!(term, OldMachineTerm::MemoryLoad(..)) {
             term.clone()
@@ -1395,7 +1408,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(term) => ProgramValue::from_written_bool(scalar(term.old_form())),
+        ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_retained_bool(term, true)),
         ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
         ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
         ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_retained_integer(term, true)),
@@ -1504,9 +1517,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             }
             ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => {
-                ProgramValue::from_written_bool(canonicalize_atomic_loads(term.old_form()))
-            }
+            ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_retained_bool(term, false)),
             ProgramValue::Int8(term) => {
                 ProgramValue::Int8(canonicalize_retained_integer(term, false))
             }
@@ -9842,6 +9853,39 @@ mod canonical_numeric_run_tests {
                 assert!(canonical.cells.get(&pointer).is_none());
             } else {
                 assert_eq!(canonical.cells.get(&pointer), Some(run.value(index)));
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_boolean_cells_keep_their_exact_roots() {
+        // A Boolean cell keeps its root through the deep walk: a literal its
+        // bits and a cast its condition, so distinct cells stay distinct.
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("canonical-bool".into(), AddressOffset::constant(0));
+        let with_bool = |value: RetainedBool| {
+            SymbolicMemory::new()
+                .with_block("canonical-bool", 1)
+                .store(cell.clone(), ProgramValue::Bool(value))
+        };
+        let cast = |id| {
+            with_bool(RetainedBool::from_truth(&StoredConditionTerm::variable(
+                Variable(id),
+            )))
+        };
+        let memories = [
+            with_bool(RetainedBool::literal(true)),
+            with_bool(RetainedBool::literal(false)),
+            cast(1_398_001),
+            cast(1_398_002),
+        ];
+        let canonical = memories.each_ref().map(canonical_memory_deep);
+        for (memory, canonical) in memories.iter().zip(&canonical) {
+            assert!(canonical.cells.get(&cell) == memory.cells.get(&cell));
+        }
+        for (index, left) in canonical.iter().enumerate() {
+            for right in &canonical[index + 1..] {
+                assert!(left != right);
             }
         }
     }

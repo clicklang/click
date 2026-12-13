@@ -18,14 +18,14 @@ fn iterated_clause_at_an_equal_base_is_found_by_its_class() {
             1,
             0,
             1,
-            0u32.into(),
-            8u32.into(),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_literal(8),
             IteratedGuard::new(
                 Address::symbolic(Variable(988_000)),
                 ProgramType::Int32,
                 4,
                 true,
-                0u32.into(),
+                crate::kernel::test_terms::int32_literal(0),
             ),
         )
         .unwrap()

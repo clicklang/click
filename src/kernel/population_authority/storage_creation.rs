@@ -56,7 +56,16 @@ fn same_stored_quantity(
 
 /// A quantity's root, read at `int32`.
 fn quantity_root(quantity: MachineOperandView<'_>) -> KernelTerm {
-    KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, quantity)
+    match quantity {
+        MachineOperandView::Shared(root) => {
+            root.with_machine_observation_type(MachineIntegerType::Int32)
+        }
+        // TODO(M5-delete): X — a quantity still written as a word imports
+        // through its typed shape.
+        MachineOperandView::Old(word) => {
+            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, word)
+        }
+    }
 }
 
 /// A quantity retained as a stored `int32` term.

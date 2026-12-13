@@ -312,6 +312,7 @@ pub(super) fn collect_pointer_bound_identities(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as terms;
     pub(super) fn native_variables(
         pointer: &Address,
         mode: FoldVariableRead,
@@ -355,7 +356,7 @@ mod tests {
         let cases = [
             Address::new(
                 AddressBase::Symbolic(Variable(1001001)),
-                AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(1001002)), 8, true),
+                terms::scaled_int64_node(terms::int32_var(Variable(1001002)), 8, true),
             ),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
@@ -403,11 +404,8 @@ mod tests {
                 "fold_pointer".into(),
                 vec![PureFunctionArgument::Integer(fold.clone())],
             )),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerToMachine {
-                    value: fold,
-                    destination: MachineIntegerType::Int32,
-                },
+            terms::scaled_int32_node(
+                terms::integer_to_machine(MachineIntegerType::Int32, fold),
                 4,
             ),
         );
@@ -442,7 +440,7 @@ mod tests {
         .with_bounds_owner(Some(Address::symbolic(Variable(1001012))))
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(1001013)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(1001014))),
+            crate::kernel::MachineOperandView::Shared(&terms::int32_var(Variable(1001014))),
         )));
         let shared = source.shared().clone();
         for mode in MODES {

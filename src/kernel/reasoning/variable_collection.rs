@@ -34,6 +34,9 @@ impl StoredConditionTerm {
 /// Visit only the carrier-bearing leaves of shared machine arithmetic.
 /// Conversion payloads and registered loads keep each collector's existing
 /// scope rules; arithmetic nodes themselves introduce no variables or binders.
+/// Bare variables carry no integer variables or binders, so these visitors
+/// never receive them; the machine-variable collector reads them through
+/// [`collect_machine_operand_carrier_variables`].
 fn visit_machine_carrier_leaves(
     machine: &SharedMachineIntegerTerm,
     visit: impl FnMut(MachineOperandView<'_>),
@@ -43,19 +46,42 @@ fn visit_machine_carrier_leaves(
 
 fn visit_machine_operand_carrier_leaves(
     operand: MachineOperandView<'_>,
-    visit: impl FnMut(MachineOperandView<'_>),
+    mut visit: impl FnMut(MachineOperandView<'_>),
 ) {
-    visit_machine_operand_carrier_leaves_selected(operand, true, false, visit);
+    visit_machine_operand_carrier_leaves_selected(operand, false, false, |leaf| match leaf {
+        CarrierLeaf::Operand(operand) => visit(operand),
+        CarrierLeaf::Variable(_) => unreachable!("variables were not selected"),
+    });
+}
+
+/// The machine-variable collector's carrier leaves, with each bare variable
+/// read from the root's own name rather than from a synthesized word.
+fn collect_machine_operand_carrier_variables(
+    operand: MachineOperandView<'_>,
+    ceiling_only: bool,
+    variables: &mut BTreeSet<Variable>,
+) {
+    visit_machine_operand_carrier_leaves_selected(operand, true, ceiling_only, |leaf| match leaf {
+        CarrierLeaf::Operand(operand) => collect_operand_bitvector_variables(operand, variables),
+        CarrierLeaf::Variable(variable) => collect_machine_variable(variable, variables),
+    });
+}
+
+/// A carrier leaf: an operand a collector reads, or a bare variable named
+/// by the arithmetic around it.
+enum CarrierLeaf<'a> {
+    Operand(MachineOperandView<'a>),
+    Variable(&'a Variable),
 }
 
 fn visit_machine_operand_carrier_leaves_selected(
     operand: MachineOperandView<'_>,
     include_variables: bool,
     ceiling_only: bool,
-    mut visit: impl FnMut(MachineOperandView<'_>),
+    mut visit: impl FnMut(CarrierLeaf<'_>),
 ) {
     let MachineOperandView::Shared(root) = operand else {
-        visit(operand);
+        visit(CarrierLeaf::Operand(operand));
         return;
     };
     // A root atom needs no DAG summary. Keep the native collector's one-leaf
@@ -64,26 +90,26 @@ fn visit_machine_operand_carrier_leaves_selected(
         if !include_variables {
             return;
         }
-        visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
+        visit(CarrierLeaf::Variable(variable));
         return;
     }
     if operand.read().is_some() {
-        visit(operand);
+        visit(CarrierLeaf::Operand(operand));
         return;
     }
     if operand.literal().is_some() {
         return;
     }
     if is_typed_carrier_leaf(root) {
-        visit(operand);
+        visit(CarrierLeaf::Operand(operand));
         return;
     }
     if let Some(word) = root.retained_machine_input() {
-        visit(MachineOperandView::Old(word));
+        visit(CarrierLeaf::Operand(MachineOperandView::Old(word)));
         return;
     }
     if is_conversion_leaf(root) {
-        visit(operand);
+        visit(CarrierLeaf::Operand(operand));
         return;
     }
     if let Some(leaves) =
@@ -94,13 +120,13 @@ fn visit_machine_operand_carrier_leaves_selected(
                 return;
             }
             if let Some(word) = leaf.retained_machine_input() {
-                visit(MachineOperandView::Old(word));
+                visit(CarrierLeaf::Operand(MachineOperandView::Old(word)));
             } else {
                 assert!(
                     is_typed_carrier_leaf(leaf) || is_conversion_leaf(leaf),
                     "conversion leaf"
                 );
-                visit(MachineOperandView::Shared(leaf));
+                visit(CarrierLeaf::Operand(MachineOperandView::Shared(leaf)));
             }
         }
     }
@@ -109,7 +135,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            visit(MachineOperandView::Shared(read));
+            visit(CarrierLeaf::Operand(MachineOperandView::Shared(read)));
         }
     }
     if !include_variables {
@@ -122,7 +148,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if let Some(variable) =
                 written.get_less_than(&Variable(ExecutionBudget::KERNEL_VARIABLE_CEILING))
             {
-                visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
+                visit(CarrierLeaf::Variable(variable));
             }
             let range = crate::kernel::eval::LOAD_VARIABLE_RANGE;
             let mut previous = Variable(range.start - 1);
@@ -132,7 +158,7 @@ fn visit_machine_operand_carrier_leaves_selected(
                 {
                     break;
                 }
-                visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
+                visit(CarrierLeaf::Variable(variable));
                 previous = *variable;
             }
             return;
@@ -141,7 +167,7 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
+            visit(CarrierLeaf::Variable(variable));
         }
     }
 }
@@ -218,7 +244,7 @@ pub(in crate::kernel) fn visit_machine_operand_scoped_leaves(
     operand: MachineOperandView<'_>,
     visit: impl FnMut(MachineOperandView<'_>),
 ) {
-    visit_machine_operand_carrier_leaves_selected(operand, false, false, visit);
+    visit_machine_operand_carrier_leaves(operand, visit);
 }
 
 /// The machine-variable collector's existing carrier rules on a retained
@@ -706,9 +732,7 @@ fn local_binding_variable_bound(binding: &LocalBinding) -> Option<Variable> {
     }
     conservative_execution_variable_bound(|variables| {
         if let Some((_, view @ MachineOperandView::Shared(_))) = word {
-            visit_machine_operand_carrier_leaves_selected(view, true, true, |leaf| {
-                collect_operand_bitvector_variables(leaf, variables)
-            });
+            collect_machine_operand_carrier_variables(view, true, variables);
         } else {
             collect_expression_value_bitvector_variables(value, variables);
         }
@@ -1069,9 +1093,7 @@ fn collect_machine_term_variables(
         );
         return;
     }
-    visit_machine_operand_carrier_leaves_selected(operand, true, ceiling_only, |leaf| {
-        collect_operand_bitvector_variables(leaf, variables)
-    });
+    collect_machine_operand_carrier_variables(operand, ceiling_only, variables);
 }
 
 /// Arithmetic nodes introduce no binders. Walk their shared operands once
@@ -1198,11 +1220,10 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
                 }
                 node => {
                     if let Some(index) = node.index() {
-                        visit_machine_operand_carrier_leaves(
+                        collect_machine_operand_carrier_variables(
                             MachineOperandView::Shared(index),
-                            |leaf| {
-                                collect_operand_bitvector_variables(leaf, variables);
-                            },
+                            false,
+                            variables,
                         );
                     }
                 }
@@ -1234,15 +1255,6 @@ fn condition_carrier(condition: &StoredConditionTerm) -> AlgebraicValue {
         then_term: Box::new(OldMachineTerm::constant(1)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     }))
-}
-
-/// Pass the selected algebraic read to the existing native leaf collectors.
-fn algebraic_read_word(
-    point: &crate::kernel::ProgramPoint,
-    pointer: &crate::kernel::Address,
-    algebraic_type: &crate::kernel::AlgebraicType,
-) -> OldMachineTerm {
-    AlgebraicTermNode::written_memory_read(point, pointer, algebraic_type).into_word()
 }
 
 fn collect_algebraic_term_bitvector_variables(
@@ -2045,10 +2057,10 @@ fn collect_algebraic_term_bound_identities(
             point: memory,
             pointer,
         } => {
-            collect_bitvector_integer_variables(
-                &algebraic_read_word(memory, pointer, &term.algebraic_type),
-                variables,
-            );
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
+            let (_, pointer, _) = read.written_read_parts();
+            collect_pointer_integer_variables(pointer, variables, &mut SeenTerms::default());
         }
         AlgebraicTermNode::If {
             condition,
@@ -3317,6 +3329,9 @@ pub(crate) fn collect_bitvector_integer_variables<'a>(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_operand_integer_variables_seen (its Shared arms, and
+// retained_folds::common_variables with FoldVariableRead::IntegerFree).
 fn collect_bitvector_integer_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -3676,9 +3691,11 @@ fn collect_algebraic_free_integer_variables(
             point: memory,
             pointer,
         } => {
-            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
             if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
-                collect_bitvector_integer_variables_seen(&word, variables, seen);
+                let (_, pointer, _) = read.written_read_parts();
+                collect_pointer_integer_variables(pointer, variables, seen);
             }
         }
         AlgebraicTermNode::If {
@@ -3849,7 +3866,9 @@ fn collect_program_value_integer_variables(
                     collect_stored_condition_integer_variables(&condition, variables);
                 }
             } else {
-                collect_bitvector_integer_variables_seen(value.old_form(), variables, seen);
+                visit_machine_operand_carrier_leaves(value.operand_view(), |leaf| {
+                    collect_operand_integer_variables_seen(leaf, variables, seen);
+                });
             }
         }
         ProgramValue::Float32(value) => {
@@ -3892,9 +3911,11 @@ fn collect_algebraic_integer_variables(
             point: memory,
             pointer,
         } => {
-            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
             if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
-                collect_bitvector_integer_variables_seen(&word, variables, seen);
+                let (_, pointer, _) = read.written_read_parts();
+                collect_pointer_integer_variables(pointer, variables, seen);
             }
         }
         AlgebraicTermNode::If {
@@ -4314,6 +4335,9 @@ pub(crate) fn collect_bitvector_variables<'a>(
     collect_machine_term_variables(operand.into(), false, variables);
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_term_variables (retained_folds::common_variables with
+// FoldVariableRead::ExpressionFree, and collect_machine_operand_carrier_variables).
 fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
@@ -4450,6 +4474,9 @@ fn collect_machine_capture_variable(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_capture_variables_seen (retained_folds::common_variables with
+// FoldVariableRead::MachineCapture).
 fn collect_bitvector_capture_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -4638,7 +4665,7 @@ pub(super) enum ConditionInput<'a> {
     IntegerOperands([&'a SharedIntegerTerm; 2]),
     MachineOperands([MachineOperandView<'a>; 2]),
     PointerEquality(&'a KernelTerm),
-    FloatOperand(&'a OldMachineTerm),
+    FloatOperand(&'a KernelTerm),
     AlgebraicOperand(&'a AlgebraicTerm),
     Argument(&'a PureFunctionArgument),
 }
@@ -4693,9 +4720,10 @@ pub(super) fn visit_checked_condition_inputs(
                 if crate::instrumentation::checked_collection_exhausted() {
                     return Err(());
                 }
-                visit(ConditionInput::FloatOperand(
-                    operand.written_operand().expect("float operand"),
-                ));
+                let crate::kernel::FloatOperandView::Shared(root) = operand else {
+                    unreachable!("a retained float predicate has root operands");
+                };
+                visit(ConditionInput::FloatOperand(root));
             }
         } else if let Some(sides) = leaf.written_algebraic_equality() {
             for side in sides {
@@ -4750,9 +4778,11 @@ fn collect_condition_capture_variables(
         ConditionInput::PointerEquality(root) => {
             retained_pointers::collect_equality_capture_variables(root, variables, integer_seen)
         }
-        ConditionInput::FloatOperand(value) => {
-            collect_bitvector_capture_variables_seen(value, variables, integer_seen)
-        }
+        ConditionInput::FloatOperand(root) => collect_float_variables(
+            root,
+            retained_folds::FoldVariableRead::MachineCapture,
+            variables,
+        ),
         ConditionInput::AlgebraicOperand(value) => {
             collect_capture_variables_in_algebraic_term(value, variables, integer_seen)
         }
@@ -4913,11 +4943,7 @@ fn collect_machine_operand_capture_variables(
             }
             // A registered load's pointer can capture the binder.
             // Keep the ordinary leaf rule after traversing the DAG.
-            collect_bitvector_capture_variables_seen(
-                &OldMachineTerm::var(*variable),
-                variables,
-                integer_seen,
-            );
+            collect_machine_capture_variable(variable, variables, integer_seen);
         }
     }
 }
@@ -5014,7 +5040,11 @@ fn collect_capture_variables_in_program_value(
                     );
                 }
             } else {
-                collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen);
+                collect_machine_capture_variables_seen(
+                    bits.operand_view(),
+                    variables,
+                    integer_seen,
+                );
             }
         }
         ProgramValue::Float32(bits) => {
@@ -5110,9 +5140,11 @@ fn collect_capture_variables_in_algebraic_term(
             point: memory,
             pointer,
         } => {
-            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
             if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
-                collect_bitvector_capture_variables_seen(&word, variables, integer_seen);
+                let (_, pointer, _) = read.written_read_parts();
+                collect_pointer_capture_variables(pointer, variables, integer_seen);
             }
         }
         AlgebraicTermNode::If {
@@ -5557,7 +5589,7 @@ fn collect_machine_operand_scope_summary(
         return collect_bitvector_scope_summary(term, summaries);
     };
     if let Some(variable) = operand.variable() {
-        return collect_bitvector_scope_summary(&OldMachineTerm::var(*variable), summaries);
+        return machine_variable_scope_summary(variable, summaries);
     }
     if let Some((_, pointer, _)) = operand.read() {
         return collect_pointer_scope_summary(pointer, summaries);
@@ -5575,10 +5607,7 @@ fn collect_machine_operand_scope_summary(
         return collect_fold_scope_summary(fold, summaries);
     }
     if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
-        return collect_bitvector_scope_summary(
-            &KernelTermExport::machine(root).expect("float conversion"),
-            summaries,
-        );
+        return collect_float_scope_summary(root, summaries);
     }
     let mut summary = IntegerScopeSummary::default();
     if let Some(leaves) =
@@ -5596,10 +5625,7 @@ fn collect_machine_operand_scope_summary(
                 } else if let KernelTermNode::Fold(fold) = leaf.node() {
                     collect_fold_scope_summary(fold, summaries)
                 } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                    collect_bitvector_scope_summary(
-                        &KernelTermExport::machine(leaf).expect("float conversion"),
-                        summaries,
-                    )
+                    collect_float_scope_summary(leaf, summaries)
                 } else {
                     conversion_leaf_scope_summary(leaf, summaries).expect("conversion leaf")
                 },
@@ -5628,10 +5654,7 @@ fn collect_machine_operand_scope_summary(
             if !crate::kernel::eval::is_load_variable(variable) || checked_collection_checkpoint() {
                 break;
             }
-            summary.merge(collect_bitvector_scope_summary(
-                &OldMachineTerm::var(*variable),
-                summaries,
-            ));
+            summary.merge(machine_variable_scope_summary(variable, summaries));
             previous = *variable;
         }
     }
@@ -5837,6 +5860,23 @@ fn collect_integer_scope_summary(
     }
 }
 
+/// A machine variable's scope summary, including the address of the read a
+/// registered load variable names.
+fn machine_variable_scope_summary(
+    variable: &Variable,
+    summaries: &mut ScopeSummaries,
+) -> IntegerScopeSummary {
+    let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
+    if crate::kernel::is_load_variable(variable)
+        && let Some((_, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
+    {
+        summary.merge(collect_pointer_scope_summary(&pointer, summaries));
+    }
+    summary
+}
+
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_operand_scope_summary.
 fn collect_bitvector_scope_summary(
     term: &OldMachineTerm,
     summaries: &mut ScopeSummaries,
@@ -5848,15 +5888,7 @@ fn collect_bitvector_scope_summary(
         OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
         OldMachineTerm::RetainedLiteral(_) => IntegerScopeSummary::default(),
         OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
-            if crate::kernel::is_load_variable(variable)
-                && let Some((_, pointer)) =
-                    crate::kernel::eval::registered_load_for_variable(variable)
-            {
-                summary.merge(collect_pointer_scope_summary(&pointer, summaries));
-            }
-            summary
+            machine_variable_scope_summary(variable.variable(), summaries)
         }
         OldMachineTerm::FloatArithmetic(operation) => {
             let mut summary = IntegerScopeSummary::default();
@@ -6038,9 +6070,7 @@ fn collect_condition_scope_summary(
             ConditionInput::PointerEquality(root) => {
                 retained_pointers::equality_scope_summary(root, summaries)
             }
-            ConditionInput::FloatOperand(value) => {
-                collect_bitvector_scope_summary(value, summaries)
-            }
+            ConditionInput::FloatOperand(root) => collect_float_scope_summary(root, summaries),
             ConditionInput::AlgebraicOperand(value) => {
                 collect_algebraic_scope_summary(value, summaries)
             }
@@ -6141,7 +6171,7 @@ fn collect_program_value_scope_summary(
                     collect_condition_scope_summary(condition.variable_collection_view(), summaries)
                 }
             } else {
-                collect_bitvector_scope_summary(term.old_form(), summaries)
+                collect_machine_operand_scope_summary(term.operand_view(), summaries)
             }
         }
         ProgramValue::Float32(term) => collect_float_scope_summary(term.root(), summaries),
@@ -6182,11 +6212,12 @@ fn collect_algebraic_scope_summary(
             point: memory,
             pointer,
         } => {
-            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
             if checked_collection_checkpoint() || checked_collection_checkpoint() {
                 IntegerScopeSummary::default()
             } else {
-                collect_bitvector_scope_summary(&word, summaries)
+                collect_pointer_scope_summary(read.written_read_parts().1, summaries)
             }
         }
         AlgebraicTermNode::If {
@@ -6473,6 +6504,9 @@ fn collect_integer_binder_variables_shared(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_operand_binder_variables_seen (its Shared arms, and retained_folds::common_variables
+// with FoldVariableRead::IntegerBinders and MachineBinders).
 fn collect_bitvector_binder_variables_seen(
     term: &OldMachineTerm,
     integer_variables: &mut BTreeSet<Variable>,
@@ -6718,12 +6752,18 @@ fn collect_condition_binder_variables(
                 );
             }
         }
-        ConditionInput::FloatOperand(value) => collect_bitvector_binder_variables_seen(
-            value,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
+        ConditionInput::FloatOperand(root) => {
+            collect_float_variables(
+                root,
+                retained_folds::FoldVariableRead::IntegerBinders,
+                integer_variables,
+            );
+            collect_float_variables(
+                root,
+                retained_folds::FoldVariableRead::MachineBinders,
+                bitvector_variables,
+            );
+        }
         ConditionInput::AlgebraicOperand(value) => collect_binder_variables_in_algebraic_term(
             value,
             integer_variables,
@@ -6934,8 +6974,8 @@ fn collect_binder_variables_in_program_value(
                     );
                 }
             } else {
-                collect_bitvector_binder_variables_seen(
-                    bits.old_form(),
+                collect_machine_binder_variables_seen(
+                    bits.operand_view(),
                     integer_variables,
                     bitvector_variables,
                     integer_seen,
@@ -7056,20 +7096,8 @@ fn collect_binder_variables_in_algebraic_term(
                 );
             }
         }
-        AlgebraicTermNode::MemoryLoad {
-            point: memory,
-            pointer,
-        } => {
-            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
-            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
-                collect_bitvector_binder_variables_seen(
-                    &word,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
+        // A read is binder-free, its address included.
+        AlgebraicTermNode::MemoryLoad { .. } => {}
         AlgebraicTermNode::If {
             condition,
             then_term,
@@ -8560,10 +8588,7 @@ mod integer_expression_tests {
         let left: SharedIntegerTerm = IntegerTerm::Variable(variable).into();
         let right: SharedIntegerTerm = IntegerTerm::Constant(0.into()).into();
         let condition = IntegerComparisonOperator::LessEqual.written_lookup(&left, &right);
-        let value = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: condition.clone(),
-        });
+        let value = ProgramValue::of_stored_bool(condition.clone());
         let exports = KernelTermExport::machine_export_count();
         let mut integer = BTreeSet::new();
         collect_program_value_integer_variables(&value, &mut integer, &mut Default::default());
@@ -8595,8 +8620,8 @@ mod integer_expression_tests {
     }
 
     #[test]
-    fn written_algebraic_read_preserves_free_variable_collection_work() {
-        let collect = |via_carrier| {
+    fn written_algebraic_read_collects_its_address_variables() {
+        let collect = || {
             let _session = crate::kernel::VerificationSession::enter();
             let variable = Variable(994102);
             let algebraic_type = crate::kernel::AlgebraicType::parameter("collection::T".into());
@@ -8605,29 +8630,22 @@ mod integer_expression_tests {
             let mut collected = BTreeSet::new();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 execution_variable_ceiling(None, |variables| {
-                    if via_carrier {
-                        collect_bitvector_variables(
-                            &algebraic_read_word(&point, &pointer, &algebraic_type),
-                            variables,
-                        );
-                    } else {
-                        let term = AlgebraicTerm {
-                            algebraic_type,
-                            node: AlgebraicTermNode::MemoryLoad {
-                                point,
-                                pointer: Box::new(pointer),
-                            },
-                        };
-                        collect_algebraic_term_bitvector_variables(&term, variables);
-                    }
+                    let term = AlgebraicTerm {
+                        algebraic_type,
+                        node: AlgebraicTermNode::MemoryLoad {
+                            point,
+                            pointer: Box::new(pointer),
+                        },
+                    };
+                    collect_algebraic_term_bitvector_variables(&term, variables);
                     collected.clone_from(variables);
                 })
             });
-            assert!(collected.contains(&variable));
+            assert_eq!(collected, BTreeSet::from([variable]));
             assert!(work > 0, "the selected read point contributes work");
-            (collected, work)
+            work
         };
-        assert_eq!(collect(false), collect(true));
+        assert_eq!(collect(), collect(), "collection work is deterministic");
     }
 
     #[test]
@@ -8646,8 +8664,11 @@ mod integer_expression_tests {
         assert_eq!(variables, BTreeSet::from([variable]));
         variables.clear();
         let field = AlgebraicValue::Integer(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
-                .unwrap(),
+            crate::kernel::test_terms::integer_observation(
+                MachineIntegerType::Int32,
+                crate::kernel::test_terms::int32_var(variable),
+            )
+            .unwrap(),
         );
         collect_algebraic_value_bitvector_variables(&field, &mut variables);
         assert_eq!(variables, BTreeSet::from([variable]));
@@ -8729,7 +8750,10 @@ mod shared_read_walker_tests {
                         binding,
                         instance: LocalStorageInstance::Implicit,
                     },
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(*bound), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(*bound),
+                        4,
+                    ),
                 );
                 StoredConditionTerm::written_address_equal(&local, &Address::symbolic(free))
             });
@@ -8868,52 +8892,42 @@ mod shared_read_walker_tests {
             )),
             AddressOffset::constant(0),
         );
-        let native = OldMachineTerm::read_named(
+        let root = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
+            pointer,
             LoadKind::Int32,
         );
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
-        let mut expected = BTreeSet::new();
-        collect_bitvector_integer_variables(&native, &mut expected);
         let mut actual = BTreeSet::new();
         let mut seen = SeenTerms::default();
         visit_machine_operand_carrier_leaves(MachineOperandView::Shared(&root), |leaf| {
             collect_operand_integer_variables_seen(leaf, &mut actual, &mut seen);
         });
-        assert_eq!(actual, expected);
-        assert!(actual.contains(&Variable(994120)));
+        assert_eq!(actual, BTreeSet::from([Variable(994120)]));
     }
 
     #[test]
-    fn shared_read_carriers_match_native_addresses_without_export_or_registry() {
+    fn shared_read_carriers_collect_their_addresses_without_export_or_registry() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(994100)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(994101)), 4),
+            crate::kernel::test_terms::scaled_int32_node(
+                crate::kernel::test_terms::int32_var(Variable(994101)),
+                4,
+            ),
         );
-        let raw = OldMachineTerm::read_named(
+        let leaf = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
+            pointer,
             LoadKind::Int32,
         );
-        let leaf = KernelTermImport::default().machine(MachineIntegerType::Int32, &raw);
         let root = KernelTerm::arithmetic_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
             [leaf.clone(), leaf],
         )
         .unwrap();
-        let native = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            raw.clone(),
-            raw,
-        );
         crate::kernel::eval::clear_load_variable_registry();
-        let mut expected = BTreeSet::new();
-        collect_bitvector_variables(&native, &mut expected);
         let exports = KernelTermExport::machine_export_count();
         let mut actual = BTreeSet::new();
         let mut reads = 0;
@@ -8921,9 +8935,7 @@ mod shared_read_walker_tests {
             reads += usize::from(leaf.read().is_some());
             collect_operand_bitvector_variables(leaf, &mut actual);
         });
-        assert_eq!(actual, expected);
-        assert!(actual.contains(&Variable(994100)));
-        assert!(actual.contains(&Variable(994101)));
+        assert_eq!(actual, BTreeSet::from([Variable(994100), Variable(994101)]));
         assert_eq!(reads, 1, "a shared read is selected once");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -8959,16 +8971,7 @@ fn collect_float_scope_summary(
     }
     match root.node() {
         KernelTermNode::FloatLiteral { .. } => IntegerScopeSummary::default(),
-        KernelTermNode::Variable(variable) => {
-            let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
-            if crate::kernel::is_load_variable(variable)
-                && let Some((_, pointer)) =
-                    crate::kernel::eval::registered_load_for_variable(variable)
-            {
-                summary.merge(collect_pointer_scope_summary(&pointer, summaries));
-            }
-            summary
-        }
+        KernelTermNode::Variable(variable) => machine_variable_scope_summary(variable, summaries),
         KernelTermNode::FloatRead(read) => collect_pointer_scope_summary(
             read.parts().1.written().expect("retained read address"),
             summaries,
@@ -9026,9 +9029,10 @@ fn collect_float_operand_scope_summary(
 mod float_scope_summary_tests {
     use super::retained_folds::{FoldVariableRead, collect_argument};
     use super::*;
+    use crate::kernel::test_terms as terms;
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelFloatType, KernelMatch,
-        KernelTermImport, PureFunctionArgument, SymbolicMemory, intern_memory,
+        AlgebraicValueType, KernelFloatType, KernelMatch, KernelMatchArm, KernelTermImport,
+        PureFunctionArgument, SymbolicMemory, intern_memory,
     };
 
     const MODES: [FoldVariableRead; 5] = [
@@ -9043,36 +9047,54 @@ mod float_scope_summary_tests {
         ids.iter().copied().map(Variable).collect()
     }
 
-    /// One float value of each root kind, with the scope maximum and the
-    /// free variables (`IntegerFree`, `ExpressionFree`, `MachineCapture`)
-    /// each reader must report.
-    fn cases(format: KernelFloatType) -> Vec<(&'static str, OldMachineTerm, u64, [Vec<u64>; 3])> {
-        let float = |id| OldMachineTerm::var(Variable(id));
+    /// One float root of each kind, with the scope maximum and the free
+    /// variables (`IntegerFree`, `ExpressionFree`, `MachineCapture`) each
+    /// reader must report. No case has a binder.
+    fn cases(format: KernelFloatType) -> Vec<(&'static str, KernelTerm, u64, [Vec<u64>; 3])> {
+        let ty = KernelType::Program(format.program_type());
+        let float = |id| KernelTerm::variable(ty.clone(), Variable(id));
         let memory = intern_memory(SymbolicMemory::new().with_block("float-scope", 4).store(
             SymbolicMemory::global_pointer("float-scope"),
             crate::kernel::test_terms::int32_variable_value(997_301),
         ));
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(997_302)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(997_303)), 4),
+            terms::scaled_int32_node(terms::int32_var(Variable(997_303)), 4),
         );
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(pointer),
-            format.load_kind(),
+        let read =
+            KernelTerm::float_read(format, ProgramPoint::at(&memory), pointer.shared().clone());
+        let other = match format {
+            KernelFloatType::Float32 => KernelFloatType::Float64,
+            KernelFloatType::Float64 => KernelFloatType::Float32,
+        };
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        let arm = KernelMatchArm::import(
+            &mut KernelTermImport::default(),
+            "Arm",
+            &[AlgebraicValue::Program(terms::int32_variable_value(
+                997_320,
+            ))],
+            KernelTerm::float_binary(
+                format,
+                crate::kernel::FloatBinaryOperator::Multiply,
+                [float(997_321), float(997_321)],
+            )
+            .unwrap(),
+            &Default::default(),
         );
-        let (name, other) = match format {
-            KernelFloatType::Float32 => ("c_int32_to_float32", "c_float64_to_float32"),
-            KernelFloatType::Float64 => ("c_int32_to_float64", "c_float32_to_float64"),
-        };
-        let literal = match format {
-            KernelFloatType::Float32 => OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
-            KernelFloatType::Float64 => OldMachineTerm::literal_word(MachineIntegerType::UInt64, 1),
-        };
-        let scrutinee =
-            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let scale = terms::shared_machine(
+            MachineIntegerType::Int32,
+            terms::int32_var(Variable(997_316)),
+        );
         vec![
-            ("literal", literal, 0, [vec![], vec![], vec![]]),
+            (
+                "literal",
+                format.literal_from_bits(1),
+                0,
+                [vec![], vec![], vec![]],
+            ),
             (
                 "variable",
                 float(997_310),
@@ -9087,16 +9109,18 @@ mod float_scope_summary_tests {
             ),
             (
                 "negate",
-                format.written_negate(&float(997_311)),
+                KernelTerm::float_negate(format, float(997_311)).unwrap(),
                 997_311,
                 [vec![], vec![997_311], vec![997_311]],
             ),
             (
                 "binary",
-                format.written_binary(
+                KernelTerm::float_binary(
+                    format,
                     crate::kernel::FloatBinaryOperator::Add,
-                    [&float(997_312), &read],
-                ),
+                    [float(997_312), read],
+                )
+                .unwrap(),
                 997_312,
                 [
                     vec![],
@@ -9106,51 +9130,54 @@ mod float_scope_summary_tests {
             ),
             (
                 "integer conversion",
-                OldMachineTerm::PureFunctionApplication {
-                    name: name.into(),
-                    arguments: vec![OldMachineTerm::var(Variable(997_313))],
-                },
+                KernelTerm::float_convert(
+                    format,
+                    ProgramType::Int32,
+                    terms::int32_var(Variable(997_313)),
+                )
+                .unwrap(),
                 997_313,
                 [vec![], vec![997_313], vec![997_313]],
             ),
             (
                 "float conversion",
-                OldMachineTerm::PureFunctionApplication {
-                    name: other.into(),
-                    arguments: vec![float(997_314)],
-                },
+                KernelTerm::float_convert(
+                    format,
+                    other.program_type(),
+                    KernelTerm::variable(
+                        KernelType::Program(other.program_type()),
+                        Variable(997_314),
+                    ),
+                )
+                .unwrap(),
                 997_314,
                 [vec![], vec![997_314], vec![997_314]],
             ),
             (
                 "call",
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "scale".into(),
-                    arguments: vec![
-                        PureFunctionArgument::Value(format.value(float(997_315))),
-                        PureFunctionArgument::SharedMachine(
-                            SharedMachineIntegerTerm::from_shared(
-                                MachineIntegerType::Int32,
-                                KernelTerm::variable(
-                                    KernelType::Program(ProgramType::Int32),
-                                    Variable(997_316),
-                                ),
-                            )
-                            .unwrap(),
-                        ),
+                KernelTerm::float_call(
+                    format,
+                    "scale".into(),
+                    vec![
+                        (float(997_315), None),
+                        (scale.shared_operand().unwrap().clone(), Some(scale)),
                     ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+                ),
                 997_316,
                 [vec![], vec![], vec![997_315, 997_316]],
             ),
             (
                 "selection",
-                OldMachineTerm::If {
-                    condition: StoredConditionTerm::variable(Variable(997_317)),
-                    then_term: Box::new(float(997_318)),
-                    else_term: Box::new(float(997_319)),
-                },
+                // TODO(M5-delete): a float selection still imports as its
+                // written word; build its root once the importer types it.
+                KernelTermImport::default().float(
+                    format,
+                    &OldMachineTerm::If {
+                        condition: StoredConditionTerm::variable(Variable(997_317)),
+                        then_term: Box::new(OldMachineTerm::var(Variable(997_318))),
+                        else_term: Box::new(OldMachineTerm::var(Variable(997_319))),
+                    },
+                ),
                 997_319,
                 [
                     vec![],
@@ -9160,23 +9187,9 @@ mod float_scope_summary_tests {
             ),
             (
                 "match",
-                OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            crate::kernel::StoredMachineTerm::variable(
-                                crate::kernel::MachineIntegerType::Int32,
-                                Variable(997_320),
-                            ),
-                        ))],
-                        binding_names: Default::default(),
-                        body: format.written_binary(
-                            crate::kernel::FloatBinaryOperator::Multiply,
-                            [&float(997_321), &float(997_321)],
-                        ),
-                    }],
-                },
+                KernelMatch::new(ty, scrutinee, vec![arm])
+                    .unwrap()
+                    .into_term(),
                 997_321,
                 [vec![], vec![997_321], vec![997_320, 997_321]],
             ),
@@ -9187,37 +9200,37 @@ mod float_scope_summary_tests {
     fn float_roots_keep_the_scope_and_variables_of_their_written_words() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            for (kind, native, max, [integer, expression, capture]) in cases(format) {
-                let value = format.value(native.clone());
-                let root = KernelTermImport::default().float(format, &native);
+            for (kind, root, max, [integer, expression, capture]) in cases(format) {
+                let value = format.retain(root.clone());
                 let summary = collect_program_value_scope_summary(&value, &mut HashMap::new());
-                assert_eq!(
-                    collect_bitvector_scope_summary(&native, &mut HashMap::new()).max,
-                    summary.max,
-                    "{format:?} {kind}: parity with the written word"
-                );
                 assert_eq!(summary.max, max, "{format:?} {kind}: scope maximum");
                 assert_eq!(
                     collect_float_scope_summary(&root, &mut HashMap::new()).max,
                     max,
-                    "{format:?} {kind}: imported root"
+                    "{format:?} {kind}: root"
                 );
                 let argument = PureFunctionArgument::Value(value);
                 for mode in MODES {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
+                    let expected = variables(match mode {
+                        FoldVariableRead::IntegerFree => &integer,
+                        FoldVariableRead::ExpressionFree => &expression,
+                        FoldVariableRead::MachineCapture => &capture,
+                        FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => &[],
+                    });
                     let mut actual = BTreeSet::new();
                     collect_float_variables(&root, mode, &mut actual);
-                    assert_eq!(actual, expected, "{format:?} {kind} {mode:?}: variables");
-                    let pinned = match mode {
-                        FoldVariableRead::IntegerFree => Some(&integer),
-                        FoldVariableRead::ExpressionFree => Some(&expression),
-                        FoldVariableRead::MachineCapture => Some(&capture),
-                        _ => None,
-                    };
-                    if let Some(pinned) = pinned {
-                        assert_eq!(actual, variables(pinned), "{format:?} {kind} {mode:?}");
-                    }
+                    assert_eq!(actual, expected, "{format:?} {kind} {mode:?}: root");
+                    let mut through_argument = BTreeSet::new();
+                    collect_argument(
+                        &argument,
+                        mode,
+                        &mut through_argument,
+                        &mut SeenTerms::default(),
+                    );
+                    assert_eq!(
+                        through_argument, expected,
+                        "{format:?} {kind} {mode:?}: argument"
+                    );
                 }
             }
         }
@@ -9229,22 +9242,31 @@ mod expression_pointer_value_tests {
     use super::*;
     use crate::kernel::KernelTermImport;
 
-    /// A retained pointer value names the variables its compatibility export
-    /// names: the walk reads the borrowed handle.
+    /// A retained pointer value names its address, provenance and count
+    /// variables: the walk reads the borrowed handle.
     #[test]
-    fn a_retained_pointer_value_keeps_its_exported_variables() {
+    fn a_retained_pointer_value_keeps_its_variables() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = |variable| Address::symbolic(Variable(variable));
         let plain = Pointer::new(address(1_099_600), ProgramType::Int32Pointer);
         let mut walked = 0;
-        for pointer in [
-            plain.clone(),
-            plain.clone().with_test_provenance(address(1_099_601)),
-            plain.clone().with_address(Address::new(
-                AddressBase::Symbolic(Variable(1_099_602)),
-                AddressOffset::constant(8),
-            )),
-            plain.with_element_count(OldMachineTerm::var(Variable(1_099_603))),
+        for (pointer, expected) in [
+            (plain.clone(), vec![1_099_600]),
+            (
+                plain.clone().with_test_provenance(address(1_099_601)),
+                vec![1_099_600, 1_099_601],
+            ),
+            (
+                plain.clone().with_address(Address::new(
+                    AddressBase::Symbolic(Variable(1_099_602)),
+                    AddressOffset::constant(8),
+                )),
+                vec![1_099_600, 1_099_602],
+            ),
+            (
+                plain.with_element_count_variable(Variable(1_099_603)),
+                vec![1_099_600, 1_099_603],
+            ),
         ] {
             let native = ProgramValue::Pointer(pointer);
             let value = ExecutionValue::Shared(
@@ -9252,9 +9274,11 @@ mod expression_pointer_value_tests {
             );
             let mut retained = BTreeSet::new();
             collect_expression_value_bitvector_variables(&value, &mut retained);
-            let mut exported = BTreeSet::new();
-            collect_program_value_bitvector_variables(&value.native(), &mut exported);
-            assert_eq!(retained, exported, "{native:?}");
+            assert_eq!(
+                retained,
+                expected.into_iter().map(Variable).collect(),
+                "{native:?}"
+            );
             walked += usize::from(value.pointer().is_some());
         }
         assert!(walked > 0, "no retained pointer was walked");
@@ -9275,7 +9299,11 @@ mod integer_root_tests {
         let word = Variable(1_019_002);
         let format = MachineIntegerType::Int32;
         let observed = SharedIntegerTerm::from(
-            IntegerTerm::from_machine(format, OldMachineTerm::var(word)).unwrap(),
+            crate::kernel::test_terms::integer_observation(
+                format,
+                crate::kernel::test_terms::int32_var(word),
+            )
+            .unwrap(),
         )
         .root()
         .clone();

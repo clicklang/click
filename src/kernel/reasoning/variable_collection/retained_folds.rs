@@ -720,22 +720,22 @@ mod tests {
         );
         let memory = intern_memory(
             SymbolicMemory::new()
-                .store(
-                    address.clone(),
-                    ProgramValue::from_written_bool(OldMachineTerm::var(stored)),
-                )
+                .store(address.clone(), ProgramValue::bool_variable(stored))
                 .store(
                     Address::symbolic(base),
-                    ProgramValue::from_written_bool(OldMachineTerm::var(unrelated)),
+                    ProgramValue::bool_variable(unrelated),
                 ),
         );
         let point = ProgramPoint::at(&memory);
-        let byte = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt8);
         let read = crate::kernel::StoredConditionTerm::boolean_cell_read(point, address);
+        // Only connections reach the coordinate and the exact stored cell.
+        let connected = BTreeSet::from([base, coordinate, stored]);
         for (connections, frame) in [(false, false), (true, false), (true, true), (true, false)] {
-            let expected = variables_in_scope(connections, frame, |variables| {
-                collect_bitvector_variables(&byte, variables)
-            });
+            let expected = if connections {
+                connected.clone()
+            } else {
+                BTreeSet::from([base])
+            };
             let actual = condition_variables_in_scope(
                 read.operand_view(),
                 FoldVariableRead::ExpressionFree,
@@ -766,7 +766,10 @@ mod tests {
         let pointer = Address::new(
             AddressBase::Symbolic(base),
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
+                crate::kernel::test_terms::scaled_int32_node(
+                    crate::kernel::test_terms::int32_var(index),
+                    4,
+                ),
                 AddressOffset::variable(connection),
             ),
         );
@@ -781,15 +784,15 @@ mod tests {
                     ProgramValue::int32_variable(stored_connection),
                 ),
         );
-        let writes = crate::kernel::MemoryRange::new(
+        let writes = crate::kernel::test_terms::int32_range(
             Address::symbolic(frame_base),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(frame_index)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::MachineBinaryOp::Add,
-                OldMachineTerm::var(frame_index),
-                1.into(),
-            )),
+            crate::kernel::test_terms::int32_var(frame_index),
+            crate::kernel::test_terms::binary_root!(
+                Int32,
+                Add,
+                crate::kernel::test_terms::int32_var(frame_index),
+                crate::kernel::test_terms::int32_literal(1)
+            ),
         );
         let observed =
             defining
@@ -933,6 +936,69 @@ mod tests {
         result
     }
 
+    /// A float root's readers: its expression and capture variables are
+    /// `free`, and it has no Integer variable or binder. The program value
+    /// `value` holding the root reports the same through its argument.
+    fn assert_float_reader_modes(root: &KernelTerm, value: ProgramValue, free: &[u64]) {
+        let argument = PureFunctionArgument::Value(value);
+        for mode in [
+            FoldVariableRead::IntegerFree,
+            FoldVariableRead::ExpressionFree,
+            FoldVariableRead::MachineCapture,
+            FoldVariableRead::IntegerBinders,
+            FoldVariableRead::MachineBinders,
+        ] {
+            let expected = match mode {
+                FoldVariableRead::ExpressionFree | FoldVariableRead::MachineCapture => {
+                    free.iter().copied().map(Variable).collect()
+                }
+                _ => BTreeSet::new(),
+            };
+            let actual = common_variables(root, mode, &mut Default::default())
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            assert_eq!(actual, expected, "{mode:?}: {root:?}");
+            let mut through_argument = BTreeSet::new();
+            collect_argument(
+                &argument,
+                mode,
+                &mut through_argument,
+                &mut SeenTerms::default(),
+            );
+            assert_eq!(through_argument, expected, "argument {mode:?}: {root:?}");
+        }
+    }
+
+    const FLOATS: [crate::kernel::KernelFloatType; 2] = [
+        crate::kernel::KernelFloatType::Float32,
+        crate::kernel::KernelFloatType::Float64,
+    ];
+
+    fn float_variable(format: crate::kernel::KernelFloatType, variable: u64) -> KernelTerm {
+        KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(variable),
+        )
+    }
+
+    /// `-(left / *base)` at `format`, over the float variable 999933 and the
+    /// read at the symbolic address 999934.
+    fn float_quotient(format: crate::kernel::KernelFloatType) -> KernelTerm {
+        let read = KernelTerm::float_read(
+            format,
+            ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
+            Address::symbolic(Variable(999934)).shared().clone(),
+        );
+        let quotient = KernelTerm::float_binary(
+            format,
+            crate::kernel::FloatBinaryOperator::Divide,
+            [float_variable(format, 999933), read],
+        )
+        .unwrap();
+        KernelTerm::float_negate(format, quotient).unwrap()
+    }
+
     #[test]
     fn float_readers_preserve_state_address_and_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -946,34 +1012,17 @@ mod tests {
         );
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(999812)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999813)), 4),
+            crate::kernel::test_terms::scaled_int32_node(
+                crate::kernel::test_terms::int32_var(Variable(999813)),
+                4,
+            ),
         );
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let argument = PureFunctionArgument::Value(format.value(OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(pointer.clone()),
-                format.load_kind(),
-            )));
-            let root = KernelTermImport::default().argument(&argument);
+        for format in FLOATS {
+            let root =
+                KernelTerm::float_read(format, ProgramPoint::at(&memory), pointer.shared().clone());
             assert!(matches!(root.node(), KernelTermNode::FloatRead(_)));
-            for mode in [
-                FoldVariableRead::IntegerFree,
-                FoldVariableRead::ExpressionFree,
-                FoldVariableRead::MachineCapture,
-                FoldVariableRead::IntegerBinders,
-                FoldVariableRead::MachineBinders,
-            ] {
-                let mut expected = BTreeSet::new();
-                collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                let actual = common_variables(&root, mode, &mut Default::default())
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(actual, expected, "{format:?} {mode:?}");
-            }
+            // The read's state contributes nothing: only its address does.
+            assert_float_reader_modes(&root, format.retain(root.clone()), &[999812, 999813]);
             assert!(!root.has_cached_native_argument());
         }
     }
@@ -981,127 +1030,53 @@ mod tests {
     #[test]
     fn float_arithmetic_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let left = Box::new(OldMachineTerm::var(Variable(999933)));
-            let right = Box::new(OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Box::new(Address::symbolic(Variable(999934))),
-                format.load_kind(),
-            ));
-            let native = format.written_negate(
-                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
-            );
-            let argument = PureFunctionArgument::Value(format.value(native));
-            let root = KernelTermImport::default().argument(&argument);
-            for mode in [
-                FoldVariableRead::IntegerFree,
-                FoldVariableRead::ExpressionFree,
-                FoldVariableRead::MachineCapture,
-                FoldVariableRead::IntegerBinders,
-                FoldVariableRead::MachineBinders,
-            ] {
-                let mut expected = BTreeSet::new();
-                collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                let actual = common_variables(&root, mode, &mut Default::default())
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(actual, expected, "{format:?} {mode:?}");
-            }
+        for format in FLOATS {
+            let root = float_quotient(format);
+            assert_float_reader_modes(&root, format.retain(root.clone()), &[999933, 999934]);
         }
     }
 
     #[test]
     fn float_conversion_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let left = Box::new(OldMachineTerm::var(Variable(999933)));
-            let right = Box::new(OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Box::new(Address::symbolic(Variable(999934))),
-                format.load_kind(),
-            ));
-            let native = format.written_negate(
-                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
-            );
-            let (name, target) = match format {
-                crate::kernel::KernelFloatType::Float32 => (
-                    "c_float32_to_float64",
-                    crate::kernel::KernelFloatType::Float64,
-                ),
-                crate::kernel::KernelFloatType::Float64 => (
-                    "c_float64_to_float32",
-                    crate::kernel::KernelFloatType::Float32,
-                ),
+        for format in FLOATS {
+            let target = match format {
+                crate::kernel::KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float64,
+                crate::kernel::KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float32,
             };
-            let integer = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_int32",
-                    crate::kernel::program_type_spelling(format.program_type())
-                ),
-                native.clone(),
+            let converted =
+                KernelTerm::float_convert(target, format.program_type(), float_quotient(format))
+                    .unwrap();
+            assert_float_reader_modes(
+                &converted,
+                target.retain(converted.clone()),
+                &[999933, 999934],
             );
-            let native = OldMachineTerm::opaque_conversion(name, native);
-            for argument in [
-                PureFunctionArgument::Value(target.value(native)),
-                PureFunctionArgument::Value(crate::kernel::int32(integer)),
-            ] {
-                let root = KernelTermImport::default().argument(&argument);
-                for mode in [
-                    FoldVariableRead::IntegerFree,
-                    FoldVariableRead::ExpressionFree,
-                    FoldVariableRead::MachineCapture,
-                    FoldVariableRead::IntegerBinders,
-                    FoldVariableRead::MachineBinders,
-                ] {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                    let actual = common_variables(&root, mode, &mut Default::default())
-                        .iter()
-                        .copied()
-                        .collect::<BTreeSet<_>>();
-                    assert_eq!(actual, expected, "{format:?} {mode:?}");
-                }
-            }
+            let integer = KernelTerm::numeric_float_convert(
+                ProgramType::Int32,
+                format.program_type(),
+                float_quotient(format),
+            )
+            .unwrap();
+            assert_float_reader_modes(
+                &integer,
+                crate::kernel::test_terms::machine_value(
+                    MachineIntegerType::Int32,
+                    integer.clone(),
+                ),
+                &[999933, 999934],
+            );
         }
     }
 
     #[test]
     fn float_atom_readers_preserve_all_native_collection_modes() {
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
-            crate::kernel::KernelFloatType::Float32,
-            crate::kernel::KernelFloatType::Float64,
-        ] {
-            let constant = match format {
-                crate::kernel::KernelFloatType::Float32 => OldMachineTerm::constant(0),
-                crate::kernel::KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0),
-            };
-            for native in [OldMachineTerm::var(Variable(999803)), constant] {
-                let argument = PureFunctionArgument::Value(format.value(native));
-                let root = KernelTermImport::default().argument(&argument);
-                for mode in [
-                    FoldVariableRead::IntegerFree,
-                    FoldVariableRead::ExpressionFree,
-                    FoldVariableRead::MachineCapture,
-                    FoldVariableRead::IntegerBinders,
-                    FoldVariableRead::MachineBinders,
-                ] {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
-                    let actual = common_variables(&root, mode, &mut Default::default())
-                        .iter()
-                        .copied()
-                        .collect::<BTreeSet<_>>();
-                    assert_eq!(actual, expected, "{format:?} {mode:?}");
-                }
-            }
+        for format in FLOATS {
+            let variable = float_variable(format, 999803);
+            assert_float_reader_modes(&variable, format.retain(variable.clone()), &[999803]);
+            let literal = format.literal_from_bits(0);
+            assert_float_reader_modes(&literal, format.retain(literal.clone()), &[]);
         }
     }
 
@@ -1195,9 +1170,9 @@ mod tests {
                     PureFunctionArgument::Integer(fold.into()),
                     PureFunctionArgument::algebraic(nested),
                     PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(999715))),
-                    PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                    PureFunctionArgument::SharedMachine(crate::kernel::test_terms::shared_machine(
                         MachineIntegerType::Int32,
-                        OldMachineTerm::var(Variable(999716)),
+                        crate::kernel::test_terms::int32_var(Variable(999716)),
                     )),
                 ],
             },
@@ -1224,14 +1199,17 @@ mod tests {
                         .with_block("algebraic-reader", 8)
                         .store(
                             SymbolicMemory::global_pointer("algebraic-reader"),
-                            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                                OldMachineTerm::var(Variable(999741)),
+                            ProgramValue::UInt64(crate::kernel::test_terms::retained_uint64(
+                                crate::kernel::test_terms::uint64_var(Variable(999741)),
                             )),
                         ),
                 )),
                 pointer: Box::new(Address::new(
                     AddressBase::Symbolic(Variable(999742)),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999743)), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(Variable(999743)),
+                        4,
+                    ),
                 )),
             },
         };
@@ -1404,21 +1382,21 @@ mod tests {
             )),
             Address::new(
                 AddressBase::Symbolic(Variable(970_031)),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_032)), 4),
+                crate::kernel::test_terms::scaled_int32_node(
+                    crate::kernel::test_terms::int32_var(Variable(970_032)),
+                    4,
+                ),
             ),
         );
         let read_atom = read.operand_view().conditional().unwrap()[0].stored_field();
         let format = MachineIntegerType::Int32;
         let integer = IntegerTerm::Variable(Variable(970_020));
-        let left = OldMachineTerm::IntegerToMachine {
-            value: integer.clone().into(),
-            destination: format,
-        };
-        let right = OldMachineTerm::var(Variable(970_021));
+        let left = crate::kernel::test_terms::integer_to_machine(format, integer.clone());
+        let right = crate::kernel::test_terms::int32_var(Variable(970_021));
         let overflow = crate::kernel::StoredConditionTerm::written_overflow(
             format,
             crate::kernel::OverflowOperation::Add,
-            [&left, &right].map(MachineOperandView::Old),
+            [&left, &right].map(crate::kernel::test_terms::view),
         );
         for mode in [
             FoldVariableRead::IntegerFree,
@@ -1427,15 +1405,16 @@ mod tests {
             FoldVariableRead::IntegerBinders,
             FoldVariableRead::MachineBinders,
         ] {
-            let mut expected = BTreeSet::new();
             // This Boolean boundary excludes machine predicates from Integer-free
-            // collection. The other modes read both original operands.
-            if mode != FoldVariableRead::IntegerFree {
-                let mut seen = SeenTerms::default();
-                for word in [&left, &right] {
-                    collect_machine_leaf(word, mode, &mut expected, &mut seen);
+            // collection. The expression reader reads both operands; a capture
+            // reads only the machine word, not the converted Integer.
+            let expected = match mode {
+                FoldVariableRead::ExpressionFree => {
+                    BTreeSet::from([Variable(970_020), Variable(970_021)])
                 }
-            }
+                FoldVariableRead::MachineCapture => BTreeSet::from([Variable(970_021)]),
+                _ => BTreeSet::new(),
+            };
             let mut actual = BTreeSet::new();
             collect_boolean_variables(overflow.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
@@ -1464,23 +1443,29 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(970_012))),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::int32_var(Variable(970_012)),
+                    ),
                 )))
-                .with_element_count(OldMachineTerm::var(Variable(970_013))),
+                .with_element_count_variable(Variable(970_013)),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),
             ),
             StoredConditionTerm::written_offset_equal(
                 &AddressOffset::raw_add(
                     AddressOffset::variable(Variable(970_005)),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::IntegerToMachine {
-                            value: IntegerTerm::Variable(Variable(970_006)).into(),
-                            destination: MachineIntegerType::Int32,
-                        },
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::integer_to_machine(
+                            MachineIntegerType::Int32,
+                            IntegerTerm::Variable(Variable(970_006)),
+                        ),
                         4,
                     ),
                 ),
-                &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(970_007)), 8, true),
+                &crate::kernel::test_terms::scaled_int64_node(
+                    crate::kernel::test_terms::int32_var(Variable(970_007)),
+                    8,
+                    true,
+                ),
             ),
             StoredConditionTerm::written_address_equal(
                 &Address::new(
@@ -1490,12 +1475,15 @@ mod tests {
                             IntegerTerm::Variable(Variable(970_008)).into(),
                         )],
                     )),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_009)), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(Variable(970_009)),
+                        4,
+                    ),
                 ),
                 &Address::new(
                     AddressBase::ExternalObject(Variable(970_010)),
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::var(Variable(970_011)),
+                    crate::kernel::test_terms::scaled_int64_node(
+                        crate::kernel::test_terms::int32_var(Variable(970_011)),
                         8,
                         false,
                     ),
@@ -1571,16 +1559,17 @@ mod tests {
             crate::kernel::IntegerComparisonOperator::Equal.written(integer(62), integer(63));
         for (index, condition) in [
             crate::kernel::StoredConditionTerm::variable(Variable(61)),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::IntegerToMachine {
-                        value: integer(62),
-                        destination: MachineIntegerType::Int32,
-                    },
-                    &OldMachineTerm::var(Variable(63)),
-                ],
+                    &crate::kernel::test_terms::integer_to_machine(
+                        MachineIntegerType::Int32,
+                        integer(62),
+                    ),
+                    &crate::kernel::test_terms::int32_var(Variable(63)),
+                ]
+                .map(crate::kernel::test_terms::view),
             ),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 comparison.clone(),
@@ -1634,42 +1623,47 @@ mod tests {
 
     #[test]
     fn retained_machine_fold_readers_preserve_carrier_specific_scope() {
-        let body = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(51)),
-            OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::Variable(Variable(51)).into(),
-                destination: MachineIntegerType::Int32,
-            },
-        );
-        let source = OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::var(Variable(52))),
-            end: Box::new(OldMachineTerm::var(Variable(53))),
-            initial: Box::new(OldMachineTerm::var(Variable(51))),
-            accumulator: Variable(51),
-            item: Variable(52),
-            body: Box::new(body),
+        use crate::kernel::test_terms::{
+            binary_root, int32_fold_node, int32_var, integer_to_machine,
         };
-        let common = KernelFold::import_machine(&source).unwrap();
-        for mode in [
-            FoldVariableRead::IntegerFree,
-            FoldVariableRead::ExpressionFree,
-            FoldVariableRead::MachineCapture,
-            FoldVariableRead::IntegerBinders,
-            FoldVariableRead::MachineBinders,
+        let _session = crate::kernel::VerificationSession::enter();
+        let body = binary_root!(
+            Int32,
+            Add,
+            int32_var(Variable(51)),
+            integer_to_machine(
+                MachineIntegerType::Int32,
+                IntegerTerm::Variable(Variable(51)),
+            ),
+        );
+        let root = int32_fold_node(
+            int32_var(Variable(52)),
+            int32_var(Variable(53)),
+            int32_var(Variable(51)),
+            Variable(51),
+            Variable(52),
+            body,
+        );
+        let KernelTermNode::Fold(common) = root.node() else {
+            panic!("expected the fold node");
+        };
+        // The Integer 51 in the body is free. The machine binders 51 and 52
+        // bind only in the body: the endpoints and the initial value still
+        // name 51, 52 and 53 freely.
+        for (mode, expected) in [
+            (FoldVariableRead::IntegerFree, vec![51]),
+            (FoldVariableRead::ExpressionFree, vec![51, 52, 53]),
+            (FoldVariableRead::MachineCapture, vec![51, 52, 53]),
+            (FoldVariableRead::IntegerBinders, vec![]),
+            (FoldVariableRead::MachineBinders, vec![51, 52]),
         ] {
-            let mut expected = BTreeSet::new();
-            collect_machine_leaf(&source, mode, &mut expected, &mut SeenTerms::default());
             let mut actual = BTreeSet::new();
-            collect_fold_variables(&common, mode, &mut actual);
-            assert_eq!(actual, expected, "mode={mode:?}");
-            if mode == FoldVariableRead::IntegerFree {
-                assert_eq!(actual, BTreeSet::from([Variable(51)]));
-            }
-            if mode == FoldVariableRead::MachineBinders {
-                assert_eq!(actual, BTreeSet::from([Variable(51), Variable(52)]));
-            }
+            collect_fold_variables(common, mode, &mut actual);
+            assert_eq!(
+                actual,
+                expected.into_iter().map(Variable).collect(),
+                "mode={mode:?}"
+            );
         }
     }
 
@@ -1745,6 +1739,12 @@ mod tests {
     #[test]
     fn retained_fold_collectors_preserve_scopes_carriers_and_nested_binders() {
         let variable = |n| SharedIntegerTerm::from(IntegerTerm::Variable(Variable(n)));
+        let endpoint = |n| {
+            SharedIntegerRangeEndpoint::from_shared(crate::kernel::test_terms::int32_var(Variable(
+                n,
+            )))
+            .unwrap()
+        };
         let nested: SharedIntegerTerm = IntegerTerm::RangeFold {
             index: IntegerRangeFoldIndex::Integer {
                 start: variable(11),
@@ -1762,12 +1762,12 @@ mod tests {
                 end: variable(12),
             },
             IntegerRangeFoldIndex::Int32 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(11))),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(12))),
+                start: endpoint(11),
+                end: endpoint(12),
             },
             IntegerRangeFoldIndex::UInt64 {
-                start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(11))),
-                end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(12))),
+                start: endpoint(11),
+                end: endpoint(12),
             },
         ] {
             let source = IntegerTerm::RangeFold {
@@ -1779,9 +1779,9 @@ mod tests {
                     nested.clone(),
                     IntegerTerm::Add(
                         variable(12),
-                        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                        IntegerTerm::Machine(crate::kernel::test_terms::shared_machine(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::var(Variable(12)),
+                            crate::kernel::test_terms::int32_var(Variable(12)),
                         ))
                         .into(),
                     )
@@ -1855,38 +1855,45 @@ mod float_call_tests {
     #[test]
     fn float_calls_and_slice_counts_keep_native_variable_reader_policies() {
         let _session = crate::kernel::VerificationSession::enter();
-        let native = OldMachineTerm::ClickFunctionApplication {
-            name: "float_variables".into(),
-            arguments: vec![
-                PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008205)).into()),
-                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
-                    1008206,
-                )),
-                PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float64.value(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "inner".into(),
-                        arguments: vec![PureFunctionArgument::Value(
-                                crate::kernel::KernelFloatType::Float64
-                                    .value(OldMachineTerm::var(Variable(1008207))),
-                            )],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                )),
-                PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
-                    Variable(1008208),
-                ))),
-            ],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let root = crate::kernel::KernelTermImport::default()
-            .float(crate::kernel::KernelFloatType::Float64, &native);
-        let OldMachineTerm::ClickFunctionApplication {
-            name, arguments, ..
-        } = &native
-        else {
-            unreachable!()
-        };
-        let application = SharedPureApplication::intern(name.clone(), arguments.clone());
+        use crate::kernel::KernelFloatType::Float64;
+        let inner = KernelTerm::float_call(
+            Float64,
+            "inner".into(),
+            vec![(
+                KernelTerm::variable(
+                    KernelType::Program(Float64.program_type()),
+                    Variable(1008207),
+                ),
+                None,
+            )],
+        );
+        let arguments = vec![
+            PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008205)).into()),
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(1008206)),
+            PureFunctionArgument::Value(Float64.retain(inner)),
+            PureFunctionArgument::Value(ProgramValue::bool_variable(Variable(1008208))),
+        ];
+        let mut import = crate::kernel::KernelTermImport::default();
+        let root = KernelTerm::float_call(
+            Float64,
+            "float_variables".into(),
+            arguments
+                .iter()
+                .map(|argument| {
+                    let root = match argument {
+                        PureFunctionArgument::Value(value)
+                            if let Some(float) =
+                                crate::kernel::FloatOperandView::from_value(value) =>
+                        {
+                            float.retained_operand()
+                        }
+                        argument => import.argument(argument),
+                    };
+                    (root, None)
+                })
+                .collect(),
+        );
+        let application = SharedPureApplication::intern("float_variables".into(), arguments);
         let count = KernelTerm::application_count(&application);
         for connection in [false, true] {
             struct Restore(bool);
@@ -1903,8 +1910,18 @@ mod float_call_tests {
                 FoldVariableRead::IntegerBinders,
                 FoldVariableRead::MachineBinders,
             ] {
-                let mut expected = BTreeSet::new();
-                collect_machine_leaf(&native, mode, &mut expected, &mut SeenTerms::default());
+                // Call arguments are connections, not free expression
+                // variables, and the Integer argument is the only Integer one.
+                let expected = match mode {
+                    FoldVariableRead::IntegerFree => BTreeSet::from([Variable(1008205)]),
+                    FoldVariableRead::ExpressionFree if connection => {
+                        [1008205, 1008206, 1008207, 1008208].map(Variable).into()
+                    }
+                    FoldVariableRead::MachineCapture => {
+                        [1008206, 1008207, 1008208].map(Variable).into()
+                    }
+                    _ => BTreeSet::new(),
+                };
                 let actual = common_variables(&root, mode, &mut Default::default())
                     .iter()
                     .copied()
@@ -1955,16 +1972,13 @@ mod mixed_argument_tests {
                 pointer,
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
-                        "bool_variables".into(),
-                        vec![PureFunctionArgument::Integer(
-                            IntegerTerm::Variable(Variable(1008513)).into(),
-                        )],
-                    )),
-                ),
+            PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+                StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
+                    "bool_variables".into(),
+                    vec![PureFunctionArgument::Integer(
+                        IntegerTerm::Variable(Variable(1008513)).into(),
+                    )],
+                )),
             )),
         ];
         for connection in [false, true] {
