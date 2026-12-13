@@ -5,6 +5,30 @@
 use super::*;
 use crate::kernel::{CompareRelation, MachineOperandView, StoredConditionTerm};
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+
+fn constant(format: Ty, bits: u128) -> OldMachineTerm {
+    OldMachineTerm::narrow_constant(format, bits)
+}
+
+fn narrow_equal(
+    graph: &EqualityGraph,
+    format: Ty,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> bool {
+    graph.knows_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [left, right].map(crate::kernel::MachineOperandView::Old),
+        true,
+    )
+}
+
 const DEPTHS: [u64; 4] = [8, 32, 128, 512];
 
 /// The work added per element, which must be about the same at every size

@@ -1,21 +1,58 @@
 use super::*;
+use crate::kernel::MachineOperandView as V;
 use crate::kernel::VerificationSession;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    binary_root, folded_add, int32_literal, int32_value, int32_var, old_word, read_word,
+    retained_uint32, root_condition, scale_int32_root, scaled_int32_root, uint32_literal,
+};
 
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn var(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
 
-fn eq(left: &OldMachineTerm, right: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    StoredConditionTerm::int32_equal(left.clone(), right.clone())
+fn eq(left: &KernelTerm, right: &KernelTerm) -> crate::kernel::StoredConditionTerm {
+    root_condition::int32_equal(left.clone(), right.clone())
 }
 
-fn unsigned_composition(value: OldMachineTerm) -> OldMachineTerm {
-    binary_node!(
+/// The `uint8` conversion of an `int32` value, as `machine_integer_cast`
+/// builds it.
+fn byte_of(value: KernelTerm) -> KernelTerm {
+    use crate::kernel::MachineIntegerType as T;
+    value
+        .with_machine_observation_type(T::Int32)
+        .checking_machine_cast(T::Int32, T::UInt8)
+}
+
+/// The resolved value of a load, if any, is `expected`; `None` expects no
+/// resolution.
+// TODO(M5-delete): needs root API `resolve_memory_load_operand` (its result's
+// operand is private to the assumptions module).
+fn resolves_to(
+    context: &PureFactContext,
+    load: &KernelTerm,
+    expected: Option<&KernelTerm>,
+) -> bool {
+    context.resolve_memory_load_term(&old_word(load)) == expected.map(old_word)
+}
+
+/// Whether a load resolves to some value.
+// TODO(M5-delete): needs root API `resolve_memory_load_operand`.
+fn resolves(context: &PureFactContext, load: &KernelTerm) -> bool {
+    context.resolve_memory_load_term(&old_word(load)).is_some()
+}
+
+/// Whether two sums are proven equal addend by addend.
+// TODO(M5-delete): needs root API `bitvector_add_terms_proven_equal` over views.
+fn add_terms_equal(context: &PureFactContext, left: &KernelTerm, right: &KernelTerm) -> bool {
+    context.bitvector_add_terms_proven_equal(&old_word(left), &old_word(right))
+}
+
+fn unsigned_composition(value: KernelTerm) -> KernelTerm {
+    binary_root!(
         Int32,
         BitwiseXor,
-        binary_node!(UInt32, Remainder, value.clone(), var(90_001),),
-        binary_node!(UInt32, Divide, value, var(90_002),),
+        binary_root!(UInt32, Remainder, value.clone(), var(90_001),),
+        binary_root!(UInt32, Divide, value, var(90_002),),
     )
 }
 
@@ -38,9 +75,9 @@ fn unsigned_congruence_propagates_late_aliases_without_injectivity_or_signed_coe
         &unsigned_composition(a.clone()),
         &unsigned_composition(b.clone())
     ));
-    let unsigned = binary_node!(UInt32, Remainder, a.clone(), var(90_001));
-    let signed = binary_node!(Int32, Remainder, b.clone(), var(90_001));
-    let quotient = binary_node!(UInt32, Divide, b.clone(), var(90_001));
+    let unsigned = binary_root!(UInt32, Remainder, a.clone(), var(90_001));
+    let signed = binary_root!(Int32, Remainder, b.clone(), var(90_001));
+    let quotient = binary_root!(UInt32, Divide, b.clone(), var(90_001));
     assert!(!graph.are_int32_equal(&unsigned, &signed));
     assert!(!graph.are_int32_equal(&unsigned, &quotient));
     let mut results_only = EqualityGraph::default();
@@ -49,8 +86,8 @@ fn unsigned_congruence_propagates_late_aliases_without_injectivity_or_signed_coe
         &unsigned_composition(b.clone()),
     );
     assert!(!results_only.are_int32_equal(&a, &b));
-    let undefined = binary_node!(UInt32, Divide, a, OldMachineTerm::constant(0));
-    assert!(!graph.are_int32_equal(&undefined, &OldMachineTerm::constant(0)));
+    let undefined = binary_root!(UInt32, Divide, a, int32_literal(0));
+    assert!(!graph.are_int32_equal(&undefined, &int32_literal(0)));
 }
 
 #[test]
@@ -60,11 +97,9 @@ fn unsigned_congruence_keeps_load_states_and_widths_distinct() {
     let pointer = Address::new("unsigned".into(), AddressOffset::constant(0));
     let after = intern_memory(before.memory().clone().store(
         pointer.clone(),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::constant(9),
-        )),
+        ProgramValue::UInt32(retained_uint32(uint32_literal(9))),
     ));
-    let load = |memory, kind| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), kind);
+    let load = |memory, kind| read_word(memory, Box::new(pointer.clone()), kind);
     let old = load(ProgramPoint::at(&before), LoadKind::Int32);
     let value = var(90_012);
     let mut graph = EqualityGraph::default();
@@ -102,14 +137,14 @@ fn int32_equality_is_transitive_symmetric_and_branch_local() {
 #[test]
 fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
     let (a, b) = (var(1), var(2));
-    let plus_one = |value| binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
+    let plus_one = |value| binary_root!(Int32, Add, value, int32_literal(1));
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert_eq!(
         branch.decide_bitvector_equality_shallow_views(
-            crate::kernel::MachineOperandView::Old(&plus_one(a.clone())),
-            crate::kernel::MachineOperandView::Old(&plus_one(b.clone()))
+            V::Shared(&plus_one(a.clone())),
+            V::Shared(&plus_one(b.clone()))
         ),
         Some(true)
     );
@@ -120,8 +155,8 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
     );
     assert_ne!(
         parent.decide_bitvector_equality_shallow_views(
-            crate::kernel::MachineOperandView::Old(&plus_one(a.clone())),
-            crate::kernel::MachineOperandView::Old(&plus_one(b.clone()))
+            V::Shared(&plus_one(a.clone())),
+            V::Shared(&plus_one(b.clone()))
         ),
         Some(true)
     );
@@ -135,9 +170,9 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
 #[test]
 fn fact_transport_uses_graph_int32_congruence_without_the_legacy_index() {
     let (a, b, limit) = (var(1), var(2), var(3));
-    let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-    let source = StoredConditionTerm::signed_less_than(sum(a.clone()), limit.clone());
-    let target = StoredConditionTerm::signed_less_than(sum(b.clone()), limit);
+    let sum = |value| folded_add(value, int32_literal(1));
+    let source = root_condition::signed_less_than(sum(a.clone()), limit.clone());
+    let target = root_condition::signed_less_than(sum(b.clone()), limit);
     let premise = eq(&a, &b);
     let parent = PureFactContext::new().assume_condition_field(source.clone(), true);
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
@@ -152,9 +187,9 @@ fn fact_transport_uses_graph_int32_congruence_without_the_legacy_index() {
 fn fact_transport_uses_registered_load_congruence_only_in_one_state() {
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("int32", 16));
-    let pointer = |index| Address::new("int32".into(), AddressOffset::scale_int32(index, 4));
+    let pointer = |index| Address::new("int32".into(), scale_int32_root(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -170,9 +205,9 @@ fn fact_transport_uses_registered_load_congruence_only_in_one_state() {
     let left = load(&before, a.clone());
     let right = load(&before, b.clone());
     let later = load(&after, b.clone());
-    let fact = StoredConditionTerm::signed_less_than(left, OldMachineTerm::constant(20));
-    let target = StoredConditionTerm::signed_less_than(right, OldMachineTerm::constant(20));
-    let later_target = StoredConditionTerm::signed_less_than(later, OldMachineTerm::constant(20));
+    let fact = root_condition::signed_less_than(left, int32_literal(20));
+    let target = root_condition::signed_less_than(right, int32_literal(20));
+    let later_target = root_condition::signed_less_than(later, int32_literal(20));
     let context = PureFactContext::new().assume_condition_field(eq(&a, &b), true);
     assert!(context.stored_condition_matches(&fact, target.producer_view()));
     assert!(!context.stored_condition_matches(&fact, later_target.producer_view()));
@@ -183,19 +218,13 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     let _session = VerificationSession::enter();
     let pointer = Address::new("resolved-int32".into(), AddressOffset::constant(0));
     let (a, b) = (var(31), var(32));
-    let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+    let sum = |value| folded_add(value, int32_literal(1));
     // A stored byte is a canonical `uint8` carrier: the conversion of the sum.
-    let byte = |value| {
-        OldMachineTerm::machine_integer_cast(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineIntegerType::UInt8,
-            value,
-        )
-    };
+    let byte = |value| byte_of(value);
     let before = intern_memory(
         SymbolicMemory::new()
             .with_block("resolved-int32", 4)
-            .store(pointer.clone(), crate::kernel::int32(sum(a.clone()))),
+            .store(pointer.clone(), int32_value(sum(a.clone()))),
     );
     let after = intern_memory(before.memory().clone().store(
         pointer.clone(),
@@ -203,12 +232,12 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     ));
     let byte_memory = intern_memory(SymbolicMemory::new().with_block("resolved-int32", 1).store(
         pointer.clone(),
-        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte(sum(
-            a.clone(),
-        )))),
+        ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_exact_root(&byte(sum(a.clone()))).unwrap(),
+        ),
     ));
     let load = |memory: &SharedMemory| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
@@ -218,7 +247,7 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     };
     let old_load = load(&before);
     let new_load = load(&after);
-    let byte_load = OldMachineTerm::var(load_variable_for_cell_with_origin(
+    let byte_load = int32_var(load_variable_for_cell_with_origin(
         &crate::kernel::ProgramPoint::starting_at(byte_memory.memory()),
         &pointer,
         crate::kernel::LoadKind::UInt8,
@@ -229,22 +258,16 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
-    assert_eq!(
-        branch.resolve_memory_load_term(&old_load),
-        Some(sum(a.clone()))
-    );
+    assert!(resolves_to(&branch, &old_load, Some(&sum(a.clone()))));
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
-    assert!(branch.memory_loads_proven_equal(&old_load, &target));
-    assert!(branch.memory_loads_proven_equal(&target, &old_load));
+    assert!(branch.memory_load_operands_proven_equal(V::Shared(&old_load), V::Shared(&target)));
+    assert!(branch.memory_load_operands_proven_equal(V::Shared(&target), V::Shared(&old_load)));
     assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-    assert!(!branch.memory_loads_proven_equal(&new_load, &target));
-    assert_eq!(
-        branch.resolve_memory_load_term(&byte_load),
-        Some(byte(sum(a)))
-    );
-    assert!(!branch.memory_loads_proven_equal(&byte_load, &target));
-    assert!(!parent.memory_loads_proven_equal(&old_load, &target));
+    assert!(!branch.memory_load_operands_proven_equal(V::Shared(&new_load), V::Shared(&target)));
+    assert!(resolves_to(&branch, &byte_load, Some(&byte(sum(a)))));
+    assert!(!branch.memory_load_operands_proven_equal(V::Shared(&byte_load), V::Shared(&target)));
+    assert!(!parent.memory_load_operands_proven_equal(V::Shared(&old_load), V::Shared(&target)));
 }
 
 #[test]
@@ -253,22 +276,16 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
     let pointer =
         |offset| Address::new("two-resolved-int32".into(), AddressOffset::constant(offset));
     let (a, b) = (var(41), var(42));
-    let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+    let sum = |value| folded_add(value, int32_literal(1));
     // A stored byte is a canonical `uint8` carrier: the conversion of the sum.
-    let byte = |value| {
-        OldMachineTerm::machine_integer_cast(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::MachineIntegerType::UInt8,
-            value,
-        )
-    };
+    let byte = |value| byte_of(value);
     let left_pointer = pointer(0);
     let right_pointer = pointer(4);
     let before = intern_memory(
         SymbolicMemory::new()
             .with_block("two-resolved-int32", 8)
-            .store(left_pointer.clone(), crate::kernel::int32(sum(a.clone())))
-            .store(right_pointer.clone(), crate::kernel::int32(sum(b.clone()))),
+            .store(left_pointer.clone(), int32_value(sum(a.clone())))
+            .store(right_pointer.clone(), int32_value(sum(b.clone()))),
     );
     let after = intern_memory(before.memory().clone().store(
         right_pointer.clone(),
@@ -279,9 +296,9 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
             .with_block("two-resolved-int32", 8)
             .store(
                 right_pointer.clone(),
-                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte(sum(
-                    b.clone(),
-                )))),
+                ProgramValue::UInt8(
+                    crate::kernel::RetainedUInt8::from_exact_root(&byte(sum(b.clone()))).unwrap(),
+                ),
             ),
     );
     let load = |memory: &SharedMemory, pointer: &Address, width| {
@@ -290,7 +307,7 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
         } else {
             crate::kernel::LoadKind::Int32
         };
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             pointer,
             kind,
@@ -305,31 +322,26 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
-    assert_eq!(branch.resolve_memory_load_term(&left), Some(sum(a)));
-    assert_eq!(branch.resolve_memory_load_term(&right), Some(sum(b)));
-    assert!(branch.resolve_memory_load_term(&byte_load).is_some());
+    assert!(resolves_to(&branch, &left, Some(&sum(a))));
+    assert!(resolves_to(&branch, &right, Some(&sum(b))));
+    assert!(resolves(&branch, &byte_load));
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
-    assert!(branch.memory_loads_proven_equal(&left, &right));
-    assert!(branch.memory_loads_proven_equal(&right, &left));
+    assert!(branch.memory_load_operands_proven_equal(V::Shared(&left), V::Shared(&right)));
+    assert!(branch.memory_load_operands_proven_equal(V::Shared(&right), V::Shared(&left)));
     assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-    assert!(!branch.memory_loads_proven_equal(&left, &overwritten));
-    assert!(!branch.memory_loads_proven_equal(&left, &byte_load));
-    assert!(!parent.memory_loads_proven_equal(&left, &right));
+    assert!(!branch.memory_load_operands_proven_equal(V::Shared(&left), V::Shared(&overwritten)));
+    assert!(!branch.memory_load_operands_proven_equal(V::Shared(&left), V::Shared(&byte_load)));
+    assert!(!parent.memory_load_operands_proven_equal(V::Shared(&left), V::Shared(&right)));
 }
 
 #[test]
 fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("resource-value", 8));
-    let pointer = |index| {
-        Address::new(
-            "resource-value".into(),
-            AddressOffset::scale_int32(index, 4),
-        )
-    };
+    let pointer = |index| Address::new("resource-value".into(), scale_int32_root(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -344,7 +356,7 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     ));
     let resource = |value| Resource::Composite {
         name: "indexed-value".into(),
-        arguments: vec![crate::kernel::int32(value).into()].into(),
+        arguments: vec![int32_value(value).into()].into(),
     };
     let left = resource(load(&before, a.clone()));
     let right = resource(load(&before, b.clone()));
@@ -370,14 +382,9 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
 fn resource_instance_int32_field_uses_graph_with_state_scope() {
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("instance-value", 8));
-    let pointer = |index| {
-        Address::new(
-            "instance-value".into(),
-            AddressOffset::scale_int32(index, 4),
-        )
-    };
+    let pointer = |index| Address::new("instance-value".into(), scale_int32_root(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -402,7 +409,7 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
                 "instance-value".into(),
                 vec![crate::kernel::test_terms::int32_literal_value(3).into()].into(),
                 schema.clone(),
-                vec![crate::kernel::int32(value).into()].into(),
+                vec![int32_value(value).into()].into(),
             )
             .unwrap(),
         )
@@ -431,14 +438,9 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
 fn certification_uses_graph_int32_equality_with_state_scope() {
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("certified-int32", 8));
-    let pointer = |index| {
-        Address::new(
-            "certified-int32".into(),
-            AddressOffset::scale_int32(index, 4),
-        )
-    };
+    let pointer = |index| Address::new("certified-int32".into(), scale_int32_root(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -451,7 +453,7 @@ fn certification_uses_graph_int32_equality_with_state_scope() {
         pointer(b.clone()),
         crate::kernel::test_terms::int32_literal_value(9),
     ));
-    let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+    let sum = |value| folded_add(value, int32_literal(1));
     let left = sum(load(&before, a.clone()));
     let right = sum(load(&before, b.clone()));
     let later = sum(load(&after, b.clone()));
@@ -474,9 +476,9 @@ fn certification_uses_graph_int32_equality_with_state_scope() {
 fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
     let _session = VerificationSession::enter();
     let before = intern_memory(SymbolicMemory::new().with_block("int32", 16));
-    let pointer = |index| Address::new("int32".into(), AddressOffset::scale_int32(index, 4));
+    let pointer = |index| Address::new("int32".into(), scale_int32_root(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(load_variable_for_cell_with_origin(
+        int32_var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -489,7 +491,7 @@ fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
         pointer(b.clone()),
         crate::kernel::test_terms::int32_literal_value(9),
     ));
-    let sum = |value, other| OldMachineTerm::add(value, other);
+    let sum = |value, other| folded_add(value, other);
     let fixed = var(23);
     let left = sum(load(&before, a.clone()), fixed.clone());
     let right = sum(fixed.clone(), load(&before, b.clone()));
@@ -498,13 +500,13 @@ fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert!(!branch.equality_graph.are_int32_equal(&left, &right));
-    assert!(branch.bitvector_add_terms_proven_equal(&left, &right));
+    assert!(add_terms_equal(&branch, &left, &right));
     assert_eq!(
         branch.decide_boolean_operand(eq(&left, &right).producer_view()),
         Some(true)
     );
-    assert!(!branch.bitvector_add_terms_proven_equal(&left, &later));
-    assert!(!parent.bitvector_add_terms_proven_equal(&left, &right));
+    assert!(!add_terms_equal(&branch, &left, &later));
+    assert!(!add_terms_equal(&parent, &left, &right));
 }
 
 #[test]
@@ -521,12 +523,12 @@ fn int32_classes_are_typed_and_integer_operators_have_congruence() {
         &Address::symbolic(Variable(2))
     ));
     assert!(graph.are_offsets_equal(
-        &(AddressOffset::scale_int32(a.clone(), 4)).clone(),
-        &(AddressOffset::scale_int32(b.clone(), 4)).clone(),
+        &(scale_int32_root(a.clone(), 4)).clone(),
+        &(scale_int32_root(b.clone(), 4)).clone(),
     ));
-    let plus_one = |value| binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
+    let plus_one = |value| binary_root!(Int32, Add, value, int32_literal(1));
     assert!(graph.are_int32_equal(&plus_one(a.clone()), &plus_one(b.clone())));
-    let minus_one = |value| binary_node!(Int32, Subtract, value, OldMachineTerm::constant(1));
+    let minus_one = |value| binary_root!(Int32, Subtract, value, int32_literal(1));
     assert!(graph.are_int32_equal(&minus_one(a.clone()), &minus_one(b.clone())));
     assert!(!graph.are_int32_equal(&plus_one(a), &minus_one(b)));
     graph.add_offset_equality(
@@ -534,7 +536,7 @@ fn int32_classes_are_typed_and_integer_operators_have_congruence() {
         &(AddressOffset::variable(Variable(4))).clone(),
     );
     assert!(!graph.are_int32_equal(&var(3), &var(4)));
-    assert!(!graph.are_int32_equal(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1)));
+    assert!(!graph.are_int32_equal(&int32_literal(0), &int32_literal(1)));
 }
 
 #[test]
@@ -573,13 +575,13 @@ fn int32_load_identity_keeps_states_separate() {
         crate::kernel::test_terms::int32_literal_value(9),
     ));
     let load = |memory: &SharedMemory| {
-        OldMachineTerm::read_named(
+        read_word(
             ProgramPoint::at(memory),
             Box::new(pointer.clone()),
             crate::kernel::LoadKind::Int32,
         )
     };
-    let named = OldMachineTerm::var(load_variable_for_cell_with_origin(
+    let named = int32_var(load_variable_for_cell_with_origin(
         &crate::kernel::ProgramPoint::starting_at(before.memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
@@ -592,7 +594,7 @@ fn int32_load_identity_keeps_states_separate() {
         .assume_condition_field(eq(&named, &a), true);
     assert!(context.equality_graph.are_int32_equal(&load(&before), &a));
     assert!(!context.equality_graph.are_int32_equal(&load(&after), &a));
-    let scale = |value| AddressOffset::scale_int32(value, 4);
+    let scale = |value| scale_int32_root(value, 4);
     assert!(
         context
             .equality_graph
@@ -603,7 +605,7 @@ fn int32_load_identity_keeps_states_separate() {
             .equality_graph
             .are_offsets_equal(&(scale(load(&after))).clone(), &(scale(a.clone())).clone())
     );
-    let sum = |value| binary_node!(Int32, Add, value, var(42));
+    let sum = |value| binary_root!(Int32, Add, value, var(42));
     assert!(
         context
             .equality_graph
@@ -619,10 +621,10 @@ fn int32_load_identity_keeps_states_separate() {
 #[test]
 fn offset_premises_support_scalar_graph_edges() {
     let (a, b, c) = (var(70), var(71), var(72));
-    let offset_eq = |left: OldMachineTerm, right: OldMachineTerm| {
+    let offset_eq = |left: KernelTerm, right: KernelTerm| {
         StoredConditionTerm::address_offset_equal(
-            &AddressOffset::scale_int32(left, 4),
-            &AddressOffset::scale_int32(right, 4),
+            &scale_int32_root(left, 4),
+            &scale_int32_root(right, 4),
         )
     };
     let scaled = offset_eq(a.clone(), b.clone());
@@ -640,8 +642,8 @@ fn offset_premises_support_scalar_graph_edges() {
     for width in [0, 1, 8] {
         context = context.assume_condition_field(
             StoredConditionTerm::address_offset_equal(
-                &AddressOffset::scaled_int32_node(a.clone(), width),
-                &AddressOffset::scaled_int32_node(b.clone(), width),
+                &scaled_int32_root(a.clone(), width),
+                &scaled_int32_root(b.clone(), width),
             ),
             true,
         );
@@ -683,10 +685,7 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let _session = VerificationSession::enter();
     let pointer = |id| {
         Pointer::new(
-            Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(var(id), 4),
-            ),
+            Address::new(AddressBase::ExternalArgument, scale_int32_root(var(id), 4)),
             ProgramType::Int32Pointer,
         )
     };
@@ -701,8 +700,9 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let context = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert!(
         context
-            .recorded_equality_class(&var(941_001))
-            .contains(&var(941_002))
+            .recorded_equality_class_view(V::Shared(&var(941_001)))
+            .iter()
+            .any(|member| member.operand_view().variable() == Some(&Variable(941_002)))
     );
     assert!(
         context
@@ -712,8 +712,9 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let negative = PureFactContext::new().assume_condition_field(equality, false);
     assert!(
         !negative
-            .recorded_equality_class(&var(941_001))
-            .contains(&var(941_002))
+            .recorded_equality_class_view(V::Shared(&var(941_001)))
+            .iter()
+            .any(|member| member.operand_view().variable() == Some(&Variable(941_002)))
     );
     let numeric =
         PureFactContext::new().assume_condition_field(eq(&var(941_001), &var(941_002)), true);
@@ -723,14 +724,14 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
 #[test]
 fn recorded_shared_index_members_keep_source_order_without_exporting() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineBinaryOp as O, MachineIntegerType as T,
-        MachineOperandView as V, SharedMachineIntegerTerm as S,
+        KernelTermExport, MachineBinaryOp as O, MachineIntegerType as T,
+        SharedMachineIntegerTerm as S,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let x = var(1081701);
     let y = var(1081702);
-    let shared = |term: &OldMachineTerm| {
-        let root = KernelTerm::retained_machine_operand(T::Int32, V::Old(term));
+    let shared = |root: &KernelTerm| {
+        let root = root.clone();
         S::from_shared(
             T::Int32,
             KernelTerm::machine_binary_shared(T::Int32, O::Add, [root.clone(), root]),

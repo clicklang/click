@@ -1,6 +1,12 @@
 use super::*;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling};
 
+// The old-word form of the parent module's `word`, which these scaling tests
+// still use.
+fn word(v: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(v))
+}
+
 #[test]
 fn ordinary_expression_queries_ignore_unrelated_classes() {
     let mut previous = None;

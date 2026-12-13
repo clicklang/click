@@ -4,6 +4,16 @@
 
 use super::*;
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+
+fn cast(source: Ty, destination: Ty, value: OldMachineTerm) -> OldMachineTerm {
+    OldMachineTerm::machine_integer_cast(source, destination, value)
+}
+
 const SIZES: [u64; 4] = [16, 64, 256, 1024];
 
 /// Work at each of [`SIZES`] grows at most linearly: from one size to the

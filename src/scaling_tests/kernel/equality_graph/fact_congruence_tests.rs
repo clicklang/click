@@ -5,6 +5,27 @@
 use super::*;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use. (Built from roots, the 512-deep nested application in
+// `nested_application_registration_and_late_merge_scale_with_expression_size`
+// overflows the stack.)
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
+    OldMachineTerm::ClickFunctionApplication {
+        name: name.into(),
+        arguments,
+        declared: crate::kernel::DeclaredResultType::int32(),
+    }
+}
+fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
+    PureFunctionArgument::Value(crate::kernel::int32(term))
+}
+fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
+    Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]

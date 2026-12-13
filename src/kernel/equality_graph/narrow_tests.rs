@@ -1,22 +1,52 @@
 //! Native 8- and 16-bit nodes: their constructors, widths and congruence.
 //! Nothing produces them yet; these pin their meaning before producers do.
 use super::*;
-use crate::kernel::{CarrierWidth as W, MachineBinaryOp as Op, MachineIntegerType as Ty};
+use crate::kernel::test_terms::{machine_literal, machine_variable, old_word, read_root};
+use crate::kernel::{
+    CarrierWidth as W, KernelTermNode, MachineBinaryOp as Op, MachineIntegerType as Ty,
+    MachineOperandView as V,
+};
 
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn var(format: Ty, id: u64) -> KernelTerm {
+    machine_variable(format, Variable(id))
 }
 
-fn constant(format: Ty, bits: u128) -> OldMachineTerm {
-    OldMachineTerm::narrow_constant(format, bits)
+/// The native constant of `format` whose bits are `bits` reduced modulo its
+/// width, the term `narrow_constant` builds.
+fn constant(format: Ty, bits: u128) -> KernelTerm {
+    machine_literal(format, bits & format.format().mask())
+}
+
+/// `left op right` at `format`, folded as `machine_binary` folds it.
+fn binary(format: Ty, op: Op, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    KernelTerm::machine_binary_folded(format, op, [V::Shared(&left), V::Shared(&right)])
+}
+
+/// Admits `left == right` between two native values of `width`.
+fn add_typed_equality(
+    terms: &mut terms::TermClasses,
+    width: W,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) {
+    terms.add_machine_equality(width, [V::Shared(left), V::Shared(right)]);
+}
+
+/// Whether two native values of `width` share a class.
+fn are_typed_equal(
+    terms: &mut terms::TermClasses,
+    width: W,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> bool {
+    let [left, right] = terms.machine_classes(width, [V::Shared(left), V::Shared(right)]);
+    terms.class_root(left) == terms.class_root(right)
 }
 
 #[test]
 fn narrow_constants_fold_modulo_their_width() {
     let _session = crate::kernel::VerificationSession::enter();
-    let fold = |format, op, a, b| {
-        OldMachineTerm::machine_binary(format, op, constant(format, a), constant(format, b))
-    };
+    let fold = |format, op, a, b| binary(format, op, constant(format, a), constant(format, b));
     assert_eq!(fold(Ty::UInt8, Op::Add, 200, 100), constant(Ty::UInt8, 44));
     assert_eq!(fold(Ty::Int8, Op::Subtract, 0, 1), constant(Ty::Int8, 0xff));
     assert_eq!(
@@ -33,14 +63,14 @@ fn narrow_constants_fold_modulo_their_width() {
     );
     // A count at or past the width is not folded, as at 32 bits.
     assert!(matches!(
-        fold(Ty::UInt8, Op::ShiftLeft, 1, 8),
-        OldMachineTerm::RetainedBinary { .. }
+        fold(Ty::UInt8, Op::ShiftLeft, 1, 8).node(),
+        KernelTermNode::MachineBinary { .. }
     ));
     assert_eq!(
-        OldMachineTerm::machine_unary(
+        KernelTerm::machine_unary_folded(
             Ty::UInt16,
             crate::kernel::MachineUnaryOp::BitwiseNot,
-            constant(Ty::UInt16, 1)
+            V::Shared(&constant(Ty::UInt16, 1))
         ),
         constant(Ty::UInt16, 0xfffe)
     );
@@ -57,19 +87,21 @@ fn a_narrow_operator_has_its_own_width() {
         (Ty::Int16, W::Bits16),
         (Ty::UInt16, W::Bits16),
     ] {
-        let sum = OldMachineTerm::machine_binary(format, Op::Add, var(1), constant(format, 1));
+        let sum = binary(format, Op::Add, var(format, 1), constant(format, 1));
+        // TODO(M5-delete): needs root API `term_width` over a root.
         assert_eq!(
-            crate::kernel::term_width(&sum),
+            crate::kernel::term_width(&old_word(&sum)),
             Ok(Some(width)),
             "{format:?}"
         );
-        // A 32-bit word is not a narrow operand.
-        let mixed =
-            OldMachineTerm::written_binary(format, Op::Add, OldMachineTerm::constant(1), var(1));
-        assert!(crate::kernel::term_width(&mixed).is_err(), "{format:?}");
         // Division reads a sign and stays promoted.
-        let quotient = OldMachineTerm::written_binary(format, Op::Divide, var(1), var(2));
-        assert!(crate::kernel::term_width(&quotient).is_err(), "{format:?}");
+        let quotient =
+            crate::kernel::test_terms::binary(format, Op::Divide, var(format, 1), var(format, 2));
+        // TODO(M5-delete): needs root API `term_width` over a root.
+        assert!(
+            crate::kernel::term_width(&old_word(&quotient)).is_err(),
+            "{format:?}"
+        );
     }
 }
 
@@ -83,15 +115,36 @@ fn narrow_operators_are_congruent_by_their_bits() {
         let graph = EqualityGraph::default();
         let mut state = graph.state.lock().expect("equality graph");
         let terms = &mut state.terms;
-        let at =
-            |format, a| OldMachineTerm::machine_binary(format, Op::Add, a, constant(format, 1));
-        assert!(!terms.are_typed_equal(width, &at(unsigned, var(1)), &at(unsigned, var(2))));
-        terms.add_typed_equality(width, &var(1), &var(2));
-        assert!(terms.are_typed_equal(width, &at(unsigned, var(1)), &at(unsigned, var(2))));
+        let at = |format, a| binary(format, Op::Add, a, constant(format, 1));
+        let [u1, u2] = [1, 2].map(|id| var(unsigned, id));
+        let [s3, s4] = [3, 4].map(|id| var(signed, id));
+        assert!(!are_typed_equal(
+            terms,
+            width,
+            &at(unsigned, u1.clone()),
+            &at(unsigned, u2.clone())
+        ));
+        add_typed_equality(terms, width, &u1, &u2);
+        assert!(are_typed_equal(
+            terms,
+            width,
+            &at(unsigned, u1),
+            &at(unsigned, u2)
+        ));
         // Congruence reads only the classes the facts joined.
-        assert!(!terms.are_typed_equal(width, &at(signed, var(3)), &at(signed, var(4))));
-        terms.add_typed_equality(width, &var(3), &var(4));
-        assert!(terms.are_typed_equal(width, &at(signed, var(3)), &at(signed, var(4))));
+        assert!(!are_typed_equal(
+            terms,
+            width,
+            &at(signed, s3.clone()),
+            &at(signed, s4.clone())
+        ));
+        add_typed_equality(terms, width, &s3, &s4);
+        assert!(are_typed_equal(
+            terms,
+            width,
+            &at(signed, s3),
+            &at(signed, s4)
+        ));
     }
 }
 
@@ -111,16 +164,15 @@ fn narrow_operator_chains_intern_with_constant_work_per_node() {
         for size in sizes {
             // Keep term-bridge imports cold at every sample size.
             crate::kernel::clear_machine_observation_memo();
-            let mut sum = var(10_000);
+            let mut sum = var(format, 10_000);
             for index in 1..size {
-                sum = OldMachineTerm::machine_binary(format, Op::Add, sum, var(10_000 + index));
+                sum = binary(format, Op::Add, sum, var(format, 10_000 + index));
             }
+            let other = var(format, 90_000 + size);
             let graph = EqualityGraph::default();
             let mut state = graph.state.lock().expect("equality graph");
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                state
-                    .terms
-                    .add_typed_equality(width, &sum, &var(90_000 + size));
+                add_typed_equality(&mut state.terms, width, &sum, &other);
             });
             samples.push(work);
         }
@@ -144,24 +196,27 @@ mod scaling_tests {
 fn narrow_stored_value(format: Ty, bits: u128) -> ProgramValue {
     let value = constant(format, bits);
     match format {
-        Ty::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(value)),
-        Ty::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(value)),
-        Ty::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(value)),
-        Ty::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(value)),
+        Ty::Int8 => {
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_exact_root(&value).unwrap())
+        }
+        Ty::UInt8 => {
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_exact_root(&value).unwrap())
+        }
+        Ty::Int16 => {
+            ProgramValue::Int16(crate::kernel::RetainedInt16::from_exact_root(&value).unwrap())
+        }
+        Ty::UInt16 => {
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_exact_root(&value).unwrap())
+        }
         _ => unreachable!(),
     }
 }
 
-fn narrow_equal(
-    graph: &EqualityGraph,
-    format: Ty,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> bool {
+fn narrow_equal(graph: &EqualityGraph, format: Ty, left: &KernelTerm, right: &KernelTerm) -> bool {
     graph.knows_machine_comparison(
         format,
         CompareRelation::Equal,
-        [left, right].map(crate::kernel::MachineOperandView::Old),
+        [left, right].map(crate::kernel::MachineOperandView::Shared),
         true,
     )
 }
@@ -179,7 +234,7 @@ fn narrow_equal_views(
 }
 
 fn check_narrow_store_equation(format: Ty) {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V, VerificationSession};
+    use crate::kernel::VerificationSession;
     let _session = VerificationSession::enter();
     for aliased in [false, true] {
         let pointer = Address::new("narrow".into(), AddressOffset::constant(0));
@@ -201,11 +256,13 @@ fn check_narrow_store_equation(format: Ty) {
                 .with_block("narrow", 8)
                 .store(pointer.clone(), value.clone()),
         );
-        let read =
-            OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(query.clone()), kind);
-        let shared = KernelTermImport::default()
-            .machine_arithmetic(format, &read)
-            .unwrap();
+        let read = read_root(
+            format,
+            ProgramPoint::at(&memory),
+            Box::new(query.clone()),
+            kind,
+        );
+        let shared = read.clone();
         let empty = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&pointer.clone(), &query.clone()),
             true,
@@ -215,7 +272,7 @@ fn check_narrow_store_equation(format: Ty) {
                 &empty.equality_graph,
                 format,
                 V::Shared(&shared),
-                V::Old(&stored)
+                V::Shared(&stored)
             ),
             "shared {format:?}, alias={aliased}: a read must not import its cached value"
         );
@@ -235,10 +292,9 @@ fn check_narrow_store_equation(format: Ty) {
             &established.equality_graph,
             format,
             V::Shared(&shared),
-            V::Old(&stored)
+            V::Shared(&stored)
         ));
         assert!(!narrow_equal(&empty.equality_graph, format, &read, &stored));
-        assert_eq!(shared.machine_read_leaf(), Some(&read));
         if aliased {
             let before_alias = PureFactContext::new().assume_proposition(equation);
             assert!(!narrow_equal(
@@ -265,7 +321,7 @@ fn check_narrow_store_equation(format: Ty) {
                 .clone()
                 .store(pointer.clone(), new_value.clone()),
         );
-        let new_read = OldMachineTerm::read_named(ProgramPoint::at(&after), Box::new(query), kind);
+        let new_read = read_root(format, ProgramPoint::at(&after), Box::new(query), kind);
         assert!(!narrow_equal(
             &established.equality_graph,
             format,

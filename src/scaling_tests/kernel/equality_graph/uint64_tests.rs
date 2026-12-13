@@ -4,6 +4,28 @@
 
 use super::*;
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn packed(value: &OldMachineTerm, parent: &Address) -> OldMachineTerm {
+    OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::IntegerAddress(
+            Box::new(parent.clone()),
+            crate::kernel::AddressObjectClass::NONE,
+        ),
+        OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            value.clone(),
+            OldMachineTerm::uint64_constant(1),
+        ),
+    )
+}
+fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
+    Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
+}
+
 #[test]
 fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
     let _session = VerificationSession::enter();

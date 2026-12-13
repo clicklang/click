@@ -1,4 +1,18 @@
 use super::*;
+use crate::kernel::KernelTermImport;
+
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn sum(format: M, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
+    OldMachineTerm::machine_binary(format, Op::Add, left, right)
+}
+fn number(format: M, n: u128) -> OldMachineTerm {
+    match format {
+        M::Int32 => OldMachineTerm::constant(n as u32),
+        M::UInt64 => OldMachineTerm::uint64_constant(n as u64),
+        _ => unreachable!(),
+    }
+}
 
 #[test]
 fn compound_read_query_ignores_cached_expression_size() {

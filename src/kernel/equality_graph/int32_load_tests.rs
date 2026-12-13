@@ -1,14 +1,16 @@
 use super::*;
-use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_node;
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+use crate::kernel::test_terms::{
+    binary_root, int32_value, int32_var, machine_variable, read_root, root_condition,
+    scale_int32_root,
+};
+fn var(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
 fn address(id: u64) -> Address {
-    Address::new("array".into(), AddressOffset::scale_int32(var(id), 4))
+    Address::new("array".into(), scale_int32_root(var(id), 4))
 }
-fn load(point: &crate::kernel::ProgramPoint, pointer: &Address, bytes: u32) -> OldMachineTerm {
-    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+fn load(point: &crate::kernel::ProgramPoint, pointer: &Address, bytes: u32) -> KernelTerm {
+    int32_var(crate::kernel::eval::load_variable_for_exact_cell(
         point,
         pointer,
         crate::kernel::LoadKind::Int32,
@@ -29,18 +31,26 @@ fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_word
         (MachineIntegerType::Int32, LoadKind::Int32, 4),
         (MachineIntegerType::Int64, LoadKind::Bits64, 8),
     ] {
-        let named = OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-            &point, &pointer, kind, bytes,
-        ));
-        let word = OldMachineTerm::machine_binary(
+        let named = machine_variable(
+            format,
+            crate::kernel::eval::load_variable_for_exact_cell(&point, &pointer, kind, bytes),
+        );
+        let complement = KernelTerm::machine_unary_folded(
+            format,
+            MachineUnaryOp::BitwiseNot,
+            MachineOperandView::Shared(&named),
+        );
+        let word = KernelTerm::machine_binary_folded(
             format,
             MachineBinaryOp::BitwiseXor,
-            var(830_152),
-            OldMachineTerm::machine_unary(format, MachineUnaryOp::BitwiseNot, named),
+            [
+                MachineOperandView::Shared(&machine_variable(format, Variable(830_152))),
+                MachineOperandView::Shared(&complement),
+            ],
         );
         assert_eq!(
             EqualityGraph::expression_pointer_operands(
-                [MachineOperandView::Old(&word)],
+                [MachineOperandView::Shared(&word)],
                 [],
                 [],
                 [],
@@ -61,22 +71,20 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
     use crate::kernel::{CompareRelation, LoadKind as K, MachineIntegerType as M};
     let _session = crate::kernel::VerificationSession::enter();
     let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
-    let read = |kind| {
-        OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-            &point,
-            &address(1),
-            kind,
-            2,
-        ))
+    let read = |format, kind| {
+        machine_variable(
+            format,
+            crate::kernel::eval::load_variable_for_exact_cell(&point, &address(1), kind, 2),
+        )
     };
-    let (signed, unsigned) = (read(K::Int16), read(K::UInt16));
-    let equal = |format, left: &OldMachineTerm, value: i64| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+    let (signed, unsigned) = (read(M::Int16, K::Int16), read(M::UInt16, K::UInt16));
+    let equal = |format, left: &KernelTerm, value: i64| {
+        root_condition::written_comparison(
             format,
             CompareRelation::Equal,
             [
                 left,
-                &OldMachineTerm::narrow_constant(format, value as u16 as u128),
+                &crate::kernel::test_terms::machine_literal(format, value as u16 as u128),
             ],
         )
     };
@@ -125,18 +133,22 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
     let _session = crate::kernel::VerificationSession::enter();
     let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
     let read = |index: u64| {
-        OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-            &point,
-            &address(10_000 + index),
-            crate::kernel::LoadKind::UInt8,
-            1,
-        ))
+        machine_variable(
+            MachineIntegerType::UInt8,
+            crate::kernel::eval::load_variable_for_exact_cell(
+                &point,
+                &address(10_000 + index),
+                crate::kernel::LoadKind::UInt8,
+                1,
+            ),
+        )
     };
-    let widen = |value: OldMachineTerm| OldMachineTerm::Cast {
-        spelling: MachineCastSpelling::Generic,
-        value: Box::new(value),
-        from: MachineIntegerType::UInt8,
-        to: MachineIntegerType::Int32,
+    let widen = |value: KernelTerm| {
+        crate::kernel::test_terms::machine_cast(
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int32,
+            value,
+        )
     };
     let sizes = [8_u64, 32, 128, 512];
     let cold_reads = crate::kernel::eval::capture_load_variable_registry();
@@ -145,23 +157,22 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
         crate::kernel::eval::restore_load_variable_registry(&cold_reads);
         // Keep descriptor caches and term-bridge imports cold at every sample size.
         crate::kernel::clear_machine_observation_memo();
-        let word = |value: OldMachineTerm| OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: Box::new(value),
-            from: MachineIntegerType::UInt8,
-            to: MachineIntegerType::UInt32,
+        let word = |value: KernelTerm| {
+            crate::kernel::test_terms::machine_cast(
+                MachineIntegerType::UInt8,
+                MachineIntegerType::UInt32,
+                value,
+            )
         };
         let mut widened = widen(read(0));
         let mut words = word(read(0));
         for index in 1..size {
-            widened = binary_node!(Int32, Add, widened, widen(read(index)));
-            words = binary_node!(UInt32, Add, words, word(read(index)));
+            widened = binary_root!(Int32, Add, widened, widen(read(index)));
+            words = binary_root!(UInt32, Add, words, word(read(index)));
         }
-        let words = OldMachineTerm::sign_cast32(
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int32,
-            words,
-        );
+        let words = words
+            .with_machine_observation_type(MachineIntegerType::UInt32)
+            .checking_machine_cast(MachineIntegerType::UInt32, MachineIntegerType::Int32);
         let mut graph = EqualityGraph::default();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             graph.add_int32_equality(&widened, &var(900_000 + size));
@@ -181,54 +192,51 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
 
 #[test]
 fn structural_word_read_requires_its_explicit_store_equation() {
-    use crate::kernel::{KernelTermImport, MachineIntegerType, MachineOperandView as V};
+    use crate::kernel::{MachineIntegerType, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();
-    let value = OldMachineTerm::PureFunctionApplication {
-        name: "opaque_read_value".into(),
-        arguments: vec![var(993184)],
-    };
+    let value = crate::kernel::test_terms::word_call(
+        MachineIntegerType::Int32,
+        "opaque_read_value",
+        vec![var(993184)],
+    );
     let pointer = address(993185);
     let retained_state = intern_memory(
         memory()
             .memory()
             .clone()
-            .store(pointer.clone(), crate::kernel::int32(value.clone())),
+            .store(pointer.clone(), int32_value(value.clone())),
     );
     // The typed word producer supplies its access width before graph queries.
-    let read = OldMachineTerm::read_named(
+    let shared = read_root(
+        MachineIntegerType::Int32,
         ProgramPoint::at(&retained_state),
         Box::new(pointer),
         LoadKind::Int32,
     );
-    let shared = KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &read)
-        .unwrap();
     let empty = PureFactContext::new();
     assert!(
         !empty
             .equality_graph
-            .are_int32_equal(V::Shared(&shared), V::Old(&value)),
+            .are_int32_equal(V::Shared(&shared), V::Shared(&value)),
         "registering a read must not import its cached value"
     );
-    assert!(!empty.equality_graph.are_int32_equal(&read, &value));
     let equation = crate::kernel::memory_history::store_value_equation(
         retained_state.memory(),
         &address(993185),
-        &crate::kernel::int32(value.clone()),
+        &int32_value(value.clone()),
     )
     .expect("word store equation");
     let established = empty.clone().assume_proposition(equation);
     assert!(
         established
             .equality_graph
-            .are_int32_equal(V::Shared(&shared), V::Old(&value))
+            .are_int32_equal(V::Shared(&shared), V::Shared(&value))
     );
     assert!(
         !empty
             .equality_graph
-            .are_int32_equal(V::Shared(&shared), V::Old(&value))
+            .are_int32_equal(V::Shared(&shared), V::Shared(&value))
     );
-    assert_eq!(shared.machine_read_leaf(), Some(&read));
 }
 
 /// A read's recorded access width belongs to the function being verified: a

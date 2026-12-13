@@ -4,6 +4,12 @@
 
 use super::*;
 
+// The old-word form of the parent module's `var`, which these scaling tests
+// still use.
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+
 /// Interning a narrow cast adds its rule-K7' word from the operand's class:
 /// constant work per cast, so `size` distinct casts, and a chain of `size`
 /// nested casts (each operand a sum over a narrow cast), intern in work linear in

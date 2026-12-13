@@ -6,6 +6,25 @@ use super::*;
 #[cfg(not(feature = "fast-gate"))]
 use crate::kernel::binary_node;
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+
+fn eq(left: &OldMachineTerm, right: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
+    StoredConditionTerm::int32_equal(left.clone(), right.clone())
+}
+
+fn unsigned_composition(value: OldMachineTerm) -> OldMachineTerm {
+    binary_node!(
+        Int32,
+        BitwiseXor,
+        binary_node!(UInt32, Remainder, value.clone(), var(90_001),),
+        binary_node!(UInt32, Divide, value, var(90_002),),
+    )
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]

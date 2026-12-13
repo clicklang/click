@@ -7,9 +7,7 @@ fn shared_address_queries_reuse_growing_index_dags() {
         let graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(991411));
         let ty = MachineIntegerType::Int32;
-        let mut root = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::var(Variable(991412)))
-            .unwrap();
+        let mut root = crate::kernel::test_terms::int32_var(Variable(991412));
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {

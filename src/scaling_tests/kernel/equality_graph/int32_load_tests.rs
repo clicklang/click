@@ -4,6 +4,23 @@
 
 use super::*;
 
+// The old-word forms of the parent module's helpers, which these scaling
+// tests still use.
+fn var(id: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(id))
+}
+fn address(id: u64) -> Address {
+    Address::new("array".into(), AddressOffset::scale_int32(var(id), 4))
+}
+fn load(point: &crate::kernel::ProgramPoint, pointer: &Address, bytes: u32) -> OldMachineTerm {
+    OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+        point,
+        pointer,
+        crate::kernel::LoadKind::Int32,
+        bytes,
+    ))
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]

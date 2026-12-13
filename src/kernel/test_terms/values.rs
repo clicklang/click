@@ -70,3 +70,34 @@ pub(crate) fn shared_machine(
     )
     .expect("a shared machine operand")
 }
+
+/// The program value of `format` holding `root` observed at that format: the
+/// value `format.value_from_term(word)` builds from the written word.
+pub(crate) fn machine_value(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+    use crate::kernel::{RetainedInt8, RetainedInt16, RetainedInt128, RetainedUInt8};
+    use crate::kernel::{RetainedUInt16, RetainedUInt128};
+    let root = root.with_machine_observation_type(format);
+    let value = match format {
+        MachineIntegerType::Int8 => RetainedInt8::from_exact_root(&root).map(ProgramValue::Int8),
+        MachineIntegerType::UInt8 => RetainedUInt8::from_exact_root(&root).map(ProgramValue::UInt8),
+        MachineIntegerType::Int16 => RetainedInt16::from_exact_root(&root).map(ProgramValue::Int16),
+        MachineIntegerType::UInt16 => {
+            RetainedUInt16::from_exact_root(&root).map(ProgramValue::UInt16)
+        }
+        MachineIntegerType::Int32 => RetainedInt32::from_exact_root(&root).map(ProgramValue::Int32),
+        MachineIntegerType::UInt32 => {
+            RetainedUInt32::from_exact_root(&root).map(ProgramValue::UInt32)
+        }
+        MachineIntegerType::Int64 => RetainedInt64::from_exact_root(&root).map(ProgramValue::Int64),
+        MachineIntegerType::UInt64 => {
+            RetainedUInt64::from_exact_root(&root).map(ProgramValue::UInt64)
+        }
+        MachineIntegerType::Int128 => {
+            RetainedInt128::from_exact_root(&root).map(ProgramValue::Int128)
+        }
+        MachineIntegerType::UInt128 => {
+            RetainedUInt128::from_exact_root(&root).map(ProgramValue::UInt128)
+        }
+    };
+    value.unwrap_or_else(|| panic!("a retained {format:?} producer"))
+}
