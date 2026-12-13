@@ -533,11 +533,11 @@ fn final_iteration_condition_can_use_the_pre_body_bound() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            conditions::signed_greater_equal(original_bits.clone(), int32_literal(0)),
+            root_condition::signed_greater_equal(original_bits.clone(), int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(original_bits, int32_literal(1)),
+            root_condition::signed_less_than(original_bits, int32_literal(1)),
             true,
         );
 
@@ -2261,8 +2261,8 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
     let state = ExecutionState::new().with_local("i", int32_value(0));
     let bound = int32_var(Variable(900_001));
-    let required = conditions::signed_greater_equal(bound.clone(), int32_literal(0));
-    let stronger = conditions::signed_greater_equal(bound, int32_literal(1));
+    let required = root_condition::signed_greater_equal(bound.clone(), int32_literal(0));
+    let stronger = root_condition::signed_greater_equal(bound, int32_literal(1));
     let mut rule = base_rule;
     rule.required_assumptions =
         PureFactContext::new().assume_condition_field(required.clone(), true);
@@ -2296,7 +2296,7 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
 }
 
 fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
-    conditions::int32_equal(int32_var(Variable(900_000)), int32_literal(value))
+    root_condition::int32_equal(int32_var(Variable(900_000)), int32_literal(value))
 }
 
 /// One verified `while` rule, built by ordinary loop verification, that the

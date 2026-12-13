@@ -985,8 +985,10 @@ fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
         int32_literal(0),
         length,
     ));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(conditions::int32_equal(held_start, required_start), true);
+    let assumptions = PureFactContext::new().assume_condition_field(
+        root_condition::int32_equal(held_start, required_start),
+        true,
+    );
     let remaining = ResourceContext::new()
         .unchecked_with_fact(held)
         .without_fact(&required, &assumptions)
@@ -2315,7 +2317,7 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        conditions::int32_equal(value.operand_root().clone(), int32_literal(7)),
+        root_condition::int32_equal(value.operand_root().clone(), int32_literal(7)),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(
@@ -2584,11 +2586,11 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
     let index = int32_var(Variable(925_001));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            conditions::signed_less_equal(int32_literal(0), index.clone()),
+            root_condition::signed_less_equal(int32_literal(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(index.clone(), int32_literal(2)),
+            root_condition::signed_less_than(index.clone(), int32_literal(2)),
             true,
         );
     let unplaced = base.with_offset(scale_int32(index, 4));
@@ -2834,8 +2836,8 @@ fn size_t_heap_allocation_with_zeroed(
 fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
     let n = int32_var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation(&[
-        conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
-        conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
+        root_condition::uint64_greater_than(n.clone(), uint64_literal(0)),
+        root_condition::uint64_less_equal(n.clone(), uint64_literal(100)),
     ]);
     let success = success.expect("a bounded count allocates");
     let local_native_output_2538 = success.locals().get_native("p");
@@ -2871,13 +2873,13 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
 fn an_unbounded_size_t_element_count_is_refused() {
     let n = int32_var(SIZE_T_TEST_COUNT);
     for facts in [
-        vec![conditions::uint64_greater_than(
+        vec![root_condition::uint64_greater_than(
             n.clone(),
             uint64_literal(0),
         )],
         vec![
-            conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
-            conditions::uint64_less_equal(n.clone(), uint64_literal(1 << 62)),
+            root_condition::uint64_greater_than(n.clone(), uint64_literal(0)),
+            root_condition::uint64_less_equal(n.clone(), uint64_literal(1 << 62)),
         ],
     ] {
         let (paths, _) = size_t_heap_allocation(&facts);
@@ -2896,8 +2898,10 @@ fn an_unbounded_size_t_element_count_is_refused() {
 #[test]
 fn a_wrapping_size_t_product_is_the_wrapped_block() {
     let n = int32_var(SIZE_T_TEST_COUNT);
-    let (_, success) =
-        size_t_heap_allocation(&[conditions::uint64_equal(n, uint64_literal((1 << 62) + 1))]);
+    let (_, success) = size_t_heap_allocation(&[root_condition::uint64_equal(
+        n,
+        uint64_literal((1 << 62) + 1),
+    )]);
     let success = success.expect("the wrapped product allocates");
     let local_native_output_2595 = success.locals().get_native("p");
     let Some(ProgramValue::Pointer(pointer)) = local_native_output_2595.as_deref() else {
@@ -2917,8 +2921,8 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
     let n = int32_var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation_with_zeroed(
         &[
-            conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
-            conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
+            root_condition::uint64_greater_than(n.clone(), uint64_literal(0)),
+            root_condition::uint64_less_equal(n.clone(), uint64_literal(100)),
         ],
         true,
     );
@@ -2963,11 +2967,11 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
 fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
     let n = int32_var(SIZE_T_TEST_COUNT);
     for facts in [
-        vec![conditions::uint64_equal(
+        vec![root_condition::uint64_equal(
             n.clone(),
             uint64_literal((1 << 62) + 1),
         )],
-        vec![conditions::uint64_greater_than(
+        vec![root_condition::uint64_greater_than(
             n.clone(),
             uint64_literal(0),
         )],
@@ -2994,10 +2998,10 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let n = int32_var(SIZE_T_TEST_COUNT);
     let m = int32_var(SIZE_T_TEST_SECOND_COUNT);
     let facts = [
-        conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
-        conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
-        conditions::uint64_greater_than(m.clone(), uint64_literal(0)),
-        conditions::uint64_less_equal(m.clone(), uint64_literal(200)),
+        root_condition::uint64_greater_than(n.clone(), uint64_literal(0)),
+        root_condition::uint64_less_equal(n.clone(), uint64_literal(100)),
+        root_condition::uint64_greater_than(m.clone(), uint64_literal(0)),
+        root_condition::uint64_less_equal(m.clone(), uint64_literal(200)),
     ];
     let (_, allocated) = size_t_heap_allocation(&facts);
     let allocated = allocated

@@ -55,8 +55,8 @@ fn origin_load_equality_retains_singleton_index_bounds() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("arg-memory", 32));
     let left = int32_read(ProgramPoint::at(&memory), left_pointer);
     let right = int32_read(ProgramPoint::at(&memory), right_pointer);
-    let lower = conditions::signed_less_equal(int32_literal(0), index.clone());
-    let upper = conditions::signed_less_than(index, int32_literal(1));
+    let lower = root_condition::signed_less_equal(int32_literal(0), index.clone());
+    let upper = root_condition::signed_less_than(index, int32_literal(1));
     let assumptions = PureFactContext::new()
         .assume_condition_field(lower, true)
         .assume_condition_field(upper, true);
@@ -379,11 +379,11 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
     let length = int32_var(Variable(70_021));
     let range = int32_range(arc_pointer(0), int32_literal(0), length.clone());
     let empty = PureFactContext::new().assume_condition_field(
-        conditions::int32_equal(length.clone(), int32_literal(0)),
+        root_condition::int32_equal(length.clone(), int32_literal(0)),
         true,
     );
     let positive = PureFactContext::new()
-        .assume_condition_field(conditions::int32_equal(length, int32_literal(1)), true);
+        .assume_condition_field(root_condition::int32_equal(length, int32_literal(1)), true);
     let make_call = |context: &PureFactContext| {
         before.clone().with_call_memory_havoc(
             Variable(70_020),
@@ -789,7 +789,7 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
     let after = before.clone().with_block("call-havoc:1", 0);
     let loaded = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let condition = |memory: &SymbolicMemory| {
-        conditions::int32_equal(
+        root_condition::int32_equal(
             int32_var(Variable(77)),
             int32_sum(
                 int32_read(
@@ -840,7 +840,7 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
 
     // Framing never relaxes the structure: a different condition stays
     // different however well the states are framed.
-    let other = conditions::int32_equal(
+    let other = root_condition::int32_equal(
         int32_var(Variable(78)),
         int32_sum(
             int32_read(
@@ -1049,8 +1049,11 @@ fn direct_strict_order_is_an_indexed_lookup() {
     let b = int32_var(Variable(91_102));
     let c = int32_var(Variable(91_103));
     let context = PureFactContext::new()
-        .assume_condition_field(conditions::signed_less_than(a.clone(), b.clone()), true)
-        .assume_condition_field(conditions::signed_less_equal(b.clone(), c.clone()), true);
+        .assume_condition_field(root_condition::signed_less_than(a.clone(), b.clone()), true)
+        .assume_condition_field(
+            root_condition::signed_less_equal(b.clone(), c.clone()),
+            true,
+        );
     assert!(context.direct_strict_order_recorded(view(&a), view(&b)));
     assert!(context.direct_strict_order_recorded(view(&b), view(&a)));
     assert!(
@@ -1356,7 +1359,7 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
             );
             assert!(
                 !bare.proves_atomic_without_search(&Proposition::condition_is(
-                    conditions::int32_equal(load_in(&base), load_in(&after)),
+                    root_condition::int32_equal(load_in(&base), load_in(&after)),
                     true
                 )),
                 "the canonical-form comparison answers to that history"
@@ -2317,7 +2320,7 @@ fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
     let q = Address::symbolic(Variable(970_102));
     for shift in [0, 4, 8, 16] {
         let premise = Proposition::condition_is(
-            conditions::uint64_equal(
+            root_condition::uint64_equal(
                 integer_address(&q.clone()),
                 integer_address(&p.offset_by_bytes(shift)),
             ),
@@ -2371,7 +2374,7 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
     assert!(!check(&PureFactContext::new(), 8));
     assert!(!check(&PureFactContext::new(), 8));
     let overlapping = context.assume_condition_field(
-        conditions::uint64_equal(
+        root_condition::uint64_equal(
             integer_address(&q.clone()),
             integer_address(&p.offset_by_bytes(4)),
         ),
@@ -2386,8 +2389,8 @@ fn numeric_address_connectivity_forks_and_invalidates_an_overlapping_cell() {
     let p = Address::symbolic(Variable(970_151));
     let q = Address::symbolic(Variable(970_152));
     let word = int32_var(Variable(970_153));
-    let q_is_word = conditions::uint64_equal(integer_address(&q.clone()), word.clone());
-    let p_is_word = conditions::uint64_equal(integer_address(&p.clone()), word);
+    let q_is_word = root_condition::uint64_equal(integer_address(&q.clone()), word.clone());
+    let p_is_word = root_condition::uint64_equal(integer_address(&p.clone()), word);
     let shared = PureFactContext::new().assume_condition_field(p_is_word, true);
     let negative = shared
         .clone()
@@ -2415,7 +2418,7 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
             .unchecked_with_fact(ResourceFact::own_memory(memory_range(q.clone(), 0, 2))),
     );
     let address = PureFactContext::new().assume_condition_field(
-        conditions::uint64_equal(
+        root_condition::uint64_equal(
             integer_address(&q.clone()),
             old_root(
                 MachineIntegerType::UInt64,
