@@ -72,18 +72,23 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
                 MachineIntegerType::UInt64,
             ] {
                 // A 32-bit observation of a byte load is the byte's own.
-                let observation = |value| IntegerTerm::from_machine(ty, value).unwrap();
+                let observation = |value: crate::kernel::MachineOperandView<'_>| {
+                    IntegerTerm::from_machine(ty, value).unwrap()
+                };
                 // The rewritten goal states its comparison of an observation
                 // and a constant in the one form, the native comparison.
-                let observed_zero = |value| {
+                let observed_zero = |value: crate::kernel::MachineOperandView<'_>| {
                     crate::kernel::assumptions::canonical_observation_form(&integer_equality(
                         observation(value),
                         IntegerTerm::constant_i64(0),
                     ))
                 };
-                let goal =
-                    integer_equality(observation(source.clone()), IntegerTerm::constant_i64(0));
-                let expected = observed_zero(target.clone());
+                let goal = integer_equality(
+                    observation(crate::kernel::MachineOperandView::Old(&source.clone())),
+                    IntegerTerm::constant_i64(0),
+                );
+                let expected =
+                    observed_zero(crate::kernel::MachineOperandView::Old(&target.clone()));
                 let (checked, cost) = crate::instrumentation::measure_deterministic_work(|| {
                     facts.check_equality_rewrite(&goal, &cited)
                 });
@@ -91,9 +96,14 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
                 assert_eq!(checked.proposition(), &expected);
                 assert_ne!(
                     checked.proposition(),
-                    &observed_zero(other_memory_state.clone())
+                    &observed_zero(crate::kernel::MachineOperandView::Old(
+                        &other_memory_state.clone()
+                    ))
                 );
-                assert_ne!(checked.proposition(), &observed_zero(other_kind.clone()));
+                assert_ne!(
+                    checked.proposition(),
+                    &observed_zero(crate::kernel::MachineOperandView::Old(&other_kind.clone()))
+                );
                 assert!(
                     PureFactStore::default()
                         .check_equality_rewrite(&goal, &cited)
@@ -357,7 +367,7 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
     let x = OldMachineTerm::var(Variable(193_028));
     let y = OldMachineTerm::var(Variable(193_029));
     let cited = equality(x.clone(), y.clone());
-    let make_term = |value, depth| {
+    let make_term = |value: crate::kernel::MachineOperandView<'_>, depth| {
         let mut term: SharedIntegerTerm =
             IntegerTerm::from_machine(MachineIntegerType::UInt32, value)
                 .unwrap()
@@ -376,8 +386,14 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
     };
     let mut depth_costs = Vec::new();
     for depth in [4, 8, 16, 32] {
-        let goal = condition(make_term(x.clone(), depth));
-        let expected = condition(make_term(y.clone(), depth));
+        let goal = condition(make_term(
+            crate::kernel::MachineOperandView::Old(&x.clone()),
+            depth,
+        ));
+        let expected = condition(make_term(
+            crate::kernel::MachineOperandView::Old(&y.clone()),
+            depth,
+        ));
         let mut ambient_costs = Vec::new();
         for ambient in [0, 16, 64, 256, 1024] {
             let mut facts = PureFactStore::default().with_fact(cited.clone());
@@ -402,7 +418,10 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
     assert!(depth_costs[3] <= depth_costs[0] * 10, "{depth_costs:?}");
     let facts = PureFactStore::default().with_fact(cited.clone());
     let result = crate::instrumentation::with_run_work_limit(0, || {
-        facts.check_equality_rewrite(&condition(make_term(x, 32)), &cited)
+        facts.check_equality_rewrite(
+            &condition(make_term(crate::kernel::MachineOperandView::Old(&x), 32)),
+            &cited,
+        )
     });
     let Err(refusal) = result else {
         panic!("an exhausted rewrite must not emit a partial refinement");
@@ -957,10 +976,12 @@ fn checked_integer_rewrite_is_exact_and_ignores_unrelated_facts() {
 #[test]
 fn integer_observation_rewrite_work_tracks_selected_comparison_leaves() {
     let word = OldMachineTerm::var(Variable(74_201));
-    let source: SharedIntegerTerm =
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, word.clone())
-            .unwrap()
-            .into();
+    let source: SharedIntegerTerm = IntegerTerm::from_machine(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineOperandView::Old(&word.clone()),
+    )
+    .unwrap()
+    .into();
     let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_202)).into();
     let cited = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.written(source, target.clone()),
@@ -1153,18 +1174,28 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
         let ty = MachineIntegerType::UInt64;
         let n = OldMachineTerm::var(Variable(249_000));
         let r = OldMachineTerm::var(Variable(249_001));
-        let observe = |word| IntegerTerm::from_machine(ty, word).unwrap();
-        let difference = IntegerTerm::subtract(observe(n.clone()), observe(r.clone()));
+        let observe = |word: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(ty, word).unwrap()
+        };
+        let difference = IntegerTerm::subtract(
+            observe(crate::kernel::MachineOperandView::Old(&n.clone())),
+            observe(crate::kernel::MachineOperandView::Old(&r.clone())),
+        );
         let bound = Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::LessThan
-                .condition(difference.clone(), observe(n.clone())),
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
+                difference.clone(),
+                observe(crate::kernel::MachineOperandView::Old(&n.clone())),
+            ),
             true,
         );
         let range = Proposition::condition_is(
             StoredConditionTerm::uint64_less_equal(r.clone(), n.clone()),
             true,
         );
-        let equality = integer_equality(difference, observe(n.clone()));
+        let equality = integer_equality(
+            difference,
+            observe(crate::kernel::MachineOperandView::Old(&n.clone())),
+        );
         let word = OldMachineTerm::uint64_subtract(n.clone(), r.clone());
         let goal =
             Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
@@ -1229,15 +1260,23 @@ fn modular_integer_rewrite_work_tracks_the_cited_expression() {
         let ty = MachineIntegerType::UInt64;
         let n = OldMachineTerm::var(Variable(250_000));
         let target = OldMachineTerm::var(Variable(250_001));
-        let observe = |word| IntegerTerm::from_machine(ty, word).unwrap();
-        let mut exact = observe(n.clone());
+        let observe = |word: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(ty, word).unwrap()
+        };
+        let mut exact = observe(crate::kernel::MachineOperandView::Old(&n.clone()));
         let mut word = n.clone();
         for index in 0..depth {
             let operand = OldMachineTerm::var(Variable(251_000 + index));
-            exact = IntegerTerm::subtract(exact, observe(operand.clone()));
+            exact = IntegerTerm::subtract(
+                exact,
+                observe(crate::kernel::MachineOperandView::Old(&operand.clone())),
+            );
             word = OldMachineTerm::uint64_subtract(word, operand);
         }
-        let cited = integer_equality(exact, observe(target.clone()));
+        let cited = integer_equality(
+            exact,
+            observe(crate::kernel::MachineOperandView::Old(&target.clone())),
+        );
         let facts = PureFactStore::default().with_fact(cited.clone());
         let goal =
             Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);

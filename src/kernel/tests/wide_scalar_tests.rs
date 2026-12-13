@@ -37,7 +37,9 @@ fn wide_scalar_literals_preserve_full_payload_and_exact_integer_observations() {
         assert_eq!(term.int64_as_const(), None);
         assert_eq!(term.uint64_as_const(), None);
         assert_eq!(
-            IntegerTerm::from_machine(ty, term).unwrap().as_const(),
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&term))
+                .unwrap()
+                .as_const(),
             Some(&integer)
         );
         assert_eq!(
@@ -130,7 +132,9 @@ fn wide_scalar_symbolic_identity_substitution_and_observation_preserve_type() {
         let outcome = &native_outcome;
         assert_eq!(outcome, &ExpressionOutcome::Value(value.clone()));
         let term = int32_var(variable);
-        let observation = IntegerTerm::from_machine(ty, old_word(&term)).unwrap();
+        let observation =
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&old_word(&term)))
+                .unwrap();
         let IntegerTerm::Machine(observed) = observation else {
             unreachable!()
         };
@@ -182,7 +186,13 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
                 int32_literal(1),
             ),
         ] {
-            assert!(IntegerTerm::from_machine(ty, old_word(&term)).is_none());
+            assert!(
+                IntegerTerm::from_machine(
+                    ty,
+                    crate::kernel::MachineOperandView::Old(&old_word(&term))
+                )
+                .is_none()
+            );
             let value = ty
                 .value_from_term(old_word(&term))
                 .expect("written wrong-format word");
@@ -358,8 +368,16 @@ fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
         );
         // The observation keeps its widening as written; its value is the
         // operand's by rule W.
-        let observed = IntegerTerm::from_machine(MachineIntegerType::Int128, wide).unwrap();
-        let original = IntegerTerm::from_machine(source, old_word(&term)).unwrap();
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int128,
+            crate::kernel::MachineOperandView::Old(&wide),
+        )
+        .unwrap();
+        let original = IntegerTerm::from_machine(
+            source,
+            crate::kernel::MachineOperandView::Old(&old_word(&term)),
+        )
+        .unwrap();
         assert_ne!(observed, original);
         assert_eq!(observed.value_read(), &original);
     }
@@ -369,10 +387,18 @@ fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
         MachineIntegerType::Int64,
         old_word(&term.clone()),
     );
-    let observation = IntegerTerm::from_machine(MachineIntegerType::Int64, narrowed).unwrap();
+    let observation = IntegerTerm::from_machine(
+        MachineIntegerType::Int64,
+        crate::kernel::MachineOperandView::Old(&narrowed),
+    )
+    .unwrap();
     assert_ne!(
         observation.value_read(),
-        &IntegerTerm::from_machine(MachineIntegerType::UInt128, old_word(&term)).unwrap()
+        &IntegerTerm::from_machine(
+            MachineIntegerType::UInt128,
+            crate::kernel::MachineOperandView::Old(&old_word(&term))
+        )
+        .unwrap()
     );
     let IntegerTerm::Machine(machine) = observation else {
         unreachable!()

@@ -29,8 +29,16 @@ fn compare(
 }
 
 fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> StoredConditionTerm {
-    let a = IntegerTerm::from_machine(ty, old_word(&int32_var(LEFT))).unwrap();
-    let b = IntegerTerm::from_machine(ty, old_word(&int32_var(RIGHT))).unwrap();
+    let a = IntegerTerm::from_machine(
+        ty,
+        crate::kernel::MachineOperandView::Old(&old_word(&int32_var(LEFT))),
+    )
+    .unwrap();
+    let b = IntegerTerm::from_machine(
+        ty,
+        crate::kernel::MachineOperandView::Old(&old_word(&int32_var(RIGHT))),
+    )
+    .unwrap();
     match operator {
         ComparisonOperator::Equal => {
             crate::kernel::IntegerComparisonOperator::Equal.condition(a, b)

@@ -1731,7 +1731,9 @@ mod tests {
         let input = IntegerTerm::Machine(
             SharedMachineIntegerTerm::from_shared(format, imported(format, native)).unwrap(),
         );
-        let expected = IntegerTerm::from_machine(format, expected).unwrap();
+        let expected =
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&expected))
+                .unwrap();
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(TermRewrite::empty().integer(&input), expected);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -2059,13 +2061,16 @@ mod tests {
             SharedMachineIntegerTerm::from_shared(format, imported(format, source.clone()))
                 .unwrap(),
         );
-        let expected =
-            IntegerTerm::from_machine(format, replacement.clone()).unwrap_or_else(|| {
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    format,
-                    replacement.clone(),
-                ))
-            });
+        let expected = IntegerTerm::from_machine(
+            format,
+            crate::kernel::MachineOperandView::Old(&replacement.clone()),
+        )
+        .unwrap_or_else(|| {
+            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                format,
+                replacement.clone(),
+            ))
+        });
         let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
         let replacement_replacement =
             crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
@@ -2658,11 +2663,13 @@ mod call_tests {
         let PureFunctionArgument::Value(ProgramValue::Int32(word)) = result.argument(0) else {
             panic!("the rewritten match keeps its written argument carrier");
         };
-        let written = word.export_written_word();
-        let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
-            panic!("written match");
+        let KernelTermNode::Match(matched) = word.operand_root().node() else {
+            panic!("retained match");
         };
-        assert_eq!(arms[0].body, to);
+        assert_eq!(
+            MachineOperandView::Shared(&matched.arguments[1]).written_literal_bits(),
+            Some((MachineIntegerType::Int32, 9))
+        );
     }
 
     #[test]
@@ -2741,19 +2748,14 @@ mod call_tests {
         assert_eq!(rewrite.refusal(), None);
         assert!(matches!(result.node(), KernelTermNode::Call { .. }));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let actual = KernelTermExport::machine(&result).unwrap();
-        assert_eq!(actual, expected);
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = actual else {
-            panic!()
+        assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+        let KernelTermNode::Call { arguments, .. } = result.node() else {
+            panic!("rewritten call");
         };
-        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = &arguments[0] else {
-            panic!()
+        let KernelTermNode::Fold(fold) = arguments[0].node() else {
+            panic!("retained fold argument");
         };
-        let written = word.export_written_word();
-        let Some(OldMachineTerm::RangeFold { accumulator, .. }) = written.as_ref() else {
-            panic!("written fold");
-        };
-        assert_ne!(*accumulator, Variable(995891));
+        assert_ne!(fold.accumulator, Variable(995891));
     }
 
     mod scaling_tests {

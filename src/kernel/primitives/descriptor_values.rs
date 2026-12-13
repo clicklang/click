@@ -128,6 +128,29 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         self.written.get_or_init(|| self.root.scalar_storage_key())
     }
 
+    /// A read whose root has not selected it, at the root
+    /// [`KernelTerm::from_owned_machine_read`] builds for it, admitted as
+    /// [`Self::from_written_word`] admits a written read.
+    pub(in crate::kernel) fn from_unselected_read(read: WrittenMachineRead) -> Self {
+        Self::from_admitted_root(KernelTerm::from_owned_machine_read(Self::FORMAT, read))
+    }
+
+    /// A root of a form [`Self::from_written_word`] admits as built at this
+    /// format: a written slot, a machine `match`, a bool cast, or a cast
+    /// observed at this format (its type is this format whatever its
+    /// destination spelling, as the written slot of its export was).
+    pub(in crate::kernel) fn from_built_root(root: &KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+            && matches!(
+                root.node(),
+                KernelTermNode::WrittenMachine(_)
+                    | KernelTermNode::Match(_)
+                    | KernelTermNode::BoolCast { .. }
+                    | KernelTermNode::MachineCast { .. }
+            ))
+        .then(|| Self::from_admitted_root(root.clone()))
+    }
+
     pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })

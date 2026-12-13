@@ -742,9 +742,12 @@ mod compound_observation_lookup_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
         let source = IntegerComparisonOperator::LessThan.written(
-            IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(991447)))
-                .unwrap()
-                .into(),
+            IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(991447))),
+            )
+            .unwrap()
+            .into(),
             IntegerTerm::constant_i64(7).into(),
         );
         for truth in [false, true] {

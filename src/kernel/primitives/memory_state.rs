@@ -3695,6 +3695,12 @@ impl MemoryBlock {
         self.size.bytes()
     }
 
+    /// The block's byte count when it is a 32-bit literal. Any other count
+    /// is read through [`Self::allocation_size`].
+    pub fn constant_size(&self) -> Option<u32> {
+        self.size.constant_bytes()
+    }
+
     pub fn allocation_size(&self) -> &AllocationSize {
         &self.size
     }
@@ -5579,7 +5585,7 @@ impl SymbolicMemory {
         }
         // A zero-byte allocation, a Rust `Box` of a zero-sized type, holds no
         // byte: there is no block to track, and its token is the whole claim.
-        if bytes.bytes().as_const() == Some(0) {
+        if bytes.constant_bytes() == Some(0) {
             return Some(self);
         }
         match self.heap.live_allocations.get(&base) {
@@ -5960,7 +5966,7 @@ impl SymbolicMemory {
                 std::sync::Arc::make_mut(&mut memory.heap)
                     .uninitialized_allocations
                     .remove(&resolved_base);
-                if bytes.bytes().as_const() == Some(zeroed_prefix) {
+                if bytes.constant_bytes() == Some(zeroed_prefix) {
                     std::sync::Arc::make_mut(&mut memory.heap)
                         .zeroed_allocations
                         .insert(resolved_base.clone());
@@ -6397,7 +6403,7 @@ impl SymbolicMemory {
                             .heap
                             .live_allocations
                             .get(base)
-                            .and_then(|size| size.bytes().as_const())
+                            .and_then(|size| size.constant_bytes())
                     } else {
                         memory.heap.zeroed_prefix_allocations.get(base).copied()
                     }
@@ -8395,7 +8401,7 @@ impl SymbolicMemory {
             && !self.is_ended_local_address(pointer)
             && self.blocks.get(&pointer.base).is_some_and(|block| {
                 block.declared_scalar_type == Some(ProgramType::UInt32)
-                    && block.size().as_const() == Some(ProgramType::UInt32.byte_width())
+                    && block.constant_size() == Some(ProgramType::UInt32.byte_width())
             })
     }
 
@@ -9113,7 +9119,7 @@ impl SymbolicMemory {
         let kind = self
             .blocks
             .get(&pointer.base)
-            .filter(|block| block.size().as_const() == Some(bytes))
+            .filter(|block| block.constant_size() == Some(bytes))
             .and_then(|block| block.declared_scalar_type)
             .filter(|&ty| MachineIntegerType::from_program_type(ty).is_some())
             .and_then(LoadKind::of_type)
@@ -9873,16 +9879,16 @@ impl SymbolicMemory {
         let Some(block) = self.blocks.get(&pointer.base) else {
             return false;
         };
-        let size = block.size();
+        let size = block.allocation_size();
         match crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset) {
             Some((None, layout, field)) => {
-                *size == layout.size_term() && layout.within_field(field, extent)
+                size.is_size_of(layout.value_type()) && layout.within_field(field, extent)
             }
             Some(_) => false,
             None => {
                 pointer.offset.as_const() == Some(0)
                     && matches!(extent, crate::kernel::AccessExtent::Object(parameter)
-                        if *size == parameter.size_term())
+                        if size.is_size_of(parameter))
             }
         }
     }
@@ -9897,7 +9903,7 @@ impl SymbolicMemory {
         let Some(block) = self.blocks.get(&pointer.base) else {
             return false;
         };
-        let Some(block_size) = block.size().as_const() else {
+        let Some(block_size) = block.constant_size() else {
             return false;
         };
         offset

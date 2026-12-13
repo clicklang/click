@@ -5441,7 +5441,7 @@ impl ResourceContext {
                 bytes,
                 ..
             } => {
-                if let Some(byte_count) = bytes.bytes().as_const() {
+                if let Some(byte_count) = bytes.constant_bytes() {
                     let freed = MemoryRange::from_bound_operands(
                         allocation_base.clone(),
                         0u32.into(),

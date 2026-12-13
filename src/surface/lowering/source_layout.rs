@@ -3010,60 +3010,9 @@ pub(in crate::surface) fn collect_program_expression_referenced_bindings<N: Refe
                 names.insert(name);
             }
         }
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_referenced_bindings(condition, names);
-            collect_program_expression_referenced_bindings(then_branch, names);
-            collect_program_expression_referenced_bindings(else_branch, names);
-        }
-        ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_referenced_bindings(field, names);
-            }
-        }
-        ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_program_expression_referenced_bindings(pointer, names);
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_program_expression_referenced_bindings(pointer, names);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_referenced_bindings(left, names);
-            collect_program_expression_referenced_bindings(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_program_expression_referenced_bindings(expression, names);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_program_expression_referenced_bindings(child, names)
+        }),
     }
 }
 

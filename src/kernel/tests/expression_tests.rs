@@ -4256,12 +4256,14 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
                     crate::kernel::IntegerComparisonOperator::Equal.condition(
                         IntegerTerm::from_machine(
                             crate::kernel::MachineIntegerType::Int8,
-                            old_word(&checked_term(&checked)),
+                            crate::kernel::MachineOperandView::Old(&old_word(&checked_term(
+                                &checked
+                            ))),
                         )
                         .unwrap(),
                         IntegerTerm::from_machine(
                             crate::kernel::MachineIntegerType::Int32,
-                            old_word(&value.clone()),
+                            crate::kernel::MachineOperandView::Old(&old_word(&value.clone())),
                         )
                         .unwrap(),
                     ),

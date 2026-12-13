@@ -2298,7 +2298,11 @@ fn comparison_form_lookups_do_not_depend_on_memo_contents() {
             address,
             LoadKind::Int32,
         );
-        let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&read),
+        )
+        .unwrap();
         let leaf = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .condition(observed, IntegerTerm::constant_i64(37)),

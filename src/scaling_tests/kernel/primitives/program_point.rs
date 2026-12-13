@@ -583,7 +583,13 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
             .unwrap();
         OldMachineTerm::read_named(point, Box::new(address.clone()), LoadKind::Int32)
     };
-    let observation = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
+    let observation = |term: OldMachineTerm| {
+        IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&term),
+        )
+        .unwrap()
+    };
     let expected = read(&entry.program_point(), &cell);
     let expected_integer = observation(expected.clone());
     let mut samples = Vec::new();

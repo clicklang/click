@@ -1385,20 +1385,14 @@ fn apply_retained_machine_operator(
                 if index.is_pointer_integer() || !root.has_machine_reads() {
                     return None;
                 }
-                Some((
-                    pointer.pointer()?.clone(),
-                    MachineOperandView::Shared(root)
-                        .try_written_predicate_operand()
-                        .ok()?
-                        .into_owned(),
-                ))
+                Some((pointer.pointer()?.clone(), root.clone()))
             })
     {
         paths.extend(
             super::operators::pointer_add_unsigned_word_paths(
                 state,
                 pointer,
-                offset,
+                &offset,
                 *width,
                 facts,
                 obligations,
@@ -4737,8 +4731,11 @@ mod tests {
                 )))
             };
             let against_zero = ProgramExpression::LessThan(operand(), literal(0));
-            let observed =
-                IntegerTerm::from_machine(format, OldMachineTerm::var(variable)).unwrap();
+            let observed = IntegerTerm::from_machine(
+                format,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+            )
+            .unwrap();
             let opposite = crate::kernel::IntegerComparisonOperator::GreaterEqual
                 .condition(observed.clone(), IntegerTerm::constant(0.into()));
             let assumptions = PureFactContext::new()

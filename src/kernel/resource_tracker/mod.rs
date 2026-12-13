@@ -61,13 +61,13 @@ pub(in crate::kernel) mod cell_source;
 pub(in crate::kernel) mod step_effect;
 
 use crate::kernel::IntegerNode;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
 #[cfg(test)]
 use crate::kernel::primitives::program_point::ProgramPointId;
 use crate::kernel::primitives::program_point::{ExactPointKey, PathLink};
 use crate::kernel::primitives::*;
-use crate::kernel::{MachineCastSpelling, cast_term};
 
 /// A state point for a resource that does not live in memory: a borrowed
 /// handle to the whole execution state the kernel already holds there — the
@@ -1192,7 +1192,12 @@ fn collect_condition_operand_reads(
             }
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
-                collect_bitvector_reads(operand.written_operand().expect("float operand"), reads);
+                collect_operand_reads(
+                    crate::kernel::MachineOperandView::Old(
+                        operand.written_operand().expect("float operand"),
+                    ),
+                    reads,
+                );
             }
         }
     });
@@ -1301,7 +1306,7 @@ fn collect_value_reads(value: &ProgramValue, reads: &mut Vec<ResourceRead>) {
         ProgramValue::Pointer(pointer) => collect_pointer_reads(pointer.address(), reads),
         _ => {
             if let Some(term) = crate::kernel::spec::program_value_bitvector_term(value) {
-                collect_bitvector_reads(&term, reads);
+                collect_operand_reads(crate::kernel::MachineOperandView::Old(&term), reads);
             }
         }
     }
@@ -1449,44 +1454,6 @@ fn collect_scalar_read(leaf: crate::kernel::MachineOperandView<'_>, reads: &mut 
             },
             point,
         );
-    }
-}
-
-fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>) {
-    match term {
-        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_) => {
-            collect_scalar_read(crate::kernel::MachineOperandView::Old(term), reads)
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            collect_bitvector_reads(left, reads);
-            collect_bitvector_reads(right, reads);
-        }
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0.format().bits() == 32 => {
-            collect_bitvector_reads(unary.written_child(), reads)
-        }
-        cast_term!(Int64From32, inner)
-        | OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value: inner,
-            ..
-        }
-        | cast_term!(UInt64From32, inner)
-        | cast_term!(UInt32From64, inner)
-        | cast_term!(Int64FromUInt32, inner)
-        | cast_term!(UInt64FromInt32, inner)
-        | cast_term!(UInt64FromInt64, inner) => collect_bitvector_reads(inner, reads),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_reads(condition.producer_view(), reads);
-            collect_bitvector_reads(then_term, reads);
-            collect_bitvector_reads(else_term, reads);
-        }
-        // Every other shape either reads no memory or reaches it only
-        // through a form this bounded traversal does not enter.
-        _ => {}
     }
 }
 

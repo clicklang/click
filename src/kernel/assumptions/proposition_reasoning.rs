@@ -4894,7 +4894,11 @@ mod constant_prefix_certificate_tests {
         let premise = StoredConditionTerm::signed_less_equal(2u32.into(), upper.clone());
         let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let path = context
-            .exact_signed_order_path_evidence(&1u32.into(), &upper, true)
+            .exact_signed_order_path_evidence(
+                MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                MachineOperandView::Old(&upper),
+                true,
+            )
             .unwrap();
         assert!(
             path[0].lower_matches_view(MachineOperandView::Shared(&KernelTerm::int32_literal(2)))

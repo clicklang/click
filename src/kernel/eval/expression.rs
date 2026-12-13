@@ -527,7 +527,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         {
             let observed = crate::kernel::SharedIntegerTerm::from(IntegerTerm::from_machine(
                 source,
-                program_value_bitvector_term(&value)?,
+                crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&value)?),
             )?);
             let (min, max) = destination.format().bounds();
             use crate::kernel::IntegerComparisonOperator::{GreaterEqual, LessEqual};
@@ -920,8 +920,14 @@ fn checked_narrowing_identity_readings(
         return None;
     }
 
-    let observed = IntegerTerm::from_machine(*destination, converted.as_ref().clone())?;
-    let original = IntegerTerm::from_machine(source_type, operand.clone())?;
+    let observed = IntegerTerm::from_machine(
+        *destination,
+        crate::kernel::MachineOperandView::Old(&converted.as_ref().clone()),
+    )?;
+    let original = IntegerTerm::from_machine(
+        source_type,
+        crate::kernel::MachineOperandView::Old(&operand.clone()),
+    )?;
     let mut identities = vec![Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
         true,

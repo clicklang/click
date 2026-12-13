@@ -108,7 +108,13 @@ fn wide_storage_symbolic_loads_keep_kind_width_and_defining_identity() {
         );
         assert_eq!(kind.byte_width(), 16);
         assert!(machine.accepts_wide_term(&raw));
-        assert!(IntegerTerm::from_machine(machine, raw.clone()).is_some());
+        assert!(
+            IntegerTerm::from_machine(
+                machine,
+                crate::kernel::MachineOperandView::Old(&raw.clone())
+            )
+            .is_some()
+        );
         assert_eq!(
             crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(
                 &raw
@@ -154,7 +160,13 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
             wrong,
         );
         assert!(!machine.accepts_wide_term(&raw));
-        assert!(IntegerTerm::from_machine(machine, raw.clone()).is_none());
+        assert!(
+            IntegerTerm::from_machine(
+                machine,
+                crate::kernel::MachineOperandView::Old(&raw.clone())
+            )
+            .is_none()
+        );
         let wrapped = machine
             .value_from_term(raw)
             .expect("written wrong-kind read");

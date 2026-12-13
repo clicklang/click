@@ -6364,7 +6364,7 @@ fn uint32_order_axioms_hold_at_the_wrapping_boundaries() {
         assert!(premises > 0, "a uint32 order axiom has a premise");
         decide(proposition)
     }
-    let constant = |bits: u32| old_word(&int32_literal(bits));
+    let constant = |bits: u32| int32_literal(bits);
     let mut premises_true = 0usize;
     for left in BOUNDARIES {
         for right in BOUNDARIES {
@@ -6531,8 +6531,13 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     let Proposition::Implies(integer_nonzero, conclusion) = rest.as_ref() else {
         panic!("missing mathematical domain");
     };
-    let observe =
-        |term| IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&term)).unwrap();
+    let observe = |term| {
+        IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&old_word(&term)),
+        )
+        .unwrap()
+    };
     assert_eq!(
         integer_nonzero.as_ref(),
         &Proposition::condition_is(

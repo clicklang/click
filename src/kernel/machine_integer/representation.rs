@@ -141,12 +141,12 @@ pub(crate) fn operation_observation(
     }
     IntegerTerm::from_machine(
         ty,
-        operation_word(
+        crate::kernel::MachineOperandView::Old(&operation_word(
             ty,
             operation,
             Box::new(left.value().clone()),
             Box::new(right.value().clone()),
-        )?,
+        )?),
     )
 }
 

@@ -500,7 +500,9 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                     crate::kernel::IntegerComparisonOperator::NotEqual.written(
                         I::from_machine(
                             MachineIntegerType::Int32,
-                            OldMachineTerm::var(Variable(880000)),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                880000,
+                            ))),
                         )
                         .unwrap()
                         .into(),

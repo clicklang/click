@@ -6737,7 +6737,11 @@ impl<'a> TermRewrite<'a> {
                 bits,
             ))
         } else {
-            IntegerTerm::from_machine(value.ty(), bits.clone()).unwrap_or_else(|| {
+            IntegerTerm::from_machine(
+                value.ty(),
+                crate::kernel::MachineOperandView::Old(&bits.clone()),
+            )
+            .unwrap_or_else(|| {
                 IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
                     value.ty(),
                     bits,
@@ -11851,7 +11855,7 @@ mod tests {
     fn integer_rewrite_preserves_product_identities_and_scales() {
         let x = IntegerTerm::from_machine(
             MachineIntegerType::UInt32,
-            OldMachineTerm::var(Variable(65006)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(65006))),
         )
         .unwrap();
         let y = IntegerTerm::var(Variable(65007));
@@ -14645,9 +14649,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let program = Variable(99051);
         let integer = Variable(99052);
-        let observed =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(program))
-                .unwrap();
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(program)),
+        )
+        .unwrap();
         let condition = IntegerComparisonOperator::GreaterThan
             .written(observed.into(), IntegerTerm::var(integer).into());
         let exports = KernelTermExport::integer_export_count();

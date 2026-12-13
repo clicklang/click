@@ -1007,8 +1007,10 @@ fn memory_range_lists_definitionally_equal(
 mod range_list_equality_graph_tests {
     use super::*;
 
-    fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    use crate::kernel::test_terms::{conditions, int32_literal, int32_sum, int32_var};
+
+    fn var(id: u64) -> KernelTerm {
+        int32_var(Variable(id))
     }
 
     #[test]
@@ -1016,10 +1018,14 @@ mod range_list_equality_graph_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let before =
             crate::kernel::intern_memory(SymbolicMemory::new().with_block("range-list", 8));
-        let pointer =
-            |index| Address::new("range-list".into(), AddressOffset::scale_int32(index, 4));
+        let pointer = |index| {
+            Address::new(
+                "range-list".into(),
+                crate::kernel::test_terms::scale_int32(index, 4),
+            )
+        };
         let load = |memory: &SharedMemory, index| {
-            OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+            int32_var(crate::kernel::load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
@@ -1033,18 +1039,18 @@ mod range_list_equality_graph_tests {
             crate::kernel::test_terms::int32_literal_value(9),
         ));
         let base = Address::symbolic(Variable(9100));
-        let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+        let sum = |value| int32_sum(value, int32_literal(1));
         let range = |start| {
             MemoryRange::new(
                 base.clone(),
-                crate::kernel::MachineOperandView::Old(&start),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(16)),
+                crate::kernel::MachineOperandView::Shared(&start),
+                crate::kernel::MachineOperandView::Shared(&int32_literal(16)),
             )
         };
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
-        let premise = StoredConditionTerm::int32_equal(a, b);
+        let premise = conditions::int32_equal(a, b);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let matches = |context: &PureFactContext, right: &MemoryRange| {
@@ -2776,10 +2782,11 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
                 }
             }
             KernelTermNode::ImportedScalar(input) => {
-                let term @ OldMachineTerm::RetainedLiteral(_) = input.value() else {
+                let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =
+                    crate::kernel::MachineOperandView::Old(input.value()).written_leaf()
+                else {
                     return None;
                 };
-                let (format, bits) = term.written_literal_bits()?;
                 CompletionLiteral::Word(input.carrier(), format, bits)
             }
             KernelTermNode::NativeDescriptor(_) | KernelTermNode::ObservedArgument(_) => {
@@ -2811,11 +2818,6 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_) => {
             let (_, word) = numeric.written_integer_operand()?;
-            if matches!(word, crate::kernel::MachineOperandView::Old(term)
-                if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
-            {
-                return None;
-            }
             word.written_literal_bits()?
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
@@ -2962,14 +2964,12 @@ mod checked_proposition_index_tests {
 
     fn route(variable: u64, value: bool) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                        variable,
-                    ))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                    &crate::kernel::test_terms::int32_variable(variable),
+                    &crate::kernel::test_terms::int32_literal(1),
                 ],
             ),
             value,
@@ -3134,9 +3134,9 @@ mod checked_proposition_index_tests {
         // must not make an entry-dependent resource term evaluable during
         // certification setup.
         let body_fact = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(
-                OldMachineTerm::var(Variable(93_001)),
-                OldMachineTerm::constant(8),
+            crate::kernel::test_terms::conditions::signed_less_than(
+                crate::kernel::test_terms::int32_variable(93_001),
+                crate::kernel::test_terms::int32_literal(8),
             ),
             true,
         );
@@ -3231,12 +3231,12 @@ mod unproved_path_obligation_message_tests {
     #[test]
     fn names_the_obligation_by_its_context_without_a_term_dump() {
         let condition = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::conditions::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
+                    &crate::kernel::test_terms::int32_variable(7),
+                    &crate::kernel::test_terms::int32_literal(3),
                 ],
             ),
             true,
@@ -3263,8 +3263,12 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_400));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
+                0,
+            )),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::uint64_literal(
+                1 << 33,
+            )),
             1,
         );
         let narrow = MemoryRange::new_with_element_width(
@@ -3311,10 +3315,11 @@ mod materialized_function_load_tests {
             let value = ExecutionValue::Shared(first.clone());
             assert!(retained_values_equal_for_memory_resolution(
                 &value,
-                &format
-                    .value_from_term(OldMachineTerm::literal_word(format, 3))
-                    .expect("written test value")
-                    .into(),
+                &crate::kernel::test_terms::machine_value(
+                    format,
+                    crate::kernel::test_terms::machine_literal(format, 3)
+                )
+                .into(),
                 &facts
             ));
             assert!(!retained_values_equal_for_memory_resolution(
@@ -3445,9 +3450,9 @@ mod claim_requirement_tests {
     #[test]
     fn claim_identity_requires_its_evaluation_obligations_in_this_context() {
         let domain = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(991_001)),
-                OldMachineTerm::constant(1),
+            crate::kernel::test_terms::conditions::int32_equal(
+                crate::kernel::test_terms::int32_variable(991_001),
+                crate::kernel::test_terms::int32_literal(1),
             ),
             true,
         );
@@ -3783,16 +3788,13 @@ mod completion_operand_tests {
     fn completion_uses_retained_condition_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(100_295));
-        let variable = OldMachineTerm::var(Variable(100_296));
-        let other_variable = OldMachineTerm::var(Variable(100_297));
-        let compare = |format, right| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let variable = crate::kernel::test_terms::int32_variable(100_296);
+        let other_variable = crate::kernel::test_terms::int32_variable(100_297);
+        let compare = |format, right: KernelTerm| {
+            crate::kernel::test_terms::conditions::written_comparison(
                 format,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&variable),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
+                [&variable, &right],
             )
         };
         let cases = [

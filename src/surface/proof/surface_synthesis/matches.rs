@@ -445,9 +445,12 @@ mod tests {
         let body = IntegerTerm::Add(
             IntegerTerm::Add(
                 IntegerTerm::Variable(id).into(),
-                IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(id))
-                    .unwrap()
-                    .into(),
+                IntegerTerm::from_machine(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(id)),
+                )
+                .unwrap()
+                .into(),
             )
             .into(),
             IntegerTerm::Variable(Variable(991961)).into(),

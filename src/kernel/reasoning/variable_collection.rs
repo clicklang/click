@@ -1535,64 +1535,9 @@ pub(in crate::kernel) fn collect_program_expression_bitvector_variables(
         ProgramExpression::Value(value) => {
             collect_expression_value_bitvector_variables(value.value(), variables)
         }
-        ProgramExpression::Variable(_)
-        | ProgramExpression::StringLiteral(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_program_expression_bitvector_variables(expression, variables)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_bitvector_variables(field, variables);
-            }
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_bitvector_variables(condition, variables);
-            collect_program_expression_bitvector_variables(then_branch, variables);
-            collect_program_expression_bitvector_variables(else_branch, variables);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_bitvector_variables(expression, variables)
-        }
-        ProgramExpression::AddressOf(body)
-        | ProgramExpression::CheckedObjectAddress(body)
-        | ProgramExpression::Not(body)
-        | ProgramExpression::Load(body) => {
-            collect_program_expression_bitvector_variables(body, variables);
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_program_expression_bitvector_variables(pointer, variables);
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_program_expression_bitvector_variables(pointer, variables);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_bitvector_variables(left, variables);
-            collect_program_expression_bitvector_variables(right, variables);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_program_expression_bitvector_variables(expression, variables);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_program_expression_bitvector_variables(child, variables)
+        }),
     }
 }
 
@@ -2200,59 +2145,9 @@ fn collect_program_expression_bound_identities(
         ProgramExpression::Value(value) => {
             collect_stored_expression_bound_identities(value, variables, integer_seen);
         }
-        ProgramExpression::Variable(_)
-        | ProgramExpression::StringLiteral(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::BitwiseNot(expression) => {
-            collect_program_expression_bound_identities(expression, variables, integer_seen);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_bound_identities(field, variables, integer_seen);
-            }
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_bound_identities(condition, variables, integer_seen);
-            collect_program_expression_bound_identities(then_branch, variables, integer_seen);
-            collect_program_expression_bound_identities(else_branch, variables, integer_seen);
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_program_expression_bound_identities(pointer, variables, integer_seen);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_bound_identities(left, variables, integer_seen);
-            collect_program_expression_bound_identities(right, variables, integer_seen);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_program_expression_bound_identities(child, variables, integer_seen)
+        }),
     }
 }
 

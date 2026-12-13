@@ -293,7 +293,9 @@ fn float_narrowing_checks_one_cited_bound_as_ambient_bounds_grow() {
 #[test]
 fn negative_product_guard_checks_only_cited_signs_and_quotient() {
     let ty = MachineIntegerType::Int32;
-    let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
+    let observe = |term: OldMachineTerm| {
+        IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&term)).unwrap()
+    };
     let x = OldMachineTerm::var(crate::kernel::Variable(880601));
     let y = OldMachineTerm::var(crate::kernel::Variable(880602));
     let max = OldMachineTerm::constant(i32::MAX as u32);

@@ -1683,24 +1683,20 @@ impl KernelTerm {
                     if let KernelType::Program(ty) = self.ty()
                         && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
                 {
-                    machine::wrap_exact(carrier, self.written_machine_atom().expect("scalar leaf"))?
+                    machine::wrap_root(carrier, self)?
                 }
                 KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
                     if self.0.key.0.known_machine_output
                         && let KernelType::Program(ty) = self.ty()
                         && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
                 {
-                    machine::wrap_exact(format, self.written_operator().expect("written operator"))?
+                    machine::wrap_root(format, self)?
                 }
-                KernelTermNode::MachineObservationInput {
-                    format,
-                    observation,
-                    ..
-                } => machine::wrap_exact(*format, observation.value().clone())?,
+                KernelTermNode::MachineObservationInput { format, .. } => {
+                    machine::wrap_root(*format, self)?
+                }
                 KernelTermNode::ImportedScalar(input) => Self::imported_scalar_as_native(input)?,
-                KernelTermNode::WrittenMachine(input) => {
-                    machine::wrap_exact(input.format(), input.value().clone())?
-                }
+                KernelTermNode::WrittenMachine(input) => machine::wrap_root(input.format(), self)?,
                 _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
             };
             cached.get_or_init(|| Box::new(PureFunctionArgument::Value(value)))
@@ -3974,20 +3970,24 @@ impl KernelTermExport {
             return Ok(PureFunctionArgument::Value(value));
         }
         if let KernelTermNode::WrittenMachine(input) = term.node() {
-            return machine::wrap_exact(input.format(), input.value().clone())
+            return machine::wrap_root(input.format(), term)
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported written machine argument");
         }
         if let KernelTermNode::ObservedPointer(value) = term.node() {
             return self.argument(value.source());
         }
-        if let Some(word) = term.retained_machine_leaf() {
+        if matches!(
+            term.node(),
+            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_)
+        ) || (matches!(term.node(), KernelTermNode::Variable(_)) && term.is_machine_variable())
+        {
             let KernelType::Program(ty) = term.ty() else {
                 unreachable!("machine leaf type")
             };
-            return machine::wrap_exact(
+            return machine::wrap_root(
                 MachineIntegerType::from_program_type(*ty).ok_or("machine leaf format")?,
-                word,
+                term,
             )
             .map(PureFunctionArgument::Value)
             .ok_or("unsupported written machine leaf");
@@ -4025,22 +4025,16 @@ impl KernelTermExport {
                 term.clone(),
             )));
         }
-        if let KernelTermNode::MachineObservationInput {
-            format,
-            observation,
-            ..
-        } = term.node()
-        {
-            return machine::wrap_exact(*format, observation.value().clone())
+        if let KernelTermNode::MachineObservationInput { format, .. } = term.node() {
+            return machine::wrap_root(*format, term)
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported written machine observation");
         }
         if let KernelType::Program(program_type) = term.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*program_type)
         {
-            // Export the explicit boxed output once. Caching and then cloning
-            // every intermediate boxed subtree would make a chain quadratic.
-            return machine::wrap_exact(format, Self::machine(term)?)
+            // The output keeps this root; nothing is exported.
+            return machine::wrap_root(format, term)
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported written machine output");
         }

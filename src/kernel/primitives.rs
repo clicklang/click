@@ -10487,8 +10487,23 @@ impl AllocationSize {
         }
     }
 
+    /// The byte count as an `int32` or `uint32` literal, when it is one.
+    pub(crate) fn constant_bytes(&self) -> Option<u32> {
+        self.bytes.as_const()
+    }
+
+    /// The byte count as its written word.
+    // TODO(M5-delete): the `bytes` fields of `MemoryDerivation::HeapAllocated`
+    // and `HeapAllocationPending`, `MemoryBlock::size` / `block_size` (about
+    // 20 callers across eval, functions, api and borrows) and the diagnostics
+    // legend still take the written word.
     pub fn bytes(&self) -> &OldMachineTerm {
         self.bytes.old_form()
+    }
+
+    /// Whether the byte count is `sizeof(parameter)`.
+    pub(crate) fn is_size_of(&self, parameter: crate::kernel::TypeParameterName) -> bool {
+        parameter.matches_size_operand(self.bytes.operand_view())
     }
 
     pub(crate) fn byte_operand(&self) -> MachineOperandView<'_> {
@@ -13026,62 +13041,9 @@ impl ProgramExpression {
             ProgramExpression::StepResult {
                 step, ends: true, ..
             } => steps.push(*step),
-            ProgramExpression::StepResult { ends: false, .. } => {}
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::Variable(_)
-            | ProgramExpression::FunctionAddress(_) => {}
-            ProgramExpression::EnumConstruct { fields, .. } => {
-                for field in fields {
-                    field.collect_step_results_read(steps);
-                }
-            }
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                condition.collect_step_results_read(steps);
-                then_branch.collect_step_results_read(steps);
-                else_branch.collect_step_results_read(steps);
-            }
-            ProgramExpression::Cast { expression, .. }
-            | ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression)
-            | ProgramExpression::BitwiseNot(expression)
-            | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(expression)
-            | ProgramExpression::Not(expression)
-            | ProgramExpression::Load(expression)
-            | ProgramExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::TypedLoad {
-                pointer: expression,
-                ..
-            } => expression.collect_step_results_read(steps),
-            crate::kernel::binary_c_expression!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                left.collect_step_results_read(steps);
-                right.collect_step_results_read(steps);
-            }
+            _ => crate::kernel::program_expression::for_each_child(self, |child| {
+                child.collect_step_results_read(steps)
+            }),
         }
     }
 }

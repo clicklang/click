@@ -95,7 +95,8 @@ fn value(ty: Ty, variable: u64) -> OldMachineTerm {
 }
 
 fn observe(ty: Ty, word: OldMachineTerm) -> IntegerTerm {
-    IntegerTerm::from_machine(ty, word).expect("every format observes its values")
+    IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word))
+        .expect("every format observes its values")
 }
 
 fn integer_condition(
@@ -172,7 +173,7 @@ fn every_format_has_its_range_and_spells_its_constants() {
         for value in samples(ty) {
             let word = constant(ty, &value);
             assert_eq!(
-                IntegerTerm::from_machine(ty, word),
+                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word)),
                 Some(IntegerTerm::Constant(value.clone())),
                 "{ty:?} {value}"
             );
@@ -401,7 +402,10 @@ fn in_range_identity_holds_at_every_format() {
                     )
                     .unwrap();
                     assert_eq!(
-                        IntegerTerm::from_machine(ty, folded),
+                        IntegerTerm::from_machine(
+                            ty,
+                            crate::kernel::MachineOperandView::Old(&folded)
+                        ),
                         Some(IntegerTerm::Constant(exact.clone())),
                         "{ty:?} {x} {operation:?} {y}"
                     );
@@ -741,7 +745,10 @@ fn modular_equality_reduces_at_every_width() {
                     )
                     .unwrap();
                     assert_eq!(
-                        IntegerTerm::from_machine(modulus, folded),
+                        IntegerTerm::from_machine(
+                            modulus,
+                            crate::kernel::MachineOperandView::Old(&folded)
+                        ),
                         Some(IntegerTerm::Constant(reduce(&exact(operation, &x, &y)))),
                         "{ty:?} {x} {operation:?} {y}"
                     );
@@ -829,7 +836,10 @@ fn conversion_preserves_every_value_its_destination_holds() {
             let original = observe(source, operand.clone());
             let converted =
                 OldMachineTerm::machine_integer_cast(source, destination, operand.clone());
-            let Some(observed) = IntegerTerm::from_machine(destination, converted) else {
+            let Some(observed) = IntegerTerm::from_machine(
+                destination,
+                crate::kernel::MachineOperandView::Old(&converted),
+            ) else {
                 panic!("{source:?} -> {destination:?} is observable");
             };
             // A widening keeps its node, and its observation reads as the
@@ -1134,7 +1144,7 @@ fn a_division_reads_only_at_its_own_signedness() {
     assert!(representation::word_division(Ty::UInt32, &signed).is_none());
     assert!(representation::word_division(Ty::Int32, &unsigned).is_none());
     let machine = |word: OldMachineTerm, ty: Ty| -> SharedMachineIntegerTerm {
-        match IntegerTerm::from_machine(ty, word) {
+        match IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word)) {
             Some(IntegerTerm::Machine(machine)) => machine,
             other => panic!("{other:?}"),
         }

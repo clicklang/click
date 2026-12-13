@@ -3362,29 +3362,37 @@ mod tests {
             AlgebraicValue, IntegerTerm, MachineIntegerType, VerificationSession,
         };
         let _session = VerificationSession::enter();
-        let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
+        let observe = |term: crate::kernel::MachineOperandView<'_>| {
+            IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap()
+        };
         let guard = Variable(10);
         let zero = IntegerTerm::constant_i64(0);
         let conditional = |binder, body| {
-            observe(OldMachineTerm::If {
-                condition: crate::kernel::IntegerComparisonOperator::Equal
-                    .condition(observe(OldMachineTerm::var(guard)), zero.clone()),
-                then_term: Box::new(OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(AlgebraicTerm {
-                        algebraic_type: AlgebraicType::parameter("Payload".into()),
-                        node: AlgebraicTermNode::Variable(Variable(11)),
+            observe(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::If {
+                    condition: crate::kernel::IntegerComparisonOperator::Equal.condition(
+                        observe(crate::kernel::MachineOperandView::Old(
+                            &OldMachineTerm::var(guard),
+                        )),
+                        zero.clone(),
+                    ),
+                    then_term: Box::new(OldMachineTerm::AlgebraicMatch {
+                        scrutinee: Box::new(AlgebraicTerm {
+                            algebraic_type: AlgebraicType::parameter("Payload".into()),
+                            node: AlgebraicTermNode::Variable(Variable(11)),
+                        }),
+                        arms: vec![AlgebraicBitvectorMatchArm {
+                            variant: "Item".into(),
+                            bindings: vec![AlgebraicValue::Program(
+                                crate::kernel::test_terms::int32_variable_value(binder),
+                            )],
+                            body: OldMachineTerm::var(Variable(body)),
+                            binding_names: Default::default(),
+                        }],
                     }),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Item".into(),
-                        bindings: vec![AlgebraicValue::Program(
-                            crate::kernel::test_terms::int32_variable_value(binder),
-                        )],
-                        body: OldMachineTerm::var(Variable(body)),
-                        binding_names: Default::default(),
-                    }],
-                }),
-                else_term: Box::new(OldMachineTerm::constant(0)),
-            })
+                    else_term: Box::new(OldMachineTerm::constant(0)),
+                },
+            ))
         };
         let equality = |right| {
             Proposition::condition_is(
@@ -3409,8 +3417,12 @@ mod tests {
                 for left in [guard, Variable(1_000 + n)] {
                     facts = facts.with_fact(Proposition::condition_is(
                         crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                            observe(OldMachineTerm::var(left)),
-                            observe(OldMachineTerm::var(Variable(2_000 + n))),
+                            observe(crate::kernel::MachineOperandView::Old(
+                                &OldMachineTerm::var(left),
+                            )),
+                            observe(crate::kernel::MachineOperandView::Old(
+                                &OldMachineTerm::var(Variable(2_000 + n)),
+                            )),
                         ),
                         true,
                     ));
@@ -3945,8 +3957,11 @@ mod tests {
                 item,
                 IntegerTerm::add(
                     IntegerTerm::var(accumulator),
-                    IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(item))
-                        .unwrap(),
+                    IntegerTerm::from_machine(
+                        MachineIntegerType::Int32,
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(item)),
+                    )
+                    .unwrap(),
                 ),
             )
         };

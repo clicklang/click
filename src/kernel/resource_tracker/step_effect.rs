@@ -1288,7 +1288,7 @@ fn footprint_effect(step: &MemoryDerivation, ranges: Option<&[MemoryRange]>) -> 
                     memory_range_overlaps_pointer(
                         range,
                         allocation_base,
-                        bytes.bytes().as_const().unwrap_or(u32::MAX),
+                        bytes.constant_bytes().unwrap_or(u32::MAX),
                     )
                 })
             {
