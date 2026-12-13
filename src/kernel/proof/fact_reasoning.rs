@@ -2245,12 +2245,18 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
             let left = substitute_int32_variable_in_proposition(
                 left_body,
                 *left_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(fresh),
+                ),
             );
             let right = substitute_int32_variable_in_proposition(
                 right_body,
                 *right_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(fresh),
+                ),
             );
             substituted_body_retained_order_equivalent(&left, &right)
         }

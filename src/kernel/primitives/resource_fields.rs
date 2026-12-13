@@ -731,7 +731,7 @@ mod tests {
                 let mapped = crate::kernel::substitute_int32_variable_in_proposition(
                     &proposition,
                     from,
-                    OldMachineTerm::constant(7),
+                    crate::kernel::StoredMachineTerm::from(7),
                 );
                 let Proposition::ResourceViewable { resource, .. } = mapped else {
                     unreachable!()

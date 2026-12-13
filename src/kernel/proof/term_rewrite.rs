@@ -2976,7 +2976,7 @@ fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
 fn exhausted_term(term: &Term) -> Term {
     match term {
         Term::Condition(_) => Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
-        Term::Bitvector32(_) => Term::Bitvector32(OldMachineTerm::constant(0).into()),
+        Term::Bitvector32(_) => Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         Term::Integer(value) if value.root().is_some() => term.clone(),
         Term::Integer(value) => Term::Integer(exhausted_integer(value.old_form()).into()),
         Term::PointerOffset(_) => Term::PointerOffset(exhausted_offset().into()),
@@ -5640,7 +5640,7 @@ impl<'a> TermRewrite<'a> {
                 return word.clone();
             }
         }
-        StoredMachineTerm::new(format, self.bits(word.old_form()))
+        StoredMachineTerm::from_written_word(format, self.bits(word.old_form()))
     }
 
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
@@ -9166,13 +9166,16 @@ impl<'a> TermRewrite<'a> {
                 ]);
                 // The rewrite selected an address-only comparison. Use the
                 // same numeric form as a written `address(p) == address(q)`
-                // when both sides name distinct non-null object addresses.
+                // when both sides name distinct non-null object bases. Two
+                // offsets from the same base keep `AddressEqual`, matching
+                // `KernelTerm::pointer_equal` so rewritten pointer offset
+                // equations preserve their Surface spelling and offset laws.
                 if matches!(raw.node(), KernelTermNode::AddressEqual { .. })
                     && left.program_type().is_object_pointer()
                     && right.program_type().is_object_pointer()
                     && !left.is_null()
                     && !right.is_null()
-                    && left.address() != right.address()
+                    && left.address().base != right.address().base
                 {
                     StoredConditionTerm::numeric_pointer_address_equal(
                         left.address(),
@@ -11717,22 +11720,22 @@ mod tests {
                     },
                 ))
             };
-            let input = Term::Bitvector32(
+            let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "many".into(),
                     arguments: vec![argument(&from); size],
                     declared: crate::kernel::DeclaredResultType::int32(),
-                }
-                .into(),
-            );
-            let expected = Term::Bitvector32(
+                },
+            ));
+            let expected = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "many".into(),
                     arguments: vec![argument(&to); size],
                     declared: crate::kernel::DeclaredResultType::int32(),
-                }
-                .into(),
-            );
+                },
+            ));
             let mut rewrite = TermRewrite::new(&from, &to);
             assert_eq!(rewrite.term(&input), expected);
             assert!(rewrite.changed);
@@ -11947,7 +11950,7 @@ mod tests {
                     from.clone(),
                 ),
             ));
-            let word = StoredMachineTerm::new(
+            let word = StoredMachineTerm::from_written_word(
                 destination,
                 OldMachineTerm::IntegerToMachine {
                     value: payload,
@@ -11957,7 +11960,7 @@ mod tests {
             assert!(word.root().is_none(), "{destination:?}");
             assert!(word.rewrite_root().is_some(), "{destination:?}");
             let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let expected = StoredMachineTerm::new(
+            let expected = StoredMachineTerm::from_written_word(
                 destination,
                 TermRewrite::for_bits(&from_root, MachineOperandView::Old(&to))
                     .bits(word.old_form()),
@@ -11983,13 +11986,13 @@ mod tests {
                 OldMachineTerm::var(Variable(880)),
             ),
         ));
-        let input = Term::Bitvector32(
+        let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::IntegerToMachine {
                 value: payload,
                 destination: crate::kernel::MachineIntegerType::UInt32,
-            }
-            .into(),
-        );
+            },
+        ));
         let from = OldMachineTerm::var(Variable(880));
         let to = OldMachineTerm::var(Variable(881));
         let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
@@ -14999,7 +15002,12 @@ mod tests {
         let (output, visits, exhausted) = with_checked_simple_budget(4, || {
             let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
             let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
-            let output = rewrite.term(&Term::Bitvector32(source.clone().into()));
+            let output = rewrite.term(&Term::Bitvector32(
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    source.clone(),
+                ),
+            ));
             (output, rewrite.visits, rewrite.integer_work_exhausted)
         });
         assert!(
@@ -15019,13 +15027,13 @@ mod tests {
     fn checked_rewrite_stops_before_wide_sibling_payloads() {
         let source = OldMachineTerm::var(Variable(3_020_000));
         let replacement = OldMachineTerm::constant(7);
-        let input = Term::Bitvector32(
+        let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::PureFunctionApplication {
                 name: "wide_checked_payload".into(),
                 arguments: vec![source.clone(); 256],
-            }
-            .into(),
-        );
+            },
+        ));
         let (output, visits, exhausted) = with_checked_simple_budget(4, || {
             let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
             let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
@@ -15991,7 +15999,7 @@ mod tests {
                 AddressBase::ExternalArgument,
                 AddressOffset::scaled_int32_node(OldMachineTerm::var(source), 4),
             ),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let mut proposition = atom.clone();
@@ -17028,8 +17036,14 @@ mod comparison_read_batch_tests {
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
-                    Term::Bitvector32(OldMachineTerm::var(source).into()),
-                    Term::Bitvector32(OldMachineTerm::var(binder).into()),
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(source),
+                    )),
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(binder),
+                    )),
                 ],
             },
         );
@@ -17047,8 +17061,14 @@ mod comparison_read_batch_tests {
             Proposition::Predicate {
                 name: "pair".into(),
                 arguments: vec![
-                    Term::Bitvector32(OldMachineTerm::var(binder).into()),
-                    Term::Bitvector32(OldMachineTerm::var(*var).into())
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(binder)
+                    )),
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(*var)
+                    ))
                 ],
             }
         );
@@ -17216,8 +17236,14 @@ mod comparison_read_batch_tests {
                 )),
             );
             for argument in [
-                Term::Bitvector32(machine_fold.into()),
-                Term::Bitvector32(machine_match.into()),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    machine_fold,
+                )),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    machine_match,
+                )),
                 Term::Integer(integer_fold.into()),
             ] {
                 let input = Proposition::Predicate {

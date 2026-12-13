@@ -158,7 +158,7 @@ fn rewrite_stored_word(
             return bytes.clone();
         }
     }
-    StoredMachineTerm::new(format, rewrite_leaf(bytes.old_form(), format))
+    StoredMachineTerm::from_written_word(format, rewrite_leaf(bytes.old_form(), format))
 }
 
 pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
@@ -4838,7 +4838,7 @@ mod tests {
             point: Default::default(),
             memory: memory.clone(),
             base: address.clone(),
-            bytes: OldMachineTerm::constant(1).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         let other = Address::symbolic(Variable(982853));
@@ -5365,13 +5365,13 @@ mod tests {
             MachineIntegerType::Int128,
         ] {
             let cast = |value: IntegerTerm| {
-                Term::Bitvector32(
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
                     OldMachineTerm::IntegerToMachine {
                         value: value.into(),
                         destination,
-                    }
-                    .into(),
-                )
+                    },
+                ))
             };
             let native_goal = Proposition::Equal(cast(x.clone()), cast(y.clone()));
             assert_eq!(

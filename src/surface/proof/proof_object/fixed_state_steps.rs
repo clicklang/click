@@ -1144,7 +1144,12 @@ impl<'a> Proof<'a> {
                     .written_integer_operand()
                     .expect("integer choice sort");
                 let witness = match word {
-                    crate::kernel::MachineOperandView::Old(word) => word.clone().into(),
+                    crate::kernel::MachineOperandView::Old(word) => {
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            word.clone(),
+                        )
+                    }
                     crate::kernel::MachineOperandView::Shared(root) => {
                         crate::kernel::StoredMachineTerm::from_root(root.clone())
                             .expect("machine integer witness")

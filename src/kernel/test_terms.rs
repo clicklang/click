@@ -125,7 +125,8 @@ pub(crate) fn uint64_entry_read_bound_forms(
     crate::kernel::eval::record_read_access_width(&point, address, kind, 8);
     let read =
         crate::kernel::WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
-    let written = StoredMachineTerm::new(MachineIntegerType::UInt64, read.into_word());
+    let written =
+        StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, read.into_word());
     let descriptor =
         KernelTerm::scalar_read_descriptor(MachineIntegerType::UInt64, &point, address, kind)
             .expect("uint64 read descriptor");
@@ -717,4 +718,13 @@ impl<const SIGNED: bool> FromTestRoot for crate::kernel::RetainedWord64<SIGNED> 
 /// The `int32` root of an operand view, as a kernel query over roots reads it.
 pub(crate) fn int32_operand_root(operand: crate::kernel::MachineOperandView<'_>) -> KernelTerm {
     KernelTerm::retained_machine_operand(MachineIntegerType::Int32, operand)
+}
+
+/// The root at `format` of a compatibility word a remaining kernel API or
+/// fixture still produces. Each call site marks one such dependency.
+pub(crate) fn old_root(
+    format: MachineIntegerType,
+    word: &crate::kernel::OldMachineTerm,
+) -> KernelTerm {
+    KernelTerm::retained_machine_operand(format, crate::kernel::MachineOperandView::Old(word))
 }

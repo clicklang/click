@@ -68,7 +68,7 @@ fn merged_unit_consumption_is_flat_in_unrelated_resources() {
                 name: format!("unrelated-{index}"),
                 arguments: Vec::new().into(),
             },
-            OldMachineTerm::constant(1),
+            crate::kernel::StoredMachineTerm::from(1),
         )
     };
     let samples = [16_u32, 64, 256, 1024].map(|size| {
