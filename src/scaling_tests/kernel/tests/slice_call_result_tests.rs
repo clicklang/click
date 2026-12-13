@@ -47,7 +47,12 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             (slice, decided)
         });
         assert_eq!(
-            slice.shared().element_count_operand().unwrap().variable(),
+            slice
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap()
+                .variable(),
             Some(&variable.element_count())
         );
         assert_eq!(decided, Some(true));

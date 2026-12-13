@@ -274,7 +274,11 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
         arguments: vec![Term::ProgramValue(ProgramValue::Pointer(slice).into())],
     };
     let counted = requirement(data.clone().with_application_count(&application));
-    let literal = requirement(data.with_element_count(OldMachineTerm::uint64_constant(2)));
+    let literal = requirement(
+        data.with_element_count(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::uint64_constant(2),
+        )),
+    );
     assert!(proposition_mentions_integer_variable(&counted, accumulator));
     assert!(!proposition_mentions_integer_variable(
         &literal,

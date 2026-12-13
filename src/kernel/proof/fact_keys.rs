@@ -2629,7 +2629,11 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 None => None,
             },
             count: crate::kernel::PointerMetadataKey(
-                match pointer.shared().element_count_operand() {
+                match pointer
+                    .shared()
+                    .element_count_root()
+                    .map(crate::kernel::MachineOperandView::Shared)
+                {
                     Some(count) => Some(alpha_machine_key::<ALLOW_LOADS>(
                         count,
                         bindings,

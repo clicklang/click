@@ -8561,7 +8561,10 @@ fn collect_shared_pointer_bitvector_variables(
             true
         });
     }
-    if let Some(count) = pointer.element_count_operand() {
+    if let Some(count) = pointer
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
+    {
         collect_machine_term_variables(count, false, variables);
     }
 }

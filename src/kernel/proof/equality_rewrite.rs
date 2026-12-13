@@ -4639,7 +4639,7 @@ mod tests {
             .with_provenance(from.clone())
             .with_bounds(Some(SubobjectBounds::constant(from.clone(), 32)))
             .with_bounds_owner(Some(from.clone()))
-            .with_element_count(count);
+            .with_element_count(crate::kernel::MachineOperandView::Old(&count));
         let other = Pointer::new(
             Address::symbolic(Variable(982893)),
             ProgramType::Int32Pointer,
@@ -4727,7 +4727,9 @@ mod tests {
         let wide = |id, count| {
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
                 .with_provenance(Address::symbolic(Variable(id + 1)))
-                .with_element_count(OldMachineTerm::uint64_constant(count))
+                .with_element_count(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::uint64_constant(count),
+                ))
         };
         let left = wide(982881, 3);
         let right = wide(982883, 7);

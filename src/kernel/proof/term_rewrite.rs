@@ -2171,12 +2171,8 @@ fn collect_complete_pointer_carriers(pointer: &SharedPointer, variables: &mut Ca
             return;
         }
     }
-    match pointer.element_count_operand() {
-        Some(MachineOperandView::Old(count)) => collect_bitvector_carriers(count, variables),
-        Some(MachineOperandView::Shared(count)) => {
-            collect_numeric_carriers(std::slice::from_ref(count), variables)
-        }
-        None => {}
+    if let Some(count) = pointer.element_count_root() {
+        collect_numeric_carriers(std::slice::from_ref(count), variables);
     }
 }
 
@@ -2954,7 +2950,9 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
         // with a count, as each scalar's placeholder is its type's zero.
         ProgramValue::Pointer(pointer) if pointer.is_wide() => ProgramValue::Pointer(
             Pointer::new(exhausted_pointer(), pointer.as_ptr().program_type())
-                .with_element_count(OldMachineTerm::uint64_constant(0))
+                .with_element_count(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::uint64_constant(0),
+                ))
                 .with_type(pointer.program_type()),
         ),
         ProgramValue::Pointer(pointer) => {
@@ -6387,12 +6385,7 @@ impl<'a> TermRewrite<'a> {
                 }
                 // A wide pointer's count is rewritten at its shared root; a
                 // count stored in its written form is imported first.
-                let count = v.shared().element_count_operand().map(|count| match count {
-                    MachineOperandView::Shared(root) => root.clone(),
-                    MachineOperandView::Old(term) => {
-                        KernelTermImport::default().machine(MachineIntegerType::UInt64, term)
-                    }
-                });
+                let count = v.shared().element_count_root().cloned();
                 let count = count.and_then(|root| match self.shared_machine_operand(&root) {
                     Some(count) if count != root && self.refusal().is_none() => Some(count),
                     _ => {
@@ -13118,8 +13111,9 @@ mod tests {
         let addresses = [99841, 99842].map(|id| Address::symbolic(Variable(id)));
         let offsets = [99843, 99844].map(|id| AddressOffset::variable(Variable(id)));
         let pointers = [3, 4].map(|count| {
-            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
-                .with_element_count(OldMachineTerm::uint64_constant(count))
+            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer).with_element_count(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(count)),
+            )
         });
         for root in [
             KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
@@ -13473,7 +13467,9 @@ mod tests {
         let wide = |id, count| {
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
                 .with_provenance(Address::symbolic(Variable(id + 1)))
-                .with_element_count(OldMachineTerm::uint64_constant(count))
+                .with_element_count(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::uint64_constant(count),
+                ))
         };
         let from = wide(99821, 2);
         let to = wide(99823, 3);
@@ -13523,7 +13519,9 @@ mod tests {
         );
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
         let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Bits64);
-        let written = thin.clone().with_element_count(read.clone());
+        let written = thin
+            .clone()
+            .with_element_count(crate::kernel::MachineOperandView::Old(&read));
         let root = KernelTerm::shared_scalar_read_descriptor(
             MachineIntegerType::UInt64,
             &point,
@@ -16321,11 +16319,10 @@ mod pointer_integer_rewrite_tests {
             Address::symbolic(Variable(1_007_642)),
             ProgramType::UInt8Pointer,
         )
-        .with_element_count(OldMachineTerm::var(Variable(1_007_640)));
-        assert!(matches!(
-            pointer.shared().element_count_operand(),
-            Some(MachineOperandView::Old(_))
+        .with_element_count(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::var(Variable(1_007_640)),
         ));
+        assert!(pointer.shared().element_count_root().is_some());
         let value = ProgramValue::Pointer(pointer);
         let mut absent = TermRewrite::for_bits(&other, &replacement);
         assert_eq!(absent.value(&value), value);
@@ -16343,7 +16340,8 @@ mod pointer_integer_rewrite_tests {
         assert_eq!(
             result
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .and_then(|count| count.uint64_constant()),
             Some(5)
         );

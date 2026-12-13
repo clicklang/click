@@ -2688,7 +2688,7 @@ impl Pointer {
         };
         let data = Address::new(read.load().slice_data_base(), AddressOffset::constant(0));
         Self::new(data, element.thin_pointer_type())
-            .with_element_count(count)
+            .with_element_count(crate::kernel::MachineOperandView::Old(&count))
             .with_type(slice_type)
     }
 
@@ -2704,7 +2704,8 @@ impl Pointer {
         }
         let (point, cell, LoadKind::SliceCount) = self
             .shared()
-            .element_count_operand()?
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)?
             .written_read_parts()?
         else {
             return None;
@@ -2935,7 +2936,9 @@ impl Pointer {
     ) -> Option<Self> {
         let result = self.try_map_address_fields(map)?;
         Some(match self.written_element_count() {
-            Some(source) => result.with_replaced_element_count(count(source)?),
+            Some(source) => {
+                result.with_replaced_element_count(MachineOperandView::Old(&count(source)?))
+            }
             None => result,
         })
     }
@@ -2956,14 +2959,17 @@ impl Pointer {
         if unchanged {
             return self;
         }
-        self.with_replaced_element_count(mapped)
+        self.with_replaced_element_count(MachineOperandView::Old(&mapped))
     }
 
     /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.
     pub(in crate::kernel) fn metadata_operands(
         &self,
     ) -> impl Iterator<Item = MachineOperandView<'_>> {
-        self.shared().element_count_operand().into_iter()
+        self.shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .into_iter()
     }
 
     /// Re-spell physical addresses without changing the value's origin.

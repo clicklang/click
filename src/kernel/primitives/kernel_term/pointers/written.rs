@@ -32,13 +32,23 @@ pub(crate) struct MachineComponent {
 }
 
 impl MachineComponent {
-    fn element_count(count: OldMachineTerm) -> Self {
+    /// A `uint64` element count as given: a root is kept as the kernel
+    /// term, a pure application's written count as that application's
+    /// count root, and any other written word as written.
+    fn element_count(count: MachineOperandView<'_>) -> Self {
         match count {
-            OldMachineTerm::PureApplicationCount(application) => Self::kernel(
-                MachineIntegerType::UInt64,
-                KernelTerm::application_count(&application),
-            ),
-            other => Self::written(MachineIntegerType::UInt64, other),
+            MachineOperandView::Shared(root) => {
+                Self::kernel(MachineIntegerType::UInt64, root.clone())
+            }
+            MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
+                Self::kernel(
+                    MachineIntegerType::UInt64,
+                    KernelTerm::application_count(application),
+                )
+            }
+            MachineOperandView::Old(word) => {
+                Self::written(MachineIntegerType::UInt64, word.clone())
+            }
         }
     }
 
@@ -702,7 +712,10 @@ impl Pointer {
     }
 
     pub(crate) fn counted_application(&self) -> Option<&SharedPureApplication> {
-        self.shared().element_count_operand()?.counted_application()
+        self.shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)?
+            .counted_application()
     }
 
     /// A name for a slice must reproduce the written data and count arguments.
@@ -725,7 +738,7 @@ impl Pointer {
     /// term (`design/rust-slice-values.md`, "Construction"). Its type is the
     /// slice pointer type whose thin part has this pointer's type
     /// ([`widened_type`]): a `T *` becomes a pointer to `[T]`.
-    pub(crate) fn with_element_count(self, count: OldMachineTerm) -> Self {
+    pub(crate) fn with_element_count(self, count: MachineOperandView<'_>) -> Self {
         self.with_count_component(MachineComponent::element_count(count))
     }
 
@@ -777,7 +790,7 @@ impl Pointer {
 
     /// The same wide pointer with another element count, as a substitution
     /// maps it: the type, `[T]` or `str`, is kept.
-    pub(crate) fn with_replaced_element_count(self, count: OldMachineTerm) -> Self {
+    pub(crate) fn with_replaced_element_count(self, count: MachineOperandView<'_>) -> Self {
         self.replace_count_component(MachineComponent::element_count(count))
     }
 
@@ -928,20 +941,11 @@ fn borrowed_application_count(root: &KernelTerm) -> bool {
 }
 
 impl SharedPointer {
-    /// Borrow the count in an available representation without importing or exporting it.
-    pub(crate) fn element_count_operand(&self) -> Option<MachineOperandView<'_>> {
+    /// The count's `uint64` root: a written count is imported once, when
+    /// first read, by the component's importer.
+    pub(crate) fn element_count_root(&self) -> Option<&KernelTerm> {
         let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        if let Some(root) = count.kernel.get()
-            && borrowed_application_count(root)
-        {
-            return Some(MachineOperandView::Shared(root));
-        }
-        Some(match count.written.get() {
-            Some(Ok(term)) => MachineOperandView::Old(term),
-            _ => MachineOperandView::Shared(
-                count.kernel.get().expect("a pointer component has a term"),
-            ),
-        })
+        Some(count.kernel_term())
     }
 
     /// Borrow the count in the representation selected when it was stored.

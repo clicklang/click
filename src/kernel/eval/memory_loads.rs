@@ -5427,7 +5427,10 @@ fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValu
         });
     let stored = indexed
         .or_else(|| memory_shown_cell_value(point, cell, crate::kernel::WIDE_POINTER_BYTE_WIDTH))?;
-    stored.shared_pointer()?.element_count_operand()?;
+    stored
+        .shared_pointer()?
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)?;
     Some(stored)
 }
 
@@ -5455,7 +5458,10 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
         return None;
     }
     let stored = stored_slice_at(load.point(), load.cell())?;
-    let count = side.shared().element_count_operand()?;
+    let count = side
+        .shared()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)?;
     let source = if count.counted_application().is_some() {
         None
     } else {
@@ -5465,7 +5471,8 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
         && Some(source.as_ref())
             == read
                 .shared()
-                .element_count_operand()?
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)?
                 .read_source()
                 .as_deref()
     {
@@ -5478,9 +5485,9 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
     };
     let resolved = with_read_over_write_operand(source.as_ref(), |operand| {
         Some(match operand {
-            MachineOperandView::Old(word) => {
-                combined.clone().with_replaced_element_count(word.clone())
-            }
+            MachineOperandView::Old(word) => combined
+                .clone()
+                .with_replaced_element_count(crate::kernel::MachineOperandView::Old(&word)),
             MachineOperandView::Shared(root) => {
                 combined.clone().with_replaced_typed_count(root.clone())
             }
@@ -13966,7 +13973,9 @@ mod pointer_read_value_definition_tests {
         );
         let slice_type = data
             .clone()
-            .with_element_count(OldMachineTerm::uint64_constant(0))
+            .with_element_count(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::uint64_constant(0),
+            ))
             .program_type();
         let counted =
             KernelTerm::shared_pointer_value(data.shared().with_element_count(count.clone()));
@@ -13985,10 +13994,8 @@ mod pointer_read_value_definition_tests {
         let replacements = [
             read.clone().with_replaced_typed_count(count.clone()),
             read.clone()
-                .with_replaced_element_count(OldMachineTerm::read_named(
-                    point,
-                    count_cell.clone(),
-                    LoadKind::SliceCount,
+                .with_replaced_element_count(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::read_named(point, count_cell.clone(), LoadKind::SliceCount),
                 )),
         ];
         let exports = KernelTermExport::machine_export_count();
@@ -14007,15 +14014,20 @@ mod pointer_read_value_definition_tests {
         let whole = slice_read_side_over_write_value(&read).unwrap();
         assert_eq!(whole.as_ptr(), data);
         assert_eq!(whole.len(), Some(&stored_count));
-        let sibling = state.clone().with_memory(state.memory().clone().store(
-            count_cell.clone(),
-            ProgramValue::Pointer(data.with_element_count(OldMachineTerm::uint64_constant(9))),
-        ));
-        let sibling_count = read.with_replaced_element_count(OldMachineTerm::read_named(
-            sibling.program_point(),
-            count_cell,
-            LoadKind::SliceCount,
-        ));
+        let sibling =
+            state.clone().with_memory(state.memory().clone().store(
+                count_cell.clone(),
+                ProgramValue::Pointer(data.with_element_count(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(9)),
+                )),
+            ));
+        let sibling_count = read.with_replaced_element_count(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+                sibling.program_point(),
+                count_cell,
+                LoadKind::SliceCount,
+            )),
+        );
         let resolved = slice_read_side_over_write_value(&sibling_count).unwrap();
         assert_eq!(
             resolved.len(),

@@ -330,7 +330,11 @@ impl ExecutionValue {
     /// The defining cell of an undisplaced pointer read at an outcome boundary.
     pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
         let pointer = self.shared_pointer()?;
-        if pointer.element_count_operand().is_some() {
+        if pointer
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .is_some()
+        {
             return None;
         }
         if let Some(KernelTermNode::PointerRead { point, address, .. }) =

@@ -3480,7 +3480,10 @@ impl Printer<'_> {
                 named,
             ));
         }
-        let count = slice.shared().element_count_operand()?;
+        let count = slice
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)?;
         let thin = slice.as_ptr();
         let address = thin.address();
         if matches!(address.offset.view(), OffsetView::Constant(0)) {
@@ -5166,9 +5169,13 @@ fn counted_slice_name(
             crate::kernel::ProgramExpression::Value(value)
                 if let Some(held) = value.value().pointer()
                     && held.is_wide()
-                    && held.shared().element_count_operand().is_some_and(|word| {
-                        word.written_input_view().variable() == Some(&count)
-                    })
+                    && held
+                        .shared()
+                        .element_count_root()
+                        .map(crate::kernel::MachineOperandView::Shared)
+                        .is_some_and(|word| {
+                            word.written_input_view().variable() == Some(&count)
+                        })
                     && name.name().len() <= 256 =>
             {
                 let crate::kernel::ProgramType::SlicePointer(element) = held.program_type() else {

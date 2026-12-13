@@ -65,12 +65,12 @@ impl PointerStorageKey {
                     e.width().scalar_storage_key(),
                 )
             }),
-            count: crate::kernel::PointerMetadataKey(value.shared().element_count_operand().map(
-                |count| match count {
-                    crate::kernel::MachineOperandView::Old(word) => ScalarStorageKey::native(word),
-                    crate::kernel::MachineOperandView::Shared(root) => root.scalar_storage_key(),
-                },
-            )),
+            count: crate::kernel::PointerMetadataKey(
+                value
+                    .shared()
+                    .element_count_root()
+                    .map(crate::kernel::KernelTerm::scalar_storage_key),
+            ),
         })
     }
     pub(super) fn shared(value: &SharedPointer) -> Self {

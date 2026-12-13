@@ -195,7 +195,9 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
         );
         let stored = data
             .clone()
-            .with_element_count(OldMachineTerm::uint64_constant(7));
+            .with_element_count(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::uint64_constant(7),
+            ));
         let memory = SymbolicMemory::new()
             .with_block(
                 "slice_data_read_cell",

@@ -80,7 +80,10 @@ fn visit_equality_inputs(root: &KernelTerm, mut visit: impl FnMut(EqualityInput<
         }),
         _ if let Some(value) = root.pointer_payload() => {
             visit_components(value.addresses(), &mut address_component);
-            if let Some(count) = value.element_count_operand() {
+            if let Some(count) = value
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+            {
                 visit(EqualityInput::Count(count));
             }
         }
@@ -92,7 +95,8 @@ fn visit_equality_inputs(root: &KernelTerm, mut visit: impl FnMut(EqualityInput<
             for count in pair
                 .arguments()
                 .iter()
-                .filter_map(SharedPointer::element_count_operand)
+                .filter_map(SharedPointer::element_count_root)
+                .map(crate::kernel::MachineOperandView::Shared)
             {
                 if checked_collection_checkpoint() {
                     return;

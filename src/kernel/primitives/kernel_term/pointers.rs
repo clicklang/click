@@ -937,7 +937,10 @@ mod tests {
     #[test]
     fn wide_pointer_identity_adds_the_element_count() {
         let thin = element_source();
-        let wide = |id| thin.clone().with_element_count(count(id));
+        let wide = |id| {
+            thin.clone()
+                .with_element_count(crate::kernel::MachineOperandView::Old(&count(id)))
+        };
         let (a, same, b) = (wide(1000102), wide(1000102), wide(1000103));
         assert_eq!(a, same);
         assert_eq!(hash_of(&a), hash_of(&same));
@@ -973,7 +976,9 @@ mod tests {
             .map(|call| thin.clone().with_application_count(call));
         let words = calls.map(OldMachineTerm::PureApplicationCount);
         let variable = count(1000104);
-        let scalar = thin.clone().with_element_count(variable.clone());
+        let scalar = thin
+            .clone()
+            .with_element_count(crate::kernel::MachineOperandView::Old(&variable));
         let exports = KernelTermExport::machine_export_count();
         for (slice, word) in slices.iter().zip(&words) {
             let metadata = slice.metadata().unwrap();
@@ -997,9 +1002,15 @@ mod tests {
     fn wide_pointer_components_read_in_place() {
         let _session = crate::kernel::VerificationSession::enter();
         let thin = element_source();
-        let wide = thin.clone().with_element_count(count(1000104));
+        let wide = thin
+            .clone()
+            .with_element_count(crate::kernel::MachineOperandView::Old(&count(1000104)));
         assert_eq!(
-            wide.shared().element_count_operand().unwrap().variable(),
+            wide.shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap()
+                .variable(),
             Some(&Variable(1000104))
         );
         assert_eq!(
@@ -1057,8 +1068,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "a wide pointer is built from a thin pointer")]
     fn a_wide_pointer_is_not_widened_again() {
-        let wide = element_source().with_element_count(count(1000106));
-        let _ = wide.with_element_count(count(1000107));
+        let wide = element_source()
+            .with_element_count(crate::kernel::MachineOperandView::Old(&count(1000106)));
+        let _ = wide.with_element_count(crate::kernel::MachineOperandView::Old(&count(1000107)));
     }
 
     /// Substitution and variable collection reach the count term, through
@@ -1067,7 +1079,8 @@ mod tests {
     fn substitution_and_collection_reach_the_element_count() {
         let _session = crate::kernel::VerificationSession::enter();
         let (from, to) = (Variable(1000110), Variable(1000111));
-        let wide = element_source().with_element_count(count(from.0));
+        let wide = element_source()
+            .with_element_count(crate::kernel::MachineOperandView::Old(&count(from.0)));
         let substituted = wide.map_pointers(Address::clone, |term| {
             crate::kernel::reasoning::substitute_bitvector_variable(
                 term,
@@ -1080,7 +1093,8 @@ mod tests {
         assert_eq!(
             substituted
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .unwrap()
                 .variable(),
             Some(&Variable(to.0))
@@ -1109,7 +1123,8 @@ mod tests {
         assert_eq!(
             respelled
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .unwrap()
                 .variable(),
             Some(&Variable(to.0))

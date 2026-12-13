@@ -6,7 +6,9 @@ fn subslice(length: u64) -> Pointer {
     else {
         unreachable!("a typed pointer is a pointer")
     };
-    data.with_element_count(OldMachineTerm::uint64_constant(length))
+    data.with_element_count(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::uint64_constant(length),
+    ))
 }
 
 /// Naming a subslice where it is constructed, and spelling it, are one
