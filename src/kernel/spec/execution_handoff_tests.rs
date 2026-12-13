@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms as roots;
 
 fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
     evaluate_resource_child_argument_paths(
@@ -288,57 +289,59 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
 #[test]
 fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
     let _session = crate::kernel::VerificationSession::enter();
-    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
+    use crate::kernel::{KernelTerm, RetainedBool, StoredConditionTerm};
+    // A written word other than a cast is retained as its root seen at
+    // `uint8`; a cast keeps its own destination.
+    let byte = |root: &KernelTerm| {
+        RetainedBool::from_test_root(KernelTerm::written_machine_operand_view(
+            MachineIntegerType::UInt8,
+            crate::kernel::MachineOperandView::Shared(root),
+        ))
+    };
+    let literal = |format, bits| byte(&roots::machine_literal(format, bits));
+    let cast = |format, condition: StoredConditionTerm| {
+        RetainedBool::from_test_root(
+            KernelTerm::bool_cast(format, condition.kernel_operand()).expect("Boolean cast"),
+        )
+    };
+    let condition = StoredConditionTerm::variable(Variable(999991));
     let cases = [
+        (literal(MachineIntegerType::UInt8, 0), true),
+        (literal(MachineIntegerType::UInt8, 1), true),
+        (cast(MachineIntegerType::UInt8, condition), true),
+        (literal(MachineIntegerType::UInt8, 2), false),
+        (literal(MachineIntegerType::UInt32, 1), false),
         (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
-            true,
-        ),
-        (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-            true,
-        ),
-        (
-            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
-            true,
-        ),
-        (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            byte(&roots::machine_variable(
+                MachineIntegerType::UInt8,
+                Variable(999992),
+            )),
             false,
         ),
         (
-            OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
-            false,
-        ),
-        (OldMachineTerm::var(Variable(999992)), false),
-        (
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: crate::kernel::StoredConditionTerm::constant(true),
-            },
+            cast(
+                MachineIntegerType::UInt8,
+                StoredConditionTerm::constant(true),
+            ),
             false,
         ),
         (
-            OldMachineTerm::bool_cast_stored(
+            cast(
                 MachineIntegerType::UInt32,
-                crate::kernel::StoredConditionTerm::variable(Variable(999993)),
+                StoredConditionTerm::variable(Variable(999993)),
             ),
             false,
         ),
     ];
-    for (word, logical) in cases {
+    for (bits, logical) in cases {
         // The C evaluator rejects malformed Bool values before this handoff.
         // Specification payloads must still preserve those exact carriers.
-        let valid_c_value = word.bool_constant_value().is_some()
-            || matches!(
-                &word,
-                OldMachineTerm::RetainedVariable(_)
-                    | OldMachineTerm::BoolCast {
-                        to: MachineIntegerType::UInt8,
-                        ..
-                    }
-            );
-        let value = ProgramValue::from_written_bool(word);
+        let valid_c_value = bits.bool_constant_value().is_some()
+            || bits.written_variable().is_some()
+            || bits
+                .cast_operand()
+                .is_some_and(|(format, _)| format == MachineIntegerType::UInt8);
+        let value = ProgramValue::Bool(bits);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
             expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
@@ -973,7 +976,9 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     for value in [
         ProgramValue::Void,
         ProgramValue::Pointer(pointer),
-        ProgramValue::from_written_bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+        ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(
+            roots::machine_literal(MachineIntegerType::UInt8, 2),
+        )),
     ] {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),
@@ -1027,7 +1032,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
+    let pointer = ProgramValue::Int32(crate::kernel::RetainedInt32::variable(variable));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",
@@ -1121,32 +1126,27 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
 #[test]
 fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
     let _session = crate::kernel::VerificationSession::enter();
-    let variable = OldMachineTerm::var(Variable(992185));
-    let uint8 = |bits| {
-        OldMachineTerm::machine_constant(crate::kernel::MachineIntegerConstant::from_term_bits(
-            MachineIntegerType::UInt8.format(),
-            bits,
-        ))
-    };
+    let variable = |format| roots::machine_variable(format, Variable(992185));
+    let uint8 = |bits| roots::machine_literal(MachineIntegerType::UInt8, bits);
     for (format, left, right, logical, checked) in [
         (
             MachineIntegerType::Int32,
-            OldMachineTerm::constant(1),
-            OldMachineTerm::constant(2),
+            roots::machine_literal(MachineIntegerType::Int32, 1),
+            roots::machine_literal(MachineIntegerType::Int32, 2),
             (true, true),
             (false, true),
         ),
         (
             MachineIntegerType::Int64,
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::uint64_constant(2),
+            roots::machine_literal(MachineIntegerType::Int64, 1),
+            roots::machine_literal(MachineIntegerType::UInt64, 2),
             (true, false),
             (true, false),
         ),
         (
             MachineIntegerType::UInt32,
-            variable.clone(),
-            variable.clone(),
+            variable(MachineIntegerType::UInt32),
+            variable(MachineIntegerType::UInt32),
             (true, false),
             (true, false),
         ),
@@ -1154,8 +1154,8 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         // lowering, decides them. Other narrow guards are not retained.
         (
             MachineIntegerType::Int16,
-            variable.clone(),
-            variable.clone(),
+            variable(MachineIntegerType::Int16),
+            variable(MachineIntegerType::Int16),
             (false, false),
             (false, false),
         ),
@@ -1168,16 +1168,16 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         ),
         (
             MachineIntegerType::UInt8,
-            variable,
+            variable(MachineIntegerType::UInt8),
             uint8(0),
             (false, false),
             (false, false),
         ),
     ] {
-        let guard = StoredConditionTerm::from_written_machine_comparison(
+        let guard = StoredConditionTerm::written_machine_comparison(
             format,
             crate::kernel::CompareRelation::Equal,
-            [&left, &right],
+            [&left, &right].map(crate::kernel::MachineOperandView::Shared),
         );
         assert_eq!(spec_if_comparison_retention(&guard, false), logical);
         assert_eq!(spec_if_comparison_retention(&guard, true), checked);
