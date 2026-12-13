@@ -3188,10 +3188,9 @@ fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> Kerne
             carrier,
             &SharedPureApplication::intern_carried(name, arguments, declared),
         ),
-        read @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
-            carrier,
-            WrittenMachineRead::from_word(read).expect("matched read"),
-        ),
+        ref read @ OldMachineTerm::MemoryLoad(..) => {
+            KernelTermImport::default().machine(carrier, read)
+        }
         OldMachineTerm::IntegerToMachine { value, destination } => {
             KernelTerm::integer_to_machine(destination, value.root().clone())
                 .expect("Integer conversion operand")
