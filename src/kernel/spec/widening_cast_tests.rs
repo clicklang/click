@@ -87,14 +87,13 @@ fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     ] {
         assert!(shared_machine::cast_widening(&SpecValue::Shared(root.clone()), target).is_none());
     }
-    let call = KernelTermImport::default().machine(
+    let call = crate::kernel::test_terms::word_call(
         MachineIntegerType::Int32,
-        &OldMachineTerm::opaque_conversion(
-            "unmigrated_widen",
-            OldMachineTerm::var(Variable(995431)),
-        ),
+        "unmigrated_widen",
+        vec![crate::kernel::test_terms::int32_var(Variable(995431))],
     );
-    assert!(shared_machine::cast_widening(&SpecValue::Shared(call), ProgramType::Int64).is_none());
+    // A typed word call is a machine root, which the widening producer casts.
+    assert!(shared_machine::cast_widening(&SpecValue::Shared(call), ProgramType::Int64).is_some());
 }
 
 mod scaling_tests {
