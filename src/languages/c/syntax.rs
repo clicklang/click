@@ -7061,6 +7061,19 @@ fn field_expression(
 }
 
 fn contains_aggregate_value(expression: &CExpression) -> bool {
+    contains_aggregate_where(expression, &|_| false)
+}
+
+fn contains_aggregate_where(
+    expression: &CExpression,
+    contextual: &impl Fn(&CExpression) -> bool,
+) -> bool {
+    let contains = |child: &CExpression| contains_aggregate_where(child, contextual);
+    // An aggregate ternary already has aggregate branches. Looking up
+    // its result type here would recursively inspect those branches twice.
+    if !matches!(expression, CExpression::Ternary { .. }) && contextual(expression) {
+        return true;
+    }
     match expression {
         CExpression::VariableArguments(_) => false,
         CExpression::ScalarUpdate { .. } => false,
@@ -7095,27 +7108,22 @@ fn contains_aggregate_value(expression: &CExpression) -> bool {
         | CExpression::Load(expression, _)
         | CExpression::CheckedArrayIndex {
             index: expression, ..
-        } => contains_aggregate_value(expression),
-        CExpression::SequentialRead { target, .. } => contains_aggregate_value(target),
-        CExpression::SequentialWrite { target, value, .. } => {
-            contains_aggregate_value(target) || contains_aggregate_value(value)
-        }
+        } => contains(expression),
+        CExpression::SequentialRead { target, .. } => contains(target),
+        CExpression::SequentialWrite { target, value, .. } => contains(target) || contains(value),
         CExpression::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            contains_aggregate_value(condition)
-                || contains_aggregate_value(then_branch)
-                || contains_aggregate_value(else_branch)
-        }
+        } => contains(condition) || contains(then_branch) || contains(else_branch),
+        // The enclosing statement expression carries its own type. Only
+        // structural aggregate forms count inside its final value.
         CExpression::StatementExpression { value, .. } => contains_aggregate_value(value),
         CExpression::Assignment { target, value, .. } => {
-            target.pointer().is_some_and(contains_aggregate_value)
-                || contains_aggregate_value(value)
+            target.pointer().is_some_and(contains) || contains(value)
         }
         crate::languages::c::syntax::binary_c_expression!(left, right) => {
-            contains_aggregate_value(left) || contains_aggregate_value(right)
+            contains(left) || contains(right)
         }
         CExpression::StringLiteral(_)
         | CExpression::Void
@@ -14800,81 +14808,9 @@ impl Parser {
     }
 
     fn expression_contains_aggregate(&self, expression: &CExpression) -> bool {
-        if contains_aggregate_value(expression) || self.aggregate_struct_name(expression).is_some()
-        {
-            return true;
-        }
-        match expression {
-            CExpression::VariableArguments(_) => false,
-            CExpression::ScalarUpdate { .. } => false,
-            CExpression::BuiltinConstantP { .. }
-            | CExpression::Call { .. }
-            | CExpression::IndirectCall { .. }
-            | CExpression::StatementExpression { .. }
-            | CExpression::AddressOf(_)
-            | CExpression::StringLiteral(_)
-            | CExpression::Void
-            | CExpression::Variable(_)
-            | CExpression::StepResult { .. }
-            | CExpression::FunctionAddress(_)
-            | CExpression::Int32Literal(_)
-            | CExpression::UInt8Literal(_)
-            | CExpression::UInt32Literal(_)
-            | CExpression::Int64Literal(_)
-            | CExpression::UInt64Literal(_)
-            | CExpression::Float32Literal(_)
-            | CExpression::Float64Literal(_)
-            | CExpression::SizeOfStruct { .. }
-            | CExpression::SizeOfUnion { .. }
-            | CExpression::SizeOfType { .. }
-            | CExpression::AggregateAddress { .. }
-            | CExpression::UnionAddress { .. }
-            | CExpression::UnionField { .. } => false,
-            CExpression::SequentialRead { target, .. } => {
-                self.expression_contains_aggregate(target)
-            }
-            CExpression::SequentialWrite { target, value, .. } => {
-                self.expression_contains_aggregate(target)
-                    || self.expression_contains_aggregate(value)
-            }
-            CExpression::Assignment { target, value, .. } => {
-                target
-                    .pointer()
-                    .is_some_and(|pointer| self.expression_contains_aggregate(pointer))
-                    || self.expression_contains_aggregate(value)
-            }
-            CExpression::Cast { expression, .. }
-            | CExpression::FloatNegate(expression)
-            | CExpression::FloatClassification { expression, .. }
-            | CExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | CExpression::Not(expression)
-            | CExpression::BitwiseNot(expression)
-            | CExpression::Load(expression, _) => self.expression_contains_aggregate(expression),
-            CExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.expression_contains_aggregate(condition)
-                    || self.expression_contains_aggregate(then_branch)
-                    || self.expression_contains_aggregate(else_branch)
-            }
-            CExpression::Field { .. } => false,
-            CExpression::CheckedArrayIndex { index, .. } => {
-                self.expression_contains_aggregate(index)
-            }
-            crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                self.expression_contains_aggregate(left)
-                    || self.expression_contains_aggregate(right)
-            }
-        }
+        contains_aggregate_where(expression, &|expr| {
+            self.aggregate_struct_name(expr).is_some()
+        })
     }
 
     fn string_literal_expression(&mut self, bytes: Vec<u8>) -> CExpression {
