@@ -300,45 +300,51 @@ impl StoredConditionTerm {
         (comparison_format, bound)
     }
 
+    /// The signed left shift `left << count` at `format` keeps its value:
+    /// `left <= MAX >> (count & (bits - 1))`, read as the count is written.
     pub(crate) fn signed_shift_result_fits(
         format: MachineIntegerType,
-        left: OldMachineTerm,
-        count: OldMachineTerm,
+        left: MachineOperandView<'_>,
+        count: MachineOperandView<'_>,
         unsigned_count: bool,
     ) -> StoredConditionTerm {
         if matches!(left.written_literal_bits(), Some((_, 0))) {
             return StoredConditionTerm::constant(true);
         }
         if unsigned_count {
-            return Self::signed_shift_result_fits_views(
-                format,
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&count),
-                true,
-            );
+            return Self::signed_shift_result_fits_views(format, left, count, true);
         }
-        let constant = |n: u64| {
-            crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                .expect("shift bound fits")
-        };
+        let constant = |n: u64| KernelTerm::machine_word(format, u128::from(n));
         let bits = format.format().bits();
-        let masked = OldMachineTerm::machine_binary(
+        let mask = constant((bits - 1).into());
+        let masked = KernelTerm::machine_binary_folded(
             format,
             MachineBinaryOp::BitwiseAnd,
-            count,
-            constant((bits - 1).into()),
+            [count, MachineOperandView::Shared(&mask)],
         );
-        let bound = OldMachineTerm::machine_binary(
+        let maximum = constant(if bits == 32 {
+            i32::MAX as u64
+        } else {
+            i64::MAX as u64
+        });
+        let bound = KernelTerm::machine_binary_folded(
             format,
             MachineBinaryOp::ShiftRight,
-            constant(if bits == 32 {
-                i32::MAX as u64
-            } else {
-                i64::MAX as u64
-            }),
-            masked,
+            [
+                MachineOperandView::Shared(&maximum),
+                MachineOperandView::Shared(&masked),
+            ],
         );
-        StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, left, bound)
+        let bound = MachineOperandView::Shared(&bound);
+        if bits == 32 {
+            StoredConditionTerm::word32_compare_views(
+                format,
+                CompareRelation::LessEqual,
+                [left, bound],
+            )
+        } else {
+            StoredConditionTerm::signed_word64_order_views(CompareRelation::LessEqual, left, bound)
+        }
     }
 }
 

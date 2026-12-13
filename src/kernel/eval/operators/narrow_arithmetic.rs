@@ -26,14 +26,14 @@ pub(in crate::kernel) fn is_narrow_format(format: MachineIntegerType) -> bool {
 pub(in crate::kernel) fn narrow_operand(
     format: MachineIntegerType,
     value: &ProgramValue,
-) -> Option<OldMachineTerm> {
+) -> Option<KernelTerm> {
     match value {
         ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_) => {
             let (source, operand) = value.written_integer_operand()?;
-            (source == format).then(|| operand.written_predicate_operand().into_owned())
+            (source == format).then(|| KernelTerm::written_machine_operand_view(format, operand))
         }
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
@@ -41,8 +41,12 @@ pub(in crate::kernel) fn narrow_operand(
         {
             let value = num_bigint::BigInt::from(constant_u32(*bits) as i32);
             let (low, high) = format.format().bounds();
-            (value >= low && value <= high)
-                .then(|| OldMachineTerm::narrow_constant(format, u128::from(constant_u32(*bits))))
+            (value >= low && value <= high).then(|| {
+                KernelTerm::machine_word(
+                    format,
+                    u128::from(constant_u32(*bits)) & format.format().mask(),
+                )
+            })
         }
         _ => None,
     }
@@ -97,16 +101,30 @@ pub(in crate::kernel) fn apply_rust_narrow_signed_division(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    use crate::kernel::machine_integer::conversion;
+    let convert = |root: &KernelTerm, destination| {
+        crate::kernel::spec::execution_machine_cast(
+            &ExecutionValue::Shared(root.clone()),
+            destination,
+            crate::kernel::IntegerCastMode::CConversion,
+        )
+    };
     let (Some(left), Some(right)) = (
         narrow_operand(format, &left),
         narrow_operand(format, &right),
     ) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
-    let safe = Proposition::signed_division_exclusion(format, &left, &right);
-    let widen = |operand| conversion::convert_term(format, MachineIntegerType::Int32, operand);
-    let (left, right) = (widen(left), widen(right));
+    let safe = Proposition::signed_division_exclusion_views(
+        format,
+        MachineOperandView::Shared(&left),
+        MachineOperandView::Shared(&right),
+    );
+    let (Some(left), Some(right)) = (
+        convert(&left, MachineIntegerType::Int32),
+        convert(&right, MachineIntegerType::Int32),
+    ) else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
     let (mut paths, label) = match op {
         MachineBinaryOp::Divide => (
             apply_program_int32_divide(left, right, facts, obligations, assumptions),
@@ -127,14 +145,8 @@ pub(in crate::kernel) fn apply_rust_narrow_signed_division(
                 .with_statement_entry_required(true)
                 .with_context(label),
         );
-        let result = format
-            .value_from_term(conversion::convert_term(
-                MachineIntegerType::Int32,
-                format,
-                MachineOperandView::Shared(term.operand_root())
-                    .written_predicate_operand()
-                    .into_owned(),
-            ))
+        let result = convert(term.operand_root(), format)
+            .and_then(|root| ProgramValue::from_narrow_root(&root))
             .expect("checked narrow division carrier");
         path.facts.extend(
             super::super::expression::checked_narrowing_identity(source, &result)
