@@ -599,6 +599,22 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}\n{expanded}", e.message()));
     }
     #[test]
+    fn pointer_offsets_close_rewritten_numeric_object_address_equality() {
+        let source = r#"
+theorem rewritten_pointer_add_associate(p: uint8*, q: uint8*, i: uint64, j: uint64) {
+    requires q == p + i;
+    requires i <= 100u64;
+    requires j <= 100u64;
+    ensures q + j == p + (i + j) by {
+        rewrite(q, p + i);
+        deduce(i <= 100u64, j <= 100u64);
+    }
+}
+"#;
+        replay(source);
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: scalar pointer offset laws and strict expansion replay"]
     fn pointer_offsets_expand_without_normalize() {
