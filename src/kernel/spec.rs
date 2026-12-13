@@ -11886,33 +11886,14 @@ pub(super) fn pointer_comparison_proposition(
         | ComparisonOperator::GreaterEqual
             if left.base == right.base =>
         {
-<<<<<<< HEAD
-            let left = byte_offset_from_pointer_offset(&left.offset)?;
-            let right = byte_offset_from_pointer_offset(&right.offset)?;
-            // TODO(M5-delete): byte_offset_from_pointer_offset returns the old word.
+            let left =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&left.offset)?;
+            let right =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&right.offset)?;
             (
-                pointer_order_condition(
-                    MachineOperandView::Old(&left),
-                    MachineOperandView::Old(&right),
-                    operator,
-                ),
+                pointer_order_condition(left.operand_view(), right.operand_view(), operator),
                 true,
             )
-=======
-            // TODO(M5-delete): A — `pointer_order_condition` takes written words.
-            let byte_offset = |offset: &crate::kernel::AddressOffset| {
-                if let crate::kernel::OffsetView::Constant(bytes) = offset.view() {
-                    return i32::try_from(bytes)
-                        .ok()
-                        .map(|bytes| OldMachineTerm::constant(bytes as u32));
-                }
-                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
-                    .map(|index| index.structural_value().clone())
-            };
-            let left = byte_offset(&left.offset)?;
-            let right = byte_offset(&right.offset)?;
-            (pointer_order_condition(left, right, operator), true)
->>>>>>> f44f70ff (Remove path-fact written-word index bridges)
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessEqual

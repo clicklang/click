@@ -4159,7 +4159,7 @@ fn check_named_authority_import(arity: Option<usize>) {
             .import_opaque_population_inputs(&authority)
             .is_err()
     );
-    let doubled = ResourceFact::own_quantity_stored(
+    let doubled = ResourceFact::own_quantity(
         Resource::PopulationAuthority(description.clone()),
         count_word(2),
     );

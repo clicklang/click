@@ -28,16 +28,9 @@ pub(super) use path_facts::{
     add_required_proof_obligation_without_search, append_required_proof_obligations,
     append_required_proof_obligations_under_path_context,
     append_required_proof_obligations_without_search, assumptions_with_path_context,
-<<<<<<< HEAD
-    assumptions_with_propositions, byte_offset_from_pointer_offset,
-    common_pointer_offset_element_width, decide_stored_with_facts, decide_with_facts,
-    disprove_builtin_prop, element_count_from_byte_operand, element_count_from_bytes,
-    element_index_from_offset, memory_effect_execution_facts, memory_range_still_available,
-=======
     assumptions_with_propositions, common_pointer_offset_element_width, decide_stored_with_facts,
     decide_with_facts, disprove_builtin_prop, element_count_from_byte_operand,
     memory_effect_execution_facts, memory_range_still_available,
->>>>>>> f44f70ff (Remove path-fact written-word index bridges)
     merge_execution_pure_facts_and_obligations, merge_execution_pure_facts_and_obligations_under,
     merge_facts, merge_obligations, merge_prepared_execution_path, public_execution_pure_facts,
     required_obligation_is_exactly_discharged, scaled_element_offset,

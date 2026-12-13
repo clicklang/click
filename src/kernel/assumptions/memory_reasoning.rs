@@ -149,7 +149,6 @@ pub(in crate::kernel) fn frame_composite_definitions()
 
 use crate::kernel::scaled_span_element_width;
 
-
 /// A term as a base plus a constant shift, peeling the additive and
 /// subtractive constants a range endpoint is written with. `hi - 1` is `hi`
 /// shifted by `-1`; anything else is itself shifted by `0`. One level, no
