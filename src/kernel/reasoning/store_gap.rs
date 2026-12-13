@@ -356,7 +356,7 @@ mod tests {
         vec![
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
-                crate::kernel::test_terms::conditions::int32_equal(
+                crate::kernel::test_terms::root_condition::int32_equal(
                     index.clone(),
                     crate::kernel::test_terms::int32_literal(2),
                 ),
@@ -364,21 +364,21 @@ mod tests {
             ),
             PureFactContext::new()
                 .assume_condition_field(
-                    crate::kernel::test_terms::conditions::signed_less_equal(
+                    crate::kernel::test_terms::root_condition::signed_less_equal(
                         crate::kernel::test_terms::int32_literal(0),
                         index.clone(),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    crate::kernel::test_terms::conditions::signed_less_than(
+                    crate::kernel::test_terms::root_condition::signed_less_than(
                         index,
                         crate::kernel::test_terms::int32_literal(3),
                     ),
                     true,
                 ),
             PureFactContext::new().assume_condition_field(
-                crate::kernel::test_terms::conditions::int32_equal(
+                crate::kernel::test_terms::root_condition::int32_equal(
                     variable(900),
                     crate::kernel::test_terms::int32_literal(1),
                 ),
