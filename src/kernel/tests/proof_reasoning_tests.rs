@@ -8179,14 +8179,11 @@ fn universal_consequents_ignore_unrelated_propositions() {
                         root_condition::signed_less_than(query.0.clone(), int32_literal(0)),
                         true,
                     ),
-                    &old_word(&query.0),
-                    &old_word(&query.1),
+                    MachineOperandView::Shared(&query.0),
+                    MachineOperandView::Shared(&query.1),
                 )
             });
-            assert_eq!(
-                selected,
-                Some((old_word(&int32_var(Variable(94_001))), true))
-            );
+            assert_eq!(selected, Some((stored(int32_var(Variable(94_001))), true)));
             work
         })
         .collect::<Vec<_>>();
@@ -8248,8 +8245,8 @@ fn universal_instantiation_ignores_universals_of_other_shapes() {
                             crate::kernel::StoredConditionTerm::constant(true),
                             true,
                         ),
-                        &old_word(&cell),
-                        &old_word(&int32_literal(7)),
+                        MachineOperandView::Shared(&cell),
+                        MachineOperandView::Shared(&int32_literal(7)),
                     )
                     .is_some()
                     || assumptions
@@ -8484,17 +8481,17 @@ fn selected_universal_equality_keeps_bounds_orientation_and_branch_context() {
         facts.selected_universal_equality_value(
             query_bound,
             bounds(query_bound, lower),
-            &old_word(&cell(query_bound)),
-            &old_word(&int32_literal(expected)),
+            MachineOperandView::Shared(&cell(query_bound)),
+            MachineOperandView::Shared(&int32_literal(expected)),
         )
     };
     assert_eq!(
         select(&branch, 0, 7),
-        Some((old_word(&int32_literal(7)), true))
+        Some((stored(int32_literal(7)), true))
     );
     assert_eq!(
         select(&branch, 0, 8),
-        Some((old_word(&int32_literal(7)), true))
+        Some((stored(int32_literal(7)), true))
     );
     assert_eq!(
         select(&branch, 1, 7),
@@ -8505,6 +8502,6 @@ fn selected_universal_equality_keeps_bounds_orientation_and_branch_context() {
     let negative = parent.assume_proposition(source(false));
     assert_eq!(
         select(&negative, 0, 7),
-        Some((old_word(&int32_literal(7)), false))
+        Some((stored(int32_literal(7)), false))
     );
 }
