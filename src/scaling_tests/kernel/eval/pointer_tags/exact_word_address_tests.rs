@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, int32_literal, uint64_literal, root_condition, legacy_cast, binary_root};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 #[test]
@@ -11,8 +12,8 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(960010));
     let class = CAccessClass::Scalar(CScalarClass::Int);
-    let word = OldMachineTerm::var(Variable(960011));
-    let premise = StoredConditionTerm::uint64_equal(
+    let word = int32_var(Variable(960011));
+    let premise = root_condition::uint64_equal(
         word.clone(),
         OldMachineTerm::object_pointer_address(pointer.clone(), Some(class.clone())),
     );
@@ -21,9 +22,9 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
         let mut context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(970000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                root_condition::uint64_equal(
+                    int32_var(Variable(970000 + index)),
+                    uint64_literal(index),
                 ),
                 true,
             );
@@ -57,14 +58,14 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
 fn compound_word_address_lookup_skips_unrelated_equalities() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(960001));
-    let word = OldMachineTerm::var(Variable(960002));
+    let word = int32_var(Variable(960002));
     let expressions = [
-        OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
-        OldMachineTerm::uint64_bitwise_or(word, OldMachineTerm::var(Variable(960003))),
+        binary_root!(UInt64, BitwiseAnd, word.clone(), uint64_literal(!3)),
+        binary_root!(UInt64, BitwiseOr, word, int32_var(Variable(960003))),
     ];
     for expression in expressions {
         let fact = Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
+            root_condition::uint64_equal(
                 expression.clone(),
                 OldMachineTerm::IntegerAddress(
                     Box::new(pointer.clone()),
@@ -78,9 +79,9 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
             let mut assumptions = PureFactContext::new().assume_proposition(fact.clone());
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(970000 + index)),
-                        OldMachineTerm::uint64_constant(index),
+                    root_condition::uint64_equal(
+                        int32_var(Variable(970000 + index)),
+                        uint64_literal(index),
                     ),
                     true,
                 );
@@ -120,15 +121,15 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
 fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let tag = OldMachineTerm::var(Variable(980_021));
+        let tag = int32_var(Variable(980_021));
         let pointer = Address::symbolic(Variable(980_022));
         let mut context = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
+                root_condition::signed_less_equal(int32_literal(0), tag.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
+                root_condition::signed_less_equal(tag.clone(), int32_literal(1)),
                 true,
             )
             .assume_condition_field(
@@ -137,19 +138,19 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
             );
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(Variable(990_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
+                root_condition::uint64_equal(
+                    int32_var(Variable(990_000 + index)),
+                    uint64_literal(index),
                 ),
                 true,
             );
         }
-        let cleared = OldMachineTerm::uint64_bitwise_and(
-            OldMachineTerm::uint64_bitwise_or(
+        let cleared = binary_root!(UInt64, BitwiseAnd, 
+            binary_root!(UInt64, BitwiseOr, 
                 OldMachineTerm::integer_address(pointer.clone()),
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(tag)),
+                legacy_cast(MachineCastSpelling::UInt64FromInt32, tag),
             ),
-            OldMachineTerm::uint64_constant(!3),
+            uint64_literal(!3),
         );
         let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
             tagged_address_form(&cleared, &context, &mut UsedFacts::new())
@@ -173,9 +174,9 @@ fn shared_tag_bounds_reuse_growing_dags_across_contexts() {
         let mut root = KernelTermImport::default()
             .machine_arithmetic(
                 ty,
-                &OldMachineTerm::uint64_bitwise_and(
-                    OldMachineTerm::var(Variable(985311)),
-                    OldMachineTerm::uint64_constant(3),
+                &binary_root!(UInt64, BitwiseAnd, 
+                    int32_var(Variable(985311)),
+                    uint64_literal(3),
                 ),
             )
             .unwrap();
@@ -215,10 +216,10 @@ fn unknown_left_tag_bound_does_not_visit_the_right_dag() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
         let unknown = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::var(Variable(985312)))
+            .machine_arithmetic(ty, &int32_var(Variable(985312)))
             .unwrap();
         let mut right = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::uint64_constant(3))
+            .machine_arithmetic(ty, &uint64_literal(3))
             .unwrap();
         for _ in 0..size {
             right = KernelTerm::machine_binary_shared(
@@ -251,10 +252,10 @@ fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt32;
         let mut root = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::var(Variable(985331)))
+            .machine_arithmetic(ty, &int32_var(Variable(985331)))
             .unwrap();
         let one = KernelTermImport::default()
-            .machine_arithmetic(ty, &OldMachineTerm::constant(1))
+            .machine_arithmetic(ty, &int32_literal(1))
             .unwrap();
         let mut context = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
@@ -284,7 +285,7 @@ fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
                     CompareRelation::LessEqual,
                     [
                         MachineOperandView::Shared(&root),
-                        MachineOperandView::Old(&OldMachineTerm::constant(3)),
+                        MachineOperandView::Shared(&int32_literal(3)),
                     ],
                 );
                 context = context.clone().assume_condition_field(upper.clone(), true);
@@ -316,12 +317,12 @@ fn retained_tag_forms_visit_shared_nodes_once_and_reuse_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let x = OldMachineTerm::var(Variable(986020));
+        let x = int32_var(Variable(986020));
         // Keep a pointer source present, but unrelated: a missing root must
         // traverse its DAG once, not once per occurrence of a shared child.
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::var(Variable(986021)),
+            root_condition::uint64_equal(
+                int32_var(Variable(986021)),
                 OldMachineTerm::integer_address(Address::symbolic(Variable(986022))),
             ),
             true,
@@ -371,7 +372,7 @@ fn mixed_tag_syntax_comparison_reuses_growing_shared_prefixes() {
         assert_eq!(left, right);
         let one = KernelTerm::retained_machine_operand(
             ty,
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+            MachineOperandView::Shared(&uint64_literal(1)),
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
