@@ -7401,12 +7401,12 @@ impl PureFactContext {
         let anchor = |range: &MemoryRange| {
             memory_range_anchor(range).or_else(|| {
                 range
-                    .wide_bounds()
+                    .wide_bound_operands()
                     .filter(|(start, end)| {
                         range.element_width() == 1
-                            && start.uint64_as_const() == Some(0)
+                            && start.uint64_constant() == Some(0)
                             && (range.symbolic_object().is_some()
-                                || TypeParameterName::of_size_term(end).is_some())
+                                || TypeParameterName::of_size_operand(*end).is_some())
                     })
                     .map(|_| range.start_pointer().offset.clone())
             })
@@ -10883,19 +10883,6 @@ fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i64, i
     false
 }
 
-// Called only by memory_ranges_proven_equal after its wide-range branch.
-fn memory_range_length_term(range: &MemoryRange) -> OldMachineTerm {
-    match range.end() {
-        binary_term!(Int32, Add, base, length) if base.as_ref() == range.start() => {
-            length.as_ref().clone()
-        }
-        binary_term!(Int32, Add, length, base) if base.as_ref() == range.start() => {
-            length.as_ref().clone()
-        }
-        end => OldMachineTerm::subtract(end.clone(), range.start().clone()),
-    }
-}
-
 /// Whether every cell of `range` is a cell of `parent`, for a caller with no
 /// fact context. See [`memory_range_shallowly_contained_with_facts`].
 pub(in crate::kernel) fn memory_range_shallowly_contained(
@@ -10981,16 +10968,16 @@ fn memory_range_contained_by_exact_arithmetic(
         if !delta.is_constant() {
             return false;
         }
-        let byte_endpoint = |endpoint: &OldMachineTerm, width: u32, offset: i64| {
-            signed_bitvector_constant(endpoint)?
+        let byte_endpoint = |endpoint: MachineOperandView<'_>, width: u32, offset: i64| {
+            signed_index_constant(endpoint)?
                 .checked_mul(i64::from(width))?
                 .checked_add(offset)
         };
         let (Some(start), Some(end), Some(parent_start), Some(parent_end)) = (
-            byte_endpoint(range.start(), range.element_width(), delta.constant),
-            byte_endpoint(range.end(), range.element_width(), delta.constant),
-            byte_endpoint(parent.start(), parent.element_width(), 0),
-            byte_endpoint(parent.end(), parent.element_width(), 0),
+            byte_endpoint(range.start_operand(), range.element_width(), delta.constant),
+            byte_endpoint(range.end_operand(), range.element_width(), delta.constant),
+            byte_endpoint(parent.start_operand(), parent.element_width(), 0),
+            byte_endpoint(parent.end_operand(), parent.element_width(), 0),
         ) else {
             return false;
         };
@@ -11007,19 +10994,19 @@ fn memory_range_contained_by_exact_arithmetic(
     // in the parent's, so the base delta joins them. Only one symbolic index
     // may cross that join, since adding two would need the modular add this
     // whole rule exists to stop trusting.
-    let translate = |endpoint: &OldMachineTerm| {
+    let translate = |endpoint: MachineOperandView<'_>| {
         if base_delta.is_constant() {
             Some((
-                MachineOperandView::Old(endpoint).retain(MachineIntegerType::Int32),
+                endpoint.retain(MachineIntegerType::Int32),
                 base_delta.constant,
             ))
         } else {
-            signed_bitvector_constant(endpoint)
+            signed_index_constant(endpoint)
                 .and_then(|endpoint| base_delta.constant.checked_add(endpoint))
                 .map(|constant| (base_delta.index.clone(), constant))
         }
     };
-    let Some((start_term, start_constant)) = translate(range.start()) else {
+    let Some((start_term, start_constant)) = translate(range.start_operand()) else {
         return false;
     };
     let Some(offset) = exact_affine_index_difference_views(
@@ -11034,15 +11021,15 @@ fn memory_range_contained_by_exact_arithmetic(
         return false;
     }
     if let (Some(range_count), Some(parent_count)) = (
-        affine_range_element_count(range.start(), range.end()),
-        affine_range_element_count(parent.start(), parent.end()),
+        affine_range_element_count_views(range.start_operand(), range.end_operand()),
+        affine_range_element_count_views(parent.start_operand(), parent.end_operand()),
     ) && offset
         .checked_add(range_count)
         .is_some_and(|end| end <= parent_count)
     {
         return true;
     }
-    let Some((end_term, end_constant)) = translate(range.end()) else {
+    let Some((end_term, end_constant)) = translate(range.end_operand()) else {
         return false;
     };
     let Some(slack) = exact_affine_index_difference_views(
@@ -11100,11 +11087,20 @@ pub(super) fn memory_range_contained_for_memory_resolution(
         parent.base(),
         assumptions,
     ) {
-        return exact_less_equal_for_memory_resolution(parent.start(), range.start(), assumptions)
-            && exact_less_equal_for_memory_resolution(range.end(), parent.end(), assumptions);
+        return exact_less_equal_for_memory_resolution(
+            parent.start_operand(),
+            range.start_operand(),
+            assumptions,
+        ) && exact_less_equal_for_memory_resolution(
+            range.end_operand(),
+            parent.end_operand(),
+            assumptions,
+        );
     }
 
-    if affine_bitvector_difference_constant(range.end(), range.start()) == Some(1) {
+    if affine_bitvector_difference_constant_views(range.end_operand(), range.start_operand())
+        == Some(1)
+    {
         // The range's one element, at the range's own element width.
         let pointer = range_element_address(
             range.base(),
@@ -11121,29 +11117,27 @@ pub(super) fn memory_range_contained_for_memory_resolution(
 }
 
 fn exact_less_equal_for_memory_resolution(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    if let (Some(left), Some(right)) = (
-        signed_bitvector_constant(left),
-        signed_bitvector_constant(right),
-    ) {
+    if let (Some(left), Some(right)) = (signed_index_constant(left), signed_index_constant(right)) {
         return left <= right;
     }
-    if left == right
+    if crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
         // These are signed int32 endpoint *values*, not exact byte offsets.
         // Equal bitpatterns therefore satisfy `<=` in this same-base check.
-        || assumptions.int32_values_known_equal(left, right)
-        || assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
-            left.clone(),
-            right.clone(),
+        || assumptions.int32_values_known_equal_views(left, right)
+        || assumptions.exact_written_condition_value(&index_comparison(
+            CompareRelation::LessEqual,
+            left,
+            right,
         )) == Some(true)
-        || assumptions.has_exact_order_path(left, right, false)
+        || assumptions.has_exact_order_path_views(left, right, false)
     {
         return true;
     }
-    let left_constant = signed_bitvector_constant(left);
+    let left_constant = signed_index_constant(left);
     if recorded_less_equal_candidates(left, right, assumptions).any(
         |(fact_lower, _fact_upper, strict)| {
             // The written fact states `fact_lower <= fact_upper` (or `<`, which
@@ -11152,7 +11146,7 @@ fn exact_less_equal_for_memory_resolution(
             // it is a constant at least as large.
             if crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                 fact_lower,
-                MachineOperandView::Old(left),
+                left,
                 assumptions,
             ) {
                 return true;
@@ -11170,7 +11164,11 @@ fn exact_less_equal_for_memory_resolution(
     }
     // Keep broader scalar-resolution rules for forms outside graph closure or
     // the indexed order facts, without building their fact index first.
-    bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
+    crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+        left,
+        right,
+        assumptions,
+    )
 }
 
 #[cfg(test)]
@@ -11193,14 +11191,14 @@ mod contained_range_endpoint_graph_tests {
         let _scope = branch.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         assert!(exact_less_equal_for_memory_resolution(
-            &endpoint(9_330_001),
-            &endpoint(9_330_002),
+            (&endpoint(9_330_001)).into(),
+            (&endpoint(9_330_002)).into(),
             &branch,
         ));
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!exact_less_equal_for_memory_resolution(
-            &endpoint(9_330_001),
-            &endpoint(9_330_002),
+            (&endpoint(9_330_001)).into(),
+            (&endpoint(9_330_002)).into(),
             &parent,
         ));
     }
@@ -11232,10 +11230,11 @@ mod contained_range_endpoint_graph_tests {
         assert!(!memory_range_contained_for_memory_resolution(
             &child, &parent, &bare,
         ));
-        let other_base = child.with_bounds(
+        let [start, end] = child.stored_bounds();
+        let other_base = child.with_stored_bounds(
             Address::symbolic(Variable(9_330_004)),
-            child.start().clone(),
-            child.end().clone(),
+            start.clone(),
+            end.clone(),
         );
         assert!(!memory_range_contained_for_memory_resolution(
             &other_base,
@@ -11293,24 +11292,24 @@ mod contained_range_endpoint_graph_tests {
 
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         assert!(exact_less_equal_for_memory_resolution(
-            &endpoint(9_330_002),
-            &upper,
+            (&endpoint(9_330_002)).into(),
+            (&upper).into(),
             &branch,
         ));
         assert!(exact_less_equal_for_memory_resolution(
-            &lower,
-            &endpoint(9_330_002),
+            (&lower).into(),
+            (&endpoint(9_330_002)).into(),
             &branch,
         ));
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!exact_less_equal_for_memory_resolution(
-            &endpoint(9_330_002),
-            &upper,
+            (&endpoint(9_330_002)).into(),
+            (&upper).into(),
             &bare,
         ));
         assert!(!exact_less_equal_for_memory_resolution(
-            &lower,
-            &endpoint(9_330_002),
+            (&lower).into(),
+            (&endpoint(9_330_002)).into(),
             &bare,
         ));
     }
@@ -11341,16 +11340,19 @@ mod contained_range_endpoint_graph_tests {
 /// scan this removes. `satisfies_fact_miss_ignores_unrelated_facts` is the
 /// scaling regression.
 fn recorded_less_equal_candidates<'a>(
-    left: &'a OldMachineTerm,
-    right: &'a OldMachineTerm,
+    left: MachineOperandView<'a>,
+    right: MachineOperandView<'a>,
     assumptions: &'a PureFactContext,
 ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool)> + 'a {
-    let endpoint_keys = |term: &OldMachineTerm| {
-        let canonical = crate::kernel::eval::canonical_term(term);
-        if canonical == *term {
-            vec![term.clone()]
+    use checked_scalar_facts::ScalarOperandKey as Key;
+    let format = MachineIntegerType::Int32;
+    let endpoint_keys = |term: MachineOperandView<'_>| {
+        let key = Key::for_format(format, term);
+        let canonical = Key::canonical(format, term);
+        if canonical == key {
+            vec![key]
         } else {
-            vec![term.clone(), canonical]
+            vec![key, canonical]
         }
     };
     let endpoints = endpoint_keys(right)
@@ -11361,7 +11363,7 @@ fn recorded_less_equal_candidates<'a>(
         .flat_map(move |(key, forward)| {
             assumptions
                 .signed_order_bounds
-                .get(&key)
+                .get_key(format, &key)
                 .into_iter()
                 .flat_map(|bounds| bounds.written_signed_operands())
                 .filter(move |(_, _, _, own_is_lower)| *own_is_lower == forward)
@@ -11376,7 +11378,7 @@ fn recorded_less_equal_candidates<'a>(
         .filter(move |(_, upper, _)| {
             crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                 *upper,
-                MachineOperandView::Old(right),
+                right,
                 assumptions,
             )
         })
@@ -11506,8 +11508,8 @@ fn pointer_in_memory_range_for_memory_resolution(
     pointer_in_range_for_memory_resolution(
         pointer,
         range.base(),
-        range.start(),
-        range.end(),
+        range.start_operand(),
+        range.end_operand(),
         range.element_width(),
         assumptions,
     )
@@ -11516,8 +11518,8 @@ fn pointer_in_memory_range_for_memory_resolution(
 fn pointer_in_range_for_memory_resolution(
     pointer: &Address,
     base: &Address,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
     element_width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
@@ -11534,7 +11536,7 @@ fn pointer_in_range_for_memory_resolution(
         super::reasoning::ResolutionQuery::PointerInRange(
             pointer.clone(),
             base.clone(),
-            [start, end].map(NumericWordKey::written),
+            [start, end].map(NumericWordKey::of_view),
             element_width,
         ),
     ) else {
@@ -11586,8 +11588,8 @@ fn pointer_in_range_for_memory_resolution(
             indexes.iter().any(|index| {
                 bitvector_index_in_range_shallow_views(
                     index.operand_view(),
-                    MachineOperandView::Old(start),
-                    MachineOperandView::Old(end),
+                    start,
+                    end,
                     assumptions,
                 )
             })
@@ -12028,13 +12030,14 @@ pub(in crate::kernel) fn affine_range_element_count(
 /// value and are equal.
 // Exact-arithmetic containment handles wide ranges before calling this helper.
 fn range_count_is_nonnegative(range: &MemoryRange, assumptions: Option<&PureFactContext>) -> bool {
-    if affine_range_element_count(range.start(), range.end()).is_some() {
+    if affine_range_element_count_views(range.start_operand(), range.end_operand()).is_some() {
         return true;
     }
     assumptions.is_some_and(|assumptions| {
-        assumptions.proves_element_endpoint_order(
-            &OldMachineTerm::constant(0),
-            &crate::kernel::memory_range_element_count(range),
+        let count = crate::kernel::primitives::memory_range_element_count_view(range);
+        assumptions.proves_element_endpoint_order_views(
+            (&OldMachineTerm::constant(0)).into(),
+            MachineOperandView::Shared(&count),
         )
     })
 }

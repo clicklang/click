@@ -1344,8 +1344,8 @@ impl PureFactContext {
                 pointer_in_range_for_memory_resolution(
                     base,
                     range_base,
-                    &OldMachineTerm::constant(0),
-                    &element_count,
+                    (&OldMachineTerm::constant(0)).into(),
+                    (&element_count).into(),
                     byte_width,
                     self,
                 )
@@ -4510,15 +4510,23 @@ impl PureFactContext {
             return crate::kernel::primitives::wide_memory_range_covers(left, right, self)
                 && crate::kernel::primitives::wide_memory_range_covers(right, left, self);
         }
-        let left_length = memory_range_length_term(left);
-        let right_length = memory_range_length_term(right);
+        let length = |range: &MemoryRange| {
+            KernelTerm::machine_subtract_folded32(
+                MachineIntegerType::Int32,
+                [range.end_operand(), range.start_operand()],
+            )
+        };
+        let (left_length, right_length) = (length(left), length(right));
         left.element_width() == right.element_width()
             && self.pointers_proven_equal_for_fact_transport(left.base(), right.base())
             && self.bitvector_terms_equal_for_fact_transport_views(
                 left.start_operand(),
                 right.start_operand(),
             )
-            && self.bitvector_terms_equal_for_fact_transport(&left_length, &right_length)
+            && self.bitvector_terms_equal_for_fact_transport_views(
+                MachineOperandView::Shared(&left_length),
+                MachineOperandView::Shared(&right_length),
+            )
     }
 
     fn pointers_proven_equal_for_fact_transport(&self, left: &Address, right: &Address) -> bool {
@@ -4541,17 +4549,6 @@ impl PureFactContext {
         self.bitvector_terms_equal_for_fact_transport_views(
             left.operand_view(),
             right.operand_view(),
-        )
-    }
-
-    fn bitvector_terms_equal_for_fact_transport(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.bitvector_terms_equal_for_fact_transport_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
         )
     }
 
