@@ -561,23 +561,23 @@ impl PureFactContext {
         if atomic == Some(true) {
             return true;
         }
-        let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
-            return false;
-        };
+        if atomic.unwrap_or_else(|| {
+            crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
+        }) {
+            return true;
+        }
         // Deep canonicalization can discard stores the terms no longer record,
         // so equality by that route also needs the history check.
-        atomic.unwrap_or_else(|| {
-            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                left.into(),
-                right.into(),
-            )
-        }) || crate::kernel::api::canonicalize_atomic_loads(left)
-            == crate::kernel::api::canonicalize_atomic_loads(right)
-            // TODO(M5-delete): the canonical-load comparison above reads written words.
-            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-                left.into(),
-                right.into(),
-            )
+        // TODO(M5-delete): read-over-write canonicalization has only the written
+        // form (#70, memory lane), so this comparison alone reads written words.
+        let Some((_, [written_left, written_right])) =
+            condition.written_machine_predicate_operands()
+        else {
+            return false;
+        };
+        crate::kernel::api::canonicalize_atomic_loads(written_left)
+            == crate::kernel::api::canonicalize_atomic_loads(written_right)
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
     fn proves_atomic_without_search_in(&self, proposition: &Proposition, premises: bool) -> bool {
