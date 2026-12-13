@@ -908,66 +908,6 @@ fn pointer_storage_keys_keep_growing_offsets_shared_and_session_scoped() {
 }
 
 #[test]
-fn pointer_storage_comparison_visits_shared_offset_pairs_once() {
-    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-    use crate::kernel::{KernelAddressOffset, SharedAddress};
-    use std::hash::Hash;
-    let mut previous = None;
-    for size in [16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let natives = [CScalarClass::Int, CScalarClass::Char].map(|class| {
-            AddressOffset::scaled_int64_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(998765))),
-                    crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                ),
-                1,
-                true,
-            )
-        });
-        assert_eq!(natives[0], natives[1]);
-        let mut offsets = natives.each_ref().map(|native| native.shared().clone());
-        assert_ne!(offsets[0], offsets[1]);
-        for _ in 0..size {
-            offsets = offsets.map(|offset| {
-                KernelAddressOffset::Add([offset.clone(), offset])
-                    .into_shared()
-                    .unwrap()
-            });
-        }
-        let value = Pointer::new(
-            Address::symbolic(Variable(998766)),
-            ProgramType::Int32Pointer,
-        )
-        .into_shared();
-        let values = offsets.map(|offset| {
-            let mut payload = value.node().clone();
-            payload.address = SharedAddress::new(payload.address.block(), offset);
-            payload.provenance = payload.address.clone();
-            StoredExecutionValue::from(ExecutionValue::Shared(KernelTerm::shared_pointer_value(
-                SharedPointer::new(payload),
-            )))
-        });
-        let exports = KernelTermExport::machine_export_count();
-        for value in &values {
-            value.hash(&mut std::collections::hash_map::DefaultHasher::new());
-        }
-        let (order, work) =
-            crate::instrumentation::measure_deterministic_work(|| values[0].cmp(&values[1]));
-        assert!(order.is_eq());
-        assert!(work > 0);
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        for value in &values {
-            assert!(!value.shared().unwrap().has_cached_native_argument());
-        }
-        if let Some(previous) = previous {
-            assert!(work <= previous * 5, "{previous} -> {work}");
-        }
-        previous = Some(work);
-    }
-}
-
-#[test]
 fn memory_value_hash_stream_should_scale_with_shared_float_dags() {
     use std::hash::{Hash, Hasher};
     #[derive(Default)]

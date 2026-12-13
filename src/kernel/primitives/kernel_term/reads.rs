@@ -146,8 +146,7 @@ impl KernelTermImport {
         match value {
             OldMachineTerm::MemoryLoad(_, cell, kind)
                 if format.format().bits() == 128
-                    && LoadKind::of_type(format.program_type()) == Some(*kind)
-                    && exact_address(cell.address()) =>
+                    && LoadKind::of_type(format.program_type()) == Some(*kind) =>
             {
                 // Import preserves the selected descriptor across registry
                 // reset. UInt64 cast admission checks registration separately.
@@ -395,18 +394,15 @@ impl KernelTerm {
         address: &Address,
         kind: LoadKind,
     ) -> Option<Self> {
-        let address = Self::scalar_read_address(address)?;
+        let address = Self::scalar_read_address(address);
         Some(Self::shared_scalar_read_descriptor(
             format, point, &address, kind,
         ))
     }
 
     /// Prepare the immutable address at a native read's admission boundary.
-    pub(crate) fn scalar_read_address(address: &Address) -> Option<SharedAddress> {
-        if !exact_address(address) {
-            return None;
-        }
-        Some(address.shared().clone())
+    pub(crate) fn scalar_read_address(address: &Address) -> SharedAddress {
+        address.shared().clone()
     }
 
     /// Retain the selected common address. This only constructs read syntax;
@@ -437,30 +433,6 @@ impl KernelTerm {
             },
         )
     }
-}
-
-/// Native pointer equality can omit auxiliary metadata in opaque machine
-/// payloads. Do not use it to intern such a payload: those addresses retain
-/// the producer-local legacy boundary until their own shared forms migrate.
-/// Shared index identities include their nested read states, so admitting
-/// an address never re-walks the retained index expression.
-pub(super) fn exact_address(address: &Address) -> bool {
-    let mut pending = vec![&address.offset];
-    while let Some(offset) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match offset.view() {
-            OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-            OffsetView::Add(a, b) => pending.extend([b, a]),
-            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                // The child identity already includes every read state.
-                // Never export or walk its retained expression prefix here.
-                if index.shared_operand().is_none() {
-                    return false;
-                }
-            }
-        }
-    }
-    true
 }
 
 #[cfg(test)]
@@ -847,11 +819,7 @@ mod tests {
             let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
             let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
             assert_eq!(written.value().written_variable(), Some(&name));
-            let mut facts = crate::kernel::ExecutionFacts::new();
-            let index = crate::kernel::canonicalized_offset_index_term(
-                OldMachineTerm::var(name),
-                &mut facts,
-            );
+            let index = crate::kernel::canonicalized_offset_index_term(OldMachineTerm::var(name));
             assert_eq!(index, descriptor);
             let offset = if wide {
                 AddressOffset::scaled_int64_node(index, 4, true)
@@ -905,28 +873,5 @@ mod tests {
             panic!("index read retained")
         };
         assert!(matches!(value.node(), KernelTermNode::MemoryLoad { .. }));
-    }
-
-    #[test]
-    fn read_addresses_outside_the_shared_fragment_keep_the_exact_legacy_payload() {
-        let _session = VerificationSession::enter();
-        let address = Address::new(
-            AddressBase::Symbolic(Variable(993130)),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(993131))),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-                4,
-            ),
-        );
-        let native = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            address,
-            LoadKind::Int32,
-        );
-        let term = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        assert!(matches!(term.node(), KernelTermNode::ImportedScalar(_)));
-        assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
     }
 }

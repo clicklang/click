@@ -44,12 +44,6 @@ impl<'a> Word<'a> {
         self.0.uint64_constant()
     }
 }
-impl<'a> From<&'a OldMachineTerm> for Word<'a> {
-    fn from(value: &'a OldMachineTerm) -> Self {
-        Self(View::Old(value))
-    }
-}
-
 pub(super) fn equal(left: Word<'_>, right: Word<'_>) -> bool {
     operand_identity::equal(left.0, right.0)
 }
@@ -60,7 +54,6 @@ pub(super) fn charge(word: Word<'_>) -> bool {
 #[derive(Hash)]
 enum HashKind {
     Literal,
-    SharedLiteral,
     Variable,
     Read,
     Address,
@@ -68,58 +61,24 @@ enum HashKind {
 }
 
 fn hash_leaf(view: View<'_>) -> Option<u64> {
-    use crate::kernel::KernelTermNode;
     let mut hash = DefaultHasher::new();
-    match view {
-        View::Shared(root) => match root.node() {
-            KernelTermNode::MemoryLoad { .. } => {
-                let Some((point, address, kind)) = view.borrowed_written_read_parts() else {
-                    // Inline observation blocks need their written identity.
-                    return hash_leaf(View::Old(root.machine_read_leaf()?));
-                };
-                HashKind::Read.hash(&mut hash);
-                // The arena id without its token, a process-wide
-                // allocation counter, so the hash is the same whichever
-                // sessions ran before.
-                point.seen_memory().arena_id().1.hash(&mut hash);
-                kind.hash(&mut hash);
-                pointer_identity_hash(address)?.hash(&mut hash);
-            }
-            KernelTermNode::IntegerAddress { .. } => {
-                HashKind::Address.hash(&mut hash);
-                pointer_identity_hash(view.written_integer_address()?)?.hash(&mut hash);
-            }
-            KernelTermNode::Variable(variable) => {
-                HashKind::Variable.hash(&mut hash);
-                variable.hash(&mut hash);
-            }
-            KernelTermNode::MachineLiteral(_) => hash_literal(view, HashKind::Literal, &mut hash)?,
-            _ => return hash_leaf(View::Old(root.retained_machine_input()?)),
-        },
-        View::Old(word) => match word {
-            OldMachineTerm::MemoryLoad(point, address, kind) => {
-                HashKind::Read.hash(&mut hash);
-                // The arena id without its token, a process-wide
-                // allocation counter, so the hash is the same whichever
-                // sessions ran before.
-                point.seen_memory().arena_id().1.hash(&mut hash);
-                kind.hash(&mut hash);
-                pointer_identity_hash(address)?.hash(&mut hash);
-            }
-            OldMachineTerm::IntegerAddress(address, _) => {
-                HashKind::Address.hash(&mut hash);
-                pointer_identity_hash(address)?.hash(&mut hash);
-            }
-            OldMachineTerm::RetainedVariable(variable) => {
-                HashKind::Variable.hash(&mut hash);
-                variable.variable().hash(&mut hash);
-            }
-            OldMachineTerm::RetainedLiteral(_) => hash_literal(view, HashKind::Literal, &mut hash)?,
-            OldMachineTerm::SharedLeaf(_) => {
-                hash_literal(view, HashKind::SharedLiteral, &mut hash)?
-            }
-            _ => return None,
-        },
+    if view.written_literal_bits().is_some() {
+        hash_literal(view, HashKind::Literal, &mut hash)?;
+    } else if let Some(variable) = view.variable() {
+        HashKind::Variable.hash(&mut hash);
+        variable.hash(&mut hash);
+    } else if let Some((point, address, kind)) = view.written_read_parts() {
+        HashKind::Read.hash(&mut hash);
+        // The arena id without its token, a process-wide allocation counter,
+        // so the hash is the same whichever sessions ran before.
+        point.seen_memory().arena_id().1.hash(&mut hash);
+        kind.hash(&mut hash);
+        pointer_identity_hash(address)?.hash(&mut hash);
+    } else if let Some(address) = view.written_integer_address() {
+        HashKind::Address.hash(&mut hash);
+        pointer_identity_hash(address)?.hash(&mut hash);
+    } else {
+        return None;
     }
     Some(hash.finish())
 }

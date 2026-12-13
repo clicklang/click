@@ -4517,11 +4517,11 @@ pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition)
 struct RegisteredLoad {
     /// Retain prepared components from admission, so a later query never pays
     /// for their re-insertion after unrelated weak-arena cleanup.
-    address: Option<crate::kernel::SharedAddress>,
+    address: crate::kernel::SharedAddress,
     /// Shared structural forms of this immutable descriptor. Capture/restore
     /// keeps them with the entry they describe; origins and widths do not
-    /// change the value. None records an unmigrated native address payload.
-    terms: std::collections::HashMap<MachineIntegerType, Option<crate::kernel::KernelTerm>>,
+    /// change the value.
+    terms: std::collections::HashMap<MachineIntegerType, crate::kernel::KernelTerm>,
     /// The version point, address and kind: the load itself.
     point: ProgramPoint,
     pointer: Address,
@@ -5897,22 +5897,18 @@ pub(crate) fn registered_scalar_read_term(
             .terms
             .entry(format)
             .or_insert_with(|| {
-                read.address.as_ref().map(|address| {
-                    crate::kernel::KernelTerm::shared_scalar_read_descriptor(
-                        format,
-                        &read.point,
-                        address,
-                        read.kind,
-                    )
-                })
+                crate::kernel::KernelTerm::shared_scalar_read_descriptor(
+                    format,
+                    &read.point,
+                    &read.address,
+                    read.kind,
+                )
             })
             .clone();
         Some((term, read.observation))
     })?;
-    if let Some(term) = &term {
-        read_observations::remember_term(term, observation);
-    }
-    term
+    read_observations::remember_term(&term, observation);
+    Some(term)
 }
 
 /// A selected read's observation data, distinct from its immutable value.
@@ -6613,25 +6609,76 @@ fn selected_canonical_word_memo_keeps_exact_read_cold() {
     assert_eq!(canonical_term(&legacy), legacy);
 }
 
-/// The canonical form for a pointer offset. Shared scaled indices retain
-/// their structure; legacy indices take their [`canonical_term`] form.
+/// The canonical form for a pointer offset: every scaled index is a machine
+/// root and retains its structure.
 pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
-    crate::kernel::memory_history::map_written_offset_indices(offset, canonical_term)
+    crate::kernel::memory_history::map_written_offset_indices(offset)
 }
 
-/// Keep an index's read structure at the producer boundary.
-pub(crate) fn canonicalized_offset_index_term(
-    bits: OldMachineTerm,
-    _facts: &mut ExecutionFacts,
-) -> OldMachineTerm {
+/// Keep an index's read structure at the producer boundary: the index as
+/// an `int32` word (a sign cast between the 32-bit formats peeled, a `uint32`
+/// literal named at `int32`), its reads selected by the root walk's selection
+/// pass when it mentions one.
+///
+/// `None` for a retained root that is not a 32-bit machine operand.
+pub(crate) fn canonicalized_offset_index(
+    index: MachineOperandView<'_>,
+) -> Option<SharedMachineIntegerTerm> {
+    let format = MachineIntegerType::Int32;
+    let root = match index {
+        MachineOperandView::Shared(root) => {
+            let view = MachineOperandView::Shared(root);
+            match view.cast() {
+                Some((MachineCastSpelling::Generic, source, destination, operand))
+                    if crate::kernel::is_sign_cast32(source, destination)
+                        && let MachineOperandView::Shared(operand) = operand =>
+                {
+                    operand.clone()
+                }
+                _ => match view.written_literal_bits() {
+                    Some((MachineIntegerType::UInt32, bits)) => {
+                        KernelTerm::machine_word(format, bits)
+                    }
+                    _ => root.clone(),
+                },
+            }
+        }
+        // TODO(M5-delete): A, B, U, X — a written index word. It need not
+        // import as a root (`SharedMachineIntegerTerm::index` keeps a
+        // written identity for one that does not), and its reads are
+        // selected before the import, which decides how it imports.
+        MachineOperandView::Old(word) => return Some(written_offset_index(word.clone())),
+    };
+    let selected = if operand_mentions_a_memory_load(MachineOperandView::Shared(&root)) {
+        crate::kernel::memory_history::select_stored_integer_expression(&root, canonical_stage_read)
+    } else {
+        root
+    };
+    // A `uint32` index root is its word read at `int32`.
+    if selected.ty() == &KernelType::Program(format.program_type()) {
+        SharedMachineIntegerTerm::from_shared(format, selected)
+    } else {
+        SharedMachineIntegerTerm::from_shared_same_width(format, &selected)
+    }
+}
+
+/// [`canonicalized_offset_index`] of a written index word, in its written
+/// spelling.
+// TODO(M5-delete): A (eval/operators.rs), B (spec.rs), U
+// (surface/lowering/contract_environment.rs) and X (kernel_term/reads.rs)
+// still pass and consume a written index word.
+pub(crate) fn canonicalized_offset_index_term(bits: OldMachineTerm) -> OldMachineTerm {
+    written_offset_index(bits).structural_value().clone()
+}
+
+fn written_offset_index(bits: OldMachineTerm) -> SharedMachineIntegerTerm {
     let bits = bits.into_index_word32();
     let observed = if term_mentions_a_memory_load(&bits) {
         select_scalar_reads(&bits)
     } else {
         bits
     };
-    let index = SharedMachineIntegerTerm::index(MachineIntegerType::Int32, observed);
-    index.structural_value().clone()
+    SharedMachineIntegerTerm::index(MachineIntegerType::Int32, observed)
 }
 
 /// Legacy selected-version read policy shared by execution, resource
@@ -7080,7 +7127,22 @@ pub(crate) fn canonical_machine_condition(
                 KernelTerm::written_machine_operand_view(format, value.operand_view()),
             ),
             Some(CanonicalReadValue::Written(word)) => written(word),
-            None => written(canonical_term(&operand.written_predicate_operand())),
+            None => match operand {
+                // A canonical read root is its read's descriptor at this
+                // format, as a canonical read word is.
+                MachineOperandView::Shared(root) => {
+                    let canonical = canonical_root(root);
+                    match canonical
+                        .held_written_machine_read()
+                        .and_then(|read| KernelTerm::owned_read_descriptor(format, &read))
+                    {
+                        Some(descriptor) => CanonicalOperand::Shared(descriptor),
+                        None => CanonicalOperand::Shared(canonical),
+                    }
+                }
+                // TODO(M5-delete): X root node for a written predicate operand
+                MachineOperandView::Old(word) => written(canonical_term(word)),
+            },
         }
     });
     Some(
@@ -7373,40 +7435,10 @@ fn select_scalar_reads_impl(
                     tasks.push(Task::VisitOffset(right));
                     tasks.push(Task::VisitOffset(left));
                 }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
                     // This child was constructed already. Reopening its read
                     // would change its identity and repeatedly walk its prefix.
                     offset_results.push(offset.clone());
-                }
-                // The view owns the index, so its written operand is walked
-                // by a nested walk, at the point the operand's task would be
-                // popped. Nesting follows the source: a nested walk needs an
-                // address comparison written inside an index.
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    let value = select_scalar_reads_impl(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                        retain_selected,
-                        may_have_pointer,
-                    );
-                    offset_results.push(AddressOffset::scale_int32(value, byte_width));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => {
-                    let value = select_scalar_reads_impl(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                        retain_selected,
-                        may_have_pointer,
-                    );
-                    offset_results.push(AddressOffset::scale_int64(value, byte_width, unsigned));
                 }
             },
             // Integer operators and conversions are rebuilt as bare nodes;
@@ -8659,9 +8691,13 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
             read_kind,
         ));
     }
-    let canonical =
-        crate::kernel::memory_history::canonicalize_atomic_loads(&read.clone().into_word());
-    if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &canonical {
+    let canonical = crate::kernel::memory_history::structural_read_value(read);
+    let canonical_read = match &canonical {
+        Some(value) => value.as_read(),
+        None => Some(std::borrow::Cow::Borrowed(read)),
+    };
+    if let Some(canonical_read) = &canonical_read {
+        let (memory, pointer, kind) = canonical_read.written_read_parts();
         // A cell of the canonical state holding this cell's own read (a
         // materialization) names that read: the load is that read. The raw
         // state can lack the cell while its unchanged-bytes source, which
@@ -8674,17 +8710,17 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
             .known_value(pointer)
             .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
             && is_load_variable(held.variable())
-            && registered_load_for_variable(held.variable()).is_some_and(|(_, at)| at == **pointer)
-            && registered_load_kind_for_variable(held.variable()) == Some(*kind)
+            && registered_load_for_variable(held.variable()).is_some_and(|(_, at)| at == *pointer)
+            && registered_load_kind_for_variable(held.variable()) == Some(kind)
         {
             return *held.variable();
         }
         return load_variable_for_cell_with_origin(
             memory,
             pointer,
-            *kind,
+            kind,
             // The read's recorded width.
-            load_term_access_width_at(memory, pointer, *kind),
+            load_term_access_width_at(memory, pointer, kind),
             origin,
         );
     }
@@ -8698,7 +8734,9 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
     // resolution is structural and assumption-free, and the havoc's retention
     // decision is re-checked during certification, so this adds no alias
     // approximation of its own.
-    if let Some(variable) = canonical.written_variable()
+    if let Some(variable) = canonical
+        .as_ref()
+        .and_then(crate::kernel::memory_history::RootReadValue::as_variable)
         && registered_load_kind_for_variable(variable) == Some(read_kind)
     {
         return *variable;

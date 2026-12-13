@@ -3512,7 +3512,7 @@ fn pointer_offset_by_index_paths(
     pointer: Pointer,
     index: PointerIndex,
     byte_width: u32,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
@@ -3529,7 +3529,7 @@ fn pointer_offset_by_index_paths(
             assumptions,
         ),
         PointerIndex::Wide(word, unsigned) => {
-            let offset = canonicalized_offset_index_term(word, &mut facts);
+            let offset = canonicalized_offset_index_term(word);
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
@@ -3552,11 +3552,11 @@ pub(super) fn pointer_add_unsigned_word_paths(
     pointer: Pointer,
     offset: OldMachineTerm,
     byte_width: u32,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let offset = canonicalized_offset_index_term(offset, &mut facts);
+    let offset = canonicalized_offset_index_term(offset);
     pointer_offset_by_elements_paths(
         state,
         gnu_void_arithmetic_operand(pointer),
@@ -7987,8 +7987,7 @@ mod pointer_index_root_tests {
                 panic!("{source:?} indexes at int32");
             };
             let word = promote_program_path_value(value, T::Int32).expect("written index");
-            let mut facts = ExecutionFacts::default();
-            let written = canonicalized_offset_index_term(word, &mut facts);
+            let written = canonicalized_offset_index_term(word);
             for byte_width in [1, 4] {
                 assert_eq!(
                     PointerIndex::Int32(root.clone()).offset_address(&base, byte_width),

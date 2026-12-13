@@ -497,28 +497,19 @@ fn hash_written_observation(value: &impl Hash, state: &mut impl Hasher) {
 #[derive(Clone, Debug)]
 pub struct KernelWrittenMachine {
     format: MachineIntegerType,
-    source: WrittenMachineSource,
-}
-
-#[derive(Clone, Debug)]
-enum WrittenMachineSource {
-    Expression(Arc<WrittenWordInput>),
-    AddressIndex(SharedMachineIntegerTerm),
+    source: Arc<WrittenWordInput>,
 }
 
 impl KernelWrittenMachine {
     fn expression(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         Self {
             format,
-            source: WrittenMachineSource::Expression(Arc::new(value)),
+            source: Arc::new(value),
         }
     }
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
-        match &self.source {
-            WrittenMachineSource::Expression(value) => value.value(),
-            WrittenMachineSource::AddressIndex(index) => index.structural_value(),
-        }
+        self.source.value()
     }
 
     pub(crate) fn format(&self) -> MachineIntegerType {
@@ -527,37 +518,20 @@ impl KernelWrittenMachine {
 }
 /// A written leaf is identified by its own parts
 /// ([`written_key::LeafKey`]): two leaves with one key are one term,
-/// whichever lowering built them. An address index is its term's payload.
+/// whichever lowering built them.
 impl PartialEq for KernelWrittenMachine {
     fn eq(&self, other: &Self) -> bool {
         self.format == other.format
-            && match (&self.source, &other.source) {
-                (
-                    WrittenMachineSource::Expression(left),
-                    WrittenMachineSource::Expression(right),
-                ) => {
-                    Arc::ptr_eq(left, right)
-                        || written_key::LeafKey::of(left) == written_key::LeafKey::of(right)
-                }
-                (
-                    WrittenMachineSource::AddressIndex(left),
-                    WrittenMachineSource::AddressIndex(right),
-                ) => left.payload_id() == right.payload_id(),
-                _ => false,
-            }
+            && (Arc::ptr_eq(&self.source, &other.source)
+                || written_key::LeafKey::of(&self.source)
+                    == written_key::LeafKey::of(&other.source))
     }
 }
 impl Eq for KernelWrittenMachine {}
 impl Hash for KernelWrittenMachine {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.format.hash(state);
-        std::mem::discriminant(&self.source).hash(state);
-        match &self.source {
-            WrittenMachineSource::Expression(value) => written_key::LeafKey::of(value).hash(state),
-            // Equality compares the index's allocation; its content
-            // fingerprint is the same in every run.
-            WrittenMachineSource::AddressIndex(index) => index.fingerprint().hash(state),
-        }
+        written_key::LeafKey::of(&self.source).hash(state);
     }
 }
 
@@ -2699,7 +2673,7 @@ impl KernelTerm {
         {
             return None;
         }
-        read.producer(format)
+        Some(read.producer(format))
     }
 
     pub(in crate::kernel::primitives) fn exact_written_scalar_atom(
@@ -2726,30 +2700,13 @@ impl KernelTerm {
 
     /// An opaque address index already owns its exact producer syntax and
     /// semantic identity. Keep both through offset import and checked reads.
+    /// An offset index is a machine root (`SharedMachineIntegerTerm::index`);
+    /// a selected observation such as `(uint64)p` is its written root.
     pub(super) fn retain_address_index(index: &SharedMachineIntegerTerm) -> Self {
-        if let Some(root) = index.shared_operand() {
-            return root.clone();
-        }
-        Self::intern(
-            KernelType::Program(index.ty().program_type()),
-            KernelTermNode::WrittenMachine(KernelWrittenMachine {
-                format: index.ty(),
-                source: WrittenMachineSource::AddressIndex(index.clone()),
-            }),
-        )
-    }
-
-    pub(super) fn retained_address_index(
-        &self,
-        format: MachineIntegerType,
-    ) -> Option<&SharedMachineIntegerTerm> {
-        let KernelTermNode::WrittenMachine(input) = self.node() else {
-            return None;
-        };
-        match &input.source {
-            WrittenMachineSource::AddressIndex(index) if index.ty() == format => Some(index),
-            _ => None,
-        }
+        index
+            .written_root()
+            .unwrap_or_else(|| unreachable!("address index {index:?} is not a machine root"))
+            .clone()
     }
 
     /// Rebuild a selected native leaf while preserving a common call producer.

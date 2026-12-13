@@ -3032,9 +3032,7 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
         {
             return read.is_registered_at_format(MachineIntegerType::Int64)
                 && (root.with_machine_observation_type(format) == *term
-                    || read
-                        .producer(format)
-                        .is_some_and(|producer| producer == *term));
+                    || read.producer(format) == *term);
         }
         root.with_machine_observation_type(format) == *term
     } else {
