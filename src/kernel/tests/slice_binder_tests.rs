@@ -5,6 +5,7 @@
 use super::*;
 use crate::kernel::VerificationSession;
 use crate::kernel::quantifiers::{close_forall, open_quantifier, rename_quantified_variable};
+use crate::kernel::test_terms::*;
 
 fn bytes() -> ProgramType {
     ProgramType::SlicePointer(SliceElement::UInt8)
@@ -22,8 +23,8 @@ fn named(variable: Variable) -> Pointer {
     pointer
 }
 
-fn count_of(variable: Variable) -> OldMachineTerm {
-    OldMachineTerm::var(variable.element_count())
+fn count_of(variable: Variable) -> KernelTerm {
+    int32_var(variable.element_count())
 }
 
 /// `s.len() == 7 && s == t`: one fact about the binder's count alone and one
@@ -31,12 +32,12 @@ fn count_of(variable: Variable) -> OldMachineTerm {
 fn body_over(slice: &Pointer, other: Variable) -> Proposition {
     Proposition::And(
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(
-                slice
-                    .written_element_count()
-                    .expect("a slice has a count")
-                    .clone(),
-                OldMachineTerm::uint64_constant(7),
+            conditions::uint64_equal(
+                old_root(
+                    MachineIntegerType::UInt64,
+                    slice.written_element_count().expect("a slice has a count"),
+                ),
+                uint64_literal(7),
             ),
             true,
         )),
@@ -98,7 +99,7 @@ fn renaming_a_slice_binder_renames_its_count() {
 
     let thin = Sort::ProgramPointer(ProgramType::UInt8Pointer);
     let count_only = Proposition::condition_is(
-        StoredConditionTerm::uint64_equal(count_of(from), OldMachineTerm::uint64_constant(7)),
+        conditions::uint64_equal(count_of(from), uint64_literal(7)),
         true,
     );
     assert_eq!(
@@ -120,7 +121,7 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(OldMachineTerm::var(Variable(966_023)));
+    .with_element_count(old_word(&int32_var(Variable(966_023))));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));
@@ -160,7 +161,7 @@ fn aligning_slice_binders_respects_their_counts() {
     let body = Proposition::And(
         Box::new(body_over(&named(binder), other)),
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count_of(target), OldMachineTerm::uint64_constant(3)),
+            conditions::uint64_equal(count_of(target), uint64_literal(3)),
             true,
         )),
     );
@@ -199,7 +200,7 @@ fn aligning_slice_binders_respects_their_counts() {
     // which count the first conjunct names are not alpha-equivalent.
     let mismatched = Proposition::And(
         Box::new(Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count_of(other), OldMachineTerm::uint64_constant(7)),
+            conditions::uint64_equal(count_of(other), uint64_literal(7)),
             true,
         )),
         Box::new(Proposition::condition_is(

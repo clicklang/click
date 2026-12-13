@@ -1,10 +1,11 @@
 //! External copies capture immutable typed bytes without allocating one cell per lane.
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn external(id: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+        scale_int32(int32_var(Variable(id)), 4),
     )
 }
 fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) -> SymbolicMemory {

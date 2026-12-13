@@ -3,9 +3,10 @@
 //! its element count, and no thin-pointer operation reads one.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn count(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
 
 fn thin(id: u64) -> Pointer {
@@ -13,7 +14,7 @@ fn thin(id: u64) -> Pointer {
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {
-    thin(pointer).with_element_count(count(length))
+    thin(pointer).with_element_count(old_word(&count(length)))
 }
 
 fn bytes() -> ProgramType {
@@ -73,7 +74,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
         Address::symbolic(Variable(960_003)),
         ProgramType::ParameterPointer(parameter),
     )
-    .with_element_count(count(960_004));
+    .with_element_count(old_word(&count(960_004)));
     assert_eq!(
         generic.program_type(),
         ProgramType::SlicePointer(SliceElement::Parameter(parameter))
@@ -94,7 +95,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
     let handle = thin(960_001).shared().with_element_count(
         crate::kernel::KernelTerm::retained_machine_operand(
             MachineIntegerType::UInt64,
-            crate::kernel::MachineOperandView::Old(&count(960_002)),
+            view(&count(960_002)),
         ),
     );
     assert_eq!(handle.export().unwrap(), s);
@@ -130,7 +131,7 @@ fn only_an_element_pointer_widens() {
         Address::symbolic(Variable(960_014)),
         ProgramType::VoidPointer,
     )
-    .with_element_count(count(960_015));
+    .with_element_count(old_word(&count(960_015)));
 }
 
 /// A cast between slice pointer types keeps the count, as Rust's `as`
@@ -178,7 +179,7 @@ fn casts_keep_a_count_or_refuse() {
             "a cast to a slice pointer type",
         ),
         (
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 960_022,
             ))),
             bytes(),
@@ -202,7 +203,7 @@ fn thin_pointer_operations_refuse_a_slice() {
     let s = wide(960_030, 960_031);
     let p = s.as_ptr();
     let one = Box::new(ProgramExpression::value(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
+        crate::kernel::RetainedInt64::from_test_root(int64_literal(1)),
     )));
     for (expression, operation) in [
         (
@@ -291,7 +292,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert!(empty.pointer_provenance_match(&s.as_ptr(), &t.as_ptr()));
     let equal_counts = empty
         .clone()
-        .assume_condition_field(StoredConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(conditions::uint64_equal(count(n), count(m)), true);
     assert!(equal_counts.pointer_provenance_match(&s, &t));
     assert!(!equal_counts.pointer_provenance_match(&s, &t.as_ptr()));
     let equality = StoredConditionTerm::written_pointer_equal(&s.clone(), &t.clone());
@@ -299,10 +300,10 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_eq!(equal_counts.decide(&equality), Some(true));
     // Equal addresses in one provenance leave a slice equality open until
     // the counts are equal too.
-    let u = thin(960_043).with_element_count(count(n));
+    let u = thin(960_043).with_element_count(old_word(&count(n)));
     let v = thin(960_043)
         .with_address(Address::symbolic(Variable(960_044)))
-        .with_element_count(count(m));
+        .with_element_count(old_word(&count(m)));
     let addresses = empty.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&u.address().clone(), &v.address().clone()),
         true,
@@ -311,7 +312,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_ne!(addresses.decide(&equality), Some(true));
     let both = addresses
         .clone()
-        .assume_condition_field(StoredConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(conditions::uint64_equal(count(n), count(m)), true);
     assert_eq!(both.decide(&equality), Some(true));
 }
 
@@ -320,21 +321,24 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
 fn substitution_keeps_a_slice_type() {
     let _session = VerificationSession::enter();
     let text = wide(960_050, 960_051).with_type(ProgramType::SlicePointer(SliceElement::Str));
-    let mapped = text.map_pointers(Address::clone, |_| count(960_052));
+    let mapped = text.map_pointers(Address::clone, |_| old_word(&count(960_052)));
     assert_eq!(
         mapped.shared().element_count_operand().unwrap().variable(),
         Some(&Variable(960_052))
     );
     assert_eq!(mapped.program_type(), text.program_type());
     let mapped = text
-        .try_map_pointers(|address| Some(address.clone()), |_| Some(count(960_053)))
+        .try_map_pointers(
+            |address| Some(address.clone()),
+            |_| Some(old_word(&count(960_053))),
+        )
         .unwrap();
     assert_eq!(
         mapped.shared().element_count_operand().unwrap().variable(),
         Some(&Variable(960_053))
     );
     assert_eq!(mapped.program_type(), text.program_type());
-    let respelled = text.map_addresses(Address::clone, |_| count(960_054));
+    let respelled = text.map_addresses(Address::clone, |_| old_word(&count(960_054)));
     assert_eq!(respelled.program_type(), text.program_type());
 }
 
@@ -345,8 +349,8 @@ fn an_allocation_rebase_keeps_a_slice_count() {
     let _session = VerificationSession::enter();
     let base = Address::symbolic(Variable(960_060));
     let resolved = Address::new("heap:resolved-slice".into(), AddressOffset::constant(0));
-    let s =
-        Pointer::new(base.clone(), ProgramType::UInt8Pointer).with_element_count(count(960_061));
+    let s = Pointer::new(base.clone(), ProgramType::UInt8Pointer)
+        .with_element_count(old_word(&count(960_061)));
     let rebased = crate::kernel::eval::rebase_resolved_allocation(&s, &base, &resolved);
     assert_eq!(rebased.address(), &resolved);
     assert_eq!(rebased.len(), s.len());
