@@ -176,6 +176,11 @@ pub(in crate::kernel) fn index_syntax_equal(
     crate::kernel::shared_machine_syntax_equal(&left, &right)
 }
 
+// TODO(M5-delete): T, X, V2, A — the `map_leaf` callbacks of `map_index*`
+// and `map_written_guard` still map written words; their callers in
+// substitution.rs, kernel_term/folds.rs, equality_rewrite.rs,
+// fact_reasoning.rs, retained_expression.rs and memory_history.rs rewrite
+// written leaves and need a root-native leaf map before this can take roots.
 pub(in crate::kernel) fn map_index(
     value: &SharedMachineIntegerTerm,
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
