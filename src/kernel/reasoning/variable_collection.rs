@@ -1325,9 +1325,10 @@ fn collect_argument_bitvector_variables(
         PureFunctionArgument::Value(value) => {
             collect_program_value_bitvector_variables(value, variables)
         }
-        PureFunctionArgument::Algebraic(value) => {
-            collect_algebraic_term_bitvector_variables(value, variables)
-        }
+        PureFunctionArgument::Algebraic(value) => match value.root() {
+            Some(root) => collect_algebraic_root_bitvector_variables(root, variables),
+            None => collect_algebraic_term_bitvector_variables(value, variables),
+        },
         PureFunctionArgument::Integer(value) => {
             collect_shared_integer_term_variables(value, variables)
         }
@@ -3115,9 +3116,10 @@ fn collect_application_connection_variables(
             PureFunctionArgument::Value(value) => {
                 collect_program_value_bitvector_variables(value, variables)
             }
-            PureFunctionArgument::Algebraic(value) => {
-                collect_algebraic_term_bitvector_variables(value, variables)
-            }
+            PureFunctionArgument::Algebraic(value) => match value.root() {
+                Some(root) => collect_algebraic_root_bitvector_variables(root, variables),
+                None => collect_algebraic_term_bitvector_variables(value, variables),
+            },
             PureFunctionArgument::Integer(value) => {
                 collect_shared_integer_term_variables(value, variables)
             }
