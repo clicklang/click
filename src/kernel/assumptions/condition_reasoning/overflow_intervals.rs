@@ -1277,10 +1277,6 @@ mod test_terms {
             ],
         )
     }
-
-    pub(super) fn interval(facts: &PureFactContext, term: &KernelTerm) -> Option<(i64, i64)> {
-        facts.signed_interval_view(MachineOperandView::Shared(term))
-    }
 }
 
 #[cfg(test)]
