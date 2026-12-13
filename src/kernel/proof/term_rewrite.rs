@@ -8820,30 +8820,6 @@ impl<'a> TermRewrite<'a> {
         Some([(left, preserve[0]), (right, preserve[1])])
     }
 
-    /// The read batch can rewrite direct reads and simple choices through
-    /// their written read coordinates.
-    fn can_replay_retained_read_operands(&self, roots: [&KernelTerm; 2]) -> bool {
-        let leaf = |term: &KernelTerm| {
-            matches!(
-                term.node(),
-                KernelTermNode::MachineLiteral(_)
-                    | KernelTermNode::Variable(_)
-                    | KernelTermNode::MemoryLoad { .. }
-            )
-        };
-        let choice = |term: &KernelTerm| {
-            matches!(term.node(), KernelTermNode::If { arguments }
-                if matches!(arguments[0].node(), KernelTermNode::Variable(_))
-                    && arguments[1..].iter().all(leaf))
-        };
-        self.comparison_reads.is_some()
-            && !self.preserves_algebraic_matches()
-            && roots.into_iter().any(|root| {
-                matches!(root.node(), KernelTermNode::MemoryLoad { .. }) || choice(root)
-            })
-            && roots.into_iter().all(|root| leaf(root) || choice(root))
-    }
-
     /// A match whose arms each give a 32-bit literal or an `int32` binding of
     /// that arm: the native rewrite's simple int32 match.
     fn preserve_simple_machine_match(root: &KernelTerm) -> bool {
@@ -9028,33 +9004,24 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        if !renaming()
-            && let [
-                MachineOperandView::Shared(left),
-                MachineOperandView::Shared(right),
-            ] = operands
-            && self.can_replay_retained_read_operands([left, right])
-        {
-            let [Some(left), Some(right)] =
-                [left, right].map(|root| self.shared_machine_operand(root))
-            else {
-                if self.refusal_status().is_none() {
-                    self.unsupported_integer_scope = true;
-                }
-                return Some(StoredConditionTerm::constant(false));
-            };
-            return Some(self.finish_condition(StoredConditionTerm::written_overflow(
-                format,
-                operation,
-                [&left, &right].map(MachineOperandView::Shared),
-            )));
-        }
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        let operands = written.each_ref().map(|operand| self.bits(operand));
+        // TODO(M5-delete): X — an overflow operand is always a root.
+        let roots = operands.map(|operand| match operand {
+            MachineOperandView::Shared(root) => root.clone(),
+            MachineOperandView::Old(word) => KernelTermImport::default().machine(format, word),
+        });
+        let [Some(left), Some(right)] = roots
+            .each_ref()
+            .map(|root| self.shared_machine_operand(root))
+        else {
+            if self.refusal_status().is_none() {
+                self.unsupported_integer_scope = true;
+            }
+            return Some(StoredConditionTerm::constant(false));
+        };
         Some(self.finish_condition(StoredConditionTerm::written_overflow(
             format,
             operation,
-            operands.each_ref().map(MachineOperandView::Old),
+            [&left, &right].map(MachineOperandView::Shared),
         )))
     }
 
