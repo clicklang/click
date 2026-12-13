@@ -1035,7 +1035,9 @@ mod tests {
             crate::kernel::reasoning::substitute_bitvector_variable(
                 term,
                 from,
-                &OldMachineTerm::var(to),
+                &crate::kernel::proof::term_rewrite::written_replacement_root(
+                    &OldMachineTerm::var(to),
+                ),
             )
         });
         assert_eq!(

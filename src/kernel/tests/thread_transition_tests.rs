@@ -97,7 +97,7 @@ fn state_substitution_keeps_the_pending_create_status_producer() {
         crate::kernel::reasoning::substitute_bitvector_variable_in_term(
             &Term::ExecutionState(Box::new(state)),
             from,
-            MachineOperandView::Shared(&replacement),
+            &replacement,
         )
     else {
         panic!("expected an execution state");

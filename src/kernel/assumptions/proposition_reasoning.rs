@@ -953,7 +953,9 @@ impl PureFactContext {
                 try_substitute_bitvector_variable_in_proposition(
                     conjunct,
                     var,
-                    witness.operand_view(),
+                    &crate::kernel::proof::term_rewrite::machine_replacement_root(
+                        witness.operand_view(),
+                    ),
                 )
                 .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
             })
@@ -1016,7 +1018,9 @@ impl PureFactContext {
                 let Some(mut conclusion) = try_substitute_bitvector_variable_in_proposition(
                     body,
                     **var,
-                    argument.operand_view(),
+                    &crate::kernel::proof::term_rewrite::machine_replacement_root(
+                        argument.operand_view(),
+                    ),
                 ) else {
                     break;
                 };
@@ -2010,7 +2014,9 @@ impl SelectedFacts<'_> {
             let Some(mut conclusion) = try_substitute_bitvector_variable_in_proposition(
                 body,
                 **var,
-                selected.argument.operand_view(),
+                &crate::kernel::proof::term_rewrite::machine_replacement_root(
+                    selected.argument.operand_view(),
+                ),
             ) else {
                 return false;
             };
@@ -3370,7 +3376,7 @@ impl PureFactContext {
                 && !try_substitute_bitvector_variable_in_proposition(
                     source_antecedent,
                     **source_var,
-                    &OldMachineTerm::var(var),
+                    &crate::kernel::proof::term_rewrite::machine_variable_root(var),
                 )
                 .is_some_and(|antecedent| self.proves_without_prop_facts(&antecedent))
             {
@@ -3384,7 +3390,11 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, source);
             let value = if *reversed { left } else { right };
             return Some((
-                substitute_bitvector_variable(value, **source_var, &OldMachineTerm::var(var)),
+                substitute_bitvector_variable(
+                    value,
+                    **source_var,
+                    &crate::kernel::proof::term_rewrite::machine_variable_root(var),
+                ),
                 truth,
             ));
         }
@@ -3405,7 +3415,9 @@ impl PureFactContext {
                 try_substitute_bitvector_variable_in_proposition(
                     body,
                     **var,
-                    candidate.operand_view(),
+                    &crate::kernel::proof::term_rewrite::machine_replacement_root(
+                        candidate.operand_view(),
+                    ),
                 )
             })
             .collect()
@@ -3451,7 +3463,7 @@ impl PureFactContext {
             if crate::kernel::reasoning::substitute_bitvector_variable_in_pointer_offset(
                 pattern,
                 bound,
-                &OldMachineTerm::constant(0),
+                &KernelTerm::int32_literal(0),
             ) == *target
             {
                 candidates.insert(0u32.into());

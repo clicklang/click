@@ -49,6 +49,12 @@ mod shared_source_tests;
 mod shared_wide_syntax;
 mod spec_rewrite;
 
+/// A program variable as a machine replacement root. Each use reads it at
+/// its own format.
+pub(crate) fn machine_variable_root(variable: Variable) -> KernelTerm {
+    KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable)
+}
+
 /// The root a machine replacement names, as the checked walker substitutes
 /// it. A shared replacement is its own root.
 // TODO(M5-delete): every replacement is a root (T's `substitute_*` `to` list).
@@ -7369,7 +7375,7 @@ impl<'a> TermRewrite<'a> {
     pub(in crate::kernel) fn substitute_written_machine_match(
         term: &OldMachineTerm,
         from: Variable,
-        to: MachineOperandView<'_>,
+        to: &KernelTerm,
     ) -> OldMachineTerm {
         use crate::kernel::reasoning::substitute_bitvector_variable;
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
@@ -7377,8 +7383,7 @@ impl<'a> TermRewrite<'a> {
         };
         let source =
             KernelTerm::variable(KernelType::Program(crate::kernel::ProgramType::Int32), from);
-        let replacement = machine_replacement_root(to);
-        let mut rewrite = TermRewrite::for_bits(&source, &replacement);
+        let mut rewrite = TermRewrite::for_bits(&source, to);
         rewrite.ensure_replacement_carriers();
         if arms
             .iter()

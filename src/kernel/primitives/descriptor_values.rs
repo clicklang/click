@@ -4662,12 +4662,12 @@ mod protocol_value_tests {
         let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &native,
             variable,
-            &replacement,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
         );
         let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &shared,
             variable,
-            &replacement,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
         );
         let Proposition::ConditionIs(stored, _) = &actual else {
             unreachable!();
