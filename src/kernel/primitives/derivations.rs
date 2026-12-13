@@ -1298,8 +1298,8 @@ impl SignedOrderDerivationStep {
     ) -> Self {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let retain = |operand| match operand {
-            MachineOperandView::Old(term) => Key::written(term),
-            MachineOperandView::Shared(_) => Key::for_format(MachineIntegerType::Int32, operand),
+            MachineOperandView::Old(term) => OrderStepEndpoint::Written(Key::written(term)),
+            MachineOperandView::Shared(root) => OrderStepEndpoint::Root(root.clone()),
         };
         Self {
             lower: retain(lower),
@@ -1309,23 +1309,29 @@ impl SignedOrderDerivationStep {
         }
     }
 
+    fn endpoint_view(endpoint: &OrderStepEndpoint) -> MachineOperandView<'_> {
+        match endpoint {
+            OrderStepEndpoint::Written(key) => key.operand_view(),
+            OrderStepEndpoint::Root(root) => MachineOperandView::Shared(root),
+        }
+    }
+
     pub(in crate::kernel) fn lower_view(&self) -> MachineOperandView<'_> {
-        self.lower.operand_view()
+        Self::endpoint_view(&self.lower)
     }
 
     pub(in crate::kernel) fn upper_view(&self) -> MachineOperandView<'_> {
-        self.upper.operand_view()
+        Self::endpoint_view(&self.upper)
     }
 
-    fn endpoint_matches(
-        endpoint: &super::super::assumptions::checked_scalar_facts::ScalarOperandKey,
-        value: MachineOperandView<'_>,
-    ) -> bool {
+    fn endpoint_matches(endpoint: &OrderStepEndpoint, value: MachineOperandView<'_>) -> bool {
         use super::super::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
-        if let (Key::Written(left), MachineOperandView::Old(right)) = (endpoint, value) {
+        if let (OrderStepEndpoint::Written(Key::Written(left)), MachineOperandView::Old(right)) =
+            (endpoint, value)
+        {
             left.matches(right)
         } else {
-            Key::for_format(MachineIntegerType::Int32, endpoint.operand_view())
+            Key::for_format(MachineIntegerType::Int32, Self::endpoint_view(endpoint))
                 == Key::for_format(MachineIntegerType::Int32, value)
         }
     }
@@ -1344,29 +1350,6 @@ impl SignedOrderDerivationStep {
 
     pub(in crate::kernel) fn upper_is(&self, value: &OldMachineTerm) -> bool {
         self.upper_matches_view(MachineOperandView::Old(value))
-    }
-
-    /// Explicit compatibility output; checker consumers use `lower_view`.
-    pub fn lower(&self) -> &OldMachineTerm {
-        match &self.lower {
-            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Shared(term) => {
-                term.value()
-            }
-            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
-                term.word()
-            }
-        }
-    }
-
-    pub fn upper(&self) -> &OldMachineTerm {
-        match &self.upper {
-            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Shared(term) => {
-                term.value()
-            }
-            super::super::assumptions::checked_scalar_facts::ScalarOperandKey::Written(term) => {
-                term.word()
-            }
-        }
     }
 
     pub fn is_strict(&self) -> bool {

@@ -401,23 +401,27 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
 
 #[test]
 fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
-    let value = OldMachineTerm::var(Variable(207_200));
-    let upper = OldMachineTerm::var(Variable(207_201));
+    let value = crate::kernel::test_terms::int32_var(Variable(207_200));
+    let upper = crate::kernel::test_terms::int32_var(Variable(207_201));
     let samples = [8, 16, 32, 64]
         .into_iter()
         .map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(Variable(207_300 + index as u64)),
-                        OldMachineTerm::var(Variable(207_400 + index as u64)),
+                    crate::kernel::test_terms::root_condition::signed_less_than(
+                        crate::kernel::test_terms::int32_var(Variable(207_300 + index as u64)),
+                        crate::kernel::test_terms::int32_var(Variable(207_400 + index as u64)),
                     ),
                     true,
                 );
             }
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::signed_less_than(value.clone(), upper.clone()),
+                crate::kernel::test_terms::root_condition::signed_less_than(
+                    value.clone(),
+                    upper.clone(),
+                ),
                 true,
             );
             // TODO(M5-delete): T. Stays on written words until the assumptions

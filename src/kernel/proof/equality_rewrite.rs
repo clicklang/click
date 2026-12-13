@@ -3548,43 +3548,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
             bytes: rewrite_byte_count(bytes, *wide, operands.0, operands.1),
             wide: *wide,
         },
-        Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
-            let [left, right] = written_pair();
-            // A folded literal in a constructor field or call argument can
-            // recover a widening just as in a word equality. Keep the cited
-            // word's format so a signed replacement is converted before
-            // zero extension, including inside retained machine arguments.
-            let rewrite_term =
-                |term: &OldMachineTerm| rewrite_term_as(term, None, left, right, Some(format));
-            let rewrite_leaf = |term: &OldMachineTerm, leaf_format| {
-                rewrite_term_as(term, Some(leaf_format), left, right, Some(format))
-            };
-            let rewrite_pointer = |pointer: &Address| {
-                pointer.with_offset(rewrite_offset_term(&pointer.offset, operands))
-            };
-            let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                rewrite_machine_argument(value, operands.0, operands.1, rewrite_leaf)
-            };
-            Proposition::Equal(
-                Term::Algebraic(
-                    rewrite_algebraic(
-                        goal_left.old_form(),
-                        &rewrite_term,
-                        &rewrite_pointer,
-                        &rewrite_shared,
-                    )
-                    .into(),
-                ),
-                Term::Algebraic(
-                    rewrite_algebraic(
-                        goal_right.old_form(),
-                        &rewrite_term,
-                        &rewrite_pointer,
-                        &rewrite_shared,
-                    )
-                    .into(),
-                ),
-            )
+        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_)) => {
+            // Each side's roots are rewritten by the shared walker.
+            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
+            let result = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "`rewrite` cannot substitute this equality in the algebraic value".into(),
+                ));
+            }
+            result
         }
         _ => {
             return Err(AtomicRewriteRefusal::Absent(

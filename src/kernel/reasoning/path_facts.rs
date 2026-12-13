@@ -312,7 +312,14 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
             algebraic_terms_definitely_distinct(left.old_form(), right.old_form())
         }
-        Proposition::Equal(Term::Integer(left), Term::Integer(right)) => left != right,
+        // Only two different literals are distinct: unequal Integer terms
+        // may still denote one value (`x + y` and `y + x`).
+        Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
+            let constant = |term: &crate::kernel::StoredIntegerTerm| {
+                term.clone().into_shared().as_constant().cloned()
+            };
+            matches!((constant(left), constant(right)), (Some(left), Some(right)) if left != right)
+        }
         // A null pointer has no provenance, so it shares no allocation.
         Proposition::Predicate { .. }
             if let Some((left, right)) =
@@ -446,7 +453,15 @@ fn algebraic_terms_definitely_distinct(left: &AlgebraicTerm, right: &AlgebraicTe
                         (AlgebraicValue::Algebraic(left), AlgebraicValue::Algebraic(right)) => {
                             algebraic_terms_definitely_distinct(left, right)
                         }
-                        _ => true,
+                        (AlgebraicValue::Integer(left), AlgebraicValue::Integer(right)) => {
+                            matches!(
+                                (left.as_const(), right.as_const()),
+                                (Some(left), Some(right)) if left != right
+                            )
+                        }
+                        // Fields of one constructor share their sorts; a
+                        // mismatched pair is not evidence of distinctness.
+                        _ => false,
                     })
         }
         _ => false,
@@ -3730,5 +3745,38 @@ mod certified_merge_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/reasoning/path_facts/certified_merge_tests.rs");
+    }
+}
+
+#[cfg(test)]
+mod integer_distinctness_tests {
+    use crate::kernel::*;
+
+    fn sum(left: u64, right: u64) -> IntegerTerm {
+        IntegerTerm::add(
+            IntegerTerm::Variable(Variable(left)),
+            IntegerTerm::Variable(Variable(right)),
+        )
+    }
+
+    #[test]
+    fn commuted_integer_sums_are_not_disproved_equal() {
+        let claim = Proposition::Equal(
+            Term::Integer(sum(1, 2).into()),
+            Term::Integer(sum(2, 1).into()),
+        );
+        assert!(!super::disprove_builtin_prop(&claim));
+        assert!(!super::solve_builtin_prop(&Proposition::Not(Box::new(
+            claim
+        ))));
+    }
+
+    #[test]
+    fn different_integer_literals_are_disproved_equal() {
+        let claim = Proposition::Equal(
+            Term::Integer(IntegerTerm::Constant(1.into()).into()),
+            Term::Integer(IntegerTerm::Constant(2.into()).into()),
+        );
+        assert!(super::disprove_builtin_prop(&claim));
     }
 }
