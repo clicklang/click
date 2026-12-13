@@ -182,6 +182,9 @@ fn constructor_lookup_skips_unrelated_model_classes() {
             .assume_proposition(eq(&a, &b))
             .assume_proposition(eq(&b, &c))
             .assume_proposition(eq(&c, &ctor));
+        // A root witness builds its written form once, on its first query;
+        // measure the lookup itself, after that one-time conversion.
+        assert_eq!(context.known_algebraic_constructor(&a), Some(ctor.clone()));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(context.known_algebraic_constructor(&a), Some(ctor));
