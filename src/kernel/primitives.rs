@@ -6,7 +6,6 @@ use super::memory_history::{AddressOffsetEqualityEvidence, AtomicMemoryLoadEqual
 use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
-    signed_bitvector_constant,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};

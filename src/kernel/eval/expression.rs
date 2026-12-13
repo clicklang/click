@@ -316,6 +316,7 @@ fn add_bool_cast_range_facts(
 /// not convert so: one `destination` neither contains nor reads modulo
 /// 2^N as an unsigned type at least as wide, a 128-bit value, a pointer or
 /// a float.
+#[cfg(test)]
 pub(in crate::kernel) fn promote_program_path_value(
     value: ProgramValue,
     destination: MachineIntegerType,
@@ -511,10 +512,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         // Rule C1: a `Bool` widened to 128 bits is its cast, 1 or 0.
         if let ProgramValue::Bool(word) = &value {
             let destination = MachineIntegerType::from_program_type(target_type)?;
-            return ProgramValue::from_bitvector_term(
-                target_type,
-                OldMachineTerm::bool_word_as(destination, word.old_form()),
-            );
+            return machine_root_value(KernelTerm::boolean_cast(destination, word.truth()));
         }
         let source = MachineIntegerType::from_program_type(value.program_type())?;
         // C's conversion is modulo 2^N for a signed destination too; a
@@ -596,48 +594,36 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             if target == ProgramType::UInt64 {
                 return RetainedUInt64::from_boolean(&word).map(ProgramValue::UInt64);
             }
-            ProgramValue::from_bitvector_term(
-                target,
-                OldMachineTerm::bool_word_as(
-                    MachineIntegerType::from_program_type(target)?,
-                    word.old_form(),
-                ),
-            )
+            machine_root_value(KernelTerm::boolean_cast(
+                MachineIntegerType::from_program_type(target)?,
+                word.truth(),
+            ))
         }
         // C's widening between narrow formats is a conversion node of the
         // destination's width, as the source writes it.
         (ProgramType::Int16, ProgramValue::Int8(value)) => {
-            let destination = MachineIntegerType::Int16;
-            crate::kernel::wrap_exact_machine_value(
-                destination,
-                OldMachineTerm::machine_integer_cast(
-                    MachineIntegerType::Int8,
-                    destination,
-                    value.export_written_word()?,
-                ),
-            )
+            machine_root_value(KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::Generic,
+                MachineIntegerType::Int8,
+                MachineIntegerType::Int16,
+                value.operand_view(),
+            ))
         }
         (ProgramType::Int16, ProgramValue::UInt8(value)) => {
-            let destination = MachineIntegerType::Int16;
-            crate::kernel::wrap_exact_machine_value(
-                destination,
-                OldMachineTerm::machine_integer_cast(
-                    MachineIntegerType::UInt8,
-                    destination,
-                    value.export_written_word()?,
-                ),
-            )
+            machine_root_value(KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::Generic,
+                MachineIntegerType::UInt8,
+                MachineIntegerType::Int16,
+                value.operand_view(),
+            ))
         }
         (ProgramType::UInt16, ProgramValue::UInt8(value)) => {
-            let destination = MachineIntegerType::UInt16;
-            crate::kernel::wrap_exact_machine_value(
-                destination,
-                OldMachineTerm::machine_integer_cast(
-                    MachineIntegerType::UInt8,
-                    destination,
-                    value.export_written_word()?,
-                ),
-            )
+            machine_root_value(KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::Generic,
+                MachineIntegerType::UInt8,
+                MachineIntegerType::UInt16,
+                value.operand_view(),
+            ))
         }
         (
             target @ (ProgramType::Int8
@@ -743,6 +729,22 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
     }
 }
 
+/// The program value of a machine integer root at its own format.
+fn machine_root_value(root: KernelTerm) -> Option<ProgramValue> {
+    ProgramValue::from_narrow_root(&root)
+        .or_else(|| ProgramValue::from_word32_root(&root))
+        .or_else(|| ProgramValue::from_wide_root(&root))
+        .or_else(|| match root.ty() {
+            KernelType::Program(ProgramType::Int64) => {
+                crate::kernel::RetainedInt64::from_exact_root(&root).map(ProgramValue::Int64)
+            }
+            KernelType::Program(ProgramType::UInt64) => {
+                crate::kernel::RetainedUInt64::from_exact_root(&root).map(ProgramValue::UInt64)
+            }
+            _ => None,
+        })
+}
+
 /// Converts an integer into a narrower type, or between the two
 /// signednesses of one width.
 ///
@@ -778,11 +780,11 @@ fn narrow_integer(
     // The conversion table says what this conversion owes; its term is the
     // table's whatever the policy.
     let checked = conversion::lower(source, destination, policy.policy()).owes_range;
-    let written_bound = |format, relation, right: OldMachineTerm| {
+    let written_bound = |format, relation, right: KernelTerm| {
         StoredConditionTerm::written_machine_comparison(
             format,
             relation,
-            [operand, MachineOperandView::Old(&right)],
+            [operand, MachineOperandView::Shared(&right)],
         )
     };
     let finish = || checked_c_integer_value(&value, source, destination);
@@ -794,7 +796,7 @@ fn narrow_integer(
                         written_bound(
                             MachineIntegerType::UInt64,
                             CompareRelation::LessEqual,
-                            OldMachineTerm::uint64_constant(i32::MAX as u64),
+                            super::operators::uint64_literal(i32::MAX as u64),
                         ),
                         "int32 narrowing upper bound",
                     )]
@@ -804,7 +806,7 @@ fn narrow_integer(
                             written_bound(
                                 MachineIntegerType::Int64,
                                 CompareRelation::GreaterEqual,
-                                OldMachineTerm::int64_constant(i64::from(i32::MIN)),
+                                super::operators::int64_literal(i64::from(i32::MIN)),
                             ),
                             "int32 narrowing lower bound",
                         ),
@@ -812,7 +814,7 @@ fn narrow_integer(
                             written_bound(
                                 MachineIntegerType::Int64,
                                 CompareRelation::LessEqual,
-                                OldMachineTerm::int64_constant(i64::from(i32::MAX)),
+                                super::operators::int64_literal(i64::from(i32::MAX)),
                             ),
                             "int32 narrowing upper bound",
                         ),
@@ -832,7 +834,7 @@ fn narrow_integer(
                     written_bound(
                         MachineIntegerType::UInt64,
                         CompareRelation::LessEqual,
-                        OldMachineTerm::uint64_constant(i64::MAX as u64),
+                        super::operators::uint64_literal(i64::MAX as u64),
                     ),
                     "int64 narrowing upper bound",
                 )?;
@@ -891,6 +893,8 @@ pub(in crate::kernel) fn checked_narrowing_identity(
     checked_narrowing_identity_readings(source, converted).unwrap_or_default()
 }
 
+// TODO(M5-delete): S2. Needs the operand-view counterpart of
+// `IntegerTerm::from_machine` to read the conversion and its operand as roots.
 fn checked_narrowing_identity_readings(
     source: &ProgramValue,
     converted: &ProgramValue,
@@ -2540,8 +2544,8 @@ pub(super) fn evaluate_cast_value_paths(
                         | ProgramValue::Int16(_)
                         | ProgramValue::UInt8(_)
                         | ProgramValue::UInt16(_)) => {
-                            promote_program_path_value(value, MachineIntegerType::Int32)
-                                .map(crate::kernel::int32)
+                            promote_program_path_root(&value, MachineIntegerType::Int32)
+                                .map(|root| ExecutionValue::Shared(root).into_native())
                                 .ok_or(RuntimeError::TypeMismatch)
                         }
                         value => cast_program_value_to_type_with_integer_origin(
@@ -2565,8 +2569,8 @@ pub(super) fn evaluate_cast_value_paths(
                     // A narrow value's range was filed where the value was
                     // produced, in both orders for an unsigned type, so the
                     // widened word needs no fact of its own.
-                    promote_program_path_value(value, MachineIntegerType::UInt32)
-                        .map(crate::kernel::uint32)
+                    promote_program_path_root(&value, MachineIntegerType::UInt32)
+                        .map(|root| ExecutionValue::Shared(root).into_native())
                         .ok_or(RuntimeError::TypeMismatch)
                 } else {
                     cast_program_value_to_type_with_integer_origin(
@@ -3816,7 +3820,7 @@ pub(super) fn indexed_access_bounds(
 struct IndexedAccessPlan<'a> {
     bounds: Option<[Proposition; 2]>,
     storage: IndexedStorage<'a>,
-    index: OldMachineTerm,
+    index: KernelTerm,
     element_type: ProgramType,
 }
 
@@ -3847,7 +3851,7 @@ pub(super) fn prepare_indexed_read_requirements(
         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
     };
     let address = base.offset_by_typed_elements(
-        crate::kernel::MachineOperandView::Old(&plan.index),
+        MachineOperandView::Shared(&plan.index),
         plan.element_type.byte_width(),
         wide,
         wide,
@@ -3900,18 +3904,14 @@ fn indexed_access_plan<'a>(
             }
             (
                 format,
-                index.try_written_predicate_operand().ok()?.into_owned(),
+                KernelTerm::written_machine_operand_view(format, index),
             )
         }
         ProgramExpression::Value(value) if !implicit => {
             let format = MachineIntegerType::from_program_type(value.program_type())?;
             (
                 format,
-                value
-                    .machine_word(format)?
-                    .try_written_predicate_operand()
-                    .ok()?
-                    .into_owned(),
+                KernelTerm::written_machine_operand_view(format, value.machine_word(format)?),
             )
         }
         _ => return None,
@@ -3932,9 +3932,24 @@ fn indexed_access_plan<'a>(
         && program_expression_lvalue_type(state, target)? == *element_type
     {
         let end = i32::try_from(*length).ok()? as u32;
+        let compare = |relation, operands| {
+            StoredConditionTerm::word32_compare_views(MachineIntegerType::Int32, relation, operands)
+        };
         let bounds = indexed_bound_propositions(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
-            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(end)),
+            compare(
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&super::operators::int32_literal(0)),
+                    MachineOperandView::Shared(&index),
+                ],
+            ),
+            compare(
+                CompareRelation::LessThan,
+                [
+                    MachineOperandView::Shared(&index),
+                    MachineOperandView::Shared(&super::operators::int32_literal(end)),
+                ],
+            ),
             implicit,
         );
         return Some(IndexedAccessPlan {
@@ -3965,7 +3980,10 @@ fn indexed_access_plan<'a>(
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || implicit && index.as_const().is_some()
+        || implicit
+            && MachineOperandView::Shared(&index)
+                .written_literal()
+                .is_some()
     {
         return None;
     }
@@ -3988,23 +4006,35 @@ fn indexed_access_plan<'a>(
     if range.has_wide_bounds() != wide || range.element_width() != element_type.byte_width() {
         return None;
     }
+    let index_view = MachineOperandView::Shared(&index);
     let (lower, upper) = if wide {
         let (start, end) = range.wide_bounds()?;
-        let compare = |relation, left, right| {
-            StoredConditionTerm::unsigned_word64_order_views(
-                relation,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            )
-        };
+        let compare = StoredConditionTerm::unsigned_word64_order_views;
         (
-            compare(CompareRelation::LessEqual, start, &index),
-            compare(CompareRelation::LessThan, &index, end),
+            compare(
+                CompareRelation::LessEqual,
+                MachineOperandView::Old(start),
+                index_view,
+            ),
+            compare(
+                CompareRelation::LessThan,
+                index_view,
+                MachineOperandView::Old(end),
+            ),
         )
     } else {
+        let compare = |relation, operands| {
+            StoredConditionTerm::word32_compare_views(MachineIntegerType::Int32, relation, operands)
+        };
         (
-            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
-            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+            compare(
+                CompareRelation::LessEqual,
+                [MachineOperandView::Old(range.start()), index_view],
+            ),
+            compare(
+                CompareRelation::LessThan,
+                [index_view, MachineOperandView::Old(range.end())],
+            ),
         )
     };
     Some(IndexedAccessPlan {
@@ -4053,7 +4083,7 @@ pub(super) fn prepare_indexed_scalar_read(
     };
     let value_type = plan.element_type;
     let address = base.address().offset_by_typed_elements(
-        crate::kernel::MachineOperandView::Old(&plan.index),
+        MachineOperandView::Shared(&plan.index),
         value_type.byte_width(),
         wide,
         wide,
@@ -5190,16 +5220,18 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         // A Rust `Bool` value (decision D5) is the condition, as its cast.
         None if ConditionValueScope::is_active() => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(crate::kernel::int32(
-                OldMachineTerm::bool_cast_stored(
+            outcome: ExpressionOutcome::Value(
+                ExecutionValue::Shared(KernelTerm::boolean_cast(
                     MachineIntegerType::Int32,
                     if negated {
                         condition.negated()
                     } else {
                         condition
-                    },
-                ),
-            )),
+                    }
+                    .kernel_operand(),
+                ))
+                .into_native(),
+            ),
             facts,
             obligations,
         }],
@@ -5250,8 +5282,8 @@ fn checked_max_minus_comparison(
     use crate::kernel::{CompareRelation as R, MachineOperandView as View};
     let view = structural_boolean_comparison_view(condition)?;
     let (maximum, zero) = match view.format {
-        MachineIntegerType::Int32 => (i64::from(i32::MAX), OldMachineTerm::constant(0)),
-        MachineIntegerType::Int64 => (i64::MAX, OldMachineTerm::int64_constant(0)),
+        MachineIntegerType::Int32 => (i64::from(i32::MAX), super::operators::int32_literal(0)),
+        MachineIntegerType::Int64 => (i64::MAX, super::operators::int64_literal(0)),
         _ => return None,
     };
     if view.negated {
@@ -5268,7 +5300,7 @@ fn checked_max_minus_comparison(
             return None;
         }
         let nonnegative =
-            condition_for_operand_views(format, R::GreaterEqual, [subtracted, View::Old(&zero)]);
+            condition_for_operand_views(format, R::GreaterEqual, [subtracted, View::Shared(&zero)]);
         if assumptions.known_stored_condition_value(&nonnegative) != Some(true)
             && !assumptions.proves_exact(&Proposition::condition_is(nonnegative, true))
         {
@@ -5345,6 +5377,19 @@ pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<St
     StoredConditionTerm::nonzero_test(&value.clone().into_native())
 }
 
+/// The C truth test `word == 0` of a word of at most 32 bits, read at
+/// `int32`.
+fn int32_is_zero(word: MachineOperandView<'_>) -> StoredConditionTerm {
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            word,
+            MachineOperandView::Shared(&super::operators::int32_literal(0)),
+        ],
+    )
+}
+
 fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
     use MachineIntegerType as T;
     let (carrier, operand @ MachineOperandView::Shared(root)) = value.machine()? else {
@@ -5355,17 +5400,17 @@ fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditi
     }
     let (format, zero) = match carrier {
         // The 32-bit truth test uses the signed word equality with zero.
-        T::Int32 | T::UInt32 => (T::Int32, OldMachineTerm::constant(0)),
+        T::Int32 | T::UInt32 => (T::Int32, super::operators::int32_literal(0)),
         // The 64-bit equality constructor shares one predicate between
         // signednesses and retains the operands at their own format.
-        T::Int64 => (carrier, OldMachineTerm::int64_constant(0)),
-        T::UInt64 => (carrier, OldMachineTerm::uint64_constant(0)),
+        T::Int64 => (carrier, super::operators::int64_literal(0)),
+        T::UInt64 => (carrier, super::operators::uint64_literal(0)),
         _ => return None,
     };
     Some(StoredConditionTerm::machine_compare_views(
         format,
         CompareRelation::Equal,
-        [operand, MachineOperandView::Old(&zero)],
+        [operand, MachineOperandView::Shared(&zero)],
     ))
 }
 
@@ -5384,19 +5429,16 @@ pub(in crate::kernel) fn program_truthiness_paths(
         // A `Bool` (Stage 5) is tested by its own condition, read through
         // its negations, so `if (b)` for `b = x` splits on `x == 0`.
         ProgramValue::Bool(bits) => {
+            let truth = bits.truth();
             let Proposition::ConditionIs(condition, holds) =
-                crate::kernel::StoredConditionTerm::bool_word_truth_claim(bits.old_form(), true)
+                crate::kernel::BooleanOperandView::Shared(&truth).truth_claim(true)
             else {
                 unreachable!("a truth claim is a condition claim");
             };
             truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
         ProgramValue::Int8(bits) => {
-            let is_zero = StoredConditionTerm::int32_equal(
-                bits.export_written_word()
-                    .expect("an evaluated byte has written output"),
-                OldMachineTerm::constant(0),
-            );
+            let is_zero = int32_is_zero(bits.operand_view());
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -5438,10 +5480,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt16(_)
         | ProgramValue::UInt32(_)) => {
             let (_, word) = value.written_integer_operand().expect("integer truthiness");
-            let is_zero = StoredConditionTerm::int32_equal(
-                word.written_predicate_operand().into_owned(),
-                OldMachineTerm::constant(0),
-            );
+            let is_zero = int32_is_zero(word);
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,

@@ -4910,12 +4910,14 @@ fn execute_verified_function_applications_with_suspension(
             // Entry field expressions can denote an empty batch even though
             // the resource planner has already omitted its zero member rights.
             let exchange_quantity = if !events.owns_imported_population_member(&description)
-                && crate::kernel::quantity_comparison_holds(
+                && crate::kernel::quantity_comparison_holds_views(
                     &effective_assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
                 OldMachineTerm::constant(0)
             } else {
@@ -18699,12 +18701,14 @@ fn consume_returned_resource_unit(
     // definition's body.
     interface.composite_resource_definition(name)?;
 
-    let unit = quantity_comparison_holds(
+    let unit = quantity_comparison_holds_views(
         assumptions,
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        quantity.old_form(),
-        &OldMachineTerm::constant(1),
+        [
+            quantity.operand_view(),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+        ],
     );
     if !active.insert(required.clone()) {
         return None;
@@ -21740,12 +21744,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                if !quantity_comparison_holds(
+                if !quantity_comparison_holds_views(
                     assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterEqual,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "declared resource quantity is not known nonnegative; state that the \

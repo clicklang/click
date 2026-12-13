@@ -1972,7 +1972,7 @@ impl ResourceContext {
             if held.base() == range.base()
                 && held.element_width() == range.element_width()
                 && let (Some((left_start, left_end)), Some((right_start, right_end))) =
-                    (held.int32_bounds(), range.int32_bounds())
+                    (int32_stored_bounds(held), int32_stored_bounds(range))
                 && (direct_endpoint_separation(left_end, right_start, assumptions)
                     || direct_endpoint_separation(right_end, left_start, assumptions))
             {
@@ -3025,32 +3025,40 @@ impl ResourceContext {
     }
 }
 
+/// The stored bounds of an `Int32` range, or nothing for a wide one.
+fn int32_stored_bounds(range: &MemoryRange) -> Option<(&StoredMachineTerm, &StoredMachineTerm)> {
+    (range.kind() == RangeIndexKind::Int32).then(|| range.retained_bounds())
+}
+
+/// The constant interval a signed 32-bit stored bound lies in: its own
+/// constant, else one indexed interval lookup.
+fn int32_bound_interval(
+    term: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    term.as_const()
+        .map(|value| {
+            let value = i64::from(value as i32);
+            (value, value)
+        })
+        .or_else(|| assumptions.indexed_constant_interval_view(term.operand_view(), false))
+}
+
 fn direct_endpoint_separation(
-    end: &OldMachineTerm,
-    start: &OldMachineTerm,
+    end: &StoredMachineTerm,
+    start: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     if end == start
-        || assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
-            end.clone(),
-            start.clone(),
+        || assumptions.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [end.operand_view(), start.operand_view()],
         )) == Some(true)
     {
         return true;
     }
-    let interval = |term: &OldMachineTerm| {
-        term.as_const()
-            .map(|value| {
-                let value = i64::from(value as i32);
-                (value, value)
-            })
-            .or_else(|| {
-                assumptions.indexed_constant_interval_view(
-                    crate::kernel::MachineOperandView::Old(term),
-                    false,
-                )
-            })
-    };
+    let interval = |term: &StoredMachineTerm| int32_bound_interval(term, assumptions);
     match (interval(end), interval(start)) {
         (Some((_, upper)), Some((lower, _))) => upper <= lower,
         _ => false,
