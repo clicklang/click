@@ -309,15 +309,17 @@ impl PureFactContext {
         target: MemoryMatchOperands<'_>,
     ) -> bool {
         use MemoryMatchOperands::{Exact, Offsets, Words};
+        // TODO(M5-delete): `MemoryMatchOperands::Words` holds written words.
+        let words_equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            bitvector_operands_proven_equal_for_memory_resolution(V::Old(left), V::Old(right), self)
+        };
         match (fact, target) {
             (
                 Words(_, CompareRelation::Equal, fl, fr),
                 Words(_, CompareRelation::Equal, tl, tr),
             ) => {
-                bitvector_terms_proven_equal_for_memory_resolution(fl, tl, self)
-                    && bitvector_terms_proven_equal_for_memory_resolution(fr, tr, self)
-                    || bitvector_terms_proven_equal_for_memory_resolution(fl, tr, self)
-                        && bitvector_terms_proven_equal_for_memory_resolution(fr, tl, self)
+                words_equal(fl, tl) && words_equal(fr, tr)
+                    || words_equal(fl, tr) && words_equal(fr, tl)
             }
             (Offsets(fl, fr), Offsets(tl, tr)) => {
                 pointer_offsets_proven_equal_for_memory_resolution(fl, tl, self)
@@ -327,8 +329,7 @@ impl PureFactContext {
             }
             (Words(ff, frel, fl, fr), Words(tf, trel, tl, tr)) if ff == tf => {
                 if frel == trel {
-                    bitvector_terms_proven_equal_for_memory_resolution(fl, tl, self)
-                        && bitvector_terms_proven_equal_for_memory_resolution(fr, tr, self)
+                    words_equal(fl, tl) && words_equal(fr, tr)
                 } else if matches!(
                     (frel, trel),
                     (CompareRelation::LessThan, CompareRelation::GreaterThan)
@@ -336,8 +337,7 @@ impl PureFactContext {
                         | (CompareRelation::LessEqual, CompareRelation::GreaterEqual)
                         | (CompareRelation::GreaterEqual, CompareRelation::LessEqual)
                 ) {
-                    bitvector_terms_proven_equal_for_memory_resolution(fl, tr, self)
-                        && bitvector_terms_proven_equal_for_memory_resolution(fr, tl, self)
+                    words_equal(fl, tr) && words_equal(fr, tl)
                 } else {
                     false
                 }
@@ -718,8 +718,12 @@ impl SelectedFacts<'_> {
                 {
                     return Some(left == right);
                 }
-                if bitvector_terms_proven_equal_for_memory_resolution(left, right, self)
-                    || self.proves_condition_from_selected_facts(view, true)
+                // TODO(M5-delete): this decision reads written words throughout.
+                if bitvector_operands_proven_equal_for_memory_resolution(
+                    V::Old(left),
+                    V::Old(right),
+                    self,
+                ) || self.proves_condition_from_selected_facts(view, true)
                 {
                     Some(true)
                 } else if bitvector_same_base_nonzero_const_offset(left, right) {

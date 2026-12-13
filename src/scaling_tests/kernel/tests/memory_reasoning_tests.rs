@@ -440,9 +440,9 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
             crate::kernel::LoadKind::Int32,
         );
         let (proven, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                &load,
-                &OldMachineTerm::constant(42),
+            crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                crate::kernel::MachineOperandView::Old(&load),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(42)),
                 &PureFactContext::new(),
             )
         });

@@ -1036,8 +1036,11 @@ impl PureFactContext {
         let (format, operator, [left, right]) = condition.float_comparison()?;
         let (left, right) = (left.written_operand()?, right.written_operand()?);
         if left != right
-            && !super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                left, right, self,
+            // TODO(M5-delete): float comparison operands are read as written words.
+            && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+                self,
             )
         {
             return None;
