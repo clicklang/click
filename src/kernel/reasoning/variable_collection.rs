@@ -3329,6 +3329,9 @@ pub(crate) fn collect_bitvector_integer_variables<'a>(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_operand_integer_variables_seen (its Shared arms, and
+// retained_folds::common_variables with FoldVariableRead::IntegerFree).
 fn collect_bitvector_integer_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -4332,6 +4335,9 @@ pub(crate) fn collect_bitvector_variables<'a>(
     collect_machine_term_variables(operand.into(), false, variables);
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_term_variables (retained_folds::common_variables with
+// FoldVariableRead::ExpressionFree, and collect_machine_operand_carrier_variables).
 fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
@@ -4468,6 +4474,9 @@ fn collect_machine_capture_variable(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_capture_variables_seen (retained_folds::common_variables with
+// FoldVariableRead::MachineCapture).
 fn collect_bitvector_capture_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -5598,10 +5607,7 @@ fn collect_machine_operand_scope_summary(
         return collect_fold_scope_summary(fold, summaries);
     }
     if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
-        return collect_bitvector_scope_summary(
-            &KernelTermExport::machine(root).expect("float conversion"),
-            summaries,
-        );
+        return collect_float_scope_summary(root, summaries);
     }
     let mut summary = IntegerScopeSummary::default();
     if let Some(leaves) =
@@ -5619,10 +5625,7 @@ fn collect_machine_operand_scope_summary(
                 } else if let KernelTermNode::Fold(fold) = leaf.node() {
                     collect_fold_scope_summary(fold, summaries)
                 } else if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-                    collect_bitvector_scope_summary(
-                        &KernelTermExport::machine(leaf).expect("float conversion"),
-                        summaries,
-                    )
+                    collect_float_scope_summary(leaf, summaries)
                 } else {
                     conversion_leaf_scope_summary(leaf, summaries).expect("conversion leaf")
                 },
@@ -5872,6 +5875,8 @@ fn machine_variable_scope_summary(
     summary
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_machine_operand_scope_summary.
 fn collect_bitvector_scope_summary(
     term: &OldMachineTerm,
     summaries: &mut ScopeSummaries,
@@ -6499,6 +6504,9 @@ fn collect_integer_binder_variables_shared(
     }
 }
 
+// TODO(M5-delete): V::Old — written-word walker; the root path is
+// collect_operand_binder_variables_seen (its Shared arms, and retained_folds::common_variables
+// with FoldVariableRead::IntegerBinders and MachineBinders).
 fn collect_bitvector_binder_variables_seen(
     term: &OldMachineTerm,
     integer_variables: &mut BTreeSet<Variable>,
