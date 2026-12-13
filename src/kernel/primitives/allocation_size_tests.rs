@@ -187,8 +187,9 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
         original, replacement,
         "native equality observes the argument ID"
     );
-    let mapped = AllocationSize::int32(original)
-        .map_stored_bytes(|word| crate::kernel::StoredMachineTerm::new(word.format(), replacement));
+    let mapped = AllocationSize::int32(original).map_stored_bytes(|word| {
+        crate::kernel::StoredMachineTerm::from_written_word(word.format(), replacement)
+    });
     let OldMachineTerm::ClickFunctionApplication { arguments, .. } = mapped.bytes() else {
         panic!("call");
     };

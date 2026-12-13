@@ -155,8 +155,13 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
         .expect("live descriptor")
         .store(slot.clone(), ProgramValue::pointer(consumed.clone()));
     let state = ExecutionState::new().with_memory(memory.clone());
-    let input = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_allocation(consumed.clone(), bytes));
+    let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
+        consumed.clone(),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            bytes,
+        ),
+    ));
     let kept = ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
         "descriptor".into(),
         vec![ProgramValue::typed_pointer(slot, slot_type)],
@@ -180,8 +185,13 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
 fn contract_retirement_invalidates_creation_history_even_with_replacement() {
     let base = Address::new(AddressBase::Heap(930_100), AddressOffset::constant(0));
     let bytes = OldMachineTerm::constant(16);
-    let input = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), bytes.clone()));
+    let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
+        base.clone(),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            bytes.clone(),
+        ),
+    ));
     let memory = SymbolicMemory::new()
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(bytes.clone()))
         .expect("live input allocation");
@@ -212,7 +222,10 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
         ResourceContext::new(),
         ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
             base.clone(),
-            replacement_bytes.clone(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                replacement_bytes.clone(),
+            ),
         )),
     ] {
         let VerifiedAllocationDelta {
@@ -266,7 +279,13 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
         let bytes = OldMachineTerm::constant(48);
         let input = ResourceContext::new()
             .try_compose_with_fact(
-                ResourceFact::own_allocation(base.clone(), bytes.clone()),
+                ResourceFact::own_allocation(
+                    base.clone(),
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        bytes.clone(),
+                    ),
+                ),
                 &PureFactContext::new(),
             )
             .unwrap();
@@ -274,7 +293,13 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
         let output = if continuity_undecided {
             ResourceContext::new()
                 .try_compose_with_fact(
-                    ResourceFact::own_allocation(external_pointer(930_005), bytes.clone()),
+                    ResourceFact::own_allocation(
+                        external_pointer(930_005),
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            bytes.clone(),
+                        ),
+                    ),
                     &PureFactContext::new(),
                 )
                 .unwrap()

@@ -4130,21 +4130,21 @@ mod proposition_identity_tests {
             point: Default::default(),
             memory: left_memory.clone(),
             base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         let same = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: left_memory,
             base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         let changed = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: right_memory,
             base: pointer,
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         assert!(propositions_are_alpha_equal(&left, &same));

@@ -69,7 +69,10 @@ fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
                 ),
             ],
             wide_goal,
-            Term::Bitvector32(value.into()),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                value,
+            )),
         ),
         (
             vec![le(integer(0), integer(1))],

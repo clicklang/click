@@ -170,7 +170,7 @@ fn native_view_prefix_retains_only_its_order_path() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 n.clone(),
             ),
@@ -180,7 +180,7 @@ fn native_view_prefix_retains_only_its_order_path() {
             point: Default::default(),
             memory,
             base,
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(1),
             ),

@@ -8,14 +8,14 @@ fn loadability_explanation_ignores_unrelated_objects() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: pointer_base(&values),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let covering = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: state.memory().clone(),
         base: pointer_base(&values),
-        bytes: (OldMachineTerm::constant(8)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(8),
         wide: false,
     };
     let mut samples = Vec::new();
@@ -29,7 +29,7 @@ fn loadability_explanation_ignores_unrelated_objects() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::new(AddressBase::Heap(index), AddressOffset::constant(0)),
-                bytes: (OldMachineTerm::constant(8)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(8),
                 wide: false,
             });
         }

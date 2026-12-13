@@ -1402,7 +1402,10 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     crate::kernel::substitute_int32_variable_in_proposition(
                         &body,
                         *var,
-                        crate::kernel::OldMachineTerm::var(chosen),
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            crate::kernel::OldMachineTerm::var(chosen),
+                        ),
                     )
                 }
                 Sort::ProgramPointer(program_type)
@@ -3809,7 +3812,7 @@ mod tests {
         let bound = Variable(2_000_000);
         let body = Proposition::Predicate {
             name: "witness_body".into(),
-            arguments: vec![Term::Bitvector32(OldMachineTerm::constant(0).into())],
+            arguments: vec![Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0))],
         };
         let reserving = crate::kernel::quantifiers::test_forall(
             Default::default(),
@@ -3895,7 +3898,10 @@ mod tests {
                         point: Default::default(),
                         memory,
                         base: Address::new("alpha".into(), AddressOffset::constant(0)),
-                        bytes: (OldMachineTerm::var(variable)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            (OldMachineTerm::var(variable)),
+                        ),
                         wide: false,
                     }),
                 ),
@@ -4114,7 +4120,12 @@ mod tests {
         let binder = Variable(186);
         let body = Proposition::Predicate {
             name: "holds".to_string(),
-            arguments: vec![Term::Bitvector32(OldMachineTerm::var(binder).into())],
+            arguments: vec![Term::Bitvector32(
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(binder),
+                ),
+            )],
         };
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
@@ -4156,7 +4167,12 @@ mod tests {
             obligation.proposition(),
             &Proposition::Predicate {
                 name: "holds".to_string(),
-                arguments: vec![Term::Bitvector32(OldMachineTerm::var(introduced).into())],
+                arguments: vec![Term::Bitvector32(
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(introduced)
+                    )
+                )],
             }
         );
     }

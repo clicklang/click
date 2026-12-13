@@ -28,7 +28,9 @@ impl WideCitation {
             MachineOperandView::Shared(root) => {
                 StoredMachineTerm::from_root(root.clone()).expect("machine operand")
             }
-            MachineOperandView::Old(word) => StoredMachineTerm::new(format, word.clone()),
+            MachineOperandView::Old(word) => {
+                StoredMachineTerm::from_written_word(format, word.clone())
+            }
         });
         let source = std::sync::Arc::new(source.clone());
         [

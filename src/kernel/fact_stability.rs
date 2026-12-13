@@ -485,7 +485,10 @@ int32 id(int32 x) {
                         crate::kernel::ProgramType::Int32,
                     ),
                     base: crate::kernel::Address::symbolic(Variable(700)),
-                    bytes: (OldMachineTerm::var(var)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        (OldMachineTerm::var(var)),
+                    ),
                     wide: false,
                 },
             )
