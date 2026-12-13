@@ -137,7 +137,7 @@ impl OrderBoundIndex {
                 V::Shared(root) => {
                     StoredMachineTerm::from_root(root.clone()).expect("order operand")
                 }
-                V::Old(word) => StoredMachineTerm::new(view.format, word.clone()),
+                V::Old(word) => StoredMachineTerm::from_written_word(view.format, word.clone()),
             }
         });
         let strict = view.relation == Relation::Less;

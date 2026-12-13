@@ -10433,7 +10433,7 @@ impl AllocationSize {
 
     pub fn new(bytes: OldMachineTerm, kind: AllocationSizeKind) -> Self {
         Self {
-            bytes: StoredMachineTerm::new(
+            bytes: StoredMachineTerm::from_written_word(
                 match kind {
                     AllocationSizeKind::Int32 => MachineIntegerType::Int32,
                     AllocationSizeKind::UInt64 => MachineIntegerType::UInt64,
@@ -16534,7 +16534,7 @@ mod population_authority_spec_tests {
                 .try_compose_with_fact(
                     ResourceFact::Own(
                         Resource::PopulationAuthority(description.clone()),
-                        Box::new(OldMachineTerm::constant(2).into()),
+                        Box::new(crate::kernel::StoredMachineTerm::from(2)),
                     ),
                     &assumptions,
                 )

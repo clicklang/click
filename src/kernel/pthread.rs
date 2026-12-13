@@ -680,7 +680,10 @@ fn create_paths(
                                     )?;
                                     neutral.pending_thread_create =
                                         Some(super::threads::PendingThreadCreate::new(
-                                            status,
+                                            crate::kernel::StoredMachineTerm::from_written_word(
+                                                crate::kernel::MachineIntegerType::Int32,
+                                                status,
+                                            ),
                                             output_slot.clone(),
                                             handle,
                                             &success,

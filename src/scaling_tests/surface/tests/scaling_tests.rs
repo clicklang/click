@@ -2492,7 +2492,7 @@ fn loadable_candidate_selection_ignores_facts_about_other_objects() {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     // (sources stated about the goal's object, goal, premises the
@@ -7734,7 +7734,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     let equal = |left: u64, right: u64| {
@@ -7806,7 +7806,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
                                 format!("other{index}").as_str().into(),
                                 AddressOffset::constant(0),
                             ),
-                            bytes: (OldMachineTerm::constant(16)).into(),
+                            bytes: crate::kernel::StoredMachineTerm::from(16),
                             wide: false,
                         });
                 }
@@ -7928,7 +7928,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
             point: Default::default(),
             memory: memory.clone(),
             base: at(OldMachineTerm::constant(2)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let goal = Proposition::MemoryLoadable {
@@ -7939,7 +7939,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
                 Box::new(index_cell.clone()),
                 crate::kernel::LoadKind::Int32,
             )),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         context = context
@@ -8049,7 +8049,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                         format!("other{index}").as_str().into(),
                         AddressOffset::scaled_int32_node(variable(482_000 + index), 4),
                     ),
-                    bytes: (OldMachineTerm::constant(16)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(16),
                     wide: false,
                 });
         }
@@ -8129,7 +8129,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                             format!("extension{step}").as_str().into(),
                             AddressOffset::constant(0),
                         ),
-                        bytes: (OldMachineTerm::constant(16)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from(16),
                         wide: false,
                     });
                 let proof = crate::kernel::search::ProofSearch::derive_atomic_proposition(

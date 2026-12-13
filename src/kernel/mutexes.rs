@@ -3095,11 +3095,17 @@ mod tests {
             ResourceFact::View(fact.resource().clone()),
             ResourceFact::own_quantity(
                 fact.resource().clone(),
-                super::super::OldMachineTerm::constant(0),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    super::super::OldMachineTerm::constant(0),
+                ),
             ),
             ResourceFact::own_quantity(
                 fact.resource().clone(),
-                super::super::OldMachineTerm::constant(2),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    super::super::OldMachineTerm::constant(2),
+                ),
             ),
         ] {
             assert!(!resources.satisfies_fact(&invalid, &assumptions));
@@ -3161,11 +3167,17 @@ mod tests {
             ResourceFact::View(fact.resource().clone()),
             ResourceFact::own_quantity(
                 fact.resource().clone(),
-                super::super::OldMachineTerm::constant(0),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    super::super::OldMachineTerm::constant(0),
+                ),
             ),
             ResourceFact::own_quantity(
                 fact.resource().clone(),
-                super::super::OldMachineTerm::constant(2),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    super::super::OldMachineTerm::constant(2),
+                ),
             ),
         ] {
             assert!(!resources.satisfies_fact(&invalid, &assumptions));

@@ -2522,7 +2522,7 @@ mod tests {
                 point: Default::default(),
                 memory,
                 base: Address::new("target".into(), AddressOffset::constant(4)),
-                bytes: OldMachineTerm::constant(size).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(size),
                 wide: false,
             };
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))
@@ -2547,12 +2547,12 @@ mod tests {
                 }
                 [0, 1].map(|size| {
                     let bytes = if wide {
-                        StoredMachineTerm::new(
+                        StoredMachineTerm::from_written_word(
                             MachineIntegerType::UInt64,
                             OldMachineTerm::uint64_constant(size),
                         )
                     } else {
-                        OldMachineTerm::constant(size as u32).into()
+                        crate::kernel::StoredMachineTerm::from(size as u32)
                     };
                     let goal = Proposition::MemoryLoadable {
                         point: Default::default(),

@@ -3104,7 +3104,7 @@ fn finish_unresolved_load(
             memory,
             point,
             pointer.clone(),
-            OldMachineTerm::constant(value_type.byte_width()).into(),
+            crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
         );
         if purpose == LoadPurpose::Validity {
@@ -10825,7 +10825,7 @@ mod tests {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: cell.clone(),
-                bytes: (OldMachineTerm::constant(8)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(8),
                 wide: false,
             });
         let paths = evaluate_spec_memory_load_paths(
