@@ -6357,7 +6357,9 @@ mod complete_pointer_condition_tests {
             a.clone().with_root_bounds(),
             a.clone().with_bounds(Some(SubobjectBounds::new(
                 Address::null(),
-                crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::int32_literal(4)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(4),
+                ),
             ))),
         ] {
             let source = StoredConditionTerm::written_pointer_equal(&value, &a.clone());
