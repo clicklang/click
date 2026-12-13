@@ -318,9 +318,8 @@ impl StoredConditionTerm {
                 .expect("a uint32 literal fits int32 bits")
             }
             MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
-            MachineOperandView::Old(word) => {
-                KernelTerm::written_machine_operand(format, &word.clone().into_word32())
-            }
+            MachineOperandView::Old(word) => KernelTermImport::for_exact_field_inputs()
+                .machine(format, &word.clone().into_word32()),
         });
         if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
             return Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))

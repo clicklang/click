@@ -183,24 +183,26 @@ reads when a shared operand is present.
 Use `KernelTermImport::machine` or a direct typed root, never a
 `written_machine_operand` fallback:
 
-- `term_shape` `build_raw` (~255).
-- `term_operations` `node32` (~1156) and `word32_compare_views` (~322).
-- `kernel_term.rs` ~2541 and ~2555; `matches.rs` ~349.
-- `machine::wrap_exact` callers, all starting from an old word:
-  `KernelMachineLiteral::value_at` (`kernel_term/machine.rs` ~964),
-  `KernelTerm::imported_scalar_as_native` (kernel_term.rs ~2860), and tests
-  (machine.rs ~1975/2063/2107/2130, boolean.rs ~1485). Then delete
-  `wrap_exact`. Its replacement `wrap_root` (#6964) is just above it.
-- `RetainedWord<BITS>::from_exact_root` (descriptor_values.rs ~131) refuses
-  a root-built int32 `MemoryLoad`: it admits a load only when
-  `root.selected_read_load().is_some()`, which reads the old `MachineLeaf::Old`
-  cache (`kernel_term/reads.rs` ~229). Admitting
-  `root.owned_integer_read().is_some()` in the generic version passed every
-  test tried. `RetainedWord64::from_exact_root` (~885) needs its own arm via
-  `from_read`, which rejects `IndexedWrite` points without a read version.
-  Check every format. Regression waiting on this:
-  `resource_read_collection_scales_with_selected_arguments`
-  (`src/scaling_tests/kernel/proof/term_rewrite/tests.rs` ~2359).
+#6984 deleted the comparison arithmetic walk. `word32_compare_views`
+and owned machine match bodies now use the exact importer. Retained words
+admit owned read roots without populating a machine leaf. For 64-bit reads,
+`from_read` enforces registration and point eligibility. Keep
+`owned_read_roots_keep_their_selected_load_at_each_integer_width` and
+`resource_read_collection_scales_with_selected_arguments`.
+
+Remaining sites include:
+
+- `term_shape` `build_raw` and `term_operations` `node32`. Follow them to
+  `written_binary` and its owned operands.
+- `kernel_term.rs` ~2541 and ~2555.
+- `machine::wrap_exact` is also exported as `wrap_exact_machine_value`
+  (46 call sites on `f39f2de536`). Include those callers along with
+  `KernelMachineLiteral::value_at`, `KernelTerm::imported_scalar_as_native`
+  and the direct test callers in machine.rs and boolean.rs. Then delete
+  `wrap_exact`. A probe importing all words before `wrap_root` failed 14
+  library tests. Preserve refusal of a UInt128 literal at UInt64, selected
+  read spelling, deferred call arguments, float conversions and constant
+  cell-store lookup costs. Migrate each producer with its own root.
 
 ### Step 5: float conditionals are typed roots
 
