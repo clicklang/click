@@ -699,7 +699,7 @@ struct CountFoldParts<'a> {
 impl<'a> CountFoldParts<'a> {
     fn read(term: MachineOperandView<'a>) -> Option<Self> {
         let (accumulator, item, [start, end, initial, body]) = term.fold()?;
-        if initial.literal()? != OldMachineTerm::constant(0) || accumulator == item {
+        if initial.word32_constant()? != 0 || accumulator == item {
             return None;
         }
         let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = body.binary()?
@@ -1019,7 +1019,7 @@ fn exact_fold_endpoint_equality(
 /// 3. the two terms' affine normal forms, which is what makes `(hi - 1) + 1`
 ///    and `hi` the same endpoint.
 ///
-/// Route 3 needs no definedness fact. `OldMachineTerm`'s `Add` and `Subtract`
+/// Route 3 needs no definedness fact. A 32-bit machine `Add` and `Subtract`
 /// denote wrapping 32-bit operations — a C signed overflow is a separate
 /// definedness obligation, not a change of the term's value — so a term's
 /// value is exactly its normal form's constant plus its signed atoms in
@@ -1429,7 +1429,10 @@ mod retained_cycle_tests {
             [variable.clone(), variable],
         );
         let value = observed(root);
-        let other = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995302))).unwrap();
+        let other = observed(KernelTerm::variable(
+            KernelType::Program(ProgramType::Int32),
+            Variable(995302),
+        ));
         let exports = KernelTermExport::machine_export_count();
         for mirrored in [false, true] {
             assert!(
