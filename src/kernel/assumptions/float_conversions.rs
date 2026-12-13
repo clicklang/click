@@ -184,12 +184,11 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
         } else {
             3u8.hash(&mut hash);
             // The exact spelling also identifies scoped matches in both indexes.
-            let native = value.written_operand().expect("float fingerprint operand");
-            match policy {
-                OperandFingerprintPolicy::MemoryBlind => {
-                    hash_memory_blind_bitvector(native, &mut hash)
-                }
-                OperandFingerprintPolicy::MemoryState(_) => native.hash(&mut hash),
+            // Without memory states a float leaf is identified only by this
+            // tag; each candidate is checked exactly after lookup.
+            if let OperandFingerprintPolicy::MemoryState(_) = policy {
+                let native = value.written_operand().expect("float fingerprint operand");
+                native.hash(&mut hash);
             }
             Vec::new()
         };

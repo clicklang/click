@@ -14,6 +14,7 @@ use super::primitives::{BitvectorComparisonOp, WrittenConditionKey};
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::difference_graph::DifferenceGraph;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::primitives::PointerMetadata;
@@ -22,7 +23,6 @@ use crate::kernel::{
     WrittenPointerEquality,
 };
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
@@ -2946,28 +2946,13 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
                 // This selector observes only the kind. Exporting its address
                 // would add cold-cache work to an otherwise fixed root query.
                 kind.hash(&mut hash);
-            } else if let MachineOperandView::Shared(root) = value
-                && let KernelTermNode::ApplicationCount(count) = root.node()
-            {
+            } else if let Some(identity) = application_count_identity(value) {
                 crate::kernel::execution_value::storage_keys::ScalarAtom::ApplicationCount(
-                    count.application.identity(),
+                    identity,
                 )
                 .hash(&mut hash);
             } else {
-                let leaf = value
-                    .literal()
-                    .map(std::borrow::Cow::Owned)
-                    .unwrap_or_else(|| value.read_source().expect("retained machine leaf"));
-                match (policy, leaf.as_ref()) {
-                    (OperandFingerprintPolicy::MemoryBlind, _) => {
-                        hash_memory_blind_bitvector(&leaf, &mut hash)
-                    }
-                    (
-                        OperandFingerprintPolicy::MemoryState(true),
-                        OldMachineTerm::MemoryLoad(_, _, kind),
-                    ) => kind.hash(&mut hash),
-                    (OperandFingerprintPolicy::MemoryState(_), _) => leaf.hash(&mut hash),
-                }
+                hash_operand_leaf(value, policy, &mut hash);
             }
             let hash = hash.finish();
             values.insert(key(policy, value), hash);
@@ -2999,235 +2984,51 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
     values[&key(policy, root)]
 }
 
-fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    fn branch<const N: usize>(children: [u64; N]) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        N.hash(&mut hasher);
-        children.hash(&mut hasher);
-        hasher.finish()
-    }
-    view.fold_connectives(
-        |leaf| {
-            let mut hasher = DefaultHasher::new();
-            if let Some(call) = leaf.call_identity() {
-                // Applications include every argument, including its memory state.
-                1u8.hash(&mut hasher);
-                call.hash(&mut hasher);
-            } else if let Some(variable) = leaf.variable() {
-                2u8.hash(&mut hasher);
-                variable.hash(&mut hasher);
-            } else if let Some(value) = leaf.constant() {
-                3u8.hash(&mut hasher);
-                value.hash(&mut hasher);
-            } else if let Some((operator, operands)) = leaf.machine_predicate() {
-                // The shape distinguishes comparisons from overflow guards.
-                // The exact format and operator are checked after lookup.
-                4u8.hash(&mut hasher);
-                operator.is_overflow().hash(&mut hasher);
-                for operand in operands {
-                    hash_memory_blind_bitvector(&operand.written_predicate_operand(), &mut hasher);
-                }
-            } else if let Some(sides) = leaf.written_algebraic_equality() {
-                5u8.hash(&mut hasher);
-                sides.hash(&mut hasher);
-            } else if let Some(predicate) = leaf.float_predicate() {
-                6u8.hash(&mut hasher);
-                match predicate {
-                    FloatCondition::Identity { left, right } => {
-                        left.format().hash(&mut hasher);
-                        left.written_operand().hash(&mut hasher);
-                        right.written_operand().hash(&mut hasher);
-                    }
-                    FloatCondition::Comparison {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        left.format().hash(&mut hasher);
-                        operator.hash(&mut hasher);
-                        left.written_operand().hash(&mut hasher);
-                        right.written_operand().hash(&mut hasher);
-                    }
-                    FloatCondition::Classification {
-                        classification,
-                        value,
-                    } => {
-                        value.format().hash(&mut hasher);
-                        classification.hash(&mut hasher);
-                        value.written_operand().hash(&mut hasher);
-                    }
-                }
-            } else if let Some(pair) = leaf.pointer_equality() {
-                0u8.hash(&mut hasher);
-                pair.with_written(|pair| hash_memory_blind_predicate(pair, &mut hasher));
-            } else {
-                // Integer comparisons can reach this filter inside a cast.
-                // Matchers may interpret their machine operands, so only the
-                // presence of the predicate is safe in the fingerprint.
-                7u8.hash(&mut hasher);
-            }
-            hasher.finish()
+/// The identity of an application count, in either operand form.
+fn application_count_identity(
+    value: MachineOperandView<'_>,
+) -> Option<std::sync::Arc<crate::kernel::PureApplicationIdentity>> {
+    use crate::kernel::execution_value::storage_keys::ScalarAtom;
+    match value {
+        MachineOperandView::Shared(root) => match root.node() {
+            KernelTermNode::ApplicationCount(count) => Some(count.application.identity()),
+            _ => None,
         },
-        branch,
-        branch,
-    )
+        MachineOperandView::Old(_) => match NumericWordKey::of_view(value) {
+            NumericWordKey::Atom(ScalarAtom::ApplicationCount(identity)) => Some(identity),
+            _ => None,
+        },
+    }
 }
 
-fn hash_memory_blind_predicate<H: std::hash::Hasher>(
-    pair: WrittenPointerEquality<'_>,
-    hasher: &mut H,
+/// A fingerprint leaf: a literal, variable or read by its value, address
+/// and kind, and any other leaf by its exact numeric identity, or, without
+/// memory states, by a shared tag. A lookup checks each candidate exactly,
+/// so a coarse leaf only widens the bucket.
+fn hash_operand_leaf(
+    value: MachineOperandView<'_>,
+    policy: OperandFingerprintPolicy,
+    hasher: &mut impl std::hash::Hasher,
 ) {
-    std::hash::Hash::hash(&std::mem::discriminant(&pair), hasher);
-    match pair {
-        crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
-            std::hash::Hash::hash(left, hasher);
-            std::hash::Hash::hash(right, hasher);
-        }
-
-        crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
-            hash_memory_blind_pointer_offset(left, hasher);
-            hash_memory_blind_pointer_offset(right, hasher);
-        }
-        crate::kernel::WrittenPointerEquality::Address([left, right]) => {
-            hash_memory_blind_pointer(left, hasher);
-            hash_memory_blind_pointer(right, hasher);
-        }
-    }
-}
-
-fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hasher: &mut H) {
-    std::hash::Hash::hash(&std::mem::discriminant(term), hasher);
-    // Keep the distinct per-pair conversion spellings.
-    if let OldMachineTerm::Cast { spelling, .. } = term {
-        std::hash::Hash::hash(spelling, hasher);
-    }
-    match term {
-        OldMachineTerm::SharedLeaf(leaf) => std::hash::Hash::hash(leaf, hasher),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            to: destination,
-        } => {
-            std::hash::Hash::hash(source, hasher);
-            std::hash::Hash::hash(destination, hasher);
-            hash_memory_blind_bitvector(value, hasher);
-        }
-        OldMachineTerm::BoolCast { to, value } => {
-            std::hash::Hash::hash(to, hasher);
-            std::hash::Hash::hash(
-                &memory_blind_condition_fingerprint(value.producer_view()),
-                hasher,
-            );
-        }
-
-        OldMachineTerm::RetainedLiteral(leaf) => {
-            use crate::kernel::MachineIntegerType as M;
-            use std::hash::Hash;
-            let (format, bits) = leaf.literal_bits();
-            format.hash(hasher);
-            match format {
-                M::Int32 => constant_u32(bits).hash(hasher),
-                M::UInt32 => {
-                    "uint32".hash(hasher);
-                    constant_u32(bits).hash(hasher)
-                }
-                M::Int64 => constant_i64(bits).hash(hasher),
-                M::UInt64 => constant_u64(bits).hash(hasher),
-                _ => term.as_machine_constant().hash(hasher),
+    use std::hash::Hash;
+    match policy {
+        OperandFingerprintPolicy::MemoryState(_) => NumericWordKey::of_view(value).hash(hasher),
+        OperandFingerprintPolicy::MemoryBlind => {
+            if let Some((format, bits)) = value.written_literal_bits() {
+                0u8.hash(hasher);
+                format.hash(hasher);
+                bits.hash(hasher);
+            } else if let Some(variable) = value.variable() {
+                1u8.hash(hasher);
+                variable.hash(hasher);
+            } else if let Some(read) = crate::kernel::eval::written_read_operand(value) {
+                let (_, address, kind) = read.written_read_parts();
+                2u8.hash(hasher);
+                kind.hash(hasher);
+                hash_memory_blind_pointer(address, hasher);
+            } else {
+                3u8.hash(hasher);
             }
-        }
-
-        OldMachineTerm::RetainedVariable(variable) => {
-            std::hash::Hash::hash(variable.variable(), hasher)
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-            std::hash::Hash::hash(kind, hasher);
-            hash_memory_blind_pointer(pointer, hasher)
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            std::hash::Hash::hash("address", hasher);
-            hash_memory_blind_pointer(pointer, hasher)
-        }
-        crate::kernel::binary_bitvector32_term!(left, right) => {
-            std::hash::Hash::hash(&term.machine_operator(), hasher);
-            hash_memory_blind_bitvector(left, hasher);
-            hash_memory_blind_bitvector(right, hasher);
-        }
-        cast_term!(Int64From32, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64From32, value)
-        | cast_term!(UInt32From64, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => hash_memory_blind_bitvector(value, hasher),
-        OldMachineTerm::RetainedUnary(unary) => {
-            let (format, op, _) = unary.parts();
-            std::hash::Hash::hash(&format, hasher);
-            std::hash::Hash::hash(&op, hasher);
-            hash_memory_blind_bitvector(unary.written_child(), hasher)
-        }
-        OldMachineTerm::RetainedBinary {
-            format,
-            op,
-            left,
-            right,
-        } => {
-            std::hash::Hash::hash(format, hasher);
-            std::hash::Hash::hash(op, hasher);
-            hash_memory_blind_bitvector(left, hasher);
-            hash_memory_blind_bitvector(right, hasher);
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            std::hash::Hash::hash(&operation.format(), hasher);
-            std::hash::Hash::hash(&operation.operator().is_some(), hasher);
-            for operand in operation.written_operands() {
-                hash_memory_blind_bitvector(operand, hasher);
-            }
-        }
-
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            std::hash::Hash::hash(
-                &memory_blind_condition_fingerprint(condition.producer_view()),
-                hasher,
-            );
-            hash_memory_blind_bitvector(then_term, hasher);
-            hash_memory_blind_bitvector(else_term, hasher);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            hash_memory_blind_bitvector(start, hasher);
-            hash_memory_blind_bitvector(end, hasher);
-            hash_memory_blind_bitvector(initial, hasher);
-            std::hash::Hash::hash(accumulator, hasher);
-            std::hash::Hash::hash(item, hasher);
-            hash_memory_blind_bitvector(body, hasher);
-        }
-        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-            std::hash::Hash::hash(name, hasher);
-            for argument in arguments {
-                hash_memory_blind_bitvector(argument, hasher);
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication { .. } | OldMachineTerm::AlgebraicMatch { .. } => {
-            std::hash::Hash::hash(term, hasher)
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            std::hash::Hash::hash(application, hasher)
-        }
-        OldMachineTerm::IntegerToMachine { value, destination } => {
-            std::hash::Hash::hash(destination, hasher);
-            std::hash::Hash::hash(value, hasher);
         }
     }
 }
@@ -16998,72 +16799,6 @@ mod pointer_index_walk_tests {
         collect_pointer_offset_memory_load_keys(&index, &mut keys);
         assert_eq!(keys, expected);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-    }
-
-    #[test]
-    fn memory_blind_guard_fingerprints_preserve_order_and_shared_calls() {
-        use crate::kernel::{KernelTerm, KernelType};
-        let _session = VerificationSession::enter();
-        let call = KernelTerm::checked_call(KernelType::Bool, "fingerprint_guard".into(), vec![]);
-        let flag = KernelTerm::variable(KernelType::Bool, Variable(1007211));
-        let shared = KernelTerm::boolean_equal_raw([call.clone(), flag.clone()]);
-        let reversed = KernelTerm::boolean_equal_raw([flag, call.clone()]);
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let application =
-            crate::kernel::SharedPureApplication::intern("fingerprint_guard".into(), vec![]);
-        let mut call_hash = DefaultHasher::new();
-        1u8.hash(&mut call_hash);
-        application.identity().hash(&mut call_hash);
-        let flag_hash = memory_blind_condition_fingerprint(
-            crate::kernel::StoredConditionTerm::variable(Variable(1007211)).operand_view(),
-        );
-        let mut expected = DefaultHasher::new();
-        2usize.hash(&mut expected);
-        [call_hash.finish(), flag_hash].hash(&mut expected);
-        let fingerprint = memory_blind_condition_fingerprint(BooleanOperandView::Shared(&shared));
-        assert_eq!(fingerprint, expected.finish());
-        assert_ne!(
-            fingerprint,
-            memory_blind_condition_fingerprint(BooleanOperandView::Shared(&reversed))
-        );
-        let mut repeated = shared.clone();
-        for _ in 0..32 {
-            repeated = KernelTerm::boolean_equal_raw([repeated.clone(), repeated]);
-        }
-        memory_blind_condition_fingerprint(BooleanOperandView::Shared(&repeated));
-    }
-
-    #[test]
-    fn memory_blind_machine_guard_fingerprints_keep_kind_and_written_order() {
-        let _session = VerificationSession::enter();
-        let operands = [1007212, 1007213].map(|id| OldMachineTerm::var(Variable(id)));
-        let [left, right] = operands.each_ref().map(MachineOperandView::Old);
-        let add = StoredConditionTerm::written_overflow(
-            MachineIntegerType::Int32,
-            OverflowOperation::Add,
-            [left, right],
-        );
-        let subtract = StoredConditionTerm::written_overflow(
-            MachineIntegerType::Int64,
-            OverflowOperation::Subtract,
-            [left, right],
-        );
-        let reversed = StoredConditionTerm::written_overflow(
-            MachineIntegerType::Int32,
-            OverflowOperation::Add,
-            [right, left],
-        );
-        let comparison = StoredConditionTerm::written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [left, right],
-        );
-        let fingerprint = |condition: &StoredConditionTerm| {
-            memory_blind_condition_fingerprint(condition.producer_view())
-        };
-        assert_eq!(fingerprint(&add), fingerprint(&subtract));
-        assert_ne!(fingerprint(&add), fingerprint(&reversed));
-        assert_ne!(fingerprint(&add), fingerprint(&comparison));
     }
 
     #[test]
