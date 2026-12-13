@@ -4721,15 +4721,8 @@ mod shared_offset_evidence_tests {
         KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, SharedMachineIntegerTerm,
     };
 
-    fn offset(term: &OldMachineTerm, width: i64) -> AddressOffset {
-        let root = KernelTerm::retained_machine_operand(
-            MachineIntegerType::Int32,
-            MachineOperandView::Old(term),
-        );
-        AddressOffset::int32_scaled(
-            SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
-            width,
-        )
+    fn offset(root: &KernelTerm, width: i64) -> AddressOffset {
+        crate::kernel::test_terms::scaled_int32_root(root.clone(), width)
     }
 
     #[test]
@@ -4769,44 +4762,27 @@ mod shared_offset_evidence_tests {
     }
 
     #[test]
-    fn shared_offset_evidence_preserves_native_sources() {
+    fn shared_offset_evidence_preserves_its_sources() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1008100));
-        let y = OldMachineTerm::var(Variable(1008101));
-        let z = OldMachineTerm::var(Variable(1008102));
-        let a = OldMachineTerm::add(x.clone(), z.clone());
-        let b = OldMachineTerm::add(y.clone(), z);
+        use crate::kernel::test_terms::{conditions, int32_add, int32_literal, int32_var};
+        let x = int32_var(Variable(1008100));
+        let y = int32_var(Variable(1008101));
+        let z = int32_var(Variable(1008102));
+        let a = int32_add(x.clone(), z.clone());
+        let b = int32_add(y.clone(), z);
         let cases = [
-            vec![(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)],
+            vec![(conditions::int32_equal(a.clone(), b.clone()), true)],
             vec![
-                (
-                    StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(3)),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(3)),
-                    true,
-                ),
+                (conditions::int32_equal(x.clone(), int32_literal(3)), true),
+                (conditions::int32_equal(y.clone(), int32_literal(3)), true),
             ],
             vec![
-                (
-                    StoredConditionTerm::signed_less_equal(x.clone(), y.clone()),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
-                    false,
-                ),
+                (conditions::signed_less_equal(x.clone(), y.clone()), true),
+                (conditions::signed_less_than(x.clone(), y.clone()), false),
             ],
             vec![
-                (
-                    StoredConditionTerm::signed_greater_equal(x.clone(), y.clone()),
-                    true,
-                ),
-                (
-                    StoredConditionTerm::signed_greater_than(x.clone(), y.clone()),
-                    false,
-                ),
+                (conditions::signed_greater_equal(x.clone(), y.clone()), true),
+                (conditions::signed_greater_than(x.clone(), y.clone()), false),
             ],
         ];
         for sources in cases {
@@ -4848,12 +4824,20 @@ mod shared_offset_evidence_tests {
                 crate::kernel::LoadKind::Int32,
             )
         };
-        let old = read(memory.clone());
-        let new = read(memory.store(
+        // TODO(M5-delete): native read constructor; reads move with the
+        // memory-read lane.
+        let retained = |read: &OldMachineTerm| {
+            KernelTerm::retained_machine_operand(
+                MachineIntegerType::Int32,
+                MachineOperandView::Old(read),
+            )
+        };
+        let old = retained(&read(memory.clone()));
+        let new = retained(&read(memory.store(
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value(7),
-        ));
-        let value = OldMachineTerm::var(Variable(1008130));
+        )));
+        let value = crate::kernel::test_terms::int32_var(Variable(1008130));
         let (left, right, changed) = (offset(&old, 4), offset(&value, 4), offset(&new, 4));
         let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
             crate::kernel::IntegerTerm::Machine(
@@ -4883,9 +4867,12 @@ mod shared_offset_evidence_tests {
     #[test]
     fn shared_element_projection_refuses_a_wide_index() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1008110));
+        let x = crate::kernel::test_terms::machine_variable(
+            MachineIntegerType::Int64,
+            Variable(1008110),
+        );
         for unsigned in [false, true] {
-            let wide = AddressOffset::scaled_int64_node(x.clone(), 4, unsigned);
+            let wide = crate::kernel::test_terms::scaled_int64_root(x.clone(), 4, unsigned);
             assert!(shared_element_index_from_offset(&wide, 4).is_none());
         }
     }
