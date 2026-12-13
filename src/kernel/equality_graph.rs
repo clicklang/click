@@ -496,6 +496,50 @@ pub(in crate::kernel) enum IntegerOperand<'a> {
     Root(&'a crate::kernel::KernelTerm),
 }
 
+/// An algebraic operand of an equality-graph query or assertion: a written
+/// term, or the root it was lowered to, read from that root.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum AlgebraicOperand<'a> {
+    Written(&'a AlgebraicTerm),
+    Root(&'a crate::kernel::KernelTerm),
+}
+
+impl<'a> From<&'a AlgebraicTerm> for AlgebraicOperand<'a> {
+    fn from(term: &'a AlgebraicTerm) -> Self {
+        Self::Written(term)
+    }
+}
+
+impl<'a> AlgebraicOperand<'a> {
+    /// The operand's root when it has one, else its written term.
+    pub(in crate::kernel) fn stored(term: &'a crate::kernel::StoredAlgebraicTerm) -> Self {
+        match term.root() {
+            Some(root) => Self::Root(root),
+            // TODO(M5-delete): a rootless algebraic term has only its written form.
+            None => Self::Written(term.old_form()),
+        }
+    }
+
+    pub(in crate::kernel) fn algebraic_type(self) -> &'a crate::kernel::AlgebraicType {
+        match self {
+            Self::Written(term) => &term.algebraic_type,
+            Self::Root(root) => match root.ty() {
+                crate::kernel::KernelType::Algebraic(ty) => ty,
+                _ => unreachable!("algebraic root"),
+            },
+        }
+    }
+}
+
+/// Whether an asserted algebraic operand is well formed. A lowered root is
+/// formed by construction, so only a written term is checked.
+pub(in crate::kernel) fn algebraic_operand_well_formed(operand: AlgebraicOperand<'_>) -> bool {
+    match operand {
+        AlgebraicOperand::Written(term) => term.is_well_formed(),
+        AlgebraicOperand::Root(_) => true,
+    }
+}
+
 impl<'a> From<&'a crate::kernel::IntegerTerm> for IntegerOperand<'a> {
     fn from(term: &'a crate::kernel::IntegerTerm) -> Self {
         Self::Native(term)
@@ -1715,11 +1759,12 @@ impl EqualityGraph {
         state.terms.are_equal(left, right)
     }
 
-    pub(in crate::kernel) fn are_algebraic_equal(
+    pub(in crate::kernel) fn are_algebraic_equal<'a>(
         &self,
-        left: &AlgebraicTerm,
-        right: &AlgebraicTerm,
+        left: impl Into<AlgebraicOperand<'a>>,
+        right: impl Into<AlgebraicOperand<'a>>,
     ) -> bool {
+        let (left, right) = (left.into(), right.into());
         let mut state = self.state.lock().expect("equality graph");
         self.register_expression_operands(&mut state, [], [left, right], []);
         let equal = state.terms.are_algebraic_equal(left, right);
@@ -1768,18 +1813,19 @@ impl EqualityGraph {
         model: &AlgebraicTerm,
     ) -> Option<AlgebraicTerm> {
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [model], []);
+        self.register_expression_operands(&mut state, [], [model.into()], []);
         let constructor = state.terms.known_algebraic_constructor(model);
         state.close(Vec::new());
         constructor
     }
 
-    pub(in crate::kernel) fn add_algebraic_equality(
+    pub(in crate::kernel) fn add_algebraic_equality<'a>(
         &mut self,
-        left: &AlgebraicTerm,
-        right: &AlgebraicTerm,
+        left: impl Into<AlgebraicOperand<'a>>,
+        right: impl Into<AlgebraicOperand<'a>>,
     ) -> bool {
-        if !left.is_well_formed() || !right.is_well_formed() {
+        let (left, right) = (left.into(), right.into());
+        if !algebraic_operand_well_formed(left) || !algebraic_operand_well_formed(right) {
             return false;
         }
         let mut state = self.state.lock().expect("equality graph");
@@ -1788,7 +1834,10 @@ impl EqualityGraph {
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Algebraic(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Algebraic(
+                inputs::AlgebraicSide::new(left),
+                inputs::AlgebraicSide::new(right),
+            ));
         }
         changed
     }
@@ -1848,7 +1897,7 @@ impl EqualityGraph {
 
     fn expression_pointer_operands<'a>(
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
-        algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
+        algebraic: impl IntoIterator<Item = AlgebraicOperand<'a>>,
         integer: impl IntoIterator<Item = IntegerOperand<'a>>,
         pointer_calls: impl IntoIterator<Item = &'a SharedPureApplication>,
         shared_seen: &mut crate::persistent::PersistentSet<u64>,
@@ -1864,7 +1913,7 @@ impl EqualityGraph {
         }
         // Arithmetic literals and ordinary binders cannot name a read or an
         // address. Only enqueue children that the pointer walk can register.
-        let machine_child = |operand: MachineOperandView<'a>| {
+        fn machine_child(operand: MachineOperandView<'_>) -> Option<Work<'_>> {
             if let MachineOperandView::Shared(root) = operand
                 && root.plain_word_depth().is_some()
             {
@@ -1880,9 +1929,38 @@ impl EqualityGraph {
                 MachineOperandView::Old(term) => Work::Machine(term),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
-        };
-        let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
-        pending.extend(algebraic.into_iter().map(Work::Algebraic));
+        }
+        // An algebraic root is walked at its root; one with no root reading
+        // here walks its export instead.
+        let (mut root_work, mut pointers, mut unread) = (Vec::new(), Vec::new(), Vec::new());
+        let mut written = Vec::new();
+        for operand in algebraic {
+            match operand {
+                AlgebraicOperand::Written(term) => written.push(term),
+                AlgebraicOperand::Root(root) => {
+                    let (start, registered) = (root_work.len(), pointers.len());
+                    if algebraic_root_work(root, &mut root_work, &mut pointers).is_none() {
+                        root_work.truncate(start);
+                        pointers.truncate(registered);
+                        unread.push(root);
+                    }
+                }
+            }
+        }
+        // TODO(M5-delete): read match, conditional and call subroots at their roots.
+        let exported: Vec<AlgebraicTerm> = unread
+            .into_iter()
+            .map(|root| {
+                crate::kernel::KernelTermExport::default()
+                    .algebraic(root)
+                    .expect("algebraic root")
+            })
+            .collect();
+        let pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
+        let mut pending: Vec<Work<'_>> = pending;
+        pending.extend(written.into_iter().map(Work::Algebraic));
+        pending.extend(root_work);
+        pending.extend(exported.iter().map(Work::Algebraic));
         // Every Integer root is walked from its root, one item per node as
         // the native walk does, never through a native reading.
         fn integer_child(root: &crate::kernel::KernelTerm) -> Work<'_> {
@@ -1959,7 +2037,6 @@ impl EqualityGraph {
             Some(())
         }
         let mut integer_seen = std::collections::BTreeSet::new();
-        let mut pointers = Vec::new();
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
@@ -2215,7 +2292,7 @@ impl EqualityGraph {
         &self,
         state: &mut EqualityGraphState,
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
-        algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
+        algebraic: impl IntoIterator<Item = AlgebraicOperand<'a>>,
         integer: impl IntoIterator<Item = IntegerOperand<'a>>,
     ) {
         let pointers = Self::expression_pointer_operands(
@@ -2622,12 +2699,11 @@ impl EqualityGraph {
         if view.float_predicate().is_some() {
             return false;
         }
-        // TODO(M5) consumer still written: e-graph algebraic interning reads
-        // the written sides until congruence interns an algebraic root.
-        if let Some(operands) = view.written_algebraic_equality() {
+        if let Some(operands) = view.algebraic_equality_operands() {
             if value {
                 return false;
             }
+            let operands = operands.map(AlgebraicOperand::Root);
             let mut state = self.state.lock().expect("equality graph");
             self.register_expression_operands(&mut state, [], operands, []);
             let supported = state.terms.admit_algebraic_disequality(operands);
@@ -2872,6 +2948,7 @@ impl EqualityGraph {
         if !state.terms.may_know_algebraic_disequality() {
             return false;
         }
+        let (a, b) = (a.into(), b.into());
         self.register_expression_operands(&mut state, [], [a, b], []);
         let known = state.terms.knows_algebraic_disequality([a, b]);
         state.close(Vec::new());
