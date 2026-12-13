@@ -1545,6 +1545,35 @@ pub(in crate::kernel) fn collect_execution_statement_bitvector_variables(
     statement: &ProgramStatement,
     variables: &mut BTreeSet<Variable>,
 ) {
+    use StatementInput::*;
+    visit_statement_inputs(statement, &mut |input| match input {
+        Expression(expression) => {
+            collect_program_expression_bitvector_variables(expression, variables)
+        }
+        Invariant(proposition) => collect_proposition_bitvector_variables(proposition, variables),
+        Check(proposition) => collect_spec_proposition_bitvector_variables(proposition, variables),
+        Effect(effect) => collect_loop_effect_bitvector_variables(effect, variables),
+        // A `decreases` component is read at the loop head like an
+        // invariant is, and substitution rewrites it like one, so the
+        // variables it already names are reserved like an invariant
+        // check's. Skipping them would let a fresh execution variable be
+        // handed out with a name the measure already uses.
+        Measure(measure) => collect_ranking_component_variables(measure, variables),
+    });
+}
+
+pub(super) enum StatementInput<'a> {
+    Expression(&'a ProgramExpression),
+    Invariant(&'a Proposition),
+    Check(&'a SpecProposition),
+    Effect(&'a LoopEffect),
+    Measure(&'a RankingComponent),
+}
+
+pub(super) fn visit_statement_inputs(
+    statement: &ProgramStatement,
+    visit: &mut impl FnMut(StatementInput<'_>),
+) {
     match statement {
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
@@ -1564,7 +1593,7 @@ pub(in crate::kernel) fn collect_execution_statement_bitvector_variables(
                 .iter()
                 .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
             {
-                collect_program_expression_bitvector_variables(expression, variables);
+                visit(StatementInput::Expression(expression));
             }
         }
         ProgramStatement::Assign { expression, .. }
@@ -1579,32 +1608,24 @@ pub(in crate::kernel) fn collect_execution_statement_bitvector_variables(
             ..
         }
         | ProgramStatement::StepValue { expression, .. } => {
-            collect_program_expression_bitvector_variables(expression, variables);
+            visit(StatementInput::Expression(expression))
         }
         ProgramStatement::CreateClosure {
             captures: arguments,
             ..
         }
-        | ProgramStatement::CallConstruct { arguments, .. } => {
-            for argument in arguments {
-                collect_program_expression_bitvector_variables(argument, variables);
-            }
-        }
-        ProgramStatement::Call { arguments, .. }
+        | ProgramStatement::CallConstruct { arguments, .. }
+        | ProgramStatement::Call { arguments, .. }
         | ProgramStatement::CallResult { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bitvector_variables(argument, variables);
+                visit(StatementInput::Expression(argument));
             }
         }
-        ProgramStatement::HeapAllocate { bytes, .. } => {
-            collect_program_expression_bitvector_variables(bytes, variables);
-        }
-        ProgramStatement::HeapFree { pointer } => {
-            collect_program_expression_bitvector_variables(pointer, variables);
-        }
+        ProgramStatement::HeapAllocate { bytes, .. } => visit(StatementInput::Expression(bytes)),
+        ProgramStatement::HeapFree { pointer } => visit(StatementInput::Expression(pointer)),
         ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
-                collect_execution_statement_bitvector_variables(statement, variables);
+                visit_statement_inputs(statement, visit);
             }
         }
         ProgramStatement::TryCatchInt32 {
@@ -1614,36 +1635,33 @@ pub(in crate::kernel) fn collect_execution_statement_bitvector_variables(
             body: try_body,
             cleanup: handler,
         } => {
-            collect_execution_statement_bitvector_variables(try_body, variables);
-            collect_execution_statement_bitvector_variables(handler, variables);
+            visit_statement_inputs(try_body, visit);
+            visit_statement_inputs(handler, visit);
         }
-        ProgramStatement::Store { pointer, value } => {
-            collect_program_expression_bitvector_variables(pointer, variables);
-            collect_program_expression_bitvector_variables(value, variables);
-        }
-        ProgramStatement::TypedStore { pointer, value, .. } => {
-            collect_program_expression_bitvector_variables(pointer, variables);
-            collect_program_expression_bitvector_variables(value, variables);
+        ProgramStatement::Store { pointer, value }
+        | ProgramStatement::TypedStore { pointer, value, .. } => {
+            visit(StatementInput::Expression(pointer));
+            visit(StatementInput::Expression(value));
         }
         ProgramStatement::CopyAggregate { target, source, .. }
         | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            collect_program_expression_bitvector_variables(target, variables);
-            collect_program_expression_bitvector_variables(source, variables);
+            visit(StatementInput::Expression(target));
+            visit(StatementInput::Expression(source));
         }
         ProgramStatement::Update {
             target, operand, ..
         } => {
-            collect_program_expression_bitvector_variables(target, variables);
-            collect_program_expression_bitvector_variables(operand, variables);
+            visit(StatementInput::Expression(target));
+            visit(StatementInput::Expression(operand));
         }
         ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            collect_program_expression_bitvector_variables(condition, variables);
-            collect_execution_statement_bitvector_variables(then_branch, variables);
-            collect_execution_statement_bitvector_variables(else_branch, variables);
+            visit(StatementInput::Expression(condition));
+            visit_statement_inputs(then_branch, visit);
+            visit_statement_inputs(else_branch, visit);
         }
         ProgramStatement::Loop {
             test: loop_test,
@@ -1658,37 +1676,32 @@ pub(in crate::kernel) fn collect_execution_statement_bitvector_variables(
             let condition = loop_test.source_condition();
             let test = loop_test.source_region();
             if let Some(condition) = condition {
-                collect_program_expression_bitvector_variables(condition, variables);
+                visit(StatementInput::Expression(condition));
             }
             for proposition in invariant {
-                collect_proposition_bitvector_variables(proposition, variables);
+                visit(StatementInput::Invariant(proposition));
             }
             for check in invariant_checks {
-                collect_spec_proposition_bitvector_variables(check.proposition(), variables);
+                visit(StatementInput::Check(check.proposition()));
             }
             for check in effect_checks {
-                collect_loop_effect_bitvector_variables(check.effect(), variables);
+                visit(StatementInput::Effect(check.effect()));
             }
-            // A `decreases` component is read at the loop head like an
-            // invariant is, and substitution rewrites it like one, so the
-            // variables it already names are reserved like an invariant
-            // check's. Skipping them would let a fresh execution variable be
-            // handed out with a name the measure already uses.
             for measure in ranking_measures {
-                collect_ranking_component_variables(measure, variables);
+                visit(StatementInput::Measure(measure));
             }
-            collect_execution_statement_bitvector_variables(body, variables);
+            visit_statement_inputs(body, visit);
             if let Some(test) = test {
-                collect_execution_statement_bitvector_variables(&test.statement, variables);
+                visit_statement_inputs(&test.statement, visit);
             }
             if let Some(update) = update {
-                collect_execution_statement_bitvector_variables(update, variables);
+                visit_statement_inputs(update, visit);
             }
         }
         ProgramStatement::Switch { expression, cases } => {
-            collect_program_expression_bitvector_variables(expression, variables);
+            visit(StatementInput::Expression(expression));
             for case in cases {
-                collect_execution_statement_bitvector_variables(&case.body, variables);
+                visit_statement_inputs(&case.body, visit);
             }
         }
     }
@@ -2456,47 +2469,7 @@ pub(in crate::kernel) fn collect_resource_spec_bitvector_variables(
         collect_program_expression_bitvector_variables(lo, variables);
         collect_program_expression_bitvector_variables(hi, variables);
     }
-    match resource.term() {
-        ResourceTerm::Instance { resource, .. } => {
-            collect_resource_term_bitvector_variables(resource, variables)
-        }
-        ResourceTerm::PopulationAuthority { protected, .. } => {
-            collect_resource_spec_bitvector_variables(&protected.resource, variables)
-        }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
-            collect_program_expression_bitvector_variables(mutex, variables)
-        }
-        ResourceTerm::MutexUse {
-            mutex, protected, ..
-        } => {
-            collect_program_expression_bitvector_variables(mutex, variables);
-            if let Some(p) = protected {
-                collect_resource_spec_bitvector_variables(&p.resource, variables);
-            }
-        }
-        ResourceTerm::Publication { flag, payload, .. } => {
-            collect_program_expression_bitvector_variables(flag, variables);
-            collect_resource_spec_bitvector_variables(&payload.resource, variables);
-        }
-        ResourceTerm::Memory(segment) => {
-            collect_program_expression_bitvector_variables(&segment.base, variables);
-            collect_program_expression_bitvector_variables(&segment.start, variables);
-            collect_program_expression_bitvector_variables(&segment.end, variables);
-            if let Some(guard) = segment.guard() {
-                collect_spec_proposition_bitvector_variables(guard, variables);
-            }
-        }
-        ResourceTerm::Iterated(spec) => {
-            for expression in spec.expressions() {
-                collect_program_expression_bitvector_variables(expression, variables);
-            }
-        }
-        ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
-            for argument in arguments {
-                collect_spec_expression_bitvector_variables(argument, variables);
-            }
-        }
-    }
+    collect_resource_term_bitvector_variables(resource.term(), variables);
     if let ResourceQuantity::Count(quantity) = resource.quantity() {
         collect_program_expression_bitvector_variables(quantity, variables);
     }
