@@ -5,7 +5,9 @@ use super::*;
 /// before the measured check.
 fn rooted(term: AlgebraicTerm) -> Term {
     let stored = StoredAlgebraicTerm::from(term);
-    Term::Algebraic(StoredAlgebraicTerm::from_root(stored.kernel_operand()).expect("algebraic root"))
+    Term::Algebraic(
+        StoredAlgebraicTerm::from_root(stored.kernel_operand()).expect("algebraic root"),
+    )
 }
 
 #[test]
@@ -176,10 +178,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            rooted(matched),
-            rooted(expected),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -282,10 +281,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            rooted(matched),
-            rooted(expected),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -413,10 +409,7 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 ],
             },
         };
-        let goal = Proposition::Equal(
-            rooted(matched),
-            rooted(expected),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -457,10 +450,7 @@ fn nested_constructor_payload_check_scales_with_selected_arms() {
                 },
             };
         }
-        let goal = Proposition::Equal(
-            rooted(matched),
-            rooted(constructor(0)),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(constructor(0)));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
