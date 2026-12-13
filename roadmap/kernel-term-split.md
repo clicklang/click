@@ -6,9 +6,8 @@ computed `uint32` index verified. It was fixed in #6967; the regression is
 `mdtests/a_heap_long_written_at_a_computed_index_read_through_a_long_long_pointer_is_refused.md`.
 The cause was two root spellings of one `uint32 → uint64` conversion, so a
 store and a read of one address had different identities, and
-`HeapEffectiveTypes::class_at` keys on the exact `Address`. Both conditions
-still exist (see [Hazards](#hazards)). A migration step that gives one value
-two identities can therefore turn into a false acceptance, not just a refusal.
+`HeapEffectiveTypes::class_at` keys on the exact `Address`. A new identity
+split can therefore cause a false acceptance (see [Hazards](#hazards)).
 
 `SurfaceTerm` represents source expressions. `KernelTerm` is the typed,
 immutable, interned expression DAG used by evaluation, storage, checking,
@@ -139,42 +138,26 @@ was planned against them.
 
 M2 deletes `TermRewrite::bits(&OldMachineTerm) -> OldMachineTerm` and
 `collect_bitvector_carriers`, the old rewrite engine and its carrier
-collector. Do these steps in order.
+collector. Steps 2–4 prepare predicate and operator producers for deletion.
+Float conditionals and pointer counts can move independently once their
+read and address identities are settled. All must converge before step 7.
 
-### Step 1: IntegerToMachine over an opaque Integer is a shared operand
+### Step 1: shared IntegerToMachine operands (done)
 
-Branch `claude/sweet-turing-3up42e` at `08f5133703` holds the one-line change.
+#6978 allows an Integer conversion to retain its root across an opaque
+observation boundary. Keep the boundary metadata for numeric observation,
+definedness and rewriting. The typed predicate probe now passes
+`MDTEST_FILTER=compare_integer_conversions_of_a_read`.
 
-- `src/kernel/primitives/kernel_term.rs` ~1047, in the `shared_machine_operand`
-  computation: change `KernelTermNode::IntegerToMachine { .. } =>
-  !opaque_observation_boundary` to `true`. The exclusion was transitional;
-  its comment at ~928 says so.
-- Why this option: keying the node by its observation identity instead
-  would add a second identity family, which is what this migration removes.
-- Three tests assert the old exclusion and must be inverted to assert one
-  shared root (`from_shared` is `Some`, `retain` works):
-  - `kernel::primitives::kernel_term::tests::integer_conversion_observations_keep_unmigrated_payloads_outside_the_fragment` (kernel_term.rs:3358)
-  - `kernel::machine_integer::comparison::narrow_promotion_keeps_the_opaque_integer_conversion_producer` (comparison.rs:2294)
-  - `comparing_conversions_of_a_read_reuses_the_native_operand` (`src/scaling_tests/kernel/machine_integer/comparison/borrowed_comparison_tests.rs:28`)
-- Then remove `opaque_observation_boundary` if nothing else uses it (check
-  kernel_term.rs ~712 and ~932–1003).
-- With the branch, a full lib run passed 10,415 and failed exactly those 3.
-- Acceptance: the gate passes, and the probe branch
-  `claude/omt-predicate-machine-probe` no longer panics on
-  `MDTEST_FILTER=compare_integer_conversions_of_a_read`
-  (`have to_uint32(to_integer(p[0])) == to_uint32(to_integer(p[0]))`).
-  Before the flip it panics "shared operand fragment" in
-  `MachineOperandView::retain` (`integer/machine_view.rs` ~1449), called from
-  `order_reasoning::shared_bitvector_equality_cancellation`.
+### Step 2: remove exports from predicate readers and operator import
 
-### Step 2: the importer must not export leaves
-
-`KernelTermImport::machine` in `WrittenOperatorImport::Machine` mode calls
-`KernelTermExport::machine` on leaves inside `import_written_operator`
-(`kernel_term/written_unary.rs` ~169). Build the leaf roots directly; the
-importer already holds typed leaves (literal, variable, read, retained root).
-
-On the probe branch, these tests show nonzero export counts (expected 0):
+#6978 reuses typed leaves when importing exact machine fields. Numeric
+imports still need to resolve registered load names. The predicate switch
+in step 3 still triggers the export counts below. Trace each export to
+its caller before changing more constructors. For example, the stored
+conditional test requests `written_comparison_operands()` after construction.
+Inspect the selected guard, both arms and bound through the typed comparison
+view instead. Keep the zero-export assertions.
 
 | Test | Exports |
 |---|---|
@@ -184,11 +167,11 @@ On the probe branch, these tests show nonzero export counts (expected 0):
 | `term_rewrite::shared_comparison::tests::shared_integer_conversions_preserve_carriers_and_equality_authority` | 30 |
 | `proposition_reasoning::shared_wide_order_evidence_tests::wide_order_evidence_connects_mixed_load_syntax_only_at_its_registered_variable` | 6 |
 
-Two scaling regressions on the probe branch are probably the same eager
-exports: `spec::compound_conditional_tests::scaling_tests::compound_guard_construction_and_native_output_scale_linearly`
+Investigate the two work regressions separately. The first measures the
+test-only written reference, the second measures production overlap queries.
+Affected tests include `spec::compound_conditional_tests::scaling_tests::compound_guard_construction_and_native_output_scale_linearly`
 (work 216 at size 16) and `tests::memory_dag_tests::scaling_tests::preliminary_byte_gap_uses_only_stated_endpoint_order`
-(220 vs baseline 187). Don't loosen them; they must come back once exports
-are gone.
+(220 vs baseline 187). Keep both bounds.
 
 ### Step 3: switch `machine_predicate_operand` to `machine()`
 
@@ -601,14 +584,10 @@ Known test fixes:
 
 ## Hazards
 
-- **Two spellings of one conversion.** `KernelTerm::machine_cast_folded`
-  reads a 32-bit operand of a 32→64 extension at Int32. The checking and
-  import constructors (`checking_legacy_machine_conversion`,
-  `SharedMachineIntegerTerm::index`) read it at the cast's source type. A
-  value built both ways has two identities. #6967 fixed the one site that
-  caused a false acceptance by building the wide pointer index with
-  `checking_legacy_machine_conversion(UInt32, UInt64)`. The general hazard
-  remains: unify the spellings, or make one constructor canonical.
+- **Widening indices.** A 32→64 extension reads its operand at the cast's
+  source type. Keep folded construction, checking and import consistent.
+  `widened_indices_preserve_the_stored_class_across_cast_producers` exercises
+  both 64-bit destinations and distinguishes signed and unsigned inputs.
 - **Exact-address effective types.** `HeapEffectiveTypes::class_at` keys on
   the exact `Address`, so any spelling split between a store and a read of
   one address loses the recorded type. Treat a new identity split near

@@ -1063,11 +1063,14 @@ impl PureFactContext {
             use crate::kernel::machine_integer::comparison::{
                 machine_comparison_view, structural_boolean_comparison_view,
             };
+            // Native equality premises cannot answer an order query. Avoid
+            // interning the two endpoint observations when no index applies.
             if self.observation_comparisons.sources.is_empty()
-                && self
+                && (self
                     .observation_comparisons
                     .selected_native_equalities
                     .is_empty()
+                    || !matches!(condition.comparison(), Some((_, CompareRelation::Equal, _))))
             {
                 return None;
             }

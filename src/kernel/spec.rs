@@ -11318,90 +11318,59 @@ pub(super) fn symbolic_spec_range_fold_value(
 
 /// Preserve the producer's selected guard and carry outer negations in its polarity.
 fn conditional_guard(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
-    fold_conditional_guard(proposition, |conjunction, left, right| {
-        let word = |value| KernelTerm::int32_literal(u32::from(value));
-        let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant() {
-            Some(true) => yes,
-            Some(false) => no,
-            None if yes == no => yes,
-            None => KernelTerm::machine_if_shared(
-                MachineIntegerType::Int32,
-                [guard.kernel_operand(), yes, no],
-            ),
-        };
-        let value = compound_guard_word(conjunction, left, right, word, select);
-        let root = KernelTerm::boolean_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [value, word(true)],
-        );
-        StoredConditionTerm::from_root(root).expect("logical compound guard")
-    })
+    // All logical nodes select between the same two words. A single
+    // condition needs neither word.
+    let words =
+        std::cell::LazyCell::new(|| [KernelTerm::int32_literal(0), KernelTerm::int32_literal(1)]);
+    fold_conditional_guard(proposition, &|value| words[usize::from(value)].clone())
 }
 
 fn fold_conditional_guard(
     proposition: &Proposition,
-    combine: fn(
-        bool,
-        (StoredConditionTerm, bool),
-        (StoredConditionTerm, bool),
-    ) -> StoredConditionTerm,
+    word: &impl Fn(bool) -> KernelTerm,
 ) -> Option<(StoredConditionTerm, bool)> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::Not(body) => {
-            let (condition, expected) = fold_conditional_guard(body, combine)?;
+            let (condition, expected) = fold_conditional_guard(body, word)?;
             Some((condition, !expected))
         }
-        Proposition::And(left, right) | Proposition::Or(left, right) => Some((
-            combine(
-                matches!(proposition, Proposition::And(..)),
-                fold_conditional_guard(left, combine)?,
-                fold_conditional_guard(right, combine)?,
-            ),
-            true,
-        )),
+        Proposition::And(left, right) | Proposition::Or(left, right) => {
+            let conjunction = matches!(proposition, Proposition::And(..));
+            let (left, left_expected) = fold_conditional_guard(left, word)?;
+            let (right, right_expected) = fold_conditional_guard(right, word)?;
+            let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant()
+            {
+                Some(true) => yes,
+                Some(false) => no,
+                None if yes == no => yes,
+                None => KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [guard.kernel_operand(), yes, no],
+                ),
+            };
+            let right = select(right, word(right_expected), word(!right_expected));
+            let short_circuit = word(!conjunction);
+            let value = if conjunction == left_expected {
+                select(left, right, short_circuit)
+            } else {
+                select(left, short_circuit, right)
+            };
+            let root = KernelTerm::boolean_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [value, word(true)],
+            );
+            Some((
+                StoredConditionTerm::from_root(root).expect("logical compound guard"),
+                true,
+            ))
+        }
         Proposition::SequenceMembership { .. } => {
-            fold_conditional_guard(&sequence_membership_view(proposition)?, combine)
+            fold_conditional_guard(&sequence_membership_view(proposition)?, word)
         }
         _ => proposition_as_stored_single_condition(proposition),
     }
-}
-
-/// Encode a compound guard as the int32 word tested against one. Both
-/// representations use the same arm order and short-circuit value.
-fn compound_guard_word<C, W>(
-    conjunction: bool,
-    (left, left_expected): (C, bool),
-    (right, right_expected): (C, bool),
-    word: impl Fn(bool) -> W,
-    select: impl Fn(C, W, W) -> W,
-) -> W {
-    let right = select(right, word(right_expected), word(!right_expected));
-    let short_circuit = word(!conjunction);
-    if conjunction == left_expected {
-        select(left, right, short_circuit)
-    } else {
-        select(left, short_circuit, right)
-    }
-}
-
-/// Turn a compound scalar guard into one existing condition without changing
-/// its meaning under ambient facts. Each logical node owns its children once;
-/// the selected value's arms are not copied through the guard tree.
-#[cfg(test)]
-fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
-    fold_conditional_guard(proposition, |conjunction, left, right| {
-        let word = |value| OldMachineTerm::constant(u32::from(value));
-        let value = compound_guard_word(
-            conjunction,
-            left,
-            right,
-            word,
-            OldMachineTerm::if_then_else_stored,
-        );
-        StoredConditionTerm::int32_equal(value, word(true))
-    })
 }
 
 /// The only mixed integer arms admitted by a specification conditional are
@@ -11441,10 +11410,6 @@ pub(super) fn conditional_spec_value(
     if then_value == else_value {
         return Some(then_value);
     }
-    let guard = || {
-        proposition_as_stored_single_condition(proposition)
-            .or_else(|| compound_spec_value_condition(proposition))
-    };
     let integer_arm = |value: ProgramValue| {
         let format = MachineIntegerType::from_program_type(value.program_type())?;
         Some((format, program_value_bitvector_term(&value)?))
@@ -11457,7 +11422,7 @@ pub(super) fn conditional_spec_value(
             let (left_format, yes) = integer_arm(left)?;
             let (right_format, no) = integer_arm(right)?;
             let format = conditional_machine_format(left_format, right_format)?;
-            let (condition, expected) = guard()?;
+            let (condition, expected) = conditional_guard(proposition)?;
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
             crate::kernel::wrap_exact_machine_value(
                 format,
