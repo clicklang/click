@@ -5137,8 +5137,8 @@ mod tests {
                 crate::kernel::LoadKind::Int32,
             )
         };
-        assert!(!crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
-            &load(&left), &load(&right), &separated,
+        assert!(!crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
+            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &separated,
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
@@ -5146,8 +5146,8 @@ mod tests {
             StoredConditionTerm::int32_equal(load(&left), load(&right)),
             true,
         );
-        assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
-            &load(&left), &load(&right), &supplied,
+        assert!(crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
+            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &supplied,
         ));
         assert!(!classes.are_equal(&left, &right));
         // A checked caller can contribute that conclusion explicitly.

@@ -3273,9 +3273,11 @@ pub(crate) fn condition_holds_by_memory_resolution(
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                     return names_of_one_cell_framed(left, right, assumptions)
+                        // TODO(M5-delete): the comparison's operands are read as
+                        // written words by the other rules here.
                         || int32_values_proven_equal_for_memory_resolution(
-                            left,
-                            right,
+                            left.into(),
+                            right.into(),
                             assumptions,
                         )
                         || assumptions.has_anchored_bitvector_equality_fact_for_memory_resolution(
