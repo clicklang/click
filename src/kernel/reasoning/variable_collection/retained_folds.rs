@@ -766,7 +766,10 @@ mod tests {
         let pointer = Address::new(
             AddressBase::Symbolic(base),
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
+                crate::kernel::test_terms::scaled_int32_node(
+                    crate::kernel::test_terms::int32_var(index),
+                    4,
+                ),
                 AddressOffset::variable(connection),
             ),
         );
@@ -781,14 +784,14 @@ mod tests {
                     ProgramValue::int32_variable(stored_connection),
                 ),
         );
-        let writes = crate::kernel::MemoryRange::new(
+        let writes = crate::kernel::test_terms::int32_range(
             Address::symbolic(frame_base),
-            OldMachineTerm::var(frame_index),
-            OldMachineTerm::written_binary(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::MachineBinaryOp::Add,
-                OldMachineTerm::var(frame_index),
-                1.into(),
+            crate::kernel::test_terms::int32_var(frame_index),
+            crate::kernel::test_terms::binary_root!(
+                Int32,
+                Add,
+                crate::kernel::test_terms::int32_var(frame_index),
+                crate::kernel::test_terms::int32_literal(1)
             ),
         );
         let observed =
@@ -1379,21 +1382,21 @@ mod tests {
             )),
             Address::new(
                 AddressBase::Symbolic(Variable(970_031)),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_032)), 4),
+                crate::kernel::test_terms::scaled_int32_node(
+                    crate::kernel::test_terms::int32_var(Variable(970_032)),
+                    4,
+                ),
             ),
         );
         let read_atom = read.operand_view().conditional().unwrap()[0].stored_field();
         let format = MachineIntegerType::Int32;
         let integer = IntegerTerm::Variable(Variable(970_020));
-        let left = OldMachineTerm::IntegerToMachine {
-            value: integer.clone().into(),
-            destination: format,
-        };
-        let right = OldMachineTerm::var(Variable(970_021));
+        let left = crate::kernel::test_terms::integer_to_machine(format, integer.clone());
+        let right = crate::kernel::test_terms::int32_var(Variable(970_021));
         let overflow = crate::kernel::StoredConditionTerm::written_overflow(
             format,
             crate::kernel::OverflowOperation::Add,
-            [&left, &right].map(MachineOperandView::Old),
+            [&left, &right].map(crate::kernel::test_terms::view),
         );
         for mode in [
             FoldVariableRead::IntegerFree,
@@ -1402,15 +1405,16 @@ mod tests {
             FoldVariableRead::IntegerBinders,
             FoldVariableRead::MachineBinders,
         ] {
-            let mut expected = BTreeSet::new();
             // This Boolean boundary excludes machine predicates from Integer-free
-            // collection. The other modes read both original operands.
-            if mode != FoldVariableRead::IntegerFree {
-                let mut seen = SeenTerms::default();
-                for word in [&left, &right] {
-                    collect_machine_leaf(word, mode, &mut expected, &mut seen);
+            // collection. The expression reader reads both operands; a capture
+            // reads only the machine word, not the converted Integer.
+            let expected = match mode {
+                FoldVariableRead::ExpressionFree => {
+                    BTreeSet::from([Variable(970_020), Variable(970_021)])
                 }
-            }
+                FoldVariableRead::MachineCapture => BTreeSet::from([Variable(970_021)]),
+                _ => BTreeSet::new(),
+            };
             let mut actual = BTreeSet::new();
             collect_boolean_variables(overflow.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
@@ -1439,23 +1443,29 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    OldMachineTerm::var(Variable(970_012)),
+                    crate::kernel::test_terms::old_word(&crate::kernel::test_terms::int32_var(
+                        Variable(970_012),
+                    )),
                 )))
-                .with_element_count(OldMachineTerm::var(Variable(970_013))),
+                .with_element_count_variable(Variable(970_013)),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),
             ),
             StoredConditionTerm::written_offset_equal(
                 &AddressOffset::raw_add(
                     AddressOffset::variable(Variable(970_005)),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::IntegerToMachine {
-                            value: IntegerTerm::Variable(Variable(970_006)).into(),
-                            destination: MachineIntegerType::Int32,
-                        },
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::integer_to_machine(
+                            MachineIntegerType::Int32,
+                            IntegerTerm::Variable(Variable(970_006)),
+                        ),
                         4,
                     ),
                 ),
-                &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(970_007)), 8, true),
+                &crate::kernel::test_terms::scaled_int64_node(
+                    crate::kernel::test_terms::int32_var(Variable(970_007)),
+                    8,
+                    true,
+                ),
             ),
             StoredConditionTerm::written_address_equal(
                 &Address::new(
@@ -1465,12 +1475,15 @@ mod tests {
                             IntegerTerm::Variable(Variable(970_008)).into(),
                         )],
                     )),
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(970_009)), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(Variable(970_009)),
+                        4,
+                    ),
                 ),
                 &Address::new(
                     AddressBase::ExternalObject(Variable(970_010)),
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::var(Variable(970_011)),
+                    crate::kernel::test_terms::scaled_int64_node(
+                        crate::kernel::test_terms::int32_var(Variable(970_011)),
                         8,
                         false,
                     ),
