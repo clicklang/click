@@ -141,7 +141,12 @@ mod tests {
             ProgramType::Int32Pointer,
         )
         .with_address(base);
-        MemoryRange::from_pointer_value(&value, 0u32.into(), 1u32.into(), 4)
+        MemoryRange::from_pointer_value(
+            &value,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4,
+        )
     }
 
     #[test]
@@ -258,7 +263,12 @@ mod tests {
             ),
             ProgramType::Int32Pointer,
         );
-        let range = MemoryRange::from_pointer_value(&value, 0u32.into(), 1u32.into(), 4);
+        let range = MemoryRange::from_pointer_value(
+            &value,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4,
+        );
         assert!(range.diagnostic_pointer_metadata().2);
     }
 }

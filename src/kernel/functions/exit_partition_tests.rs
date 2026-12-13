@@ -80,8 +80,8 @@ fn raw_observation_still_refuses_concretely_overlapping_descriptions() {
         ResourceContext::new().unchecked_with_facts([(0u32, 4u32), (2, 6)].map(|(start, end)| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer.clone(),
-                start.into(),
-                end.into(),
+                crate::kernel::MachineOperandView::Old(&start.into()),
+                crate::kernel::MachineOperandView::Old(&end.into()),
                 1,
             ))
         }));

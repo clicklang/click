@@ -73,7 +73,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
             crate::kernel::prelude::substitute_bitvector_variable_in_pointer(
                 &input,
                 variable,
-                &replacement,
+                &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
             )
         });
         assert!(result == expected);
@@ -138,8 +138,8 @@ fn full_pointer_resource_relationship_rewriting_scales_with_its_arguments() {
         let relationship = |value: &Pointer| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
                 value,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             ))),
             right: Box::new(Resource::Composite {

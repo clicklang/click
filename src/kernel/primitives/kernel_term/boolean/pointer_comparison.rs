@@ -175,13 +175,13 @@ mod tests {
                 let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source,
                     Variable(999002),
-                    &bits,
+                    &crate::kernel::proof::term_rewrite::written_replacement_root(&bits),
                 );
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &root,
                         Variable(999002),
-                        &bits,
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(&bits),
                     )
                     .unwrap();
                 assert_eq!(

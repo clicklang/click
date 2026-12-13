@@ -1626,8 +1626,8 @@ fn program_function_contract_entry_facts(
                 };
                 if let Some(coverage) = pointer.opaque_coverage_fact(&MemoryRange::new_wide(
                     pointer.address().clone(),
-                    OldMachineTerm::uint64_constant(0),
-                    bytes.term(),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::MachineOperandView::Old(&bytes.term()),
                     1,
                 )) {
                     assumptions =
@@ -2951,12 +2951,12 @@ fn freshen_proposition_bodies(
             substitute_bitvector_variable_in_proposition(
                 left_body,
                 left_binder,
-                &OldMachineTerm::var(fresh),
+                &crate::kernel::proof::term_rewrite::machine_variable_root(fresh),
             ),
             substitute_bitvector_variable_in_proposition(
                 right_body,
                 right_binder,
-                &OldMachineTerm::var(fresh),
+                &crate::kernel::proof::term_rewrite::machine_variable_root(fresh),
             ),
         )
     }
@@ -3009,7 +3009,11 @@ pub(crate) fn substitute_quantified_body_capture_free(
             let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
             substitute_pointer_variable_in_proposition(&body, binder, &pointer)
         } else {
-            substitute_bitvector_variable_in_proposition(body, binder, &OldMachineTerm::var(target))
+            substitute_bitvector_variable_in_proposition(
+                body,
+                binder,
+                &crate::kernel::proof::term_rewrite::machine_variable_root(target),
+            )
         },
     )
 }
@@ -3122,8 +3126,7 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             },
         ) => {
             canonicalize_pointer_loads(left_base) == canonicalize_pointer_loads(right_base)
-                && canonicalize_atomic_loads(left_bytes.old_form())
-                    == canonicalize_atomic_loads(right_bytes.old_form())
+                && structurally_equal_byte_counts(left_bytes, right_bytes)
                 // Loadability depends on the state's blocks, not its
                 // cached cell values. Retired automatic blocks are part of
                 // the state marker too.
@@ -3131,6 +3134,23 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
                 && left_memory.forgotten.ended_local_blocks == right_memory.forgotten.ended_local_blocks
         }
         _ => false,
+    }
+}
+
+/// Whether two loadable byte counts agree after the structural read pass,
+/// each read by its input form.
+fn structurally_equal_byte_counts(left: &StoredMachineTerm, right: &StoredMachineTerm) -> bool {
+    match (left.operand_view(), right.operand_view()) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => {
+            crate::kernel::memory_history::structural_root(left)
+                == crate::kernel::memory_history::structural_root(right)
+        }
+        // TODO(M5-delete): X — a byte count still held as a written word
+        // compares in its written form.
+        _ => {
+            canonicalize_atomic_loads(left.old_form())
+                == canonicalize_atomic_loads(right.old_form())
+        }
     }
 }
 

@@ -979,7 +979,12 @@ mod call_havoc_local_retention_tests {
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7))
             .store(at(8), crate::kernel::test_terms::int32_literal_value(1))
             .store(at(12), crate::kernel::test_terms::int32_literal_value(9));
-        let range = MemoryRange::new_with_element_width(at(8), 0u32.into(), 4u32.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            at(8),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+            1,
+        );
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_012),
@@ -1022,7 +1027,12 @@ mod call_havoc_local_retention_tests {
         let before = SymbolicMemory::new()
             .with_block(at(0).base.clone(), 16)
             .store(at(0), crate::kernel::test_terms::int32_literal_value(7));
-        let range = MemoryRange::new_with_element_width(at(0), 0u32.into(), 16u32.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            at(0),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&16u32.into()),
+            1,
+        );
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_015),
@@ -1085,8 +1095,12 @@ mod call_havoc_local_retention_tests {
                     crate::kernel::test_terms::int32_literal_value(1),
                 )],
             );
-        let range =
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), 4u32.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            pointer.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+            1,
+        );
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
             Variable(944_013),
@@ -1117,7 +1131,12 @@ mod call_havoc_local_retention_tests {
             StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
             true,
         );
-        let range = MemoryRange::new_with_element_width(alias, 0u32.into(), 1u32.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            alias,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            1,
+        );
         let after = before.clone().with_call_memory_havoc(
             Variable(944_022),
             std::slice::from_ref(&range),
@@ -1161,7 +1180,11 @@ mod call_havoc_local_retention_tests {
             .with_block(exposed.base.clone(), 4)
             .store(exposed.clone(), value.clone());
         let pointer = Address::symbolic(Variable(944_031));
-        let ranges = [MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into())];
+        let ranges = [MemoryRange::new(
+            pointer.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        )];
         for alias in [None, Some(&exposed), Some(&private)] {
             // A later source bundle can take the address of a previously
             // private slot. Its address can then occur in a real alias.
@@ -3643,12 +3666,7 @@ impl MemoryBlock {
     }
 
     fn allocation_size_of(size: crate::kernel::LayoutSize) -> AllocationSize {
-        match size {
-            crate::kernel::LayoutSize::Bytes(bytes) => AllocationSize::int32(bytes),
-            crate::kernel::LayoutSize::Of(_) => {
-                AllocationSize::new(size.term(), crate::kernel::AllocationSizeKind::UInt64)
-            }
-        }
+        AllocationSize::of_layout(size)
     }
 
     pub fn read_only(size: impl Into<crate::kernel::LayoutSize>) -> Self {
@@ -4925,10 +4943,7 @@ impl SymbolicMemory {
         let block = block.into();
         std::sync::Arc::make_mut(&mut self.blocks).insert(
             block.clone(),
-            MemoryBlock::with_symbolic_size(AllocationSize::new(
-                size.term(),
-                crate::kernel::AllocationSizeKind::UInt64,
-            )),
+            MemoryBlock::with_symbolic_size(AllocationSize::of_layout(size)),
         );
         self.with_uninitialized_object(
             Address::new(block, AddressOffset::constant(0)),
@@ -14281,8 +14296,8 @@ mod kept_range_identity_tests {
         ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                 Address::symbolic(Variable(id)),
-                0.into(),
-                4.into(),
+                crate::kernel::MachineOperandView::Old(&0.into()),
+                crate::kernel::MachineOperandView::Old(&4.into()),
             )))
             .flat_owned_memory_ranges()
             .clone()
@@ -14357,8 +14372,8 @@ mod kept_range_identity_tests {
     fn owned_range_index_keeps_duplicates_until_the_last_withdrawal() {
         let fact = ResourceFact::own_memory(MemoryRange::new(
             Address::symbolic(Variable(7)),
-            0.into(),
-            4.into(),
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&4.into()),
         ));
         let resources = ResourceContext::new().unchecked_with_facts([fact.clone(), fact.clone()]);
         let once = resources

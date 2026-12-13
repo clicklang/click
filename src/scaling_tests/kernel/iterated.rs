@@ -98,8 +98,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     if axis == "owners" {
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             base.clone(),
-                            (32 + index as u32 * 2).into(),
-                            (33 + index as u32 * 2).into(),
+                            crate::kernel::MachineOperandView::Old(&(32 + index as u32 * 2).into()),
+                            crate::kernel::MachineOperandView::Old(&(33 + index as u32 * 2).into()),
                         )));
                     } else if axis != "range premises" {
                         let alias = if axis == "aliases" {
@@ -117,8 +117,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 // block. Neither its identity nor its dependency may be rebuilt.
                 let retained = ResourceFact::own_memory(MemoryRange::new(
                     base.clone(),
-                    200u32.into(),
-                    201u32.into(),
+                    crate::kernel::MachineOperandView::Old(&200u32.into()),
+                    crate::kernel::MachineOperandView::Old(&201u32.into()),
                 ));
                 owners.push(retained.clone());
                 let (resources, inserted) = ResourceContext::new_with_equalities(&facts)
@@ -140,8 +140,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                         &retained,
                         [ResourceFact::view_memory(MemoryRange::new(
                             base.clone(),
-                            200u32.into(),
-                            201u32.into(),
+                            crate::kernel::MachineOperandView::Old(&200u32.into()),
+                            crate::kernel::MachineOperandView::Old(&201u32.into()),
                         ))],
                         &memory,
                     );

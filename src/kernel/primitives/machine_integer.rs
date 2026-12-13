@@ -1409,7 +1409,9 @@ mod tests {
                     let actual = substitute_bitvector_variable_in_program_value(
                         &symbolic,
                         variable,
-                        &source.constant_term(input).unwrap(),
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(
+                            &source.constant_term(input).unwrap(),
+                        ),
                     );
                     let literal = crate::kernel::machine_integer::conversion::convert_value(
                         source.constant_value(input).unwrap(),
@@ -1490,7 +1492,9 @@ mod tests {
                         let result = substitute_bitvector_variable_in_program_value(
                             &value,
                             variable,
-                            &source.constant_term(constant).unwrap(),
+                            &crate::kernel::proof::term_rewrite::written_replacement_root(
+                                &source.constant_term(constant).unwrap(),
+                            ),
                         );
                         let expected = modulo(&modulo(&input, intermediate), destination);
                         assert_eq!(
@@ -1573,7 +1577,9 @@ mod tests {
                     let substituted = substitute_bitvector_variable_in_term(
                         &Term::ProgramValue(symbolic.clone().into()),
                         variable,
-                        &source.constant_term(constant).unwrap(),
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(
+                            &source.constant_term(constant).unwrap(),
+                        ),
                     );
                     let Term::ProgramValue(actual) = substituted else {
                         unreachable!()

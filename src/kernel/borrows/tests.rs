@@ -41,12 +41,16 @@ fn opaque_memory_borrow_fixture() -> (ResourceFact, CheckedResourceFact) {
         Address::symbolic(Variable(9_819_001)),
         crate::kernel::ProgramType::Int32Pointer,
     );
-    let owner =
-        crate::kernel::MemoryRange::from_pointer_value(&pointer, 0u32.into(), 4u32.into(), 4);
+    let owner = crate::kernel::MemoryRange::from_pointer_value(
+        &pointer,
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        4,
+    );
     let requested = crate::kernel::MemoryRange::from_pointer_value(
         &pointer.with_root_bounds(),
-        1u32.into(),
-        2u32.into(),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        crate::kernel::MachineOperandView::Old(&2u32.into()),
         4,
     );
     (
@@ -185,8 +189,8 @@ fn parameter_range(variable: u64, start: u32, end: u32, width: u32) -> MemoryRan
             AddressBase::ExternalArgument,
             AddressOffset::variable(Variable(variable)),
         ),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
         width,
     )
 }
@@ -386,8 +390,8 @@ fn symbolic_and_concrete_borrows_fail_closed_across_the_index_boundary() {
 fn buffer_range(start: u32, end: u32, width: u32) -> MemoryRange {
     MemoryRange::new_with_element_width(
         Address::new("buffer".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
         width,
     )
 }
@@ -3660,8 +3664,8 @@ fn composite_backing_tamper_and_instance_frontier_are_refused() {
 fn symbolic_memory(start: OldMachineTerm, end: OldMachineTerm, own: bool) -> ResourceFact {
     let range = crate::kernel::MemoryRange::new(
         Address::new("buffer".into(), AddressOffset::constant(0)),
-        start,
-        end,
+        crate::kernel::MachineOperandView::Old(&start),
+        crate::kernel::MachineOperandView::Old(&end),
     );
     if own {
         ResourceFact::own_memory(range)
@@ -4397,7 +4401,12 @@ fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
             true,
         );
     let range = |pointer, end| {
-        crate::kernel::MemoryRange::new_with_element_width(pointer, 0u32.into(), end, 1)
+        crate::kernel::MemoryRange::new_with_element_width(
+            pointer,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&end),
+            1,
+        )
     };
     let owned = ResourceFact::own_memory(range(base.clone(), 16u32.into()));
     let parent_view = ResourceFact::view_memory(range(base, 16u32.into()));
@@ -4597,8 +4606,14 @@ fn contract_entry_overlap_does_not_walk_pointer_aliases() {
         let owned_base = pointer(10_001);
         let viewed_base = pointer(10_002);
         let owned = crate::kernel::test_terms::int32_literal_range(owned_base.clone(), 0, 3);
-        let viewed =
-            |start, end| MemoryRange::new_with_element_width(viewed_base.clone(), start, end, 1);
+        let viewed = |start, end| {
+            MemoryRange::new_with_element_width(
+                viewed_base.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+                1,
+            )
+        };
         let overlap = viewed(0u32.into(), 4u32.into());
         let adjacent = viewed(4u32.into(), 8u32.into());
         let empty = viewed(0u32.into(), 0u32.into());
@@ -4891,8 +4906,8 @@ fn indexed_write_witness_keeps_the_least_borrow_across_buckets_and_aliases() {
     );
     let query = MemoryRange::new_with_element_width(
         alias,
-        0u32.into(),
-        32u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&32u32.into()),
         original.memory_range().unwrap().element_width(),
     );
     assert_eq!(

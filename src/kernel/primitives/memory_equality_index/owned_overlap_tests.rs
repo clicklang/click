@@ -12,8 +12,8 @@ fn at(id: u64) -> Address {
 fn owner(base: Address, start: u32, end: u32) -> ResourceFact {
     ResourceFact::own_memory(MemoryRange::new_with_element_width(
         base,
-        start.into(),
-        end.into(),
+        crate::kernel::MachineOperandView::Old(&start.into()),
+        crate::kernel::MachineOperandView::Old(&end.into()),
         1,
     ))
 }

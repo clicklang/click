@@ -2844,15 +2844,12 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
     let Some(ProgramValue::Pointer(pointer)) = local_native_output_2538.as_deref() else {
         panic!("allocation should assign a pointer");
     };
-    let size = AllocationSize::new(
-        old_word(&machine_arithmetic(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineBinaryOp::Multiply,
-            n.clone(),
-            uint64_literal(4),
-        )),
-        AllocationSizeKind::UInt64,
-    );
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        n.clone(),
+        uint64_literal(4),
+    )));
     assert_eq!(
         success.memory().live_heap_block_size(pointer.address()),
         Some(&size)
@@ -2931,15 +2928,12 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
     let Some(ProgramValue::Pointer(pointer)) = local_native_output_2618.as_deref() else {
         panic!("calloc should assign a pointer");
     };
-    let size = AllocationSize::new(
-        old_word(&machine_arithmetic(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineBinaryOp::Multiply,
-            n,
-            uint64_literal(4),
-        )),
-        AllocationSizeKind::UInt64,
-    );
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        n,
+        uint64_literal(4),
+    )));
     assert_eq!(
         success.memory().live_heap_block_size(pointer.address()),
         Some(&size)
@@ -3064,29 +3058,23 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let Some(ProgramValue::Pointer(resized)) = local_native_output_2736.as_deref() else {
         panic!("successful realloc should assign a heap pointer");
     };
-    let size = AllocationSize::new(
-        old_word(&machine_arithmetic(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineBinaryOp::Multiply,
-            m.clone(),
-            uint64_literal(4),
-        )),
-        AllocationSizeKind::UInt64,
-    );
+    let size = AllocationSize::uint64(crate::kernel::test_terms::stored(machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        m.clone(),
+        uint64_literal(4),
+    )));
     assert_eq!(
         success.memory().live_heap_block_size(resized.address()),
         Some(&size)
     );
     assert_eq!(success.memory().live_heap_block_size(&old_pointer), None);
-    let old_size = AllocationSize::new(
-        old_word(&machine_arithmetic(
-            MachineIntegerType::UInt64,
-            crate::kernel::MachineBinaryOp::Multiply,
-            n.clone(),
-            uint64_literal(4),
-        )),
-        AllocationSizeKind::UInt64,
-    );
+    let old_size = AllocationSize::uint64(crate::kernel::test_terms::stored(machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        n.clone(),
+        uint64_literal(4),
+    )));
     let facts = success.resources().facts();
     assert!(!facts.contains(&ResourceFact::own_heap_allocation(
         old_pointer.clone(),

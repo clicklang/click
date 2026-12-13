@@ -7294,14 +7294,14 @@ fn subobject_access_refusal_of(
     let required = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             bounds.start().clone(),
-            0u32.into(),
-            bounds.width().clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&bounds.width().clone()),
             1,
         ))),
         child: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            0u32.into(),
-            bytes.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&bytes.into()),
             1,
         ))),
     };
@@ -7447,8 +7447,8 @@ pub(in crate::kernel) fn subobject_paths(
             if let Some(coverage) =
                 pointer.opaque_coverage_fact(&MemoryRange::new_with_element_width(
                     pointer.address().clone(),
-                    0u32.into(),
-                    width.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&width.into()),
                     1,
                 ))
             {
@@ -7474,8 +7474,8 @@ pub(in crate::kernel) fn subobject_paths(
                                 pointer
                                     .opaque_coverage_fact(&MemoryRange::new_with_element_width(
                                         pointer.address().clone(),
-                                        0u32.into(),
-                                        width.into(),
+                                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                        crate::kernel::MachineOperandView::Old(&width.into()),
                                         1,
                                     ))
                                     .expect("the refused pointer has a bounds owner"),
@@ -7541,10 +7541,10 @@ mod wide_range_reader_tests {
         assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let wide = AllocationSize::new(
+        let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
             OldMachineTerm::uint64_constant(1_u64 << 35),
-            AllocationSizeKind::UInt64,
-        );
+        ));
         let limit = wide_allocation_element_limit(&wide, 8, T::Int64);
         assert_eq!(V::Shared(&limit).int64_constant(), Some(1_i64 << 32));
 
@@ -7611,8 +7611,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(985_100));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let state = ExecutionState::new().with_resource_context(
@@ -7817,8 +7817,8 @@ mod held_range_scaling_tests {
         Proposition::ResourceComposition(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
-                0u32.into(),
-                2u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&2u32.into()),
                 4,
             )),
         ))

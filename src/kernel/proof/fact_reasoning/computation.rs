@@ -2577,8 +2577,8 @@ mod tests {
         let span = |base, width| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 base,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 width,
             )))
         };

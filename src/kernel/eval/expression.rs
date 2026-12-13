@@ -4362,8 +4362,8 @@ fn read_retained_lvalue_paths_without_ranges(
                             resource: Box::new(ResourceFact::view_memory(
                                 MemoryRange::new_with_element_width(
                                     pointer.clone(),
-                                    0u32.into(),
-                                    1u32.into(),
+                                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                                     lvalue.value_type.byte_width(),
                                 ),
                             )),
@@ -4560,9 +4560,12 @@ fn read_retained_lvalue_paths_without_ranges(
                             resource: Box::new(ResourceFact::view_memory(
                                 MemoryRange::new_with_element_width(
                                     pointer.clone(),
-                                    OldMachineTerm::constant(0),
-                                    OldMachineTerm::constant(1),
-                                    // The element the permission check
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(0),
+                                    ),
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(1),
+                                    ), // The element the permission check
                                     // counts: a loaded pointer is one
                                     // four-byte logical field.
                                     crate::kernel::assumptions::read_candidate_byte_width(
@@ -6022,7 +6025,12 @@ mod pointer_integer_cast_identity_tests {
             true,
         );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::from_pointer_value(&source, 0u32.into(), 1u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &source,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                4,
+            ),
         ));
         assert!(!resources.permits_designated_memory_read(
             second.address(),

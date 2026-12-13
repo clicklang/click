@@ -2668,7 +2668,7 @@ pub(crate) fn restore_range_span_spelling(
     original: &Proposition,
     renamed: Proposition,
     from: Variable,
-    to: MachineOperandView<'_>,
+    to: &KernelTerm,
 ) -> Proposition {
     let recurse = |original: &Proposition, renamed: Proposition| {
         Box::new(restore_range_span_spelling(original, renamed, from, to))
@@ -2731,7 +2731,7 @@ pub(crate) fn restore_range_span_spelling(
 fn substituted_range_span(
     bytes: MachineOperandView<'_>,
     from: Variable,
-    to: MachineOperandView<'_>,
+    to: &KernelTerm,
 ) -> Option<StoredMachineTerm> {
     use MachineBinaryOp::{Multiply, Subtract};
     use MachineIntegerType::Int32;
@@ -2804,7 +2804,7 @@ fn renaming_a_shared_range_preserves_both_written_endpoints() {
     let result = substituted_range_span(
         MachineOperandView::Shared(&original),
         Variable(991943),
-        MachineOperandView::Shared(&variable(991944)),
+        &variable(991944),
     )
     .unwrap();
     assert_eq!(result.root(), Some(&expected));
@@ -5063,8 +5063,8 @@ mod held_separation_tests {
                 };
                 let wide = Resource::Memory(MemoryRange::new_wide(
                     narrow.base().clone(),
-                    narrow.start().clone(),
-                    narrow.end().clone(),
+                    crate::kernel::MachineOperandView::Old(&narrow.start().clone()),
+                    crate::kernel::MachineOperandView::Old(&narrow.end().clone()),
                     4,
                 ));
                 assert!(!facts.contains(&separation(wide, right.clone())));

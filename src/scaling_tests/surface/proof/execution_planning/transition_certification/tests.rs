@@ -10,8 +10,8 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     let memory = |base: &Address, end| {
         Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             base.clone(),
-            0.into(),
-            end,
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&end),
             4,
         )))
     };
@@ -22,8 +22,8 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     let fixed_source = separation(
         Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             alias.clone(),
-            0.into(),
-            4.into(),
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&4.into()),
             1,
         ))),
         memory(&protected, 1.into()),

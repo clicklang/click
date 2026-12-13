@@ -316,8 +316,8 @@ fn simple_statement_transition_does_not_transport_facts_automatically() {
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new(
                 first.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
             )),
         ));
     let fact = Proposition::condition_is(

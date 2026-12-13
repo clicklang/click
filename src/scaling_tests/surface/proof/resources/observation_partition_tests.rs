@@ -11,8 +11,8 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
             let mut resources = ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer.clone(),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                     1,
                 )),
             );
@@ -34,8 +34,8 @@ fn constructed_state_observation_does_not_revisit_ambient_owners_or_aliases() {
                     resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             base,
-                            start.into(),
-                            (start + 4).into(),
+                            crate::kernel::MachineOperandView::Old(&start.into()),
+                            crate::kernel::MachineOperandView::Old(&(start + 4).into()),
                             1,
                         ),
                     ));

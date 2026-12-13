@@ -625,8 +625,11 @@ mod producer_tests {
             )),
         };
         let replacement = OldMachineTerm::var(acc);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&native, free, &replacement);
+        let expected = crate::kernel::reasoning::substitute_bitvector_variable(
+            &native,
+            free,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+        );
         let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         let offset = AddressOffset::int32_scaled(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
@@ -636,7 +639,7 @@ mod producer_tests {
         let result = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer_offset(
             &offset.clone(),
             free,
-            &replacement,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
         );
         assert_eq!(KernelTermExport::machine_export_count(), before);
         let crate::kernel::OffsetView::Int32Scaled { index: value, .. } = result.view() else {

@@ -236,8 +236,9 @@ fn shared_goal_machine_comparison(
     (from, to): (&KernelTerm, &KernelTerm),
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
     let (format, relation, operands) = condition.producer_view().comparison()?;
-    // A stored old-tree operand enters the shared walker through its
-    // written import. An algebraic match keeps its native rewrite.
+    // A stored old-tree operand enters the shared walker as its structural
+    // root. An algebraic match keeps its native rewrite.
+    // TODO(M5-delete): X — comparison operands are always roots.
     if operands.iter().any(|operand| {
         matches!(
             operand,
@@ -248,8 +249,8 @@ fn shared_goal_machine_comparison(
     }
     let [left, right] = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) => std::borrow::Cow::Borrowed(root),
-        MachineOperandView::Old(_) => {
-            std::borrow::Cow::Owned(KernelTerm::written_machine_operand_view(format, operand))
+        MachineOperandView::Old(word) => {
+            std::borrow::Cow::Owned(KernelTermImport::default().machine(format, word))
         }
     });
     let (left, right) = (left.as_ref(), right.as_ref());
@@ -3993,7 +3994,7 @@ mod tests {
             let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(
                 &pointer,
                 Variable(1081001),
-                &y,
+                &crate::kernel::proof::term_rewrite::written_replacement_root(&y),
             );
             assert_ne!(substituted, pointer);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -6097,8 +6098,8 @@ mod wide_range_reader_tests {
         );
         let wide = MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let goal = Proposition::ResourceContains {
@@ -6135,8 +6136,8 @@ mod wide_bound_equality_reader_tests {
         let end = OldMachineTerm::var(Variable(985_900));
         let wide = MemoryRange::new_wide(
             Address::symbolic(Variable(985_901)),
-            OldMachineTerm::uint64_constant(0),
-            end.clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&end),
             1,
         );
         let goal = Proposition::ResourceContains {

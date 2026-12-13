@@ -527,18 +527,18 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
 /// `n * 4` bytes for a symbolic `size_t` count `n`: a 64-bit size
 /// (`design/heap-allocation-sizes.md`, stage 2).
 fn wide_allocation_size(count: &OldMachineTerm) -> AllocationSize {
-    AllocationSize::new(
+    AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
-        AllocationSizeKind::UInt64,
-    )
+    ))
 }
 
 /// The wide owned range `base[0..count]` of `uint32` elements.
 fn wide_heap_range(identity: u64, count: &OldMachineTerm) -> MemoryRange {
     MemoryRange::new_wide(
         heap_cell(identity, 0),
-        OldMachineTerm::uint64_constant(0),
-        count.clone(),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        crate::kernel::MachineOperandView::Old(&count),
         4,
     )
 }
@@ -673,7 +673,10 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let (memory, _, base) = memory
                 .with_pending_heap_allocation(
                     pending.clone(),
-                    AllocationSize::new(bytes(identity), AllocationSizeKind::UInt64),
+                    AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::UInt64,
+                        bytes(identity),
+                    )),
                     false,
                 )
                 .resolve_pending_heap_allocation(&pending, true)
@@ -682,8 +685,8 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let resources =
                 resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new_wide(
                     heap_cell(identity, 0),
-                    OldMachineTerm::uint64_constant(0),
-                    bytes(identity),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::MachineOperandView::Old(&bytes(identity)),
                     1,
                 )));
             (memory, resources)
@@ -835,8 +838,8 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
 fn target_range() -> MemoryRange {
     MemoryRange::new_with_element_width(
         heap_cell(TARGET_HEAP, 0),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(16),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(16)),
         1,
     )
 }
@@ -1012,8 +1015,8 @@ fn owned_parameter_objects_and_a_region_store(
             ResourceFact::own_memory(object_range(&region, 3)),
             ResourceFact::own_memory(MemoryRange::new(
                 data.clone(),
-                OldMachineTerm::constant(0),
-                length.clone(),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&length),
             )),
         ])
         .fold(ResourceContext::new(), ResourceContext::unchecked_with_fact);
@@ -1809,8 +1812,8 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
         let end = OldMachineTerm::var(Variable(96_102));
         let range = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            end.clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&end),
             4,
         );
         let at = |index: OldMachineTerm| {
@@ -2078,8 +2081,8 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         let count = OldMachineTerm::var(Variable(983_302));
         let available = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            n.clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&n),
             4,
         );
         let required = MemoryRange::new_wide(
@@ -2092,8 +2095,8 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
                 true,
                 true,
             ),
-            OldMachineTerm::uint64_constant(0),
-            count.clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&count),
             4,
         );
         let mut facts = PureFactContext::new()
@@ -2115,8 +2118,11 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
                 true,
                 true,
             ),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_subtract(n.clone(), count),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                n.clone(),
+                count,
+            )),
             4,
         );
         for i in 0..size {
@@ -3102,14 +3108,14 @@ fn cold_pointer_frame_refusals_do_not_scan_history() {
             let facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     field.clone(),
-                    0u32.into(),
-                    8u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&8u32.into()),
                     1,
                 ))),
                 right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     write,
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                     1,
                 ))),
             });
@@ -3431,8 +3437,8 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
         let separate = |count| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 base.clone(),
-                0u32.into(),
-                count,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&count),
             ))),
             right: Box::new(Resource::Memory(
                 crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),

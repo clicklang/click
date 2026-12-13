@@ -558,8 +558,8 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let range = |base: &Address, end| {
         MemoryRange::new_with_element_width(
             base.clone(),
-            OldMachineTerm::constant(8),
-            OldMachineTerm::constant(end),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
             1,
         )
     };
@@ -639,7 +639,14 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         crate::kernel::eval::clear_load_variable_registry();
         let retired = SymbolicMemory::frame_local_pointer(u64::from(count), "span");
         let read = Address::symbolic(Variable(140_000 + u64::from(count)));
-        let bytes = |base, end| MemoryRange::new_with_element_width(base, 0u32.into(), end, 1);
+        let bytes = |base, end| {
+            MemoryRange::new_with_element_width(
+                base,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&end),
+                1,
+            )
+        };
         let retired_range = bytes(retired.clone(), 16u32.into());
         let read_range = bytes(read.clone(), 8u32.into());
         let mut memory = SymbolicMemory::new()

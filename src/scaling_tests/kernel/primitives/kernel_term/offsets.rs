@@ -130,7 +130,9 @@ fn offset_condition_rewrites_preserve_shared_offset_dags() {
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                         &source,
                         Variable(998201),
-                        &OldMachineTerm::constant(1),
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(
+                            &OldMachineTerm::constant(1),
+                        ),
                     )
                     .unwrap();
                 let transported = crate::kernel::memory_history::transport_framed_common_condition(
