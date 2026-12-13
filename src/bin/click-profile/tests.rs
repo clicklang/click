@@ -56,7 +56,7 @@ fn structured_timeout_attributes_interrupted_phase_and_preserves_completed_work(
     ];
     let mut profile = profile_from_events(
         "sample",
-        &events,
+        &ProfileEvents::new(&events),
         &ClaimOwners::new(),
         Thresholds::default(),
         true,
@@ -107,7 +107,7 @@ fn structured_work_exhaustion_attributes_the_active_tactic() {
 
     let profile = profile_from_events(
         "sample",
-        &events,
+        &ProfileEvents::new(&events),
         &ClaimOwners::new(),
         Thresholds::default(),
         true,
@@ -1361,6 +1361,8 @@ click timing: tactic example.contract 0 execute class smart statement 1 source 1
 #[test]
 fn structured_events_do_not_require_text_parsing() {
     let events = vec![
+        VerificationEvent::Source(PathBuf::from("other.click")),
+        VerificationEvent::Source(PathBuf::from("example.click")),
         VerificationEvent::Source(PathBuf::from("example.click")),
         VerificationEvent::TacticFinished {
             tactic: TacticEvent {
@@ -1378,12 +1380,13 @@ fn structured_events_do_not_require_text_parsing() {
     ];
     let profile = profile_from_events(
         "example",
-        &events,
+        &ProfileEvents::new(&events),
         &ClaimOwners::new(),
         Thresholds::default(),
         false,
     )
     .expect("structured events should profile");
+    assert_eq!(profile.work.source_files, 2);
     assert_eq!(profile.slow_steps.len(), 1);
     assert!(profile.unknown_timing.is_empty());
 }
@@ -1408,7 +1411,7 @@ fn operations_are_ranked_by_deterministic_work_as_well_as_time() {
     ];
     let profile = profile_from_events(
         "example",
-        &events,
+        &ProfileEvents::new(&events),
         &ClaimOwners::new(),
         Thresholds::default(),
         false,
@@ -1468,7 +1471,7 @@ fn pure_proof_claim_accounting_keeps_tactic_and_core_time_disjoint() {
     ];
     let profile = profile_from_events(
         "identity",
-        &events,
+        &ProfileEvents::new(&events),
         &ClaimOwners::from([(
             (
                 PathBuf::from("identity.click"),
