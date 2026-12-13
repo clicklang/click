@@ -209,8 +209,12 @@ fn rewriting_a_count_rewrites_its_application() {
     let source = OldMachineTerm::var(x);
     let replacement = OldMachineTerm::var(y);
     let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source_root, &replacement);
+    let replacement_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+    let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
+        &source_root,
+        &replacement_replacement,
+    );
     let checked = rewrite
         .term(&Term::ProgramValue(slice.clone().into()))
         .into_program_value_native()

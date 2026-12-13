@@ -428,7 +428,10 @@ mod tests {
                     };
                     let subject_root =
                         crate::kernel::proof::term_rewrite::written_source_root(&subject);
-                    let mut rewrite = TermRewrite::for_bits_checked(&subject_root, &zero);
+                    let zero_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
+                    let mut rewrite =
+                        TermRewrite::for_bits_checked(&subject_root, &zero_replacement);
                     let claim = Proposition::condition_is(field.clone(), false);
                     let Proposition::ConditionIs(result, false) = rewrite.proposition(&claim)
                     else {

@@ -285,18 +285,9 @@ impl ResourceContext {
             return Clear;
         }
         if let (Some((first, last)), Some((start, end))) =
-            (intervals.bounding_span(), range.int32_bounds())
+            (intervals.bounding_span(), int32_stored_bounds(range))
         {
-            let bound = |term: &OldMachineTerm| {
-                term.as_const()
-                    .map(|n| (i64::from(n as i32), i64::from(n as i32)))
-                    .or_else(|| {
-                        assumptions.indexed_constant_interval_view(
-                            crate::kernel::MachineOperandView::Old(term),
-                            false,
-                        )
-                    })
-            };
+            let bound = |term: &StoredMachineTerm| int32_bound_interval(term, assumptions);
             let at = |value: i64| {
                 coordinate.checked_add(&AffineOffset::constant(
                     i128::from(value) * i128::from(range.element_width()),
@@ -401,8 +392,8 @@ fn checked_pair(
             return None;
         }
     }
-    let ((as_, ae), (bs, be)) = (a.int32_bounds()?, b.int32_bounds()?);
-    let le = |a: &OldMachineTerm, b: &OldMachineTerm| direct_endpoint_separation(a, b, facts);
+    let ((as_, ae), (bs, be)) = (int32_stored_bounds(a)?, int32_stored_bounds(b)?);
+    let le = |a: &StoredMachineTerm, b: &StoredMachineTerm| direct_endpoint_separation(a, b, facts);
     if le(ae, as_) || le(be, bs) || le(ae, bs) || le(be, as_) {
         return Some(true);
     }
@@ -413,24 +404,16 @@ fn checked_pair(
     }) {
         return None;
     }
-    let lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        if facts.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
-            a.clone(),
-            b.clone(),
+    let lt = |a: &StoredMachineTerm, b: &StoredMachineTerm| {
+        if facts.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [a.operand_view(), b.operand_view()],
         )) == Some(true)
         {
             return true;
         }
-        let bound = |term: &OldMachineTerm| {
-            term.as_const()
-                .map(|value| (i64::from(value as i32), i64::from(value as i32)))
-                .or_else(|| {
-                    facts.indexed_constant_interval_view(
-                        crate::kernel::MachineOperandView::Old(term),
-                        false,
-                    )
-                })
-        };
+        let bound = |term: &StoredMachineTerm| int32_bound_interval(term, facts);
         matches!((bound(a), bound(b)), (Some((_, upper)), Some((lower, _))) if upper < lower)
     };
     (lt(as_, ae) && lt(bs, be) && lt(as_, be) && lt(bs, ae)).then_some(false)

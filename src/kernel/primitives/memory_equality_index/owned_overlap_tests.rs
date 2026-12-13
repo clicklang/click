@@ -73,10 +73,10 @@ fn indexed_ownership_overlap_keeps_geometry_and_persistent_branches() {
             .try_compose_into_valid_context_delaying_normalization([added], &facts)
             .is_err()
     );
-    let native = ResourceFact::own_memory(MemoryRange::new_wide(
+    let native = ResourceFact::own_memory(crate::kernel::test_terms::uint64_range(
         at(1),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(4),
+        crate::kernel::test_terms::uint64_literal(0),
+        crate::kernel::test_terms::uint64_literal(4),
         1,
     ));
     assert!(
@@ -109,7 +109,10 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
         C_POINTER_BYTE_WIDTH,
         &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
     );
-    let read = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
+    let read = Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(
+        &crate::kernel::test_terms::int32_var(variable),
+    ))
+    .unwrap();
     facts.register_pointer_read(&read, &retained_state, &field);
     let _operation = crate::kernel::search::FastOperationScope::enter(
         "ownership through a newly registered read",
@@ -125,10 +128,10 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
 fn incomplete_indexes_refuse_but_cold_maintained_coordinates_decide() {
     let facts = PureFactContext::new();
     let p = at(2);
-    let symbolic = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let symbolic = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
         p.clone(),
-        0u32.into(),
-        OldMachineTerm::var(Variable(8_760_000)),
+        crate::kernel::test_terms::int32_literal(0),
+        crate::kernel::test_terms::int32_var(Variable(8_760_000)),
         1,
     ));
     let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
@@ -215,12 +218,12 @@ fn cold_ownership_uses_produced_intervals_without_preparing_a_graph() {
 #[test]
 fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
     let p = at(30);
-    let x = OldMachineTerm::var(Variable(8_760_030));
+    let x = crate::kernel::test_terms::int32_var(Variable(8_760_030));
     let empty = PureFactContext::new();
     let parent = ResourceContext::new().unchecked_with_fact(owner(p.clone(), 8, 12));
-    let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let query = ResourceFact::own_memory(crate::kernel::test_terms::int32_width_range(
         p.clone(),
-        0u32.into(),
+        crate::kernel::test_terms::int32_literal(0),
         x.clone(),
         1,
     ));
@@ -228,11 +231,17 @@ fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
         empty
             .clone()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(lo.into(), x.clone()),
+                crate::kernel::test_terms::root_condition::signed_less_equal(
+                    crate::kernel::test_terms::int32_literal(lo),
+                    x.clone(),
+                ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(x.clone(), hi.into()),
+                crate::kernel::test_terms::root_condition::signed_less_equal(
+                    x.clone(),
+                    crate::kernel::test_terms::int32_literal(hi),
+                ),
                 true,
             )
     };
