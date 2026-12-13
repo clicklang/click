@@ -732,7 +732,10 @@ pub(in crate::kernel) fn bitvector_variable_and_constant(
 }
 
 /// The existing cancellation rule with retained endpoints.
+/// `format` is the 32-bit carrier the equality compares at; each retained
+/// side is observed at it.
 pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
+    format: crate::kernel::MachineIntegerType,
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
 ) -> Option<(
@@ -743,7 +746,7 @@ pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
         Relation,
         comparison::{ComparisonOperand, NativeComparisonView},
     };
-    let ty = crate::kernel::MachineIntegerType::Int32;
+    let ty = format;
     let view = NativeComparisonView {
         format: ty,
         relation: Relation::Equal,

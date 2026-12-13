@@ -9315,7 +9315,9 @@ impl PureFactContext {
         )) = view_comparison
         {
             if let Some((left, right)) =
-                crate::kernel::reasoning::shared_bitvector_equality_cancellation(left, right)
+                crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                    format, left, right,
+                )
             {
                 self = self.assume_stored_condition(
                     StoredConditionTerm::word32_compare_views(
