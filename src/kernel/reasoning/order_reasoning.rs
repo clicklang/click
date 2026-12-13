@@ -1,13 +1,16 @@
 use super::*;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
-use crate::kernel::binary_term;
 use crate::kernel::{IntegerFoldNode, IntegerNode};
 
 #[cfg(test)]
 pub(in crate::kernel) fn condition_as_order_fact<'a>(
     condition: impl Into<crate::kernel::BooleanOperandView<'a>>,
     value: bool,
-) -> Option<(OldMachineTerm, OldMachineTerm, bool)> {
+) -> Option<(
+    crate::kernel::SharedMachineIntegerTerm,
+    crate::kernel::SharedMachineIntegerTerm,
+    bool,
+)> {
     let condition = condition.into();
     if let Some(view) =
         crate::kernel::machine_integer::comparison::native_comparison_view(condition, value)
@@ -23,7 +26,7 @@ pub(in crate::kernel) fn condition_as_order_fact<'a>(
         let [left, right] = view
             .operands
             .each_ref()
-            .map(|operand| operand.operand_view().retain(view.format).value().clone());
+            .map(|operand| operand.operand_view().retain(view.format));
         return Some((left, right, strict));
     }
     let (MachineIntegerType::Int32, relation, [a, b]) = condition.comparison()? else {
@@ -37,8 +40,8 @@ pub(in crate::kernel) fn condition_as_order_fact<'a>(
         (CompareRelation::Equal, _) => return None,
     };
     Some((
-        lower.written_predicate_operand().into_owned(),
-        upper.written_predicate_operand().into_owned(),
+        lower.retain(MachineIntegerType::Int32),
+        upper.retain(MachineIntegerType::Int32),
         strict,
     ))
 }
@@ -620,7 +623,7 @@ pub(in crate::kernel) struct IntegerRangeFacts {
 
 /// **The** reader for the signed value of a constant `int32` term.
 ///
-/// `OldMachineTerm::as_const` answers `u32`, and every `int32` quantity the
+/// A 32-bit word's constant reading (`word32_constant`) answers `u32`, and every `int32` quantity the
 /// kernel orders — an element index, a range endpoint, a block size, an
 /// owned quantity — is a signed number held in those bits. Reading one
 /// through `as_const` and then comparing it makes `-1` the largest number
@@ -634,8 +637,12 @@ pub(in crate::kernel) struct IntegerRangeFacts {
 /// `as_const` itself remains right for the questions that really are about
 /// bits: equality, a hash or index key that carries no order, and the
 /// width-scaling arithmetic that is modular by definition.
-pub(in crate::kernel) fn signed_bitvector_constant(term: &OldMachineTerm) -> Option<i64> {
-    term.as_const().map(|value| i64::from(value as i32))
+pub(in crate::kernel) fn signed_bitvector_constant<'a>(
+    term: impl Into<MachineOperandView<'a>>,
+) -> Option<i64> {
+    term.into()
+        .word32_constant()
+        .map(|value| i64::from(value as i32))
 }
 
 /// The value of a 32-bit word read as `int32`, *when that value is
@@ -680,64 +687,6 @@ pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
     ))
 }
 
-pub(in crate::kernel) fn bitvector_equality_after_additive_cancellation(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> Option<(OldMachineTerm, OldMachineTerm)> {
-    // `a + b == a + c` exactly when `b == c` for sums of one 32-bit format,
-    // and `a + b == a` exactly when `b == 0`. A sum of each format cancels
-    // only against a sum, or an addend, of its own format.
-    fn sum(
-        term: &OldMachineTerm,
-    ) -> Option<(
-        crate::kernel::MachineIntegerType,
-        &OldMachineTerm,
-        &OldMachineTerm,
-    )> {
-        match term {
-            binary_term!(Bits32 @ format, Add, base, addend) => {
-                Some((*format, base.as_ref(), addend.as_ref()))
-            }
-            _ => None,
-        }
-    }
-    let zero = |format| OldMachineTerm::constant_at32(format, 0);
-    if let (
-        Some((left_format, left_base, left_addend)),
-        Some((right_format, right_base, right_addend)),
-    ) = (sum(left), sum(right))
-        && left_format == right_format
-    {
-        for ((left_kept, left_other), (right_kept, right_other)) in [
-            ((left_base, left_addend), (right_base, right_addend)),
-            ((left_base, left_addend), (right_addend, right_base)),
-            ((left_addend, left_base), (right_base, right_addend)),
-            ((left_addend, left_base), (right_addend, right_base)),
-        ] {
-            if left_kept == right_kept {
-                return Some((left_other.clone(), right_other.clone()));
-            }
-        }
-    }
-    if let Some((format, base, addend)) = sum(left) {
-        if base == right {
-            return Some((addend.clone(), zero(format)));
-        }
-        if addend == right {
-            return Some((base.clone(), zero(format)));
-        }
-    }
-    if let Some((format, base, addend)) = sum(right) {
-        if left == base {
-            return Some((zero(format), addend.clone()));
-        }
-        if left == addend {
-            return Some((zero(format), base.clone()));
-        }
-    }
-    None
-}
-
 struct CountFoldParts<'a> {
     start: MachineOperandView<'a>,
     end: MachineOperandView<'a>,
@@ -750,7 +699,7 @@ struct CountFoldParts<'a> {
 impl<'a> CountFoldParts<'a> {
     fn read(term: MachineOperandView<'a>) -> Option<Self> {
         let (accumulator, item, [start, end, initial, body]) = term.fold()?;
-        if initial.literal()? != OldMachineTerm::constant(0) || accumulator == item {
+        if initial.word32_constant()? != 0 || accumulator == item {
             return None;
         }
         let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = body.binary()?
@@ -1070,7 +1019,7 @@ fn exact_fold_endpoint_equality(
 /// 3. the two terms' affine normal forms, which is what makes `(hi - 1) + 1`
 ///    and `hi` the same endpoint.
 ///
-/// Route 3 needs no definedness fact. `OldMachineTerm`'s `Add` and `Subtract`
+/// Route 3 needs no definedness fact. A 32-bit machine `Add` and `Subtract`
 /// denote wrapping 32-bit operations — a C signed overflow is a separate
 /// definedness obligation, not a change of the term's value — so a term's
 /// value is exactly its normal form's constant plus its signed atoms in
@@ -1480,7 +1429,10 @@ mod retained_cycle_tests {
             [variable.clone(), variable],
         );
         let value = observed(root);
-        let other = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995302))).unwrap();
+        let other = observed(KernelTerm::variable(
+            KernelType::Program(ProgramType::Int32),
+            Variable(995302),
+        ));
         let exports = KernelTermExport::machine_export_count();
         for mirrored in [false, true] {
             assert!(
@@ -1593,7 +1545,7 @@ mod retained_fold_endpoint_tests {
             )
             .unwrap();
             assert!(!left.has_boxed_operand() && !right.has_boxed_operand());
-            let source = crate::kernel::test_terms::conditions::compare(
+            let source = crate::kernel::test_terms::root_condition::compare(
                 format,
                 CompareRelation::Equal,
                 right.shared_operand().expect("shared sum"),

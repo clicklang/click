@@ -8978,11 +8978,15 @@ fn storage_write_within_owned_footprint(
     owned: &[MemoryRange],
     assumptions: &PureFactContext,
 ) -> bool {
-    let write = MemoryRange::new_with_element_width(
+    let write = MemoryRange::from_bound_operands(
         pointer.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(write_bytes)),
+        StoredMachineTerm::new(MachineIntegerType::Int32, KernelTerm::int32_literal(0)),
+        StoredMachineTerm::new(
+            MachineIntegerType::Int32,
+            KernelTerm::int32_literal(write_bytes),
+        ),
         1,
+        crate::kernel::RangeIndexKind::Int32,
     );
     owned.iter().any(|range| {
         // A wide range has no 32-bit byte footprint; it is read in its own
@@ -9046,13 +9050,19 @@ fn storage_write_within_owned_elements(
             if (start == 0
                 || holds(crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessEqual,
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                    MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                        MachineIntegerType::UInt64,
+                        u128::from(start),
+                    )),
                     index.operand_view(),
                 )))
                 && holds(crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessThan,
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
+                    MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                        MachineIntegerType::UInt64,
+                        u128::from(end),
+                    )),
                 ))
             {
                 return true;
@@ -9077,7 +9087,7 @@ fn storage_write_within_owned_elements(
     let index_at_least = |bound: i64| match i32::try_from(bound) {
         Ok(bound) => holds(crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(bound as u32)),
             index.operand_view(),
         )),
         Err(_) => bound < i64::from(i32::MIN),
@@ -9086,7 +9096,7 @@ fn storage_write_within_owned_elements(
         Ok(bound) => holds(crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(bound as u32)),
         )),
         Err(_) => bound > i64::from(i32::MAX),
     };
@@ -9122,12 +9132,12 @@ fn storage_write_within_owned_elements(
             ))
         }
         None if delta.constant == 0 => {
-            let last = OldMachineTerm::constant((elements - 1) as u32);
+            let last = KernelTerm::int32_literal((elements - 1) as u32);
             assumptions.decide_overflow_query(
                 &crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
                     MachineIntegerType::Int32,
                     crate::kernel::machine_integer::Operation::Add,
-                    [index.operand_view(), MachineOperandView::Old(&last)],
+                    [index.operand_view(), MachineOperandView::Shared(&last)],
                 )
                 .expect("int32 addition"),
             ) == Some(false)
@@ -9136,7 +9146,7 @@ fn storage_write_within_owned_elements(
                     crate::kernel::assumptions::index_binary(
                         MachineBinaryOp::Add,
                         index.operand_view(),
-                        MachineOperandView::Old(&last),
+                        MachineOperandView::Shared(&last),
                     )
                     .operand_view(),
                     range.end_operand(),
@@ -11679,13 +11689,15 @@ fn initial_static_resources(
             if visit() {
                 return None;
             }
-            let range = MemoryRange::new_with_element_width(
+            let range = MemoryRange::from_bound_operands(
                 Address::new(identity.clone(), AddressOffset::constant(i64::from(start))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                    (end - start) / width,
-                )),
+                StoredMachineTerm::new(MachineIntegerType::Int32, KernelTerm::int32_literal(0)),
+                StoredMachineTerm::new(
+                    MachineIntegerType::Int32,
+                    KernelTerm::int32_literal((end - start) / width),
+                ),
                 width,
+                crate::kernel::RangeIndexKind::Int32,
             );
             resources = resources.unchecked_with_fact(if block.is_read_only() {
                 ResourceFact::view_memory(range)

@@ -1399,16 +1399,20 @@ pub(super) fn canonical_affine_atom_key(
             });
         }
     }
-    if let MachineOperandView::Shared(root) = operand
-        && let KernelType::Program(ty) = root.ty()
-        && MachineIntegerType::from_program_type(*ty).is_some()
-    {
-        return Some(crate::kernel::eval::canonical_root(root).scalar_storage_key());
+    match operand {
+        // Only a machine-integer root is an affine atom.
+        MachineOperandView::Shared(root) => {
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            MachineIntegerType::from_program_type(*ty)?;
+            Some(crate::kernel::eval::canonical_root(root).scalar_storage_key())
+        }
+        // TODO(M5-delete): X. A written operand is canonicalized in its written form.
+        MachineOperandView::Old(word) => Some(ScalarStorageKey::native(
+            &crate::kernel::eval::canonical_term(word),
+        )),
     }
-    let written = operand.written_predicate_operand();
-    Some(ScalarStorageKey::native(
-        &crate::kernel::eval::canonical_term(&written),
-    ))
 }
 
 /// Decide a machine equality by flattening sums and differences modulo the
@@ -2313,9 +2317,8 @@ mod tests {
             (choice(&after, MachineCastSpelling::Int64From32), None),
             (choice(&before, MachineCastSpelling::Generic), None),
         ] {
-            let native = KernelTermExport::machine(&other).unwrap();
             let retained = MachineOperandView::Shared(&kept);
-            let written = MachineOperandView::Old(&native);
+            let written = MachineOperandView::Shared(&other);
             let exports = KernelTermExport::machine_export_count();
             for operands in [[retained, written], [written, retained]] {
                 let field = StoredConditionTerm::written_machine_comparison(
@@ -2334,9 +2337,13 @@ mod tests {
         let _session = VerificationSession::enter();
         let address = Address::new("promoted byte".into(), AddressOffset::constant(0));
         let store = |value| {
-            ProgramPoint::at(&intern_memory(
-                SymbolicMemory::new().store(address.clone(), crate::kernel::uint8(value)),
-            ))
+            ProgramPoint::at(&intern_memory(SymbolicMemory::new().store(
+                address.clone(),
+                crate::kernel::test_terms::machine_value(
+                    MachineIntegerType::UInt8,
+                    crate::kernel::test_terms::machine_literal(MachineIntegerType::UInt8, value),
+                ),
+            )))
         };
         let format = MachineIntegerType::Int32;
         let limit = KernelTerm::int32_literal(200);
@@ -2399,27 +2406,21 @@ mod tests {
             let conversion =
                 KernelTerm::integer_to_machine(format, KernelTerm::integer_literal(value.into()))
                     .unwrap();
-            let literal = OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_integer(format.format(), &comparison.into()).unwrap(),
+            let literal = crate::kernel::test_terms::machine_literal(
+                format,
+                comparison as u128 & format.format().mask(),
             );
             let field = StoredConditionTerm::written_machine_comparison(
                 format,
                 relation,
                 [
                     MachineOperandView::Shared(&conversion),
-                    MachineOperandView::Old(&literal),
+                    MachineOperandView::Shared(&literal),
                 ],
             );
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(condition_value(&field), Some(expected));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let native = KernelTermExport::machine(&conversion).unwrap();
-            let native_field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                format,
-                relation,
-                [&native, &literal].map(MachineOperandView::Old),
-            );
-            assert_eq!(condition_value(&native_field), Some(expected));
         }
     }
 
@@ -2448,13 +2449,6 @@ mod tests {
             if expected.is_some() {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
-            let native = [&exact, &cast].map(|root| KernelTermExport::machine(root).unwrap());
-            let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                T::Int64,
-                CompareRelation::Equal,
-                native.each_ref().map(MachineOperandView::Old),
-            );
-            assert_eq!(condition_value(&field), expected);
         }
     }
 
@@ -2464,7 +2458,7 @@ mod tests {
         let source = Address::new("copy-source".into(), AddressOffset::constant(4));
         let destination = Address::new("copy-destination".into(), AddressOffset::constant(4));
         let read = |memory: SymbolicMemory, pointer: &Address| {
-            OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&crate::kernel::intern_memory(memory)),
                 Box::new(pointer.clone()),
                 LoadKind::Int32,
@@ -2473,9 +2467,11 @@ mod tests {
         let empty = SymbolicMemory::new();
         let copied = read(empty.clone(), &source);
         let different = read(empty.clone(), &source.offset_by_bytes(4));
-        let check = |memory, expected: &OldMachineTerm| {
-            let condition =
-                StoredConditionTerm::int32_equal(read(memory, &destination), expected.clone());
+        let check = |memory, expected: &KernelTerm| {
+            let condition = crate::kernel::test_terms::root_condition::int32_equal(
+                read(memory, &destination),
+                expected.clone(),
+            );
             let goal = Proposition::condition_is(condition, true);
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))
         };
@@ -2483,7 +2479,10 @@ mod tests {
             let mut memory = empty.clone().store_union(
                 destination.clone(),
                 ProgramType::Int32,
-                crate::kernel::int32(copied.clone()),
+                crate::kernel::test_terms::int32_read_value(
+                    ProgramPoint::at(&crate::kernel::intern_memory(empty.clone())),
+                    source.clone(),
+                ),
             );
             for i in 0..count {
                 let other = Address::new(
@@ -2546,9 +2545,8 @@ mod tests {
                 }
                 [0, 1].map(|size| {
                     let bytes = if wide {
-                        StoredMachineTerm::from_written_word(
-                            MachineIntegerType::UInt64,
-                            OldMachineTerm::uint64_constant(size),
+                        crate::kernel::test_terms::stored(
+                            crate::kernel::test_terms::uint64_literal(size),
                         )
                     } else {
                         crate::kernel::StoredMachineTerm::from(size as u32)
@@ -2612,13 +2610,16 @@ mod tests {
             let before = memory.clone().store(base.clone(), int32(1));
             let after = before.clone().store(base.clone(), int32(u32::MAX));
             let check = |memory| {
-                let read = OldMachineTerm::read_named(
+                let read = crate::kernel::test_terms::read_word(
                     ProgramPoint::at(&crate::kernel::intern_memory(memory)),
                     Box::new(base.clone()),
                     LoadKind::Int32,
                 );
                 let goal = Proposition::condition_is(
-                    StoredConditionTerm::signed_greater_equal(read, 0u32.into()),
+                    crate::kernel::test_terms::root_condition::signed_greater_equal(
+                        read,
+                        crate::kernel::test_terms::int32_literal(0),
+                    ),
                     true,
                 );
                 crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))
@@ -2637,9 +2638,9 @@ mod tests {
     #[test]
     fn rewritten_zero_count_preserves_the_observations_type_range() {
         let _session = VerificationSession::enter();
-        let n = IntegerTerm::from_machine(
+        let n = crate::kernel::test_terms::integer_observation(
             MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(402904)),
+            crate::kernel::test_terms::int32_var(Variable(402904)),
         )
         .unwrap();
         let observed =
@@ -2674,12 +2675,12 @@ mod tests {
             (MachineIntegerType::Int32, true),
             (MachineIntegerType::UInt32, false),
         ] {
-            let condition = StoredConditionTerm::from_written_machine_comparison(
+            let condition = crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::constant(u32::MAX),
-                    &OldMachineTerm::constant(0),
+                    &crate::kernel::test_terms::int32_literal(u32::MAX),
+                    &crate::kernel::test_terms::int32_literal(0),
                 ],
             );
             let _root = condition.root().unwrap().clone();
@@ -2699,17 +2700,15 @@ mod tests {
 
     #[test]
     fn computation_does_not_use_float_reflexivity() {
-        let nan = OldMachineTerm::constant(0x7fc00000);
-        let goal = Proposition::condition_is(
-            crate::kernel::KernelFloatType::Float32.written_predicate(
-                &FloatCondition::Comparison {
-                    operator: ComparisonOperator::Equal,
-                    left: Box::new(nan.clone()),
-                    right: Box::new(nan),
-                },
-            ),
-            true,
-        );
+        let nan = crate::kernel::KernelFloatType::Float32.literal_from_bits(0x7fc00000);
+        let comparison = crate::kernel::FloatOperandView::Shared(&nan)
+            .program_comparison(
+                ComparisonOperator::Equal,
+                crate::kernel::FloatOperandView::Shared(&nan),
+            )
+            .unwrap();
+        let goal =
+            Proposition::condition_is(StoredConditionTerm::from_root(comparison).unwrap(), true);
         assert!(!computes_leaf(&goal));
     }
     #[test]

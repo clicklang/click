@@ -15655,8 +15655,8 @@ mod wide_written_holdings {
 }
 
 /// The written-slot arm's last fallback raises the slot's old word through
-/// `raise_old_word`, which imports it again. That import never yields a
-/// written slot, so raising ends instead of re-entering the same arm.
+/// `raise_old_word`, which spells a word call as a call before any import,
+/// so raising ends instead of re-entering the same arm.
 #[test]
 fn a_written_slot_raises_its_old_word_without_reentering_itself() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -15679,11 +15679,10 @@ fn a_written_slot_raises_its_old_word_without_reentering_itself() {
             ),
             "{word:?} is held in a written slot"
         );
+        // The import is that same written slot; raising an old word call
+        // spells it as a call before importing, so the slot is not re-entered.
         let imported = crate::kernel::KernelTermImport::default().machine(format, &word);
-        assert!(!matches!(
-            imported.node(),
-            crate::kernel::KernelTermNode::WrittenMachine(_)
-        ));
+        assert_eq!(imported, slot);
         let raised = raise_kernel_term(
             &slot,
             ParameterBinding::default(),

@@ -2,22 +2,19 @@
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn mirrored_float_spellings_use_exact_indexes_and_preserve_nan_polarity() {
-    let left = OldMachineTerm::var(Variable(991701));
-    let right = OldMachineTerm::var(Variable(991702));
-    let comparison = |wide, operator, a: &OldMachineTerm, b: &OldMachineTerm, value| {
-        let condition = FloatCondition::Comparison {
-            operator,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
+    let left = Variable(991701);
+    let right = Variable(991702);
+    let comparison = |wide, operator, a: &Variable, b: &Variable, value| {
+        let ty = if wide {
+            ProgramType::Float64
+        } else {
+            ProgramType::Float32
         };
-        Proposition::condition_is(
-            if wide {
-                crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
-            } else {
-                crate::kernel::KernelFloatType::Float32.written_predicate(&condition)
-            },
-            value,
-        )
+        let [a, b] = [a, b].map(|v| KernelTerm::variable(KernelType::Program(ty), *v));
+        let root = crate::kernel::FloatOperandView::Shared(&a)
+            .program_comparison(operator, crate::kernel::FloatOperandView::Shared(&b))
+            .unwrap();
+        Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), value)
     };
     use ComparisonOperator::*;
     for wide in [false, true] {

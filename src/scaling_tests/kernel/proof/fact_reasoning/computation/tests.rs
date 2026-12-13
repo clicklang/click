@@ -534,10 +534,10 @@ fn stored_byte_order_uses_only_the_exact_cells() {
     let other = block("byte-order-other");
     let format = MachineIntegerType::Int32;
     let read = |memory: &SymbolicMemory, pointer: Address| {
-        OldMachineTerm::machine_integer_cast(
+        crate::kernel::test_terms::machine_cast(
             MachineIntegerType::UInt8,
             format,
-            OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&crate::kernel::intern_memory(memory.clone())),
                 Box::new(pointer),
                 LoadKind::UInt8,
@@ -554,8 +554,8 @@ fn stored_byte_order_uses_only_the_exact_cells() {
                 format,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&read(memory, left_address)),
-                    crate::kernel::MachineOperandView::Old(&read(memory, right_address)),
+                    crate::kernel::MachineOperandView::Shared(&read(memory, left_address)),
+                    crate::kernel::MachineOperandView::Shared(&read(memory, right_address)),
                 ],
             ),
             true,
@@ -742,20 +742,22 @@ fn computation_refusal_is_independent_of_memory_history() {
             );
         }
         let after = crate::kernel::intern_memory(after);
-        let left = OldMachineTerm::read_named(
+        let left = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&before),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let right = OldMachineTerm::read_named(
+        let right = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&after),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let read_equality =
-            Proposition::condition_is(StoredConditionTerm::int32_equal(left.clone(), right), true);
+        let read_equality = Proposition::condition_is(
+            crate::kernel::test_terms::root_condition::int32_equal(left.clone(), right),
+            true,
+        );
         let add = |left, right| {
-            OldMachineTerm::written_binary(
+            crate::kernel::test_terms::binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 left,
@@ -763,9 +765,9 @@ fn computation_refusal_is_independent_of_memory_history() {
             )
         };
         let rearranged = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                add(left.clone(), OldMachineTerm::constant(1)),
-                add(OldMachineTerm::constant(1), left),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                add(left.clone(), crate::kernel::test_terms::int32_literal(1)),
+                add(crate::kernel::test_terms::int32_literal(1), left),
             ),
             true,
         );
@@ -866,18 +868,18 @@ fn distribution_check_is_one_local_step_and_never_expands_a_polynomial() {
 fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
     use crate::kernel::{MachineCastSpelling, MachineIntegerType as Ty};
     fn observation(variable: u64, destination: Ty) -> IntegerTerm {
-        let value = OldMachineTerm::var(Variable(variable));
+        let value = crate::kernel::test_terms::machine_variable(Ty::UInt8, Variable(variable));
         let value = if destination == Ty::UInt8 {
             value
         } else {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value: Box::new(value),
-                from: Ty::UInt8,
-                to: destination,
-            }
+            crate::kernel::KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                Ty::UInt8,
+                destination,
+                value,
+            )
         };
-        IntegerTerm::from_machine(destination, value).unwrap()
+        crate::kernel::test_terms::integer_observation(destination, value).unwrap()
     }
     let samples = [4, 16, 64].map(|size| {
         let mut left = IntegerTerm::constant_i64(0);

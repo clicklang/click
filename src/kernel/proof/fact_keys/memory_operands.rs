@@ -347,6 +347,9 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
 mod tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
+    use crate::kernel::test_terms::{
+        binary, int32_literal, int32_var, machine_variable, read_root, read_word, root_condition,
+    };
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, KernelType,
         MachineBinaryOp, MachineOperandView as V, ProgramPoint,
@@ -355,18 +358,26 @@ mod tests {
     #[test]
     fn float_conversion_state_keys_are_exact_across_observation_widths() {
         let _session = crate::kernel::VerificationSession::enter();
-        for name in ["c_float32_to_int32", "c_float32_to_uint64"] {
-            let native =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998209)));
-            let different =
-                OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(Variable(998210)));
-            let expected = written(&native);
-            assert_ne!(expected, written(&different));
+        // The C float-to-integer conversion `name` of a `float` variable,
+        // observed at `format`.
+        let conversion = |target: ProgramType, variable: u64, format: MachineIntegerType| {
+            let source = KernelTerm::variable(
+                KernelType::Program(ProgramType::Float32),
+                Variable(variable),
+            );
+            KernelTerm::numeric_float_convert(target, ProgramType::Float32, source)
+                .unwrap()
+                .with_machine_observation_type(format)
+        };
+        for target in [ProgramType::Int32, ProgramType::UInt64] {
+            let at = |variable, format| operand(V::Shared(&conversion(target, variable, format)));
+            let expected = at(998209, MachineIntegerType::Int32);
+            assert_ne!(expected, at(998210, MachineIntegerType::Int32));
             assert!(!expected.requires_checked_match());
             for format in crate::kernel::machine_integer::FORMATS {
-                let root = KernelTermImport::default().machine(format, &native);
+                let root = conversion(target, 998209, format);
                 let before = KernelTermExport::machine_export_count();
-                assert_eq!(operand(V::Shared(&root)), expected);
+                assert_eq!(operand(V::Shared(&root)), expected, "{format:?}");
                 assert_eq!(KernelTermExport::machine_export_count(), before);
             }
         }
@@ -377,23 +388,27 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(998204)),
-                OldMachineTerm::constant(0),
-            ),
+            root_condition::int32_equal(int32_var(Variable(998204)), int32_literal(0)),
             crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),
             ),
         ] {
-            let native = OldMachineTerm::If {
-                condition,
-                then_term: Box::new(OldMachineTerm::var(Variable(998206))),
-                else_term: Box::new(OldMachineTerm::constant(1)),
+            // The `int32` arms observed at `format`, as an imported written
+            // choice reads its untyped arms.
+            let choice = |format: MachineIntegerType| {
+                KernelTerm::machine_if_shared(
+                    format,
+                    [
+                        condition.kernel_operand(),
+                        int32_var(Variable(998206)).with_machine_observation_type(format),
+                        int32_literal(1).with_machine_observation_type(format),
+                    ],
+                )
             };
+            let expected = operand(V::Shared(&choice(MachineIntegerType::Int32)));
             for format in crate::kernel::machine_integer::FORMATS {
-                let shared = KernelTermImport::default().machine(format, &native);
-                let expected = written(&native);
+                let shared = choice(format);
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(operand(V::Shared(&shared)), expected, "{format:?}");
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -422,17 +437,24 @@ mod tests {
                 MachineBinaryOp::ShiftLeft,
                 MachineBinaryOp::ShiftRight,
             ] {
-                let native = OldMachineTerm::written_binary(
-                    format,
-                    op,
-                    OldMachineTerm::var(Variable(998201)),
-                    OldMachineTerm::var(Variable(998202)),
-                );
-                let shared = KernelTermImport::default()
-                    .machine_arithmetic(format, &native)
-                    .unwrap();
+                let build = |right| {
+                    binary(
+                        format,
+                        op,
+                        machine_variable(format, Variable(998201)),
+                        machine_variable(format, Variable(right)),
+                    )
+                };
+                let shared = build(998202);
                 let exports = KernelTermExport::machine_export_count();
-                assert_eq!(operand(V::Shared(&shared)), written(&native));
+                assert_eq!(
+                    operand(V::Shared(&shared)),
+                    operand(V::Shared(&build(998202)))
+                );
+                assert_ne!(
+                    operand(V::Shared(&shared)),
+                    operand(V::Shared(&build(998203)))
+                );
                 assert!(!operand(V::Shared(&shared)).requires_checked_match());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
@@ -449,23 +471,31 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(7),
         ));
         let source = |memory: &SharedMemory, kind| {
-            OldMachineTerm::read_named(ProgramPoint::at(memory), Box::new(address.clone()), kind)
+            read_word(ProgramPoint::at(memory), Box::new(address.clone()), kind)
         };
         let before_read = source(&before, LoadKind::Int32);
         let after_read = source(&after, LoadKind::Int32);
         let other_kind = source(&after, LoadKind::UInt32);
-        let key = |read| {
-            let root = KernelTermImport::default().machine(MachineIntegerType::Int32, read);
+        let key = |root: &KernelTerm| {
             assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
-            let retained = operand(V::Shared(&root));
-            assert_eq!(retained, written(read));
+            let retained = operand(V::Shared(root));
             assert!(!root.has_cached_machine_leaf());
             retained
         };
         assert_eq!(key(&before_read), key(&after_read));
         assert_ne!(key(&after_read), key(&other_kind));
-        let (name, _) = crate::kernel::eval::load_variable_for_term(&before_read).unwrap();
-        assert_eq!(written(&OldMachineTerm::var(name)), key(&before_read));
+        let name = crate::kernel::eval::load_variable_for_cell(
+            &ProgramPoint::at(&before),
+            &address,
+            LoadKind::Int32,
+        );
+        assert_eq!(
+            operand(V::Shared(&machine_variable(
+                MachineIntegerType::Int32,
+                name
+            ))),
+            key(&before_read)
+        );
     }
 
     #[test]
@@ -515,16 +545,13 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let format = MachineIntegerType::Int32;
-        let native = OldMachineTerm::written_binary(
+        let shared = binary(
             format,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(variable),
-            OldMachineTerm::constant(1),
+            int32_var(variable),
+            int32_literal(1),
         );
-        let shared = KernelTermImport::default()
-            .machine_arithmetic(format, &native)
-            .unwrap();
-        let limit = OldMachineTerm::constant(20);
+        let limit = int32_literal(20);
         for relation in [
             CompareRelation::Equal,
             CompareRelation::LessThan,
@@ -534,16 +561,17 @@ mod tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    [
-                        crate::kernel::MachineOperandView::Old(&native),
-                        crate::kernel::MachineOperandView::Old(&limit),
-                    ],
+                    [V::Shared(&shared), V::Shared(&limit)],
                 ),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();
             let shared = Proposition::condition_is(
-                condition_for_operand_views(format, relation, [V::Shared(&shared), V::Old(&limit)]),
+                condition_for_operand_views(
+                    format,
+                    relation,
+                    [V::Shared(&shared), V::Shared(&limit)],
+                ),
                 true,
             );
             let key = memory_erased_proposition_key(&shared);
@@ -574,11 +602,12 @@ mod tests {
         assert!(key.requires_checked_match());
         assert_eq!(
             key,
-            written(&OldMachineTerm::read_named(
+            operand(V::Shared(&read_root(
+                MachineIntegerType::Int32,
                 crate::kernel::ProgramPoint::at(&memory),
                 Box::new(pointer),
                 LoadKind::Int32
-            ))
+            )))
         );
         crate::kernel::eval::restore_load_variable_registry(&empty);
         let unregistered = operand(V::Shared(&shared));

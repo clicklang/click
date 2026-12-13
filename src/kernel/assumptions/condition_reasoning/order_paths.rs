@@ -54,6 +54,7 @@ impl PureFactContext {
         };
         let canonical = |view: MachineOperandView<'_>| match view {
             MachineOperandView::Old(term) => separated(MachineOperandView::Old(
+                // TODO(M5-delete): X; a written word is canonicalized as written.
                 &crate::kernel::eval::canonical_term(term),
             )),
             MachineOperandView::Shared(_) => false,
@@ -633,16 +634,17 @@ impl PureFactContext {
                 }
 
                 if let Some((left, right)) =
-                    bitvector_equality_after_additive_cancellation(&left, &right)
+                    crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                        format,
+                        MachineOperandView::Old(&left),
+                        MachineOperandView::Old(&right),
+                    )
                 {
                     return self.decide_boolean_operand(
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::Equal,
-                            [
-                                crate::kernel::MachineOperandView::Old(&left),
-                                crate::kernel::MachineOperandView::Old(&right),
-                            ],
+                            [left.operand_view(), right.operand_view()],
                         )
                         .producer_view(),
                     );
@@ -1235,8 +1237,8 @@ impl PureFactContext {
             let (lower, upper, strict) =
                 condition_as_order_fact(condition.producer_view(), *value)?;
             Some(SignedOrderDerivationStep::from_views(
-                MachineOperandView::Old(&lower),
-                MachineOperandView::Old(&upper),
+                lower.operand_view(),
+                upper.operand_view(),
                 strict,
                 step.premise,
             ))
@@ -2408,21 +2410,6 @@ pub(super) fn address_equality_as_pointer_equality(
     }
 }
 
-/// Native admission retains native terms; shared decision queries below use
-/// the same root-selection rule without exporting their operand DAG.
-// TODO(M5-delete): native order admission in assumptions.rs.
-pub(in crate::kernel) fn signed_uint32_term(term: OldMachineTerm) -> OldMachineTerm {
-    match signed_uint32_reading(MachineOperandView::Old(&term)) {
-        SignedUint32Reading::Existing(MachineOperandView::Old(source)) => source.clone(),
-        SignedUint32Reading::Convert(_) => {
-            OldMachineTerm::sign_cast32(MachineIntegerType::UInt32, MachineIntegerType::Int32, term)
-        }
-        SignedUint32Reading::Existing(MachineOperandView::Shared(_)) => {
-            unreachable!("a native cast has a native operand")
-        }
-    }
-}
-
 /// The typed signed reading of a `uint32` operand: the source of an existing
 /// `int32 -> uint32` conversion, or an explicit conversion of the operand.
 pub(in crate::kernel) fn signed_uint32_operand(
@@ -2436,7 +2423,22 @@ pub(in crate::kernel) fn signed_uint32_operand(
     }
 }
 
-/// [`unsigned_upper_bound_below_sign_bit`] over operand views.
+/// The operand, inclusive bound, and source strictness of a `uint32` upper
+/// bound `x <=u c` (or `x <u c + 1`) held with `value`, in either
+/// orientation or polarity, whose bound `c` lies below the sign bit.
+///
+/// Such a bound means exactly `0 <= x` and `x <= c` in signed arithmetic: a
+/// word no larger than `c < 2^31` as unsigned has a clear sign bit, and for a
+/// clear sign bit the two readings agree. That is the form order facts are
+/// written in, so the condition checker decides it by deciding those two, and
+/// a context that assumes it files those two beside it
+/// (`PureFactContext::assume_condition`), so every reader of signed order
+/// facts sees the range an unsigned test established. The returned operand
+/// remains unsigned here. Admission and decision construct its signed reading
+/// through `signed_uint32_reading`, preserving an explicit conversion for a
+/// native unsigned value. The recognizer is a constant-size match on the
+/// condition's own shape. For uint64 the corresponding signed range
+/// holds on the low word because the bound lies below its sign bit.
 pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit_views<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -2469,61 +2471,10 @@ pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit_views<'a>(
     (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
 }
 
-/// The operand, inclusive bound, and source strictness of a `uint32` upper
-/// bound `x <=u c` (or `x <u c + 1`) held with `value`, in either
-/// orientation or polarity, whose bound `c` lies below the sign bit.
-///
-/// Such a bound means exactly `0 <= x` and `x <= c` in signed arithmetic: a
-/// word no larger than `c < 2^31` as unsigned has a clear sign bit, and for a
-/// clear sign bit the two readings agree. That is the form order facts are
-/// written in, so the condition checker decides it by deciding those two, and
-/// a context that assumes it files those two beside it
-/// (`PureFactContext::assume_condition`), so every reader of signed order
-/// facts sees the range an unsigned test established. The returned operand
-/// remains unsigned here. Admission and decision construct its signed reading
-/// through `signed_uint32_reading`, preserving an explicit conversion for a
-/// native unsigned value. The recognizer is a constant-size match on the
-/// condition's own shape. For uint64 the corresponding signed range
-/// holds on the low word because the bound lies below its sign bit.
-// TODO(M5-delete): native order admission in assumptions.rs.
-pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
-    value: bool,
-) -> Option<(&OldMachineTerm, u32, bool)> {
-    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-    if !matches!(
-        format,
-        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
-    ) {
-        return None;
-    }
-    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
-    let strict = match relation {
-        Relation::Less => true,
-        Relation::LessEqual => false,
-        _ => return None,
-    };
-    let bound = if format == MachineIntegerType::UInt32 {
-        if left.as_const().is_some() {
-            return None;
-        }
-        u64::from(right.as_const()?)
-    } else {
-        if left.uint64_as_const().is_some() {
-            return None;
-        }
-        right.uint64_as_const()?
-    };
-    let bound = if strict { bound.checked_sub(1)? } else { bound };
-    (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
-}
-
 impl PureFactContext {
     /// Decides `term <=u bound` for `bound < 2^31` as the signed pair
     /// `0 <= term` and `term <= bound`; see
-    /// [`unsigned_upper_bound_below_sign_bit`]. True only when both are
+    /// [`unsigned_upper_bound_below_sign_bit_views`]. True only when both are
     /// decided true, false as soon as either is decided false.
     fn decide_unsigned_small_bound(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
         use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
@@ -4535,21 +4486,24 @@ mod unsigned_signed_range_tests {
 
     #[test]
     fn unsigned_small_bound_decision_uses_the_typed_signed_reading() {
+        use crate::kernel::test_terms::{
+            int32_literal, int32_operand_root, int32_var, machine_cast, machine_literal,
+            machine_variable, root_condition as conditions, view,
+        };
         for converted_source in [false, true] {
-            let word = OldMachineTerm::var(Variable(730_010));
             let unsigned = if converted_source {
-                OldMachineTerm::sign_cast32(
+                machine_cast(
                     MachineIntegerType::Int32,
                     MachineIntegerType::UInt32,
-                    word.clone(),
+                    int32_var(Variable(730_010)),
                 )
             } else {
-                word.clone()
+                machine_variable(MachineIntegerType::UInt32, Variable(730_011))
             };
-            let signed = signed_uint32_term(unsigned.clone());
-            let query = StoredConditionTerm::unsigned_less_equal(
+            let signed = int32_operand_root(signed_uint32_operand(view(&unsigned)).operand_view());
+            let query = conditions::unsigned_less_equal(
                 unsigned.clone(),
-                OldMachineTerm::constant(256),
+                machine_literal(MachineIntegerType::UInt32, 256),
             );
             let parent = PureFactContext::new();
             assert_eq!(
@@ -4559,17 +4513,11 @@ mod unsigned_signed_range_tests {
             let bounds = parent
                 .clone()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::constant(0),
-                        signed.clone(),
-                    ),
+                    conditions::signed_less_equal(int32_literal(0), signed.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        signed.clone(),
-                        OldMachineTerm::constant(256),
-                    ),
+                    conditions::signed_less_equal(signed.clone(), int32_literal(256)),
                     true,
                 );
             assert_eq!(
@@ -4581,7 +4529,7 @@ mod unsigned_signed_range_tests {
                 None
             );
             let negative = parent.assume_condition_field(
-                StoredConditionTerm::signed_less_than(signed, OldMachineTerm::constant(0)),
+                conditions::signed_less_than(signed.clone(), int32_literal(0)),
                 true,
             );
             assert_eq!(
@@ -4589,10 +4537,7 @@ mod unsigned_signed_range_tests {
                 Some(false)
             );
             let admitted = PureFactContext::new().assume_condition_field(query, true);
-            let expected = StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                signed_uint32_term(unsigned),
-            );
+            let expected = conditions::signed_less_equal(int32_literal(0), signed);
             assert!(admitted.contains_assumed_exact(&Proposition::condition_is(expected, true)));
         }
     }

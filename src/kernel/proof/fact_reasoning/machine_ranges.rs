@@ -218,7 +218,10 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::OldMachineTerm;
+    use crate::kernel::test_terms::root_condition::written_comparison;
+    use crate::kernel::test_terms::{
+        binary, int64_literal, machine_literal, machine_variable, uint64_literal,
+    };
 
     #[test]
     fn masked_unsigned_ranges_skip_the_masked_operand() {
@@ -226,15 +229,15 @@ mod tests {
         use MachineIntegerType as Ty;
 
         let ty = Ty::UInt32;
-        let literal = OldMachineTerm::constant;
-        let binary = |op, left, right| OldMachineTerm::written_binary(ty, op, left, right);
+        let literal = |bits: u32| machine_literal(ty, bits.into());
+        let binary = |op, left, right| binary(ty, op, left, right);
         let samples = [4, 16, 64].map(|size| {
-            let mut input = OldMachineTerm::var(crate::kernel::Variable(996000));
+            let mut input = machine_variable(ty, crate::kernel::Variable(996000));
             for _ in 0..size {
                 input = binary(Op::Add, input, literal(1));
             }
             let equality = |mask, offset| {
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                written_comparison(
                     ty,
                     CompareRelation::Equal,
                     [
@@ -263,8 +266,8 @@ mod tests {
     fn unfolded_machine_ranges_refuse_wrapping_bounds_and_invalid_division() {
         use MachineBinaryOp as Op;
         use MachineIntegerType as Ty;
-        let word = OldMachineTerm::uint64_constant;
-        let signed = OldMachineTerm::int64_constant;
+        let word = uint64_literal;
+        let signed = int64_literal;
         for (format, op, left, right, bound) in [
             (Ty::UInt64, Op::Add, word(u64::MAX), word(1), word(1)),
             (Ty::UInt64, Op::Divide, word(12), word(0), word(1)),
@@ -276,13 +279,10 @@ mod tests {
                 signed(0),
             ),
         ] {
-            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let condition = written_comparison(
                 format,
                 CompareRelation::GreaterEqual,
-                [
-                    &OldMachineTerm::written_binary(format, op, left, right),
-                    &bound,
-                ],
+                [&binary(format, op, left, right), &bound],
             );
             assert_eq!(
                 comparison_value(condition.producer_view()),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn address(offset: i64) -> Address {
     Address::new("local:wide-storage".into(), AddressOffset::constant(offset))
@@ -202,13 +203,16 @@ fn wide_storage_symbolic_load_requires_full_span_and_local_initialization() {
 fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
     let before = SymbolicMemory::new().with_block("local:wide-storage", 48);
     let condition = |memory: &SymbolicMemory| {
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(memory.clone()))),
-                Box::new(address(0)),
-                LoadKind::Int128,
+        root_condition::int32_equal(
+            old_root(
+                MachineIntegerType::Int32,
+                &OldMachineTerm::read_named(
+                    ProgramPoint::at(&(intern_memory(memory.clone()))),
+                    Box::new(address(0)),
+                    LoadKind::Int128,
+                ),
             ),
-            OldMachineTerm::var(Variable(152_003)),
+            int32_var(Variable(152_003)),
         )
     };
     let assumptions = PureFactContext::new();
@@ -268,12 +272,7 @@ fn wide_storage_overlapping_store_invalidates_high_bytes_and_gap_skip() {
         );
     }
     for offset in [8, 15, 16, 32] {
-        let write = MemoryRange::new_with_element_width(
-            address(offset),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&1u32.into()),
-            1,
-        );
+        let write = int32_width_range(address(offset), int32_literal(0u32), int32_literal(1u32), 1);
         let after = before.clone().with_call_memory_havoc(
             Variable(152_004),
             &[write],
@@ -296,10 +295,10 @@ fn wide_storage_overlapping_store_invalidates_high_bytes_and_gap_skip() {
 fn wide_storage_external_access_needs_sixteen_bytes_of_authority() {
     let pointer = Address::new("wide-external".into(), AddressOffset::constant(0));
     for bytes in [8, 16] {
-        let range = MemoryRange::new_with_element_width(
+        let range = int32_width_range(
             pointer.clone(),
-            crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&bytes.into()),
+            int32_literal(0u32),
+            int32_literal(bytes),
             1,
         );
         let memory = SymbolicMemory::new().with_block("wide-external", 16);

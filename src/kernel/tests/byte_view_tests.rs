@@ -803,7 +803,7 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
         let bits = int32_literal(word);
         assert_eq!(
             ProgramType::UInt32.read_cell(&int32_value(bits.clone())),
-            Some(uint32(old_word(&bits.clone())))
+            Some(uint32(bits.clone()))
         );
         assert_eq!(
             ProgramType::Int32.read_cell(&ProgramValue::UInt32(

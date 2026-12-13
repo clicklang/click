@@ -84,8 +84,7 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     // No condition names `a`: the owner's loaded base must remain a
     // candidate because the memory edge itself resolves it to `a`.
     let slot = Address::symbolic(Variable(989_799));
-    let retained_state =
-        SymbolicMemory::new().store(slot.clone(), crate::kernel::int32(old_word(&a.clone())));
+    let retained_state = SymbolicMemory::new().store(slot.clone(), crate::kernel::int32(a.clone()));
     let loaded = int32_read(
         ProgramPoint::at(&(crate::kernel::intern_memory(retained_state))),
         slot,
@@ -1969,10 +1968,7 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Constructor {
                 variant: "Set".into(),
-                fields: vec![
-                    ProgramValue::pointer(p.clone()).into(),
-                    int32(old_word(&value)).into(),
-                ],
+                fields: vec![ProgramValue::pointer(p.clone()).into(), int32(value).into()],
             },
         };
         let mut instance = field_instance(10, model, 0);
@@ -2227,7 +2223,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
             variant: "Set".into(),
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::pointer(p)),
-                AlgebraicValue::Program(int32(old_word(&value))),
+                AlgebraicValue::Program(int32(value)),
             ],
         },
     };
@@ -4555,7 +4551,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         // B is the symbolic provider for that cell.  Its base load waits on C.
         owned(
             load(seed.clone()),
-            ProgramExpression::value(int32(old_word(&length.clone()))),
+            ProgramExpression::value(int32(length.clone())),
         ),
         // C is the only clause that can evaluate on the first pass.
         owned(
