@@ -1059,6 +1059,171 @@ pub(crate) fn lower_composite_resource_contained(
     Ok(children)
 }
 
+/// The memory children of a held instance's body that its premises decide,
+/// each with the arm variant and the index of the clause that produced it.
+///
+/// This is the decision [`instance_arm_read_authority`] makes, returning the
+/// evaluated children themselves so a caller can name their cells. A selected
+/// arm binds its C-typed constructor payloads when the premises know the
+/// constructor, so a clause over a payload pointer names its cells. Several
+/// possible arms give what every one of them owns, evaluated without
+/// payloads: a clause a possible arm cannot evaluate owns nothing for this
+/// purpose. An unconditional, unmatched, witness-free body gives its own
+/// memory clauses. Anything else gives nothing.
+///
+/// Cost is one evaluation of the selected arm's memory clauses, or of each
+/// possible arm's, with their earlier children as read supply.
+pub(crate) fn instance_body_memory_children(
+    instance: &ResourceInstance,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Option<String>, usize, ResourceFact)> {
+    let Ok(index) =
+        definitions.binary_search_by(|definition| definition.name().cmp(instance.name()))
+    else {
+        return Vec::new();
+    };
+    let definition = &definitions[index];
+    if definition.condition.is_some() || !definition.witnesses.is_empty() {
+        return Vec::new();
+    }
+    let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
+        return Vec::new();
+    };
+    let evaluation_assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads()
+        // These are the established clauses of the held instance.
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
+    let Some(body) = definition.matched.as_ref() else {
+        if definition.contains.is_empty() {
+            return Vec::new();
+        }
+        return evaluate_memory_children(evaluation, &definition.contains, &evaluation_assumptions)
+            .filter(|children| children.iter().all(Option::is_some))
+            .map(|children| {
+                children
+                    .into_iter()
+                    .flatten()
+                    .map(|(index, fact)| (None, index, fact))
+                    .collect()
+            })
+            .unwrap_or_default();
+    };
+    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+        instance.fields().get(body.field_index)
+    else {
+        return Vec::new();
+    };
+    match decide_resource_model_arm(model, assumptions) {
+        ResourceModelArmDecision::Selected(selection) => {
+            let Some(arm) = body
+                .arms
+                .iter()
+                .find(|arm| arm.variant == selection.variant())
+            else {
+                return Vec::new();
+            };
+            let mut evaluation = evaluation;
+            if let ResourceModelArmSelection::Constructor(constructor) = &selection
+                && let AlgebraicTermNode::Constructor { fields, .. } = &constructor.node
+            {
+                for ((name, binding_type), value) in
+                    arm.bindings.iter().zip(&arm.binding_types).zip(fields)
+                {
+                    if let (
+                        AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(_, _),
+                        AlgebraicValue::Program(value),
+                    ) = (binding_type, value)
+                    {
+                        evaluation.locals.set_typed(
+                            name.clone(),
+                            value.clone(),
+                            value.program_type(),
+                        );
+                    }
+                }
+            }
+            evaluate_memory_children(evaluation, &arm.contains, &evaluation_assumptions)
+                .filter(|children| children.iter().all(Option::is_some))
+                .map(|children| {
+                    children
+                        .into_iter()
+                        .flatten()
+                        .map(|(index, fact)| (Some(arm.variant.clone()), index, fact))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        ResourceModelArmDecision::Possible(variants) => {
+            let mut arms = Vec::with_capacity(variants.len());
+            for variant in &variants {
+                let Some(arm) = body.arms.iter().find(|arm| &arm.variant == variant) else {
+                    return Vec::new();
+                };
+                let Some(children) = evaluate_memory_children(
+                    evaluation.clone(),
+                    &arm.contains,
+                    &evaluation_assumptions,
+                ) else {
+                    return Vec::new();
+                };
+                arms.push((arm, children.into_iter().flatten().collect::<Vec<_>>()));
+            }
+            let Some(((first, children), rest)) = arms.split_first() else {
+                return Vec::new();
+            };
+            // Order follows the first arm's clauses, as the read authority's.
+            children
+                .iter()
+                .filter(|(_, fact)| {
+                    rest.iter()
+                        .all(|(_, other)| other.iter().any(|(_, candidate)| candidate == fact))
+                })
+                .map(|(index, fact)| (Some(first.variant.clone()), *index, fact.clone()))
+                .collect()
+        }
+        ResourceModelArmDecision::Open => Vec::new(),
+    }
+}
+
+/// Each own or view memory clause of `contains` evaluated at `evaluation`, in
+/// clause order, with the clause's index; `None` for a memory clause that
+/// does not evaluate there. Earlier children are read supply for later ones.
+/// `None` overall only when the evaluation budget is exhausted.
+fn evaluate_memory_children(
+    mut evaluation: ExecutionState,
+    contains: &[ResourceSpec],
+    assumptions: &PureFactContext,
+) -> Option<Vec<Option<(usize, ResourceFact)>>> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let mut children = Vec::new();
+    for (index, spec) in contains.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if !matches!(spec.term(), ResourceTerm::Memory(_)) {
+            continue;
+        }
+        let Ok(child) =
+            evaluate_function_resource_spec(&evaluation, spec, assumptions, &mut budget)
+        else {
+            return None;
+        };
+        let Ok(child) = child else {
+            children.push(None);
+            continue;
+        };
+        evaluation.resources = evaluation
+            .resources
+            .clone()
+            .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
+        children.push(Some((index, child)));
+    }
+    Some(children)
+}
+
 /// Which written value of a contained clause an evaluation domain belongs
 /// to: a declared resource's argument, or a memory segment's endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
