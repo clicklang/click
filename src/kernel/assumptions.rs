@@ -5175,6 +5175,8 @@ impl PureFactContext {
     }
 
     fn adjust_algebraic_graph_equality(&mut self, proposition: &Proposition) {
+        // TODO(M5) consumer still written: e-graph algebraic interning reads
+        // the written sides until congruence interns an algebraic root.
         let Some((left, right)) = proposition.written_algebraic_sides() else {
             return;
         };

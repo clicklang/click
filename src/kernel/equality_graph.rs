@@ -1895,6 +1895,69 @@ impl EqualityGraph {
         for call in pointer_calls {
             pending.extend(call.arguments().iter().map(Work::Argument));
         }
+        /// The pointer walk of an algebraic root, as its old form is walked:
+        /// constructor fields and call arguments are visited by kind, a
+        /// variable, match or conditional registers nothing, and a read or a
+        /// pointer field registers its address. `None` for a node with no
+        /// root reading here (a Bool or descriptor field, a parameter, a
+        /// stored argument, an address with an unwritten index).
+        fn algebraic_root_work<'a>(
+            root: &'a crate::kernel::KernelTerm,
+            pending: &mut Vec<Work<'a>>,
+            pointers: &mut Vec<Address>,
+        ) -> Option<()> {
+            use crate::kernel::{KernelTermNode as N, KernelType as T, ProgramType as P};
+            let mut roots = vec![root];
+            while let Some(root) = roots.pop() {
+                crate::instrumentation::record_deterministic_work(1);
+                match (root.ty(), root.node()) {
+                    (T::Algebraic(_), N::Variable(_) | N::Match(_) | N::AlgebraicIf { .. }) => {}
+                    (T::Algebraic(_), N::AlgebraicRead(read)) => {
+                        pointers.push(read.parts().1.written().ok()?.clone())
+                    }
+                    (T::Algebraic(_), N::Constructor(constructor)) => {
+                        roots.extend(constructor.fields.iter())
+                    }
+                    (T::Algebraic(_), N::AlgebraicCall(call)) => {
+                        for (argument, shared) in
+                            call.arguments.iter().zip(&call.shared_machine_arguments)
+                        {
+                            match shared.as_ref().map(|value| value.operand_view()) {
+                                Some(MachineOperandView::Shared(root)) => {
+                                    pending.push(Work::SharedMachine(root))
+                                }
+                                Some(MachineOperandView::Old(word)) => {
+                                    pending.push(Work::Machine(word))
+                                }
+                                None => roots.push(argument),
+                            }
+                        }
+                    }
+                    (T::Integer, _) => pending.push(Work::IntegerRoot(root)),
+                    (T::Program(_), N::Pointer(pointer)) => {
+                        pointers.push(pointer.node().address.written().ok()?.clone())
+                    }
+                    (
+                        T::Program(
+                            P::Int8
+                            | P::Int16
+                            | P::Int32
+                            | P::UInt8
+                            | P::UInt16
+                            | P::UInt32
+                            | P::Int64
+                            | P::UInt64
+                            | P::Int128
+                            | P::UInt128,
+                        ),
+                        _,
+                    ) => pending.push(Work::SharedMachine(root)),
+                    (T::Program(P::Void | P::Float32 | P::Float64), _) => {}
+                    _ => return None,
+                }
+            }
+            Some(())
+        }
         let mut integer_seen = std::collections::BTreeSet::new();
         let mut pointers = Vec::new();
         while let Some(work) = pending.pop() {
@@ -1991,18 +2054,16 @@ impl EqualityGraph {
                         pending.push(Work::Value(value))
                     }
                     // A root-formed argument is read at its root, as its old
-                    // form would be walked: a variable, match or conditional
-                    // registers nothing and a read registers its address.
+                    // form would be walked; a node with no root reading here
+                    // walks the old form instead.
                     PureFunctionArgument::Algebraic(term) => {
-                        use crate::kernel::KernelTermNode as N;
-                        match term.root().map(|root| root.node()) {
-                            Some(N::Variable(_) | N::Match(_) | N::AlgebraicIf { .. }) => {}
-                            Some(N::AlgebraicRead(read))
-                                if let Ok(address) = read.parts().1.written() =>
-                            {
-                                pointers.push(address.clone())
-                            }
-                            _ => pending.push(Work::Algebraic(term)),
+                        let (start, registered) = (pending.len(), pointers.len());
+                        if term.root().is_none_or(|root| {
+                            algebraic_root_work(root, &mut pending, &mut pointers).is_none()
+                        }) {
+                            pending.truncate(start);
+                            pointers.truncate(registered);
+                            pending.push(Work::Algebraic(term));
                         }
                     }
                     PureFunctionArgument::Integer(term) => pending.push(integer_child(term.root())),
@@ -2561,6 +2622,8 @@ impl EqualityGraph {
         if view.float_predicate().is_some() {
             return false;
         }
+        // TODO(M5) consumer still written: e-graph algebraic interning reads
+        // the written sides until congruence interns an algebraic root.
         if let Some(operands) = view.written_algebraic_equality() {
             if value {
                 return false;
@@ -5387,10 +5450,43 @@ mod boolean_cast_dependency_tests {
                 &mut Default::default(),
             )
         };
+        // A constructor visits its fields by kind and a call its arguments.
+        let field_address = Address::symbolic(Variable(999_574));
+        let constructor = |fields: Vec<(AlgebraicValueType, AlgebraicValue)>| {
+            let (types, values) = fields.into_iter().unzip();
+            let mut term = crate::kernel::KernelMatch::test_scrutinee(types);
+            term.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: values,
+            };
+            term
+        };
+        let fields = constructor(vec![
+            (
+                AlgebraicValueType::Program(crate::kernel::ProgramType::Int32),
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(999_575)),
+            ),
+            (
+                AlgebraicValueType::Program(crate::kernel::ProgramType::Int32Pointer),
+                AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
+                    field_address.clone(),
+                    crate::kernel::ProgramType::Int32Pointer,
+                ))),
+            ),
+        ]);
+        let call = term(AlgebraicTermNode::PureFunctionApplication {
+            name: "graph_pointer_call".into(),
+            arguments: vec![
+                PureFunctionArgument::algebraic(read.clone()),
+                PureFunctionArgument::algebraic(fields.clone()),
+            ],
+        });
         for (native, expected) in [
-            (read, vec![address]),
+            (read, vec![address.clone()]),
             (variable, Vec::new()),
             (conditional, Vec::new()),
+            (fields, vec![field_address.clone()]),
+            (call, vec![field_address, address]),
         ] {
             let root = KernelTermImport::default().algebraic(&native);
             assert!(AlgebraicArgument::is_root_argument(&root));
@@ -5400,6 +5496,21 @@ mod boolean_cast_dependency_tests {
             assert_eq!(walk(AlgebraicArgument::from_root(root)), expected);
             assert_eq!(crate::omt_census::conversion_count(), conversions);
         }
+        // A Bool field has no root reading here; the root walks its old form
+        // and registers what that form registers.
+        let flag = constructor(vec![(
+            AlgebraicValueType::Program(crate::kernel::ProgramType::Bool),
+            AlgebraicValue::Program(
+                KernelTerm::variable(KernelType::Bool, Variable(999_576))
+                    .boolean_value()
+                    .expect("Bool field"),
+            ),
+        )]);
+        let root = KernelTermImport::default().algebraic(&flag);
+        assert_eq!(
+            walk(AlgebraicArgument::from_root(root)),
+            walk(AlgebraicArgument::from(flag))
+        );
     }
 }
 
