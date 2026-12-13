@@ -7008,7 +7008,7 @@ fn resource_reference_entry_setup_has_near_linear_work() {
 
 /// Each resource clause of a function's entry reads only the parameters it
 /// names, so entry setup over one clause per parameter grows with the
-/// parameters and not with their square (roadmap/scaling.md, cause 8).
+/// parameters and not with their square.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]

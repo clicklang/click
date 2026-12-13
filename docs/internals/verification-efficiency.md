@@ -92,9 +92,8 @@ including case coverage and call and tactic dependencies.
 
 The review question for any change is: does this re-validate something the
 same session produced? If so, restructure it so the producing operation is the
-only one. Existing produce-then-check code is a defect, tracked in
-[`roadmap/scaling.md`](https://github.com/clicklang/click/blob/master/roadmap/scaling.md)
-and the evidence lifecycle entry below.
+only one. The [operation audit ledger](#operation-audit-ledger) tracks
+remaining evidence lifecycle checks.
 
 ### Ownership construction and raw admission
 
@@ -532,9 +531,11 @@ charged to visible semantic output rather than hidden ambient state:
   for the driver. The kernel keeps the checked prefix and installs the next
   policy before admitting new facts
   (`returns_after_loops_reuse_the_checked_path`).
-  A dropped or changed fact, another policy change, a changed resource
-  composition, or a diff larger than the case facts and effects to fold
-  restarts the context. The restart defers that fold until as many
+  Calls can add resource compositions outside the pure fact projection.
+  The kernel admits those additions under the same budget as ordinary
+  facts. A removed composition, dropped or changed fact, incompatible
+  policy, or diff larger than the case facts and effects to fold restarts
+  the context. The restart defers that fold until as many
   transitions have recorded since or the path completes.
   The surface `EffectLeaf` holds each statement's facts with the path's
   effects, extended through `PureFactStore::introduced_since_within` up to the
@@ -542,10 +543,9 @@ charged to visible semantic output rather than hidden ambient state:
   surface path synthesis advances cursors instead of renumbering choices.
   Each path theorem still lists its own `k` premises, which is its output,
   charged to `path theorem premises` (62 to 8,642 units at 8 to 128 returns).
-  Net of it, at 8 to 128 returns `proof completion` costs 298 to 4,498 units
-  (663 to 110,163 before), `contract path preparation` 918 to 13,158 (1,843 to
-  96,583), and `proof context finishing` 6,896 to 99,656
-  (`early_return_finishing_shares_path_prefixes`, nightly through 64).
+  `early_return_finishing_shares_path_prefixes` measures completion net
+  of that output and checks that closed propositions do no contract path
+  preparation. The nightly version runs through 64 returns.
   Checking those paths shares what used to be copied per join or per path.
   A terminal join nests its arms' deferred post-execution tactics under one
   node whose arms are shared (`DeferredArm`), not deep copies of every deeper
@@ -597,22 +597,53 @@ filter when a projection is unavailable.
 `early_return_publication_does_not_read_the_shared_prefix` checks four
 forks at 4, 16, 64 and 256 facts and effects apiece.
 
-The following are known violations of the fast-part rule (see also the
-[operation audit ledger](#operation-audit-ledger)).
-Their mechanisms are described here; their cost is not accepted.
+### Early returns
 
-- **Early-return statement checking.** Under callgrind, checking the
-  128-return expansion executes 3.12 billion instructions and the 64-return
-  one 1.43 billion (2.2x; 5.85 and 2.07 billion, 2.8x, before the sharing
-  above). The rest is per-path or per-step work over the prefix: each step
-  still lists every case fact of its path, each terminal join visits
-  every path of its arms to record its
-  route decision, and completion walks each path's trace from entry. The
-  post-execution `have` closers of the claim expansion grow
-  `post-execution claim tactics` 2.6x per doubling: each path imports all of
-  its store equations.
-  Multi-outcome statement producers, summarized loop returns, incompatible
-  premise lineages, and legacy producers also keep their ordered path import.
+The initial checked context folds the entry facts before paths fork.
+Terminal joins share route decisions
+(`terminal_route_joins_share_publication_along_an_early_return_chain`).
+At function exit the driver keeps the caller snapshot separate from the
+returned facts. The selected outcome synchronizes its own memory equalities.
+A contract records which output instance families occur exactly once, so
+adopting unheld binders visits only those outputs. With 33 owners and
+4, 8, 16 or 32 linked stores and returns, the most expensive return takes
+36 units. Holding four returns fixed and varying owners from 5 to 33 gives
+the same bound. `pointer_returns_ignore_previous_links_and_unrelated_owners`
+also inserts a call halfway through the chain to check that later returns
+share the prefix across the call. The first return after the call costs
+181 units at each size, followed by 42 and then 21 for later branches.
+
+Each program point records the start of its suffix of direct nonstatic
+writes. When that start is the caller, the framed static-storage check
+costs 7 units at all four sizes
+(`closing_framed_returns_ignores_the_nonstatic_store_prefix`). Empty frames
+still check preexisting memory. Static writes, summarized effects and
+joins retain the region check. Multi-outcome producers, summarized loop
+returns and incompatible premise histories can still require ordered
+fact import.
+
+### Reproducing the simple-step audit
+
+```sh
+cargo build --profile profiling --bin click
+python3 scripts/step-scaling-hunt.py --steps --sizes 4,8,16,32,64,128
+python3 scripts/step-scaling-hunt.py loops order_chain --steps --sizes 8,32,64,128
+cargo nextest run --lib -E 'test(/scaling_tests/)'
+```
+
+Inspect the growing statement and its own inputs and effects. In
+`aliases` the sum reads N terms. In `deep_chain` the assignment follows
+N links. Replacing the read with a literal keeps the assignment fixed
+(`first_private_assignment_ignores_prior_pointer_stores`). Each store
+updates the reachable cell indexes at the changed address. After a bulk
+edit or addressability change, the next update reconciles the indexes
+against the current cell map. In
+`straight_line` and `heap_objects` the final return ends N local lifetimes.
+Measure individual assignments and releases separately. For `order_chain`
+compare exclusive step time under isolated load and measure implicit
+closers separately. After the first store proves the upper bound, later
+stores extend the previous lower bound by one transitivity proof
+(`ordered_index_lower_bounds_extend_the_previous_store`).
 
 ## Execution capacity follows selected syntax
 
@@ -1219,9 +1250,12 @@ pointer-reachable projection and skip private scalar slots
 (`loop_head_havoc_ignores_private_scalar_slots`). Loop exit reconciliation
 selects changes from persistent differences
 (`a_loop_exit_join_visits_only_changed_bindings_and_cells`,
-`loop_exit_scalar_restatement_keeps_recorded_memory_effects`). The complete
-split/join and loop entry/exit at fixed arms and growing stable state is not
-measured.
+`loop_exit_scalar_restatement_keeps_recorded_memory_effects`).
+`complete_joins_ignore_untouched_state` measures a warmed split
+and join with 1, 4, 16 and 64 stable locals or cells, and a complete loop
+with the same stable cell counts. `writing_loop_havoc_ignores_untouched_scalar_slots`
+covers a warmed writing loop with 4 to 128 stable scalar slots. These
+measurements exclude one-time function annotation.
 
 **E1 and Q1, evidence lifecycle and binders (coverage gap).** Count executor
 invocations and producer/result comparisons through complete explicit steps,
@@ -1234,6 +1268,17 @@ for an arithmetic argument and for an explicit memory write beside a live
 view as unrelated premises grow. It replays both expansions with implicit
 solving disabled. Address-taking, inline bodies and calls that transfer
 only composite resources with live views keep the bare probe.
+
+`evidence_state_comparison_follows_changed_bindings` compares accepted and
+refused one-binding changes at 4, 16, 64 and 256 stable bindings. Independent
+reconstruction of all bindings is the linear control. A missing retained
+state fails in one unit across the same trace lengths
+(`missing_retained_state_does_not_search_the_trace`).
+`constructed_composite_observation_preserves_the_owner_beside_growing_frames`
+and `borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_borrow`
+cover selected observations. `instance_rewrite_certificate_rejects_unrelated_state_and_fact_changes`
+checks refusal when a rewrite changes unrelated evidence.
+
 `freshen_integer_forall_body` still collects body variables and substitutes
 on a binder collision; nested `Integer` introduction needs a complete curve
 with and without collisions. `named_unfold_constructs_the_selected_arm_once`

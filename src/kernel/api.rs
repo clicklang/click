@@ -6045,7 +6045,7 @@ fn symbolic_execution_statement_execution_with_loop_rule(
             // and is recorded with it; copying every context fact into the
             // theorem as a premise cost a clone of the whole context per
             // step, and the premises were then only looked up again in the
-            // same context (`roadmap/scaling.md` cause 4).
+            // same context.
             let theorem = Theorem::new(wrap_proof_facts(
                 proposition,
                 &PureFactContext::new(),

@@ -10314,8 +10314,8 @@ impl Ord for SymbolicMemory {
     /// By a content hash first, then structurally. The structural order walks
     /// the entries two states share, and states along one path share
     /// almost all of them, so ordered collections keyed by memories (fact
-    /// sets, premise sets) paid for the whole memory on every comparison
-    /// (`roadmap/scaling.md`). The cached content hash is O(1) and, being a
+    /// sets, premise sets) paid for the whole memory on every comparison.
+    /// The cached content hash is O(1) and, being a
     /// function of the entries under fixed hash keys, as deterministic as
     /// the structural order; equal states have equal hashes, so the
     /// structural walk runs only for equal states in unshared storage
@@ -14050,8 +14050,8 @@ impl Ord for ResourceContext {
     /// By the fact multiset's cached content hash first, then structurally.
     /// The structural order walks the facts two contexts share, and the
     /// states a path states share almost all of them, so a set of stated
-    /// compositions paid for a whole context per comparison
-    /// (`roadmap/scaling.md`). Equal contexts hold equal facts and so equal
+    /// compositions paid for a whole context per comparison.
+    /// Equal contexts hold equal facts and so equal
     /// hashes, and the hash depends only on the facts, so the order is
     /// consistent with `Eq` and deterministic.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -18423,7 +18423,7 @@ pub struct PureFactContext {
     /// composition the store opened from held folded instances, all also
     /// among `resource_compositions` (empty when the state holds none). Store
     /// separation then reads these alone rather than every composition the
-    /// path stated before (`roadmap/scaling.md`). `None` (the default) leaves
+    /// path stated before. `None` (the default) leaves
     /// store separation reading them all.
     pub(super) store_owners: Option<std::sync::Arc<Vec<ResourceContext>>>,
     /// Derived provenance-only footprints published with each explicitly

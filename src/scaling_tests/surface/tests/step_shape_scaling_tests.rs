@@ -1098,8 +1098,7 @@ fn assert_no_drift(name: &str, shape: fn(usize) -> (String, String), n: usize) {
     let drifting = drifting_roles(name, &run(shape, n));
     assert!(
         drifting.is_empty(),
-        "{name} at {n}: a step's work drifts with the statements before it \
-         (roadmap/scaling.md): {drifting:?}"
+        "{name} at {n}: a step's work drifts with the statements before it: {drifting:?}"
     );
 }
 
@@ -1124,7 +1123,7 @@ fn assert_flat_across(
     assert!(
         largest[1] <= largest[0] + band(largest[0]),
         "{name}: `{role}` grows from {} to {} between sizes {} and {}, with state it does \
-         not touch (roadmap/scaling.md)",
+         not touch",
         largest[0],
         largest[1],
         sizes[0],
@@ -2014,7 +2013,7 @@ fn within_indexed_linear_growth(samples: &[(usize, usize); 4]) -> bool {
 }
 
 /// A function's entry lowers each requirement reading only the parameters
-/// it names (roadmap/scaling.md, cause 8), so the work to verify a function
+/// it names, so the work to verify a function
 /// that owns one object per parameter grows with the parameters, not with
 /// their square. Recording each parameter's entry facts probes ordered
 /// indexes, an `O(log n)` indexing factor the efficiency contract allows
@@ -2116,8 +2115,7 @@ fn a_have_ignores_unrelated_parameters() {
     });
     assert!(
         work[1] <= work[0] + band(work[0]),
-        "many_parameters: the `have` grows from {} to {} between 2 and 32 parameters \
-         (roadmap/scaling.md)",
+        "many_parameters: the `have` grows from {} to {} between 2 and 32 parameters",
         work[0],
         work[1]
     );
