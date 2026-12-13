@@ -80,14 +80,16 @@ fn nested_program_slice_constructions_grow_linearly() {
         let mut expression = from_raw_parts(
             pointer(&thin(976_950)),
             value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(976_951)),
+                crate::kernel::RetainedUInt64::from_test_word(old_word(&count(976_951))),
             )),
         );
         for level in 0..depth {
             expression = from_raw_parts(
                 Box::new(ProgramExpression::SliceData(Box::new(expression))),
                 value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(count(977_000 + level)),
+                    crate::kernel::RetainedUInt64::from_test_word(old_word(&count(
+                        977_000 + level,
+                    ))),
                 )),
             );
         }
@@ -97,7 +99,9 @@ fn nested_program_slice_constructions_grow_linearly() {
         assert_eq!(
             outcome,
             ExpressionOutcome::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(count(977_000 + depth - 1))
+                crate::kernel::RetainedUInt64::from_test_word(old_word(&count(
+                    977_000 + depth - 1
+                )))
             ))
         );
         work

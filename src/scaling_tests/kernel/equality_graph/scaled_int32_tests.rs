@@ -16,7 +16,7 @@ fn scaled_int32_late_merges_and_constant_evaluation_scale_with_affected_parents(
             crate::instrumentation::measure_deterministic_work(|| {
                 graph.add_int32_equality(&scalar(1), &scalar(2));
                 // The heavy class acquires a literal from a singleton.
-                graph.add_int32_equality(&OldMachineTerm::constant(3), &scalar(1));
+                graph.add_int32_equality(&crate::kernel::test_terms::int32_literal(3), &scalar(1));
                 for i in 1..=size {
                     assert!(graph.are_offsets_equal(
                         &offset(10_000 + i).clone(),
@@ -72,9 +72,9 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         let mut graph = EqualityGraph::default();
         for value in 0..size {
             graph.add_condition(
-                &StoredConditionTerm::int32_equal(
+                &crate::kernel::test_terms::root_condition::int32_equal(
                     scalar(1),
-                    OldMachineTerm::constant(value as u32),
+                    crate::kernel::test_terms::int32_literal(value as u32),
                 ),
                 false,
             );
@@ -82,7 +82,7 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         graph.add_offset_equality(&scaled(1, 4).clone(), &offset(10).clone());
         let sibling = graph.clone();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.add_int32_equality(&scalar(1), &OldMachineTerm::constant(2048));
+            graph.add_int32_equality(&scalar(1), &crate::kernel::test_terms::int32_literal(2048));
             assert!(
                 graph
                     .are_offsets_equal(&offset(10).clone(), &AddressOffset::constant(8192).clone())
@@ -93,8 +93,11 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         );
         assert!(
             graph.knows_bool_value(
-                StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(0))
-                    .producer_view(),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    scalar(1),
+                    crate::kernel::test_terms::int32_literal(0)
+                )
+                .producer_view(),
                 false
             )
         );

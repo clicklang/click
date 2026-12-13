@@ -39,14 +39,10 @@ fn names_holding_a_count_visit_only_its_written_application() {
             )],
         )
     };
-    let wanted = OldMachineTerm::PureApplicationCount(call(0));
+    let wanted = KernelTerm::application_count(&call(0));
     for size in [4, 16, 64, 256] {
-        let mut state = ExecutionState::new().with_local(
-            "wanted",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                wanted.clone(),
-            )),
-        );
+        let mut state = ExecutionState::new()
+            .with_retained_local("wanted", ExecutionValue::Shared(wanted.clone()));
         for index in 1..=size {
             state = state.with_retained_local(
                 format!("other_{index}"),
@@ -56,7 +52,7 @@ fn names_holding_a_count_visit_only_its_written_application() {
         let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
             state
                 .locals()
-                .names_holding_integer(&wanted)
+                .names_holding_operand(&wanted)
                 .collect::<Vec<_>>()
         });
         assert_eq!(names, [&BindingName::from("wanted")]);

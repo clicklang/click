@@ -1460,11 +1460,13 @@ fn exact_external_zero_based_byte_range_round_trips_symbolic_end() {
             }
             _ => unreachable!(),
         },
-        bytes: (OldMachineTerm::add(
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::constant(1),
-        ))
-        .into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (OldMachineTerm::add(
+                OldMachineTerm::var(Variable(1)),
+                OldMachineTerm::constant(1),
+            )),
+        ),
         wide: false,
     };
     let synthesized = synthesize_source_projection_proposition_with_bound_variable_names(
@@ -1508,11 +1510,13 @@ fn exact_external_zero_based_byte_range_resolves_direct_variable_argument() {
         point: Default::default(),
         memory: state.memory().clone(),
         base,
-        bytes: (OldMachineTerm::add(
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::constant(1),
-        ))
-        .into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (OldMachineTerm::add(
+                OldMachineTerm::var(Variable(1)),
+                OldMachineTerm::constant(1),
+            )),
+        ),
         wide: false,
     };
     let synthesized = synthesize_source_projection_proposition_with_bound_variable_names(
@@ -1548,7 +1552,7 @@ fn exact_external_zero_based_byte_range_rejects_ambiguous_alias() {
             }
             _ => unreachable!(),
         },
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     assert!(
@@ -1603,11 +1607,14 @@ fn external_byte_range_requirement(binder: Variable, length: &OldMachineTerm) ->
                         AddressOffset::scaled_int32_node(index.clone(), 1),
                     ),
                 ),
-                bytes: (binary_node!(
-                    Int32,
-                    Subtract,
-                    binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
-                    index,
+                bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    binary_node!(
+                        Int32,
+                        Subtract,
+                        binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
+                        index,
+                    ),
                 ))
                 .into(),
                 wide: false,
@@ -1670,11 +1677,14 @@ fn external_symbolic_element_requirement_term(
                 AddressOffset::scaled_int32_node(index.clone(), 1),
             ),
         ),
-        bytes: (binary_node!(
-            Int32,
-            Subtract,
-            binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
-            index,
+        bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            binary_node!(
+                Int32,
+                Subtract,
+                binary_node!(Int32, Add, index.clone(), OldMachineTerm::constant(1),),
+                index,
+            ),
         ))
         .into(),
         wide: false,
@@ -1689,7 +1699,7 @@ fn external_symbolic_element_constant_byte_requirement(
     let Proposition::MemoryLoadable { bytes, .. } = &mut requirement else {
         unreachable!();
     };
-    *bytes = OldMachineTerm::constant(1).into();
+    *bytes = crate::kernel::StoredMachineTerm::from(1);
     requirement
 }
 
@@ -1765,7 +1775,7 @@ fn replace_full_external_cstr_range_with_constant_byte_count(requirement: &mut P
     fn replace(proposition: &mut Proposition, inside_forall: bool) -> bool {
         match proposition {
             Proposition::MemoryLoadable { bytes, .. } if inside_forall => {
-                *bytes = OldMachineTerm::constant(1).into();
+                *bytes = crate::kernel::StoredMachineTerm::from(1);
                 true
             }
             Proposition::And(left, right)
@@ -1966,16 +1976,19 @@ fn strlen_symbolic_element_range_rejects_wrong_identity() {
                 AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_001)), 1),
             ),
         ),
-        bytes: (binary_node!(
-            Int32,
-            Subtract,
+        bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             binary_node!(
                 Int32,
-                Add,
+                Subtract,
+                binary_node!(
+                    Int32,
+                    Add,
+                    OldMachineTerm::var(Variable(100_001)),
+                    OldMachineTerm::constant(1),
+                ),
                 OldMachineTerm::var(Variable(100_001)),
-                OldMachineTerm::constant(1),
             ),
-            OldMachineTerm::var(Variable(100_001)),
         ))
         .into(),
         wide: false,
@@ -2127,16 +2140,19 @@ fn non_external_named_range_still_uses_general_synthesis() {
             AddressBase::Concrete("local:elements".into()),
             AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_001)), 1),
         ),
-        bytes: (binary_node!(
-            Int32,
-            Subtract,
+        bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             binary_node!(
                 Int32,
-                Add,
+                Subtract,
+                binary_node!(
+                    Int32,
+                    Add,
+                    OldMachineTerm::var(Variable(100_001)),
+                    OldMachineTerm::constant(1),
+                ),
                 OldMachineTerm::var(Variable(100_001)),
-                OldMachineTerm::constant(1),
             ),
-            OldMachineTerm::var(Variable(100_001)),
         ))
         .into(),
         wide: false,
@@ -2387,11 +2403,14 @@ fn external_element_range_requirement(
                 AddressOffset::scaled_int32_node(start.clone(), i64::from(width)),
             ),
         ),
-        bytes: (binary_node!(
-            Int32,
-            Multiply,
-            binary_node!(Int32, Subtract, end, start),
-            OldMachineTerm::constant(width),
+        bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            binary_node!(
+                Int32,
+                Multiply,
+                binary_node!(Int32, Subtract, end, start),
+                OldMachineTerm::constant(width),
+            ),
         ))
         .into(),
         wide: false,

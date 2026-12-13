@@ -374,7 +374,14 @@ pub(super) fn plan_explicit_forall_instantiation(
             let Some(argument) = contract_expression_for_instantiation_value(&value) else {
                 continue;
             };
-            let instantiated = substitute_int32_variable_in_proposition(body, **var, value.clone());
+            let instantiated = substitute_int32_variable_in_proposition(
+                body,
+                **var,
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    value.clone(),
+                ),
+            );
             let Ok((_, conclusion)) =
                 discharge_instantiated_guards(instantiated.clone(), &other_kernels)
             else {
@@ -495,8 +502,14 @@ fn plan_explicit_universal_conclusion_discharge(
     else {
         return None;
     };
-    let instantiated =
-        substitute_int32_variable_in_proposition(premise_body, **premise_var, argument_term);
+    let instantiated = substitute_int32_variable_in_proposition(
+        premise_body,
+        **premise_var,
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            argument_term,
+        ),
+    );
     let (_, conclusion) =
         discharge_instantiated_guards(instantiated.clone(), discharge_kernels).ok()?;
     let closes_by_known =

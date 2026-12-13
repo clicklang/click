@@ -191,20 +191,15 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
             }
             // A word whose producer root is already normal stays as it is; a
             // wide operand normalizes through its retained root.
-            match value.old_form() {
-                scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                    let (_, operand) = scalar
-                        .written_integer_operand()
-                        .expect("wide integer operand");
-                    match operand {
-                        crate::kernel::MachineOperandView::Shared(root) => {
-                            machine::normalize(root).map(|root| ExecutionValue::Shared(root).into())
-                        }
-                        crate::kernel::MachineOperandView::Old(_) => None,
+            match value.program_type() {
+                ProgramType::Int64 | ProgramType::UInt64 => match value.value().written_machine() {
+                    Some((_, crate::kernel::MachineOperandView::Shared(root))) => {
+                        machine::normalize(root).map(|root| ExecutionValue::Shared(root).into())
                     }
-                    .map_or_else(|| term.clone(), Term::ProgramValue)
+                    _ => None,
                 }
-                ProgramValue::Int32(_) => Term::ProgramValue(value.into()),
+                .map_or_else(|| term.clone(), Term::ProgramValue),
+                ProgramType::Int32 => Term::ProgramValue(value.into()),
                 _ => term.clone(),
             }
         }
@@ -476,7 +471,7 @@ mod tests {
             for point in points {
                 assert!(point.read_version_id().is_some());
                 let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
-                let bits = StoredMachineTerm::new(format, word.clone());
+                let bits = StoredMachineTerm::from_written_word(format, word.clone());
                 let value: crate::kernel::StoredProgramValue = format
                     .value_from_term(word)
                     .expect("written test value")

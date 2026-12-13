@@ -3216,23 +3216,21 @@ membership and count. Operations inside the block can change the population
 under the usual authority rules. A viewed resource gives read-only access.
 A scope can start at the execution frontier or at function exit. At function
 exit it opens and restores the resource on each existing return path.
-After function exit, a model `match` inside the scope can use a constructor
-that is already determined by the current facts. The surviving arm can
-change resources, and Click checks its `ensuring` interface if it has one.
-A match with several live arms can prove facts through an `ensuring`
-interface when its arms leave resources unchanged. A bare match can also
-unfold and refold resources in its arms. Every live arm must restore the
-starting resource state before the continuation, which keeps facts the arms
-all establish. A match that partitions existing return paths goes outside
-the post-return scope. Before function
-exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
-when their arms reach a shared program point. This applies to a final proof
-`if` in the scope as well. Use `finish()` for an arm that leaves the join.
-The continuation runs before the resource is restored. After function return,
-arms that prove facts over the shared returned state can rejoin inside the
-scope as well. See
-`mdtests/bare_logical_arms_rejoin_inside_with.md` and
-`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
+Inside the scope, proof `if`, `cases`, and `match` can rejoin before or
+after function exit. Before exit, continuing arms must reach a shared
+program point. After return, each live arm of a split can observe resources
+or temporarily unfold them. Each must restore the starting resource state
+before rejoining. For example, one arm can `unfold(r.child);` and then
+`fold(r.child);` while another leaves the child alone.
+
+Each continuing arm must prove any written `ensuring` assertions. The
+continuation keeps facts established in every live arm and runs while the
+scope is still open. If the facts already determine a model constructor,
+the selected `match` arm can change resources without a multi-arm join.
+Put a match that partitions existing return paths outside the post-return
+scope. See `mdtests/bare_logical_arms_rejoin_inside_with.md`,
+`mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`, and
+`mdtests/with_return_resource_joins.md`.
 
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution

@@ -26,7 +26,8 @@ fn scalar_machine_predicate_dags_reuse_growing_numeric_prefixes_without_exports(
         for variable in [from, Variable(998302)] {
             let source = OldMachineTerm::var(variable);
             let replacement = OldMachineTerm::var(Variable(998303));
-            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
             let exports = KernelTermExport::machine_export_count();
             let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
                 rewrite.shared_boolean_operand(&root).unwrap()

@@ -1,5 +1,6 @@
 //! Compact scalar arrays keep checked authority independent of logical length.
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn pointer(block: &str, offset: i64) -> Address {
     Address::new(block.into(), AddressOffset::constant(offset))
@@ -15,9 +16,9 @@ fn seeded(count: u32) -> SymbolicMemory {
             &pointer("local:array-source", 0),
             ProgramType::UInt32,
             count,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(912_345)),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
+                &int32_var(Variable(912_345)),
+            ))),
             false,
         )
         .unwrap()
@@ -27,7 +28,7 @@ fn seeded(count: u32) -> SymbolicMemory {
 fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storage() {
     let source = pointer("local:array-source", 0);
     let target = pointer("local:array-target", 0);
-    let range = MemoryRange::new_with_element_width(source.clone(), 4u32.into(), 12u32.into(), 1);
+    let range = int32_width_range(source.clone(), int32_literal(4u32), int32_literal(12u32), 1);
     let after_call = seeded(4).with_call_memory_havoc(
         Variable(912_348),
         std::slice::from_ref(&range),
@@ -47,9 +48,9 @@ fn scalar_array_copy_after_partial_call_keeps_known_lanes_and_rejects_bad_storag
     assert_eq!(
         copied.load(&target),
         ExpressionOutcome::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+            crate::kernel::RetainedUInt32::from_written_word(old_word(&int32_var(Variable(
                 912_345
-            ))),
+            )))),
         ))
     );
     assert_ne!(

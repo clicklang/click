@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::borrows::BorrowLedger;
 use crate::kernel::constant_u32;
+use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
@@ -32,7 +33,10 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
     let pointer = state.locals.slot("x").unwrap().clone();
     assert!(state.memory().is_read_only_block(&pointer.base));
     assert!(state.memory().requires_explicit_scalar_ownership(&pointer));
-    assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(7)));
+    assert_eq!(
+        state.locals.get_native("x").as_deref(),
+        Some(&int32_value(7))
+    );
     assert!(matches!(
         execute(
             &state,
@@ -268,7 +272,7 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
     assert!(PureFactContext::new().proves_resource_separate(written, protected));
     assert_eq!(
         normal_state(&direct).locals().get_native("x").as_deref(),
-        Some(&int32(1))
+        Some(&int32_value(1))
     );
 }
 
@@ -307,10 +311,10 @@ fn private_pointer_copy_retains_qualifier_ownership_and_borrow_refusals() {
         execute(&unowned, &copy)[0].outcome,
         StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
     ));
-    let protected = MemoryRange::new_with_element_width(
+    let protected = int32_width_range(
         state.locals().slot("p").unwrap().clone(),
-        0u32.into(),
-        1u32.into(),
+        int32_literal(0u32),
+        int32_literal(1u32),
         value.byte_width(),
     );
     let with_active_borrow = state.with_borrow_ledger(Some(active_memory_borrow(protected)));
@@ -384,8 +388,9 @@ fn volatile_parameter_accesses_emit_ordered_facts() {
             )),
         ),
     );
-    let bound = bind_program_function_arguments(&ExecutionState::new(), &function, &[int32(7)])
-        .expect("volatile parameter should bind");
+    let bound =
+        bind_program_function_arguments(&ExecutionState::new(), &function, &[int32_value(7)])
+            .expect("volatile parameter should bind");
     let paths = execute_execution_statement_paths(
         &bound,
         function.body(),
@@ -462,7 +467,7 @@ fn a_state_scan_reserves_memory_havoc_marker_identities() {
 #[test]
 fn scalar_local_updates_share_memory_and_resource_state() {
     let before = ExecutionState::new();
-    let after = before.clone().with_local("x", int32(1));
+    let after = before.clone().with_local("x", int32_value(1));
     assert!(before.shares_nonlocal_storage_with(&after));
 }
 
@@ -521,24 +526,18 @@ fn loop_back_edge_rejects_heap_and_resource_state_changes() {
 #[test]
 fn final_iteration_condition_can_use_the_pre_body_bound() {
     let original = Variable(91_001);
-    let original_bits = OldMachineTerm::var(original);
+    let original_bits = int32_var(original);
     let state = ExecutionState::new().with_local(
         "i",
-        int32(OldMachineTerm::add(
-            original_bits.clone(),
-            OldMachineTerm::constant(1),
-        )),
+        int32_value(int32_sum(original_bits.clone(), int32_literal(1))),
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                original_bits.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            conditions::signed_greater_equal(original_bits.clone(), int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(original_bits, OldMachineTerm::constant(1)),
+            conditions::signed_less_than(original_bits, int32_literal(1)),
             true,
         );
 
@@ -562,20 +561,20 @@ fn join_state_forgets_changed_scalars_and_memory() {
     let pointer = Address::new("heap".into(), AddressOffset::constant(0));
     let state_zero = ExecutionState::new()
         .with_local("x", stable_x.clone())
-        .with_local("y", int32(0))
+        .with_local("y", int32_value(0))
         .with_memory(
             SymbolicMemory::new()
                 .with_block("heap", 4)
-                .store(pointer.clone(), int32(0)),
+                .store(pointer.clone(), int32_value(0)),
         )
         .with_resource_context(own_memory_context(pointer.clone(), 0, 1));
     let state_one = ExecutionState::new()
         .with_local("x", stable_x.clone())
-        .with_local("y", int32(1))
+        .with_local("y", int32_value(1))
         .with_memory(
             SymbolicMemory::new()
                 .with_block("heap", 4)
-                .store(pointer, int32(1)),
+                .store(pointer, int32_value(1)),
         );
     let stable = BTreeMap::from([("x".into(), stable_x.clone())]);
 
@@ -595,7 +594,7 @@ fn join_state_forgets_changed_scalars_and_memory() {
     );
     assert_ne!(
         abstract_zero.locals().get_native("y").as_deref(),
-        Some(&int32(0))
+        Some(&int32_value(0))
     );
     assert!(abstract_zero.resources().is_empty());
 }
@@ -648,10 +647,10 @@ fn join_state_fresh_variables_do_not_collide_with_symbolic_address_bases() {
 
 #[test]
 fn sibling_join_abstraction_is_deterministic_after_a_nested_join() {
-    let nested_source = ExecutionState::new().with_local("y", int32(0));
+    let nested_source = ExecutionState::new().with_local("y", int32_value(0));
     let nested = abstract_execution_state_for_join(&nested_source, &BTreeMap::new(), 0)
         .expect("nested join abstraction");
-    let sibling = ExecutionState::new().with_local("y", int32(1));
+    let sibling = ExecutionState::new().with_local("y", int32_value(1));
     let states = [&nested.state, &sibling];
 
     let abstract_nested = abstract_execution_state_for_join_across(
@@ -718,7 +717,7 @@ fn concrete_address_base_names_cannot_create_symbolic_identity() {
 
 #[test]
 fn concrete_max_executes_without_list_encoding() {
-    let state = program_max_state(int32(0), int32(1));
+    let state = program_max_state(int32_value(0), int32_value(1));
     let theorem = prove_execution_statement_execution(state.clone(), program_max_body())
         .expect("max should execute");
 
@@ -728,7 +727,7 @@ fn concrete_max_executes_without_list_encoding() {
             state: Box::new(state.clone()),
             statement: Box::new(program_max_body()),
             outcome: StatementOutcome::Return {
-                value: int32(1).into(),
+                value: int32_value(1).into(),
                 state: Box::new(state),
             },
         }
@@ -737,7 +736,7 @@ fn concrete_max_executes_without_list_encoding() {
 
 #[test]
 fn concrete_max_function_call_preserves_caller_locals() {
-    let state = ExecutionState::new().with_local("caller", int32(99));
+    let state = ExecutionState::new().with_local("caller", int32_value(99));
     let function = program_max_function();
     let arguments = vec![
         crate::kernel::program_expression::int32_literal(0),
@@ -758,7 +757,7 @@ fn concrete_max_function_call_preserves_caller_locals() {
             function: Box::new(function),
             arguments,
             outcome: FunctionOutcome::Return {
-                value: int32(1).into(),
+                value: int32_value(1).into(),
                 state: Box::new(state),
             },
         }
@@ -769,14 +768,14 @@ fn concrete_max_function_call_preserves_caller_locals() {
 fn symbolic_max_function_call_reports_branch_facts() {
     let a = Variable(14);
     let b = Variable(15);
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
+    let a_bits = int32_var(a);
+    let b_bits = int32_var(b);
     let condition = program_max_lt_condition(a, b);
     let state = ExecutionState::new();
     let function = program_max_function();
     let arguments = vec![
-        ProgramExpression::value(int32(a_bits.clone())),
-        ProgramExpression::value(int32(b_bits.clone())),
+        ProgramExpression::value(int32_value(a_bits.clone())),
+        ProgramExpression::value(int32_value(b_bits.clone())),
     ];
     let execution = prove_symbolic_program_function_execution_paths(
         state.clone(),
@@ -803,7 +802,7 @@ fn symbolic_max_function_call_reports_branch_facts() {
                 function: Box::new(function.clone()),
                 arguments: arguments.clone(),
                 outcome: FunctionOutcome::Return {
-                    value: int32(b_bits).into(),
+                    value: int32_value(b_bits).into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -827,7 +826,7 @@ fn symbolic_max_function_call_reports_branch_facts() {
                 function: Box::new(function),
                 arguments,
                 outcome: FunctionOutcome::Return {
-                    value: int32(a_bits).into(),
+                    value: int32_value(a_bits).into(),
                     state: Box::new(state),
                 },
             }),
@@ -842,7 +841,7 @@ fn execution_derivation_matches_only_equivalent_call_havoc() {
     let first_range = memory_range(arc_pointer(0), 0, 1);
     let other_range = memory_range(arc_pointer(4), 0, 1);
     let left = FunctionOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(
             ExecutionState::new().with_memory(base.clone().with_call_memory_havoc(
                 Variable(41),
@@ -853,7 +852,7 @@ fn execution_derivation_matches_only_equivalent_call_havoc() {
         ),
     };
     let equivalent = FunctionOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(
             ExecutionState::new().with_memory(base.clone().with_call_memory_havoc(
                 Variable(42),
@@ -864,7 +863,7 @@ fn execution_derivation_matches_only_equivalent_call_havoc() {
         ),
     };
     let different = FunctionOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(
             ExecutionState::new().with_memory(base.with_call_memory_havoc(
                 Variable(43),
@@ -902,7 +901,7 @@ fn function_call_threads_memory_but_discards_callee_locals() {
     let pointer = Address::new("block".into(), AddressOffset::constant(0));
     let resources = own_memory_context(pointer.clone(), 0, 1);
     let state = ExecutionState::new()
-        .with_local("caller", int32(42))
+        .with_local("caller", int32_value(42))
         .with_resource_context(resources.clone());
     let function = program_function(
         ProgramType::Int32,
@@ -922,8 +921,8 @@ fn function_call_threads_memory_but_discards_callee_locals() {
         pointer.clone(),
     )];
     let final_state = ExecutionState::new()
-        .with_local("caller", int32(42))
-        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32(9)))
+        .with_local("caller", int32_value(42))
+        .with_memory(SymbolicMemory::new().store(pointer.clone(), int32_value(9)))
         .with_resource_context(resources);
     let theorem = prove_symbolic_program_function_execution(
         state.clone(),
@@ -940,7 +939,7 @@ fn function_call_threads_memory_but_discards_callee_locals() {
             function: Box::new(function),
             arguments,
             outcome: FunctionOutcome::Return {
-                value: int32(9).into(),
+                value: int32_value(9).into(),
                 state: Box::new(final_state),
             },
         }
@@ -959,7 +958,7 @@ fn call_result_then_assignment_uses_function_environment() {
         )),
     );
     let environment = ExecutionEnvironment::new().with_function((increment).with_inline_body());
-    let state = ExecutionState::new().with_local("result", int32(0));
+    let state = ExecutionState::new().with_local("result", int32_value(0));
     let statement = program_seq(
         program_call_then_assign(
             1,
@@ -969,7 +968,7 @@ fn call_result_then_assignment_uses_function_environment() {
         ),
         program_return(crate::kernel::program_expression::variable("result")),
     );
-    let final_state = ExecutionState::new().with_local("result", int32(42));
+    let final_state = ExecutionState::new().with_local("result", int32_value(42));
     let theorem = prove_symbolic_program_execution_with_environment(
         state.clone(),
         statement.clone(),
@@ -985,7 +984,7 @@ fn call_result_then_assignment_uses_function_environment() {
             state: Box::new(state),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(42).into(),
+                value: int32_value(42).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1002,7 +1001,7 @@ fn direct_call_propagates_internal_throw_and_skips_its_suffix() {
     )
     .with_int32_exceptional_outcome();
     let environment = ExecutionEnvironment::new().with_function((thrower).with_inline_body());
-    let state = ExecutionState::new().with_local("result", int32(1));
+    let state = ExecutionState::new().with_local("result", int32_value(1));
     let statement = program_seq(
         program_call_then_assign(2, "result", "thrower", Vec::new()),
         program_return(crate::kernel::program_expression::variable("result")),
@@ -1022,7 +1021,7 @@ fn direct_call_propagates_internal_throw_and_skips_its_suffix() {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Throw {
-                value: int32(7).into(),
+                value: int32_value(7).into(),
                 state: Box::new(state),
             },
         }
@@ -1039,7 +1038,7 @@ fn int32_handler_receives_payload_and_thrown_state_across_a_call() {
     )
     .with_int32_exceptional_outcome();
     let environment = ExecutionEnvironment::new().with_function((thrower).with_inline_body());
-    let state = ExecutionState::new().with_local("x", int32(1));
+    let state = ExecutionState::new().with_local("x", int32_value(1));
     let statement = program_try_catch_int32(
         program_seq(
             program_assign("x", crate::kernel::program_expression::int32_literal(9)),
@@ -1066,17 +1065,20 @@ fn int32_handler_receives_payload_and_thrown_state_across_a_call() {
     else {
         panic!("expected a caught return: {:?}", theorem.proposition());
     };
-    assert_eq!(value.native().as_ref(), &int32(7));
-    assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(9)));
+    assert_eq!(value.native().as_ref(), &int32_value(7));
+    assert_eq!(
+        state.locals.get_native("x").as_deref(),
+        Some(&int32_value(9))
+    );
     assert_eq!(
         state.locals.get_native("caught").as_deref(),
-        Some(&int32(7))
+        Some(&int32_value(7))
     );
 }
 
 #[test]
 fn int32_handler_does_not_run_on_normal_or_return_paths() {
-    let initial = ExecutionState::new().with_local("x", int32(1));
+    let initial = ExecutionState::new().with_local("x", int32_value(1));
     let normal = program_seq(
         program_try_catch_int32(
             program_assign("x", crate::kernel::program_expression::int32_literal(9)),
@@ -1146,7 +1148,7 @@ fn int32_handler_rejects_a_binding_that_would_replace_a_live_local() {
         program_return(crate::kernel::program_expression::variable("live")),
     );
     let theorem = prove_symbolic_program_execution(
-        ExecutionState::new().with_local("live", int32(11)),
+        ExecutionState::new().with_local("live", int32_value(11)),
         statement,
         PureFactContext::new(),
     )
@@ -1231,8 +1233,8 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
         ExecutionState::new(),
         caller,
         vec![
-            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_001)))),
-            ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_002)))),
+            ProgramExpression::value(bool_value(old_word(&int32_var(Variable(80_001))))),
+            ProgramExpression::value(bool_value(old_word(&int32_var(Variable(80_002))))),
         ],
         PureFactContext::new(),
         ExecutionEnvironment::new().with_function((helper).with_inline_body()),
@@ -1365,7 +1367,7 @@ fn function_execution_rejects_an_undeclared_exceptional_outcome() {
 
 #[test]
 fn loop_semantics_explicitly_select_verification_or_verified_rules() {
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let statement = program_while_with_invariant_checks(
         crate::kernel::program_expression::less_than(
             crate::kernel::program_expression::variable("i"),
@@ -1374,7 +1376,7 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(int32(0)),
+                left: SpecExpression::value(int32_value(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -1453,7 +1455,7 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
     }));
 
     let mismatched = prove_symbolic_execution_statement_verification_paths_with_environment(
-        state.with_local("unrelated", int32(0)),
+        state.with_local("unrelated", int32_value(0)),
         statement,
         assumptions,
         ExecutionEnvironment::new().with_verified_loop_rules([loop_rule]),
@@ -1469,9 +1471,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "indexed",
         Vec::new(),
-        program_return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(reserved),
-        ))),
+        program_return(ProgramExpression::value(int32_value(int32_var(reserved)))),
     );
     let environment = ExecutionEnvironment::new().with_function(indexed_function);
     let cloned_before_initialization = environment.clone();
@@ -1567,7 +1567,7 @@ fn adding_a_loop_rule_collects_only_that_rules_variables() {
 #[test]
 fn environment_variable_scans_do_not_multiply_by_statement_count() {
     for size in [8, 32, 128, 512] {
-        let mut body = program_return(ProgramExpression::value(int32(0)));
+        let mut body = program_return(ProgramExpression::value(int32_value(0)));
         for index in (0..size).rev() {
             body = program_seq(
                 program_assign(
@@ -1612,9 +1612,9 @@ fn perpetual_loop_verifies_safety_without_minting_a_concrete_exit() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(int32(0)),
+                left: SpecExpression::value(int32_value(0)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(int32(0)),
+                right: SpecExpression::value(int32_value(0)),
             },
             Some("perpetual loop entry".to_string()),
             Some("perpetual loop preservation".to_string()),
@@ -1652,7 +1652,7 @@ fn perpetual_loop_verifies_safety_without_minting_a_concrete_exit() {
 fn loop_head_preserves_sparse_body_field_view_reservations() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = ExecutionBudget::KERNEL_VARIABLE_BASE;
-    let mut state = ExecutionState::new().with_local("i", int32(0));
+    let mut state = ExecutionState::new().with_local("i", int32_value(0));
     let view = ResourceInstance::field_view(
         "parent".to_string(),
         std::iter::empty().collect(),
@@ -1691,7 +1691,7 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
 
 #[test]
 fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let statement = program_while_with_invariant_checks(
         crate::kernel::program_expression::less_than(
             crate::kernel::program_expression::variable("i"),
@@ -1700,7 +1700,7 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(int32(0)),
+                left: SpecExpression::value(int32_value(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -1803,13 +1803,13 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
 
 #[test]
 fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
-    let state = ExecutionState::new().with_local("i", int32(u32::MAX));
+    let state = ExecutionState::new().with_local("i", int32_value(u32::MAX));
     let statement = program_while_with_invariant_checks(
         crate::kernel::program_expression::int32_literal(1),
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(int32(0)),
+                left: SpecExpression::value(int32_value(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -1931,7 +1931,7 @@ fn unreadable_guard_operand_leaves_the_condition_undecided() {
 
 #[test]
 fn while_loop_executes_concrete_countdown() {
-    let state = ExecutionState::new().with_local("x", int32(3));
+    let state = ExecutionState::new().with_local("x", int32_value(3));
     let loop_statement = program_while(
         crate::kernel::program_expression::greater_than(
             crate::kernel::program_expression::variable("x"),
@@ -1950,7 +1950,7 @@ fn while_loop_executes_concrete_countdown() {
         loop_statement,
         program_return(crate::kernel::program_expression::variable("x")),
     );
-    let final_state = ExecutionState::new().with_local("x", int32(0));
+    let final_state = ExecutionState::new().with_local("x", int32_value(0));
     let theorem =
         prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("concrete countdown loop should execute");
@@ -1961,7 +1961,7 @@ fn while_loop_executes_concrete_countdown() {
             state: Box::new(state),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1970,7 +1970,7 @@ fn while_loop_executes_concrete_countdown() {
 
 #[test]
 fn loop_budget_exhaustion_is_executor_failure_not_c_runtime_error() {
-    let state = ExecutionState::new().with_local("x", int32(0));
+    let state = ExecutionState::new().with_local("x", int32_value(0));
     let statement = program_while(
         crate::kernel::program_expression::int32_literal(1),
         Vec::new(),
@@ -2145,10 +2145,10 @@ fn while_invariant_is_proof_obligation() {
         point: Default::default(),
         memory: SymbolicMemory::new(),
         base: pointer,
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: stored(int32_literal(4)),
         wide: false,
     };
-    let state = ExecutionState::new().with_local("x", int32(0));
+    let state = ExecutionState::new().with_local("x", int32_value(0));
     let statement = program_while(
         crate::kernel::program_expression::greater_than(
             crate::kernel::program_expression::variable("x"),
@@ -2191,7 +2191,7 @@ fn while_invariant_is_proof_obligation() {
 #[test]
 fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let first_guard = loop_rule_guard(1);
     let second_guard = loop_rule_guard(2);
 
@@ -2259,11 +2259,10 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
 #[test]
 fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let (statement, base_rule) = prerequisite_loop_rule_fixture();
-    let state = ExecutionState::new().with_local("i", int32(0));
-    let bound = OldMachineTerm::var(Variable(900_001));
-    let required =
-        StoredConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
-    let stronger = StoredConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
+    let bound = int32_var(Variable(900_001));
+    let required = conditions::signed_greater_equal(bound.clone(), int32_literal(0));
+    let stronger = conditions::signed_greater_equal(bound, int32_literal(1));
     let mut rule = base_rule;
     rule.required_assumptions =
         PureFactContext::new().assume_condition_field(required.clone(), true);
@@ -2297,17 +2296,14 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
 }
 
 fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
-    StoredConditionTerm::int32_equal(
-        OldMachineTerm::var(Variable(900_000)),
-        OldMachineTerm::constant(value),
-    )
+    conditions::int32_equal(int32_var(Variable(900_000)), int32_literal(value))
 }
 
 /// One verified `while` rule, built by ordinary loop verification, that the
 /// prerequisite regressions above re-issue under different required
 /// assumptions.
 fn prerequisite_loop_rule_fixture() -> (ProgramStatement, VerifiedLoopRule) {
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let statement = program_while_with_invariant_checks(
         crate::kernel::program_expression::less_than(
             crate::kernel::program_expression::variable("i"),
@@ -2316,7 +2312,7 @@ fn prerequisite_loop_rule_fixture() -> (ProgramStatement, VerifiedLoopRule) {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(int32(0)),
+                left: SpecExpression::value(int32_value(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -2465,9 +2461,9 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
 
 #[test]
 fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::value(int32(0)),
+        left: SpecExpression::value(int32_value(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
@@ -2510,7 +2506,7 @@ fn loop_entry_goals_preserve_guarded_judgments() {
     let state =
         ExecutionState::new().with_local("i", crate::kernel::test_terms::int32_variable_value(600));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::value(int32(0)),
+        left: SpecExpression::value(int32_value(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
@@ -2548,12 +2544,12 @@ fn loop_entry_goals_preserve_guarded_judgments() {
 /// `a != 0` as the kernel spells a short-circuit guard operand's fact.
 fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
     Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(0),
+                view(&int32_var(Variable(variable))),
+                view(&int32_literal(0)),
             ],
         ),
         !nonzero,
@@ -2630,9 +2626,9 @@ fn guard_path_disjunction_has_nothing_to_export_without_two_stating_paths() {
 #[test]
 fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
     let then_state = ExecutionState::new()
-        .with_local("kept", int32(7))
-        .with_local("picked", int32(1));
-    let else_state = then_state.clone().with_local("picked", int32(2));
+        .with_local("kept", int32_value(7))
+        .with_local("picked", int32_value(1));
+    let else_state = then_state.clone().with_local("picked", int32_value(2));
     let siblings = [&then_state, &else_state];
 
     // The arms have issued nothing of their own, which is the case the old
@@ -2691,9 +2687,9 @@ fn a_join_successor_cannot_continue_from_a_rewound_counter() {
     use crate::kernel::proof::{ExecutionFrontier, ExecutionProofCore};
 
     let then_state = ExecutionState::new()
-        .with_local("kept", int32(7))
-        .with_local("picked", int32(1));
-    let else_state = then_state.clone().with_local("picked", int32(2));
+        .with_local("kept", int32_value(7))
+        .with_local("picked", int32_value(1));
+    let else_state = then_state.clone().with_local("picked", int32_value(2));
     let siblings = [&then_state, &else_state];
 
     let arms_next_kernel_variable = 0;
@@ -2837,7 +2833,7 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
 #[test]
 fn loop_preservation_contexts_allocate_above_the_executions_counter() {
     let loop_entry_state = ExecutionState::new()
-        .with_local("i", int32(0))
+        .with_local("i", int32_value(0))
         .with_local("n", crate::kernel::test_terms::int32_variable_value(7));
     let condition = crate::kernel::program_expression::less_than(
         crate::kernel::program_expression::variable("i"),
@@ -3126,9 +3122,9 @@ fn a_universal_witness_is_no_other_producer_s_identity() {
 /// `could not lower entry invariants: ResourceFieldInstanceUnavailable`.
 #[test]
 fn loop_entry_lowering_limit_is_spelled_in_words() {
-    let state = ExecutionState::new().with_local("i", int32(0));
+    let state = ExecutionState::new().with_local("i", int32_value(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::value(int32(0)),
+        left: SpecExpression::value(int32_value(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ResourceField {
             projection: ResourceFieldProjection {
@@ -3166,9 +3162,9 @@ fn zero_filled_node_array(
         16,
         length,
         vec![
-            ZeroCell::new(0, ProgramType::Int32, false, int32(0)),
-            ZeroCell::new(4, ProgramType::UInt8, false, int32(0)),
-            ZeroCell::new(8, ProgramType::Int32Pointer, false, int32(0)),
+            ZeroCell::new(0, ProgramType::Int32, false, int32_value(0)),
+            ZeroCell::new(4, ProgramType::UInt8, false, int32_value(0)),
+            ZeroCell::new(8, ProgramType::Int32Pointer, false, int32_value(0)),
         ],
     );
     written.iter().fold(
@@ -3262,7 +3258,7 @@ fn execute_declaration(state: &ExecutionState, statement: &ProgramStatement) -> 
 fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
     for length in [1u32, 2, 5, 64, 65] {
         let written = [
-            (16 * (length - 1), int32(7), ProgramType::Int32),
+            (16 * (length - 1), int32_value(7), ProgramType::Int32),
             (4, uint8(9), ProgramType::UInt8),
         ];
         let filled = execute_declaration(
@@ -3272,9 +3268,9 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
         let stores = (0..length)
             .flat_map(|element| {
                 [
-                    (16 * element, int32(0), ProgramType::Int32),
-                    (16 * element + 4, int32(0), ProgramType::UInt8),
-                    (16 * element + 8, int32(0), ProgramType::Int32Pointer),
+                    (16 * element, int32_value(0), ProgramType::Int32),
+                    (16 * element + 4, int32_value(0), ProgramType::UInt8),
+                    (16 * element + 8, int32_value(0), ProgramType::Int32Pointer),
                 ]
             })
             .chain(written.iter().cloned())

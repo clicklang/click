@@ -2913,7 +2913,10 @@ mod shared_atomic_premise_tests {
             let predicate = |index| Proposition::Predicate {
                 name: "wide-index".to_string(),
                 arguments: vec![Term::Bitvector32(
-                    OldMachineTerm::var(Variable(800_000 + index)).into(),
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(Variable(800_000 + index)),
+                    ),
                 )],
             };
             let mut body = predicate(0);
@@ -2982,7 +2985,12 @@ mod atomic_reduction_tests {
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
                 name: format!("connected_{index}"),
-                arguments: vec![Term::Bitvector32(left.clone().into())],
+                arguments: vec![Term::Bitvector32(
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        left.clone(),
+                    ),
+                )],
             });
         }
         let (evidence, id) =

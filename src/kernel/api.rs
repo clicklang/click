@@ -5040,7 +5040,10 @@ pub fn forall_instantiation_candidate_values(
     {
         crate::instrumentation::record_deterministic_work(width);
         for value in range.values() {
-            candidates.insert(range.constant(value).into());
+            candidates.insert(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                range.constant(value),
+            ));
         }
     }
     candidates

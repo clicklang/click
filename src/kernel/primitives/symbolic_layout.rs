@@ -422,6 +422,11 @@ impl SymbolicLayoutName {
         }
     }
 
+    /// `sizeof(name)` as the value of its query.
+    pub(crate) fn size_value(self) -> crate::kernel::ExecutionValue {
+        crate::kernel::program_expression::layout_query_value(self.entry().size_term.to_string())
+    }
+
     fn offset_value(self, field: u32) -> crate::kernel::ExecutionValue {
         crate::kernel::program_expression::layout_query_value(
             self.entry().offset_terms[field as usize].to_string(),

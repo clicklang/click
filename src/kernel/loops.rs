@@ -8999,123 +8999,13 @@ pub(super) fn collect_address_taken_in_expression(
         ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
             collect_variable_names(target, names)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_address_taken_in_expression(condition, names);
-            collect_address_taken_in_expression(then_branch, names);
-            collect_address_taken_in_expression(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_address_taken_in_expression(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        ProgramExpression::Not(inner) | ProgramExpression::Load(inner) => {
-            collect_address_taken_in_expression(inner, names)
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_address_taken_in_expression(left, names);
-            collect_address_taken_in_expression(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_address_taken_in_expression(expression, names);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_address_taken_in_expression(child, names)
+        }),
     }
 }
 
-pub(super) fn collect_variable_names(
-    expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
-) {
-    match expression {
-        ProgramExpression::Variable(name) => {
-            names.insert(name.clone());
-        }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => collect_variable_names(expression, names),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_variable_names(condition, names);
-            collect_variable_names(then_branch, names);
-            collect_variable_names(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => collect_variable_names(expression, names),
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_variable_names(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
-        ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::Load(inner) => collect_variable_names(inner, names),
-        ProgramExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_variable_names(left, names);
-            collect_variable_names(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_variable_names(expression, names);
-        }
-    }
-}
+pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;
 
 #[cfg(test)]
 mod wide_range_reader_tests;
@@ -9336,8 +9226,8 @@ mod pointer_domain_clause_tests {
                         &base,
                         &MemoryRange::from_bound_operands(
                             base.address().clone(),
-                            StoredMachineTerm::new(kind.machine_format(), start),
-                            StoredMachineTerm::new(kind.machine_format(), end),
+                            StoredMachineTerm::from_written_word(kind.machine_format(), start),
+                            StoredMachineTerm::from_written_word(kind.machine_format(), end),
                             4,
                             kind
                         ),

@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::VerificationSession;
 use crate::kernel::borrows::BorrowLedger;
+use crate::kernel::test_terms::*;
 
 #[test]
 fn free_retires_a_cached_interior_alias() {
@@ -14,8 +15,11 @@ fn free_retires_a_cached_interior_alias() {
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(12))
         .unwrap()
         .with_block(base.base.clone(), 12)
-        .store(alias.clone(), int32(7));
-    assert_eq!(memory.load(&alias), ExpressionOutcome::Value(int32(7)));
+        .store(alias.clone(), int32_value(7));
+    assert_eq!(
+        memory.load(&alias),
+        ExpressionOutcome::Value(int32_value(7))
+    );
     let freed = memory.free_heap_block(&base, &assumptions).unwrap();
     assert_eq!(
         freed.load(&alias),
@@ -36,14 +40,12 @@ fn free_keeps_an_uncertain_block_only_with_ownership_of_the_whole_cell() {
     for owned_bytes in [0u32, 4, 8] {
         let mut ownership = ResourceContext::new();
         if owned_bytes != 0 {
-            ownership = ownership.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
-                    cell.clone(),
-                    0u32.into(),
-                    owned_bytes.into(),
-                    1,
-                ),
-            ));
+            ownership = ownership.unchecked_with_fact(ResourceFact::own_memory(int32_width_range(
+                cell.clone(),
+                int32_literal(0u32),
+                int32_literal(owned_bytes),
+                1,
+            )));
         }
         let freed = memory
             .clone()
@@ -167,7 +169,7 @@ fn heap_allocate_has_null_or_fresh_uninitialized_outcomes() {
     assert!(matches!(
         derivation.as_ref(),
         MemoryDerivation::HeapAllocated { block, bytes, .. }
-            if block == &pointer.base && *bytes == OldMachineTerm::constant(16)
+            if block == &pointer.base && *bytes == old_word(&int32_literal(16))
     ));
     assert!(
         success
@@ -220,7 +222,7 @@ fn call_havoc_preserves_initialization_of_a_heap_scalar() {
         allocated
             .memory()
             .clone()
-            .store(pointer.address().clone(), int32(7)),
+            .store(pointer.address().clone(), int32_value(7)),
     );
     let range = crate::kernel::test_terms::int32_literal_range(pointer.address().clone(), 0, 1);
     let after_call =
@@ -275,8 +277,7 @@ fn naming_an_uninitialized_heap_cell_does_not_initialize_it() {
         address.clone(),
         crate::kernel::LoadKind::Int32,
     );
-    let named =
-        allocated.with_memory(memory.materialize_named_cell(address, crate::kernel::int32(name)));
+    let named = allocated.with_memory(memory.materialize_named_cell(address, int32_value(name)));
     let read = evaluate_program_expression_paths(
         &named,
         &crate::kernel::program_expression::index(
@@ -342,7 +343,10 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
         panic!("allocation should assign a pointer");
     };
     let address = pointer.address().clone();
-    let stored = allocated.memory().clone().store(address.clone(), int32(7));
+    let stored = allocated
+        .memory()
+        .clone()
+        .store(address.clone(), int32_value(7));
     let range = crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1);
     let havoc =
         stored.with_call_memory_havoc(Variable(902), &[range], &PureFactContext::new(), None);
@@ -354,7 +358,7 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
     );
     let named = havoc
         .clone()
-        .materialize_named_cell(address.clone(), crate::kernel::int32(name));
+        .materialize_named_cell(address.clone(), int32_value(name));
     assert!(named.has_known_cell_at(&address));
     assert_eq!(named.heap.initialized, havoc.heap.initialized);
 }
@@ -475,7 +479,7 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let cell = crate::kernel::int32(OldMachineTerm::read_named(
+            let cell = int32_value(OldMachineTerm::read_named(
                 point,
                 lookup.clone(),
                 LoadKind::Int32,
@@ -657,7 +661,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         .with_memory(
             SymbolicMemory::new()
                 .with_block("arg-memory", 4)
-                .store(existing.clone(), int32(37)),
+                .store(existing.clone(), int32_value(37)),
         );
     let paths = execute_execution_statement_paths(
         &state,
@@ -696,7 +700,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), state.memory());
     assert_eq!(allocation_base, pending_pointer.address());
-    assert_eq!(*bytes, OldMachineTerm::constant(16));
+    assert_eq!(*bytes, old_word(&int32_literal(16)));
     assert!(checked_memory_load_equality(
         state.memory(),
         &pending_memory,
@@ -745,7 +749,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), &pending_memory);
     assert!(matches!(block, AddressBase::Heap(_)));
-    assert_eq!(*bytes, OldMachineTerm::constant(16));
+    assert_eq!(*bytes, old_word(&int32_literal(16)));
     assert!(checked_memory_load_equality(
         &pending_memory,
         succeeded.memory(),
@@ -968,23 +972,21 @@ fn heap_free_deallocates_the_complete_block_and_rejects_double_free() {
 #[test]
 fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
     let owner = Address::new("owner".into(), AddressOffset::constant(0));
-    let held_start = OldMachineTerm::var(Variable(90_001));
-    let required_start = OldMachineTerm::var(Variable(90_002));
-    let length = OldMachineTerm::var(Variable(90_003));
-    let held = ResourceFact::own_memory(MemoryRange::new(
+    let held_start = int32_var(Variable(90_001));
+    let required_start = int32_var(Variable(90_002));
+    let length = int32_var(Variable(90_003));
+    let held = ResourceFact::own_memory(int32_range(
         owner.clone(),
         held_start.clone(),
-        OldMachineTerm::add(held_start.clone(), length.clone()),
+        int32_sum(held_start.clone(), length.clone()),
     ));
-    let required = ResourceFact::own_memory(MemoryRange::new(
-        owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&required_start)),
-        OldMachineTerm::constant(0),
+    let required = ResourceFact::own_memory(int32_range(
+        owner.offset_by_int32_root(required_start.clone()),
+        int32_literal(0),
         length,
     ));
-    let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(held_start, required_start),
-        true,
-    );
+    let assumptions = PureFactContext::new()
+        .assume_condition_field(conditions::int32_equal(held_start, required_start), true);
     let remaining = ResourceContext::new()
         .unchecked_with_fact(held)
         .without_fact(&required, &assumptions)
@@ -1188,14 +1190,14 @@ fn separated_persistent_view_survives_free_and_both_realloc_outcomes() {
 fn free_of_external_allocation_forgets_cells_without_separation() {
     let allocation_base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(908_000)), 4),
+        scale_int32(int32_var(Variable(908_000)), 4),
     );
     let unrelated = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(908_001)), 4),
+        scale_int32(int32_var(Variable(908_001)), 4),
     );
     let memory = SymbolicMemory::new()
-        .store(unrelated.clone(), int32(37))
+        .store(unrelated.clone(), int32_value(37))
         .with_heap_allocation_claim(allocation_base.clone(), AllocationSize::int32(16))
         .expect("external allocation claim should be fresh");
     let resources = ResourceContext::new()
@@ -1240,13 +1242,10 @@ fn free_of_external_allocation_forgets_cells_without_separation() {
             .memory()
             .is_deallocated_heap_address(&allocation_base, &PureFactContext::new())
     );
-    assert!(
-        after.memory().is_deallocated_heap_address(
-            &allocation_base
-                .offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1.into())),
-            &PureFactContext::new()
-        )
-    );
+    assert!(after.memory().is_deallocated_heap_address(
+        &allocation_base.offset_by_int32_root(int32_literal(1)),
+        &PureFactContext::new()
+    ));
 }
 
 #[test]
@@ -1355,7 +1354,7 @@ fn heap_storage_becomes_readable_only_after_a_store() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(value),
             ..
-        }] if value == &int32(37)
+        }] if value == &int32_value(37)
     ));
 }
 
@@ -1630,7 +1629,7 @@ fn realloc_keeps_old_resources_until_result_and_transfers_them_on_success() {
     );
     assert_eq!(
         success.memory().known_value(resized.address()),
-        Some(int32(37))
+        Some(int32_value(37))
     );
     assert!(
         success
@@ -1688,11 +1687,11 @@ fn free_null_needs_no_allocation_resources() {
 fn free_preserves_a_separate_recursive_tail_with_the_same_symbolic_block() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(909_000)), 4),
+        scale_int32(int32_var(Variable(909_000)), 4),
     );
     let tail = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(909_001)), 4),
+        scale_int32(int32_var(Variable(909_001)), 4),
     );
     let tail_resource = ResourceFact::own_composite(
         "allocated_list".to_string(),
@@ -1734,7 +1733,7 @@ fn nullable_owner_contract(
 ) -> (ExecutionState, ProgramFunction, Vec<ProgramExpression>) {
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_000)), 4),
+        scale_int32(int32_var(Variable(910_000)), 4),
     );
     let pointer_value = ProgramValue::pointer(pointer.clone());
     let pointer_expression =
@@ -1925,7 +1924,7 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_allocation(
                 alias.clone(),
-                bytes.bytes().clone(),
+                stored(int32_operand_root(bytes.byte_operand())),
             ))
             .unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(alias.clone(), 0, 4),
@@ -2131,9 +2130,9 @@ fn freeing_through_one_spelling_retires_the_equal_spelling_too() {
     ));
 
     let memory = SymbolicMemory::new()
-        .store(alias.clone(), int32(7))
+        .store(alias.clone(), int32_value(7))
         .with_block(fresh.base.clone(), 8)
-        .store(fresh.clone(), int32(11))
+        .store(fresh.clone(), int32_value(11))
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
         .expect("the allocation claim should be fresh")
         .with_block(base.base.clone(), 4);
@@ -2165,7 +2164,7 @@ fn freeing_through_one_spelling_retires_the_equal_spelling_too() {
     );
     assert_eq!(
         freed.load(&fresh),
-        ExpressionOutcome::Value(int32(11)),
+        ExpressionOutcome::Value(int32_value(11)),
         "a structurally fresh, proven-distinct allocation is unaffected"
     );
 }
@@ -2254,7 +2253,7 @@ fn contract_retire_forgets_zeroed_reading_and_records_the_change() {
             [ExpressionPath {
                 outcome: ExpressionOutcome::Value(value),
                 ..
-            }] if value == &int32(0)
+            }] if value == &int32_value(0)
         ),
         "the possible deallocation cannot resolve to a concrete zero"
     );
@@ -2274,7 +2273,7 @@ fn store_union_forgets_aliased_raw_cell() {
         true,
     ));
     let memory = SymbolicMemory::new()
-        .store(alias.clone(), int32(7))
+        .store(alias.clone(), int32_value(7))
         .store_union(base.clone(), ProgramType::Int16, crate::kernel::int16(42));
     assert!(memory.has_union_overlay_at(&base));
     assert_eq!(memory.known_value(&alias), None);
@@ -2288,8 +2287,8 @@ fn store_union_forgets_aliased_raw_cell() {
 
     let memory = SymbolicMemory::new()
         .store_union(base.clone(), ProgramType::Int16, crate::kernel::int16(42))
-        .store_with_context(alias.clone(), int32(7), &assumptions);
-    assert_eq!(memory.known_value(&alias), Some(int32(7)));
+        .store_with_context(alias.clone(), int32_value(7), &assumptions);
+    assert_eq!(memory.known_value(&alias), Some(int32_value(7)));
     assert!(!memory.has_union_overlay_at(&base));
 }
 
@@ -2316,10 +2315,7 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            value.export_written_word().unwrap(),
-            OldMachineTerm::constant(7),
-        ),
+        conditions::int32_equal(value.operand_root().clone(), int32_literal(7)),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(
@@ -2445,7 +2441,7 @@ fn read_validity_transports_checked_aliases_without_crossing_writes_or_retiremen
         &alias,
         ProgramType::UInt32
     ));
-    let changed = state.memory().clone().store(unrelated, int32(5));
+    let changed = state.memory().clone().store(unrelated, int32_value(5));
     assert!(assumptions.has_memory_read_defined_evidence(
         &changed,
         &Default::default(),
@@ -2513,7 +2509,7 @@ fn read_validity_transports_field_offsets_through_equal_base_pointers() {
     ));
     let changed = memory.clone().store(
         Address::new(AddressBase::Heap(943_002), AddressOffset::constant(0)),
-        int32(5),
+        int32_value(5),
     );
     assert!(assumptions.has_memory_read_defined_evidence(
         &changed,
@@ -2555,7 +2551,7 @@ fn naming_an_uninitialized_local_cell_does_not_initialize_it() {
         address.clone(),
         crate::kernel::LoadKind::Int32,
     );
-    let named = memory.materialize_named_cell(address.clone(), crate::kernel::int32(name));
+    let named = memory.materialize_named_cell(address.clone(), int32_value(name));
     let state = ExecutionState::new()
         .with_memory(named)
         .with_local("p", ProgramValue::pointer(address));
@@ -2585,21 +2581,21 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
         panic!("allocation should assign a pointer");
     };
     let base = pointer.address().clone();
-    let index = OldMachineTerm::var(Variable(925_001));
+    let index = int32_var(Variable(925_001));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            conditions::signed_less_equal(int32_literal(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
+            conditions::signed_less_than(index.clone(), int32_literal(2)),
             true,
         );
-    let unplaced = base.with_offset(AddressOffset::scale_int32(index, 4));
+    let unplaced = base.with_offset(scale_int32(index, 4));
     let store = |memory: SymbolicMemory, pointer: Address, value: u32| {
         memory
             .without_possible_aliasing_cells(&pointer, 4, &assumptions)
-            .store_with_context(pointer, int32(value), &assumptions)
+            .store_with_context(pointer, int32_value(value), &assumptions)
     };
     let memory = store(allocated.memory().clone(), base.clone(), 5);
     let memory = store(memory, base.offset_by_bytes(4), 5);
@@ -2781,13 +2777,13 @@ fn size_t_heap_allocation_with_zeroed(
     facts: &[StoredConditionTerm],
     zeroed: bool,
 ) -> (Vec<StatementExecutionPath>, Option<ExecutionState>) {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_local("p", ProgramValue::pointer(Address::null()))
         .with_local(
             "n",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(n)),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(n)),
         );
     let assumptions = facts
         .iter()
@@ -2836,10 +2832,10 @@ fn size_t_heap_allocation_with_zeroed(
 /// wide, counted in elements (`design/heap-allocation-sizes.md`, stage 2).
 #[test]
 fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation(&[
-        StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-        StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
+        conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
+        conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
     ]);
     let success = success.expect("a bounded count allocates");
     let local_native_output_2538 = success.locals().get_native("p");
@@ -2847,7 +2843,12 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
         panic!("allocation should assign a pointer");
     };
     let size = AllocationSize::new(
-        OldMachineTerm::uint64_multiply(n.clone(), OldMachineTerm::uint64_constant(4)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            n.clone(),
+            uint64_literal(4),
+        )),
         AllocationSizeKind::UInt64,
     );
     assert_eq!(
@@ -2859,7 +2860,7 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
         pointer.address().clone(),
         &size
     )));
-    let range = size.range(pointer.address().clone(), n, 4);
+    let range = size.range(pointer.address().clone(), old_word(&n), 4);
     assert_eq!(range.kind(), RangeIndexKind::UInt64);
     assert!(facts.contains(&ResourceFact::own_memory(range)));
 }
@@ -2868,18 +2869,15 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
 /// product the facts do not prove exact; neither is narrowed or wrapped.
 #[test]
 fn an_unbounded_size_t_element_count_is_refused() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
     for facts in [
-        vec![StoredConditionTerm::uint64_greater_than(
+        vec![conditions::uint64_greater_than(
             n.clone(),
-            OldMachineTerm::uint64_constant(0),
+            uint64_literal(0),
         )],
         vec![
-            StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-            StoredConditionTerm::uint64_less_equal(
-                n.clone(),
-                OldMachineTerm::uint64_constant(1 << 62),
-            ),
+            conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
+            conditions::uint64_less_equal(n.clone(), uint64_literal(1 << 62)),
         ],
     ] {
         let (paths, _) = size_t_heap_allocation(&facts);
@@ -2897,11 +2895,9 @@ fn an_unbounded_size_t_element_count_is_refused() {
 /// 4-byte block, not `n` elements.
 #[test]
 fn a_wrapping_size_t_product_is_the_wrapped_block() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
-    let (_, success) = size_t_heap_allocation(&[StoredConditionTerm::uint64_equal(
-        n,
-        OldMachineTerm::uint64_constant((1 << 62) + 1),
-    )]);
+    let n = int32_var(SIZE_T_TEST_COUNT);
+    let (_, success) =
+        size_t_heap_allocation(&[conditions::uint64_equal(n, uint64_literal((1 << 62) + 1))]);
     let success = success.expect("the wrapped product allocates");
     let local_native_output_2595 = success.locals().get_native("p");
     let Some(ProgramValue::Pointer(pointer)) = local_native_output_2595.as_deref() else {
@@ -2918,11 +2914,11 @@ fn a_wrapping_size_t_product_is_the_wrapped_block() {
 /// (`design/heap-allocation-sizes.md`, stage 4).
 #[test]
 fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation_with_zeroed(
         &[
-            StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-            StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
+            conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
+            conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
         ],
         true,
     );
@@ -2932,7 +2928,12 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
         panic!("calloc should assign a pointer");
     };
     let size = AllocationSize::new(
-        OldMachineTerm::uint64_multiply(n, OldMachineTerm::uint64_constant(4)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            n,
+            uint64_literal(4),
+        )),
         AllocationSizeKind::UInt64,
     );
     assert_eq!(
@@ -2960,15 +2961,15 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
 /// a count with no upper bound.
 #[test]
 fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
     for facts in [
-        vec![StoredConditionTerm::uint64_equal(
+        vec![conditions::uint64_equal(
             n.clone(),
-            OldMachineTerm::uint64_constant((1 << 62) + 1),
+            uint64_literal((1 << 62) + 1),
         )],
-        vec![StoredConditionTerm::uint64_greater_than(
+        vec![conditions::uint64_greater_than(
             n.clone(),
-            OldMachineTerm::uint64_constant(0),
+            uint64_literal(0),
         )],
     ] {
         let (paths, _) = size_t_heap_allocation_with_zeroed(&facts, true);
@@ -2990,13 +2991,13 @@ fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
 /// exact 64-bit size `m * 4u64` and a wide range.
 #[test]
 fn a_64_bit_block_reallocates_to_a_64_bit_size() {
-    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
-    let m = OldMachineTerm::var(SIZE_T_TEST_SECOND_COUNT);
+    let n = int32_var(SIZE_T_TEST_COUNT);
+    let m = int32_var(SIZE_T_TEST_SECOND_COUNT);
     let facts = [
-        StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-        StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
-        StoredConditionTerm::uint64_greater_than(m.clone(), OldMachineTerm::uint64_constant(0)),
-        StoredConditionTerm::uint64_less_equal(m.clone(), OldMachineTerm::uint64_constant(200)),
+        conditions::uint64_greater_than(n.clone(), uint64_literal(0)),
+        conditions::uint64_less_equal(n.clone(), uint64_literal(100)),
+        conditions::uint64_greater_than(m.clone(), uint64_literal(0)),
+        conditions::uint64_less_equal(m.clone(), uint64_literal(200)),
     ];
     let (_, allocated) = size_t_heap_allocation(&facts);
     let allocated = allocated
@@ -3004,7 +3005,7 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
         .with_local("q", ProgramValue::pointer(Address::null()))
         .with_local(
             "m",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(m.clone())),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(m.clone())),
         );
     let local_native_output_2693 = allocated.locals().get_native("p");
     let Some(ProgramValue::Pointer(old_pointer)) = local_native_output_2693.as_deref() else {
@@ -3060,7 +3061,12 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
         panic!("successful realloc should assign a heap pointer");
     };
     let size = AllocationSize::new(
-        OldMachineTerm::uint64_multiply(m.clone(), OldMachineTerm::uint64_constant(4)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            m.clone(),
+            uint64_literal(4),
+        )),
         AllocationSizeKind::UInt64,
     );
     assert_eq!(
@@ -3069,7 +3075,12 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     );
     assert_eq!(success.memory().live_heap_block_size(&old_pointer), None);
     let old_size = AllocationSize::new(
-        OldMachineTerm::uint64_multiply(n.clone(), OldMachineTerm::uint64_constant(4)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            n.clone(),
+            uint64_literal(4),
+        )),
         AllocationSizeKind::UInt64,
     );
     let facts = success.resources().facts();
@@ -3077,12 +3088,16 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
         old_pointer.clone(),
         &old_size
     )));
-    assert!(!facts.contains(&ResourceFact::own_memory(old_size.range(old_pointer, n, 4))));
+    assert!(!facts.contains(&ResourceFact::own_memory(old_size.range(
+        old_pointer,
+        old_word(&n),
+        4
+    ))));
     assert!(facts.contains(&ResourceFact::own_heap_allocation(
         resized.address().clone(),
         &size
     )));
-    let range = size.range(resized.address().clone(), m, 4);
+    let range = size.range(resized.address().clone(), old_word(&m), 4);
     assert_eq!(range.kind(), RangeIndexKind::UInt64);
     assert!(facts.contains(&ResourceFact::own_memory(range)));
 }
@@ -3109,7 +3124,7 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
                     point: point.path_link().clone(),
                     memory: memory.clone(),
                     base: pointer.clone(),
-                    bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
+                    bytes: stored(int32_literal(value_type.byte_width())),
                     wide: false,
                 });
             assert_eq!(
@@ -3145,7 +3160,7 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
             point: point.path_link().clone(),
             memory: memory.clone(),
             base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: stored(int32_literal(8)),
             wide: false,
         });
         assert_eq!(

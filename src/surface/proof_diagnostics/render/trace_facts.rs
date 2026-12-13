@@ -151,7 +151,7 @@ mod tests {
         };
         let context = ResourceContext::new().unchecked_with_fact(ResourceFact::Own(
             field.clone(),
-            Box::new(OldMachineTerm::constant(1).into()),
+            Box::new(crate::kernel::StoredMachineTerm::from(1)),
         ));
         let facts = [
             (
@@ -222,7 +222,7 @@ mod tests {
                     point: Default::default(),
                     memory,
                     base: p,
-                    bytes: (OldMachineTerm::constant(8)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(8),
                     wide: false,
                 },
                 "bytes:uint32=8",
@@ -265,9 +265,10 @@ mod tests {
         let second =
             crate::kernel::intern_memory(SymbolicMemory::new().with_block("trace_changed", 4));
         let load = |memory, kind| {
-            Term::Bitvector32(
-                OldMachineTerm::read_named(memory, Box::new(address.clone()), kind).into(),
-            )
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::read_named(memory, Box::new(address.clone()), kind),
+            ))
         };
         let fact = Proposition::Equal(
             load(crate::kernel::ProgramPoint::at(&first), LoadKind::UInt8),
@@ -408,8 +409,11 @@ mod tests {
             ),
         ] {
             let text = render(&Proposition::Equal(
-                Term::Bitvector32(value.into()),
-                Term::Bitvector32(OldMachineTerm::constant(0).into()),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    value,
+                )),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
             ));
             assert!(text.contains(expected), "{text}");
         }

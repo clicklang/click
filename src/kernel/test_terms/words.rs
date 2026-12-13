@@ -224,8 +224,10 @@ pub(crate) fn click_call(
     )
 }
 
-/// The opaque machine call `name(arguments)` at `format`, the root of an
-/// `OldMachineTerm::PureFunctionApplication`.
+/// The typed opaque machine call `name(arguments)` at `format`
+/// (`KernelTermNode::MachineWordCall`). It is not the written word call an
+/// old `PureFunctionApplication` or `opaque_conversion` imports to: the two
+/// export and convert differently, so a test of that written form needs it.
 pub(crate) fn word_call(
     format: MachineIntegerType,
     name: impl Into<String>,

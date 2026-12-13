@@ -29,17 +29,17 @@ type ValidShiftCountEvaluator = fn(
 ) -> Vec<ExpressionPath>;
 
 /// The `int32` literal `bits`.
-fn int32_literal(bits: u32) -> KernelTerm {
+pub(super) fn int32_literal(bits: u32) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::Int32, bits.into())
 }
 
 /// The `int64` literal `value`.
-fn int64_literal(value: i64) -> KernelTerm {
+pub(super) fn int64_literal(value: i64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::Int64, u128::from(value as u64))
 }
 
 /// The `uint64` literal `value`.
-fn uint64_literal(value: u64) -> KernelTerm {
+pub(super) fn uint64_literal(value: u64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
@@ -49,7 +49,7 @@ fn word32_value(root: KernelTerm) -> ProgramValue {
 }
 
 /// `left op right` at `format`, with the operator's constructor folds.
-fn folded_word(
+pub(super) fn folded_word(
     format: MachineIntegerType,
     op: MachineBinaryOp,
     left: &KernelTerm,
@@ -67,7 +67,7 @@ fn folded_word(
 
 /// Whether `left op right` overflows `format`, decided for two literals as
 /// `StoredConditionTerm::machine_overflows` decides it.
-fn overflow_condition(
+pub(super) fn overflow_condition(
     format: MachineIntegerType,
     op: OverflowOperation,
     operands: [MachineOperandView<'_>; 2],
@@ -2346,7 +2346,7 @@ fn pointer_operation_step_width(
     }
 }
 
-fn pointer_element_index(pointer: &Address, byte_width: u32) -> Option<OldMachineTerm> {
+fn pointer_element_index(pointer: &Address, byte_width: u32) -> Option<KernelTerm> {
     pointer_index_from_offset_term(&pointer.offset, byte_width)
 }
 
@@ -2354,8 +2354,8 @@ fn pointer_element_indices(
     left: &Address,
     right: &Address,
     byte_width: u32,
-) -> Option<(OldMachineTerm, OldMachineTerm)> {
-    let zero = OldMachineTerm::constant(0);
+) -> Option<(KernelTerm, KernelTerm)> {
+    let zero = int32_literal(0);
     let (left_offset, right_offset) = (&left.offset, &right.offset);
     let relative = match (left_offset.view(), right_offset.view()) {
         _ if left_offset == right_offset => Some((zero.clone(), zero.clone())),
@@ -3117,8 +3117,8 @@ pub(super) fn apply_program_comparison(
                     };
                     condition_as_program_int32_paths(
                         pointer_order_condition(
-                            MachineOperandView::Old(&left),
-                            MachineOperandView::Old(&right),
+                            MachineOperandView::Shared(&left),
+                            MachineOperandView::Shared(&right),
                             operator,
                         ),
                         facts,
@@ -3281,9 +3281,10 @@ pub(in crate::kernel) fn apply_program_subtract(
                 return vec![program_type_mismatch_expression_path(facts, obligations)];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
-            // TODO(M5-delete): pointer formation treats a shared offset view
-            // differently from a written one (`pointer_offset_by_elements_paths`
-            // and its index guards); move this block with that path.
+            // TODO(M5-delete): A. `pointer_offset_by_elements_paths`' index
+            // guard reads a shared offset at int32 even when it is wide, and
+            // excludes only a written literal zero offset; a shared offset
+            // here would change the guard. Unify those arms first.
             let (offset, unsigned) = match right {
                 ProgramValue::UInt32(value) => {
                     let Some(word) = value.export_written_word() else {
@@ -3713,28 +3714,41 @@ fn pointer_offset_by_elements_paths(
     // the guard below reads the operand as signed, which order facts over
     // an unsigned value do not decide.
     let small_unsigned = wide && unsigned && assumptions.uint64_index_fits_int32_view(offset);
+    let written_zero = int32_literal(0);
     if let Some(index) = pointer_index_from_offset(&pointer, byte_width)
-        && index != OldMachineTerm::constant(0)
-        && !matches!(offset, MachineOperandView::Old(word) if *word == OldMachineTerm::constant(0))
+        && index != written_zero
+        && !matches!(offset, MachineOperandView::Old(_) if offset.written_literal_bits() == Some((MachineIntegerType::Int32, 0)))
         && !small_unsigned
     {
-        guards.push(PointerFormationGuard {
-            condition: match offset {
-                MachineOperandView::Old(offset) if wide => {
-                    StoredConditionTerm::int64_signed_add_overflows(
-                        OldMachineTerm::int64_from_32(index),
-                        offset.clone(),
-                    )
-                }
-                MachineOperandView::Old(offset) => {
-                    StoredConditionTerm::signed_add_overflows(index, offset.clone())
-                }
-                MachineOperandView::Shared(_) => StoredConditionTerm::machine_overflows_views(
+        let index_view = MachineOperandView::Shared(&index);
+        let condition = match offset {
+            // A written wide offset reads the index widened to int64.
+            MachineOperandView::Old(_) if wide => {
+                let index = KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::Int64From32,
                     MachineIntegerType::Int32,
+                    MachineIntegerType::Int64,
+                    index_view,
+                );
+                overflow_condition(
+                    MachineIntegerType::Int64,
                     OverflowOperation::Add,
-                    [MachineOperandView::Old(&index), offset],
-                ),
-            },
+                    [MachineOperandView::Shared(&index), offset],
+                )
+            }
+            MachineOperandView::Old(_) => overflow_condition(
+                MachineIntegerType::Int32,
+                OverflowOperation::Add,
+                [index_view, offset],
+            ),
+            MachineOperandView::Shared(_) => StoredConditionTerm::machine_overflows_views(
+                MachineIntegerType::Int32,
+                OverflowOperation::Add,
+                [index_view, offset],
+            ),
+        };
+        guards.push(PointerFormationGuard {
+            condition,
             value: false,
         });
     }
@@ -3977,7 +3991,7 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
     )
 }
 
-fn pointer_index_from_offset(pointer: &Address, byte_width: u32) -> Option<OldMachineTerm> {
+fn pointer_index_from_offset(pointer: &Address, byte_width: u32) -> Option<KernelTerm> {
     if pointer.base != AddressBase::ExternalArgument {
         return pointer_index_from_offset_term(&pointer.offset, byte_width);
     }
@@ -3995,12 +4009,9 @@ fn pointer_index_from_offset(pointer: &Address, byte_width: u32) -> Option<OldMa
         .or_else(|| pointer_arithmetic_index(&pointer.offset, byte_width))
 }
 
-fn pointer_index_from_offset_term(
-    offset: &AddressOffset,
-    byte_width: u32,
-) -> Option<OldMachineTerm> {
-    // TODO(M5-delete): A — the pointer index arithmetic below still builds
-    // written words. A constant offset is its literal index, with no export.
+/// The signed 32-bit element index of `offset`, as an `int32` root. A
+/// constant offset is its literal index.
+fn pointer_index_from_offset_term(offset: &AddressOffset, byte_width: u32) -> Option<KernelTerm> {
     if let OffsetView::Constant(bytes) = offset.view() {
         return pointer_index_from_concrete_offset(bytes, byte_width);
     }
@@ -4009,20 +4020,22 @@ fn pointer_index_from_offset_term(
     } else {
         crate::kernel::reasoning::shared_element_index_from_offset(offset, byte_width)
     }
-    .map(|index| index.structural_value().clone())
+    .map(|index| {
+        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, index.operand_view())
+    })
 }
 
-fn pointer_index_from_concrete_offset(offset: i64, byte_width: u32) -> Option<OldMachineTerm> {
+fn pointer_index_from_concrete_offset(offset: i64, byte_width: u32) -> Option<KernelTerm> {
     if byte_width == 0 || offset % i64::from(byte_width) != 0 {
         return None;
     }
     let index = offset / i64::from(byte_width);
     (i32::MIN as i64..=i32::MAX as i64)
         .contains(&index)
-        .then_some(OldMachineTerm::constant((index as i32) as u32))
+        .then(|| int32_literal((index as i32) as u32))
 }
 
-fn pointer_arithmetic_index(offset: &AddressOffset, byte_width: u32) -> Option<OldMachineTerm> {
+fn pointer_arithmetic_index(offset: &AddressOffset, byte_width: u32) -> Option<KernelTerm> {
     let OffsetView::Add(left, right) = offset.view() else {
         return None;
     };
@@ -4032,9 +4045,14 @@ fn pointer_arithmetic_index(offset: &AddressOffset, byte_width: u32) -> Option<O
         // The first addend is the pointer's opaque base. It is not an
         // element displacement, even if its byte representation happens to
         // be aligned.
-        _ => OldMachineTerm::constant(0),
+        _ => int32_literal(0),
     };
-    Some(OldMachineTerm::add(left, right))
+    Some(folded_word(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        &left,
+        &right,
+    ))
 }
 
 fn pointer_offset_contains_int64_scaled(offset: &AddressOffset) -> bool {
@@ -4483,13 +4501,17 @@ fn written_accumulated_wide_block_bounds(
         return None;
     };
     let index = written_int32_element_index(offset, byte_width, &mut |[left, right]| {
-        let overflow = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+        let overflow = overflow_condition(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [left, right].map(MachineOperandView::Shared),
+        );
         (assumptions.decide_boolean_operand(overflow.producer_view()) == Some(false)).then_some(())
     })?;
     let count = size.stored_element_count(byte_width)?;
     let (lower, upper) = written_wide_pointer_index_bounds(
         MachineIntegerType::Int32,
-        MachineOperandView::Old(&index),
+        MachineOperandView::Shared(&index),
         MachineOperandView::Shared(&uint64_literal(0)),
         count.operand_view(),
         CompareRelation::LessEqual,

@@ -1741,7 +1741,7 @@ pub(super) fn evaluate_native_expression_paths(
                             state.memory(),
                             state.memory_point(),
                             pointer.address().clone(),
-                            OldMachineTerm::constant(width).into(),
+                            crate::kernel::StoredMachineTerm::from(width),
                             false,
                         )
                     };
@@ -5884,7 +5884,7 @@ mod pointer_integer_partial_write_tests {
         };
         let updated = crate::kernel::eval::byte_view::integer_cell_with_byte(
             &cell,
-            &ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte)),
+            &ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_exact_root(&byte).unwrap()),
         )
         .unwrap();
         assert!(matches!(updated, ProgramValue::UInt64(_)));

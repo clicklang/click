@@ -2245,12 +2245,18 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
             let left = substitute_int32_variable_in_proposition(
                 left_body,
                 *left_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(fresh),
+                ),
             );
             let right = substitute_int32_variable_in_proposition(
                 right_body,
                 *right_var,
-                OldMachineTerm::var(fresh),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(fresh),
+                ),
             );
             substituted_body_retained_order_equivalent(&left, &right)
         }
@@ -2665,8 +2671,10 @@ mod tests {
                 };
                 assert_eq!(mirrored.root(), expected.root());
                 let unused = OldMachineTerm::var(Variable(895014));
-                let rewritten = super::super::term_rewrite::TermRewrite::for_bits(&unused, &unused)
-                    .proposition(&claim);
+                let unused_root = crate::kernel::proof::term_rewrite::written_source_root(&unused);
+                let rewritten =
+                    super::super::term_rewrite::TermRewrite::for_bits(&unused_root, &unused)
+                        .proposition(&claim);
                 let (result, false) = condition_claim(&rewritten).unwrap() else {
                     panic!("expected original claim")
                 };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 use num_bigint::BigInt;
 
 fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
@@ -16,8 +17,8 @@ fn product_and_bounds(
     right: MachineIntegerType,
 ) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(left, OldMachineTerm::var(Variable(150_001))).unwrap(),
-        IntegerTerm::from_machine(right, OldMachineTerm::var(Variable(150_002))).unwrap(),
+        IntegerTerm::from_machine(left, old_word(&int32_var(Variable(150_001)))).unwrap(),
+        IntegerTerm::from_machine(right, old_word(&int32_var(Variable(150_002)))).unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
@@ -266,7 +267,7 @@ fn wide_multiply_calls_keep_wide_result_and_caller_storage() {
             crate::kernel::program_expression::variable("right"),
         )),
     );
-    let state = ExecutionState::new().with_local("caller", int32(77));
+    let state = ExecutionState::new().with_local("caller", int32_value(77));
     let theorem = prove_symbolic_program_function_execution(
         state.clone(),
         function,
