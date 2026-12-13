@@ -569,9 +569,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
         OldMachineTerm::uint64_constant(1_073_741_822),
     );
     let equality = StoredConditionTerm::uint64_equal(alias.clone(), native.clone());
-    let project = |facts: &PureFactContext| {
-        crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
-    };
+    let project = |facts: &PureFactContext| shared_written_index_with_facts(&query, 4, facts);
     assert_eq!(project(&PureFactContext::new()), None);
     let bounded = PureFactContext::new().assume_condition_field(bound.clone(), true);
     assert_eq!(project(&bounded), None);
@@ -634,11 +632,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     for value in [0, 1_073_741_823, 1u64 << 32, u64::MAX] {
         let actual = value.wrapping_sub(1);
         let offset = wide(last(OldMachineTerm::uint64_constant(value)));
-        let answer = crate::kernel::reasoning::element_index_from_offset_with_facts(
-            &offset,
-            4,
-            &PureFactContext::new(),
-        );
+        let answer = shared_written_index_with_facts(&offset, 4, &PureFactContext::new());
         assert_eq!(
             answer,
             i32::try_from(actual)

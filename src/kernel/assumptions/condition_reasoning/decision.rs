@@ -5040,22 +5040,9 @@ mod shared_offset_evidence_tests {
     }
 
     #[test]
-    fn shared_element_projection_matches_native_syntax_and_wide_refusal() {
+    fn shared_element_projection_refuses_a_wide_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::var(Variable(1008110));
-        let cases = [
-            offset(&x, 4),
-            offset(&x, -4),
-            AddressOffset::raw_add(offset(&x, 4), AddressOffset::constant(8)),
-            AddressOffset::constant(-12),
-        ];
-        for v in cases {
-            for width in [0, 1, 4, 8] {
-                let native = element_index_from_offset(&v, width);
-                let shared = shared_element_index_from_offset(&v, width);
-                assert_eq!(shared.map(|v| v.value().clone()), native);
-            }
-        }
         for unsigned in [false, true] {
             let wide = AddressOffset::scaled_int64_node(x.clone(), 4, unsigned);
             assert!(shared_element_index_from_offset(&wide, 4).is_none());
