@@ -1,3 +1,5 @@
+// TODO(M5-delete): S2. These tests check term_width over OldMachineTerm and go
+// with it; term_width has no root-form twin yet.
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::binary_node;
