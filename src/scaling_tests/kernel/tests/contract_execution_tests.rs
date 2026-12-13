@@ -111,18 +111,18 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
     let c = OldMachineTerm::var(Variable(960_172));
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
-            a.clone(),
-            OldMachineTerm::add(b.clone(), c.clone()),
+            &a,
+            &OldMachineTerm::add(b.clone(), c.clone()),
         ),
         false,
     );
     let guards = [
-        StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
+        StoredConditionTerm::signed_add_overflows(&a, &b),
         StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), b.clone()),
-            c.clone(),
+            &OldMachineTerm::add(a.clone(), b.clone()),
+            &c,
         ),
-        StoredConditionTerm::signed_add_overflows(b.clone(), c.clone()),
+        StoredConditionTerm::signed_add_overflows(&b, &c),
     ];
     for missing in 0..3 {
         let mut facts = PureFactContext::new();
@@ -167,7 +167,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
     let b = OldMachineTerm::constant(i32::MAX as u32);
     let c = OldMachineTerm::constant(1);
     let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(a, OldMachineTerm::add(b, c)),
+        StoredConditionTerm::signed_add_overflows(&a, &OldMachineTerm::add(b, c)),
         false,
     );
     assert!(!crate::kernel::api::checked_int32_reassociated_add_domain(

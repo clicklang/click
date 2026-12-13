@@ -5,14 +5,14 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
     let b = OldMachineTerm::var(Variable(101));
     let one = OldMachineTerm::constant(1);
     let guards = [
-        StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
-        StoredConditionTerm::signed_add_overflows(a.clone(), one.clone()),
-        StoredConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
+        StoredConditionTerm::signed_add_overflows(&a, &b),
+        StoredConditionTerm::signed_add_overflows(&a, &one),
+        StoredConditionTerm::signed_subtract_overflows(&b, &one),
     ];
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), one.clone()),
-            OldMachineTerm::subtract(b.clone(), one.clone()),
+            &OldMachineTerm::add(a.clone(), one.clone()),
+            &OldMachineTerm::subtract(b.clone(), one.clone()),
         ),
         false,
     );
@@ -29,7 +29,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
     // Return reverses the two original summands. Commutativity must
     // preserve the check without dropping either child-domain premise.
     let reversed_guards = [
-        StoredConditionTerm::signed_add_overflows(b.clone(), a.clone()),
+        StoredConditionTerm::signed_add_overflows(&b, &a),
         guards[1].clone(),
         guards[2].clone(),
     ];
@@ -68,8 +68,8 @@ fn checked_path_extension_preserves_facts_and_uses_the_destination_policy() {
         .prefer_symbolic_external_loads();
     let condition = |id| {
         crate::kernel::StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::var(Variable(id)),
-            OldMachineTerm::constant(1),
+            &OldMachineTerm::var(Variable(id)),
+            &OldMachineTerm::constant(1),
         )
     };
     for (previous, next) in [(&prepared, &exact), (&exact, &prepared)] {

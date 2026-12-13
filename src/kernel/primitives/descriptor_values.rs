@@ -3105,115 +3105,106 @@ impl StoredConditionTerm {
         ))
     }
 
-    pub(crate) fn signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn signed_add_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
-    pub(crate) fn signed_subtract_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn signed_subtract_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Subtract,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
-    pub(crate) fn signed_multiply_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn signed_multiply_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Multiply,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
     #[cfg(test)]
-    pub(crate) fn signed_divide_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn signed_divide_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Divide,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
     #[cfg(test)]
-    pub(crate) fn signed_shift_left_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn signed_shift_left_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::ShiftLeft,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
-    pub(crate) fn int64_signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+    pub(crate) fn int64_signed_add_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
+    ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Add,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
-    pub(crate) fn int64_signed_subtract_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+    pub(crate) fn int64_signed_subtract_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Subtract,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
     #[cfg(test)]
-    pub(crate) fn int64_signed_multiply_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+    pub(crate) fn int64_signed_multiply_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Multiply,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 
     #[cfg(test)]
-    pub(crate) fn int64_signed_divide_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+    pub(crate) fn int64_signed_divide_overflows<'a>(
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Divide,
-            [
-                MachineOperandView::Old(&left),
-                MachineOperandView::Old(&right),
-            ],
+            [left.into(), right.into()],
         )
     }
 

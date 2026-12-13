@@ -160,7 +160,8 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
                 true,
             );
         }
-        let overflow = StoredConditionTerm::signed_add_overflows(variable.clone(), 1u32.into());
+        let overflow =
+            StoredConditionTerm::signed_add_overflows(&variable, &OldMachineTerm::constant(1));
         context = context.assume_condition_field(overflow.clone(), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..claims {

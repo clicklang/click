@@ -14,8 +14,8 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     let one = OldMachineTerm::constant(1);
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), one.clone()),
-            OldMachineTerm::subtract(b.clone(), one),
+            &OldMachineTerm::add(a.clone(), one.clone()),
+            &OldMachineTerm::subtract(b.clone(), one),
         ),
         false,
     );
@@ -23,7 +23,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     for n in [8, 32, 128, 512] {
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
+                StoredConditionTerm::signed_add_overflows(&a, &b),
                 false,
             )
             .assume_condition_field(
