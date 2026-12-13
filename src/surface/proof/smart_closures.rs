@@ -413,11 +413,11 @@ fn collect_signed_surface_proposition_terms<'a>(
 /// re-lower at its own width, not as the certificate's `int32` arithmetic.
 /// An expression that already is a cast to `int32` is kept.
 fn int32_widening_spelling(
-    term: &crate::kernel::OldMachineTerm,
+    term: crate::kernel::MachineOperandView<'_>,
     candidate: SyntaxTerm,
 ) -> SyntaxTerm {
     let widening = matches!(
-        crate::kernel::MachineOperandView::from(term).cast(),
+        term.cast(),
         Some((MachineCastSpelling::Generic, source, crate::kernel::MachineIntegerType::Int32, _))
             if source.format().bits() < 32
     );
@@ -1857,22 +1857,18 @@ fn script_arm_with_continuation<'a>(
 impl<'a> Proof<'a> {
     fn signed_surface_term(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
         candidates: &[&SyntaxTerm],
     ) -> Option<SyntaxTerm> {
-        if let Some(value) = term.as_const() {
-            // Generated interval nodes can introduce a small machine
-            // constant (for example the `+ 1` in a bump function) that has no
-            // separate source occurrence. Retain its int32 type and bits;
-            // a negative decimal IntegerLiteral is not a native expression.
-            if crate::kernel::MachineOperandView::from(term)
-                .written_word32()
-                .is_some()
-            {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(OldMachineTerm::constant(value)),
-                )));
-            }
+        let term = crate::kernel::MachineOperandView::Shared(root);
+        // Generated interval nodes can introduce a small machine constant
+        // (for example the `+ 1` in a bump function) that has no separate
+        // source occurrence. Retain its int32 type and bits; a negative
+        // decimal IntegerLiteral is not a native expression.
+        if let Some(value) = term.written_word32() {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(value),
+            )));
         }
         // Prefer the most local/int32 source occurrence.  A uint32 cast of
         // the same variable may lower to the same raw bitvector term, but is
@@ -1919,14 +1915,12 @@ impl<'a> Proof<'a> {
             let equal = |operand| {
                 use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
                 Atom::from_canonical_operand(operand)
-                    .zip(Atom::from_canonical_operand(
-                        crate::kernel::MachineOperandView::Old(term),
-                    ))
+                    .zip(Atom::from_canonical_operand(term))
                     .is_some_and(|(left, right)| left == right)
             };
             let names_term = (right.word32_constant() == Some(0) && equal(left))
                 || (left.word32_constant() == Some(0) && equal(right));
-            if names_term && self.signed_surface_term_is_int32(candidate, term) {
+            if names_term && self.signed_surface_term_is_int32(candidate, root) {
                 return Some(int32_widening_spelling(term, (*candidate).clone()));
             }
         }
@@ -1942,7 +1936,7 @@ impl<'a> Proof<'a> {
     fn signed_surface_term_is_int32(
         &self,
         candidate: &SyntaxTerm,
-        term: &crate::kernel::OldMachineTerm,
+        term: &crate::kernel::KernelTerm,
     ) -> bool {
         let probe = SyntaxProposition::Comparison {
             left: candidate.clone(),
@@ -1971,7 +1965,7 @@ impl<'a> Proof<'a> {
         view.operands[1].operand_view().word32_constant() == Some(0)
             && Atom::from_canonical_operand(view.operands[0].operand_view())
                 .zip(Atom::from_canonical_operand(
-                    crate::kernel::MachineOperandView::Old(term),
+                    crate::kernel::MachineOperandView::Shared(term),
                 ))
                 .is_some_and(|(left, right)| left == right)
     }
@@ -2065,7 +2059,7 @@ impl<'a> Proof<'a> {
         for surface in &rendered_premises {
             collect_signed_surface_proposition_terms(surface, &mut terms);
         }
-        let term = |term: &crate::kernel::OldMachineTerm| self.signed_surface_term(term, &terms);
+        let term = |term: &crate::kernel::KernelTerm| self.signed_surface_term(term, &terms);
         let generated_goal;
         let surface_goal = if integer_surface_ordered_parts(
             &surface_comparison_with_anchored_operands(surface_goal),
@@ -2095,10 +2089,16 @@ impl<'a> Proof<'a> {
                 .operands
                 .each_ref()
                 .map(|operand| operand.operand_view().retain(view.format));
+            // TODO(M5-delete): a written operand goes with `MachineOperandView::Old`.
+            let roots = operands.each_ref().map(|operand| {
+                operand.written_root().cloned().unwrap_or_else(|| {
+                    crate::kernel::KernelTermImport::default().machine(view.format, operand.value())
+                })
+            });
             generated_goal = Some(SyntaxProposition::Comparison {
-                left: native(term(operands[0].value())?),
+                left: native(term(&roots[0])?),
                 operator: ComparisonOperator::LessEqual,
-                right: native(term(operands[1].value())?),
+                right: native(term(&roots[1])?),
             });
             generated_goal.as_ref()?
         } else {
@@ -2273,7 +2273,10 @@ impl<'a> Proof<'a> {
                 SignedArithmeticNode::Trivial { result } => claim_surface(result),
                 SignedArithmeticNode::Int32Range { result } => {
                     let (atom, coefficient) = result.terms.iter().next()?;
-                    let atom = term(&crate::kernel::OldMachineTerm::var(atom.as_variable()?))?;
+                    let atom = term(&crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                        atom.as_variable()?,
+                    ))?;
                     Some(observe_comparison(if coefficient.is_positive() {
                         SyntaxProposition::Comparison {
                             left: atom,
