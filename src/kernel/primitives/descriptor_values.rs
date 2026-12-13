@@ -2733,10 +2733,16 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
+        if let Some([left, right]) = self.operand_view().pointer_term_operands() {
+            return Self::pointer_terms([right.clone(), left.clone()]);
+        }
         Some(self.pointer_equality()?.mirrored())
     }
 
     pub(crate) fn reflexive_value(&self) -> Option<bool> {
+        if let Some([left, right]) = self.operand_view().pointer_term_operands() {
+            return (left.condition_storage_key() == right.condition_storage_key()).then_some(true);
+        }
         self.with_written_pointer_equality(|pair| match pair {
             WrittenPointerEquality::Address([a, b]) => a == b,
             WrittenPointerEquality::Offset([a, b]) => a == b,
@@ -3479,6 +3485,10 @@ impl StoredConditionTerm {
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
         let root = &self.0;
         match root.node() {
+            KernelTermNode::PointerTermEqual { arguments } => {
+                let keys = arguments.each_ref().map(KernelTerm::condition_storage_key);
+                read(ConditionIdentity::PointerTermEqual(keys.each_ref()))
+            }
             KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
             KernelTermNode::Variable(variable) => read(ConditionIdentity::Variable(variable)),
             KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(

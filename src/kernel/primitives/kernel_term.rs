@@ -123,6 +123,11 @@ pub enum KernelTermNode {
         relation: CompareRelation,
         arguments: [KernelTerm; 2],
     },
+    /// Pointer equality before both operands have a single pointer payload.
+    /// Keep the operand order and guards for raising and substitution.
+    PointerTermEqual {
+        arguments: [KernelTerm; 2],
+    },
     PointerEqual(KernelPointerEquality),
     AddressEqual {
         arguments: [SharedAddress; 2],
@@ -967,6 +972,7 @@ impl NodeKey {
             | KernelTermNode::IntegerAddress { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
             | KernelTermNode::AddressEqual { .. }
+            | KernelTermNode::PointerTermEqual { .. }
             | KernelTermNode::PointerEqual(_)
             | KernelTermNode::AlgebraicRead(_)
             | KernelTermNode::FloatRead(_) => true,
@@ -2195,6 +2201,7 @@ impl KernelTerm {
             | KernelTermNode::BoolOverflow { arguments, .. }
             | KernelTermNode::BoolCompare { arguments, .. }
             | KernelTermNode::IntegerCompare { arguments, .. }
+            | KernelTermNode::PointerTermEqual { arguments }
             | KernelTermNode::AlgebraicEqual { arguments }
             | KernelTermNode::BoolEqual { arguments } => arguments,
             KernelTermNode::If { arguments } => arguments,

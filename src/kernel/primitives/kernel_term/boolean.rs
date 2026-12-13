@@ -90,6 +90,16 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field(right)
                 .finish();
         }
+        if let KernelTermNode::PointerTermEqual {
+            arguments: [left, right],
+        } = self.root().node()
+        {
+            return f
+                .debug_tuple("PointerTermEqual")
+                .field(left)
+                .field(right)
+                .finish();
+        }
         if let Some(pair) = self.pointer_equality() {
             return pair.with_written(|pair| match pair {
                 WrittenPointerEquality::Address([a, b]) => {
@@ -477,6 +487,13 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn root(self) -> &'a KernelTerm {
         let Self::Shared(root) = self;
         root
+    }
+
+    pub(crate) fn pointer_term_operands(self) -> Option<&'a [KernelTerm; 2]> {
+        match self.root().node() {
+            KernelTermNode::PointerTermEqual { arguments } => Some(arguments),
+            _ => None,
+        }
     }
 
     pub(crate) fn pointer_equality(self) -> Option<PointerEquality<'a>> {

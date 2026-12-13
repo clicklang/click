@@ -6884,7 +6884,8 @@ pub(crate) fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, va
 /// Logical values keep their written operands. Machine tests also keep their
 /// roots when neither operand can name a memory read.
 fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
-    view.is_bool_value_form()
+    view.pointer_term_operands().is_some()
+        || view.is_bool_value_form()
         || view.is_integer_comparison()
         || match view {
             BooleanOperandView::Shared(root) => match root.node() {

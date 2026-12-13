@@ -902,6 +902,9 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
     if view.algebraic_equality().is_some() {
         return "algebraic equality";
     }
+    if view.pointer_term_operands().is_some() {
+        return "pointer value equality";
+    }
     view.pointer_equality()
         .expect("pointer equality")
         .with_written(|pair| match pair {
@@ -9892,6 +9895,37 @@ fn describe_condition_with_context(
     }
     if let Some(predicate) = view.float_predicate() {
         return describe_float_condition(predicate);
+    }
+    if let Some([a, b]) = view.pointer_term_operands() {
+        fn describe(
+            term: &crate::kernel::KernelTerm,
+            binding: ParameterBinding<'_>,
+            depth: usize,
+        ) -> String {
+            if depth == 0 {
+                return "...".into();
+            }
+            if let crate::kernel::KernelTermNode::If {
+                arguments: [guard, yes, no],
+            } = term.node()
+            {
+                return format!(
+                    "(if {} {{ {} }} else {{ {} }})",
+                    describe_condition_with_context(BooleanOperandView::Shared(guard), binding),
+                    describe(yes, binding, depth - 1),
+                    describe(no, binding, depth - 1)
+                );
+            }
+            match term.old_pointer_value() {
+                Some(crate::kernel::ProgramValue::Pointer(value)) => describe_pointer_value(value),
+                _ => "<pointer>".into(),
+            }
+        }
+        return format!(
+            "{} == {}",
+            describe(a, parameter_binding, 8),
+            describe(b, parameter_binding, 8)
+        );
     }
     view.pointer_equality()
         .expect("pointer equality")

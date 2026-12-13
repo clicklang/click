@@ -125,56 +125,40 @@ impl SpecValue {
         }
     }
 
-    /// Compare at the leaves, using ordinary pointer equality for every
-    /// pair. This never manufactures a provenance for an unresolved choice.
     pub(super) fn compare_pointer_choices(
         &self,
         op: ComparisonOperator,
         other: &Self,
-        budget: &mut SpecEvaluation<'_>,
     ) -> ExecutionResult<Option<Proposition>> {
         if !matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual) {
             return Err(ExecutionLimit::SymbolicPointerConditional);
         }
-        enum Work {
-            Compare(SpecValue, SpecValue),
-            Join(KernelTerm),
-        }
-        let mut pending = vec![Work::Compare(self.clone(), other.clone())];
-        let mut results = Vec::new();
-        while let Some(work) = pending.pop() {
-            budget.consume_expression_step()?;
-            match work {
-                Work::Compare(left, right) => {
-                    if let Some([guard, yes, no]) = left.pointer_arms() {
-                        pending.push(Work::Join(guard.clone()));
-                        pending.push(Work::Compare(Self::Shared(no.clone()), right.clone()));
-                        pending.push(Work::Compare(Self::Shared(yes.clone()), right));
-                    } else if right.pointer_arms().is_some() {
-                        pending.push(Work::Compare(right, left));
-                    } else {
-                        let Some(Proposition::ConditionIs(test, true)) = left.comparison_in(
-                            ComparisonOperator::Equal,
-                            &right,
-                            budget.conditional_guard,
-                        )?
-                        else {
-                            return Ok(None);
-                        };
-                        results.push(test.kernel_operand());
-                    }
-                }
-                Work::Join(guard) => {
-                    let no = results.pop().expect("false arm");
-                    let yes = results.pop().expect("true arm");
-                    results.push(KernelTerm::boolean_if([guard, yes, no]));
-                }
+        let ty = if self.pointer_arms().is_some() {
+            self.program_type()
+        } else {
+            other.program_type()
+        };
+        let operand = |value: &Self| {
+            if value.program_type().is_pointer()
+                && ty.pointer_types_compatible(value.program_type())
+            {
+                Some(value.common_operand())
+            } else if let Some((MachineIntegerType::Int32, word)) = value.machine()
+                && word.word32_constant() == Some(0)
+            {
+                Some(KernelTerm::shared_pointer_value(
+                    Pointer::new(Address::null(), ty).into_shared(),
+                ))
+            } else {
+                None
             }
-        }
-        let result = StoredConditionTerm::from_root(results.pop().expect("comparison"))
-            .expect("boolean choice");
+        };
+        let (Some(left), Some(right)) = (operand(self), operand(other)) else {
+            return Ok(None);
+        };
         Ok(Some(Proposition::condition_is(
-            result,
+            StoredConditionTerm::pointer_terms([left, right])
+                .expect("conditional pointer operands"),
             op == ComparisonOperator::Equal,
         )))
     }
@@ -2112,5 +2096,49 @@ mod native_observation_tests {
             );
             assert_eq!(SpecValue::Native(value).observe(), written, "{source:?}");
         }
+    }
+}
+
+impl StoredConditionTerm {
+    /// Reuse the ordinary comparison when substitution or guard selection
+    /// leaves two concrete producers. No address is invented for a choice.
+    pub(in crate::kernel) fn pointer_terms(arguments: [KernelTerm; 2]) -> Option<Self> {
+        if arguments
+            .iter()
+            .any(|term| matches!(term.node(), KernelTermNode::If { .. }))
+        {
+            return Self::from_root(KernelTerm::pointer_term_equal(arguments));
+        }
+        let [left, right] = arguments.map(SpecValue::Shared);
+        match left
+            .comparison_in(ComparisonOperator::Equal, &right, false)
+            .ok()??
+        {
+            Proposition::ConditionIs(test, true) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Expose one layer to checking, keeping nested choices shared and
+    /// avoiding a Cartesian product of the two operands' paths.
+    pub(in crate::kernel) fn pointer_cases(&self) -> Option<[Self; 3]> {
+        let KernelTermNode::PointerTermEqual { arguments } = self.operand_view().root().node()
+        else {
+            return None;
+        };
+        let (i, [guard, yes, no]) =
+            arguments
+                .iter()
+                .enumerate()
+                .find_map(|(i, term)| match term.node() {
+                    KernelTermNode::If { arguments } => Some((i, arguments)),
+                    _ => None,
+                })?;
+        let branch = |arm: &KernelTerm| {
+            let mut pair = arguments.clone();
+            pair[i] = arm.clone();
+            Self::pointer_terms(pair)
+        };
+        Some([Self::from_root(guard.clone())?, branch(yes)?, branch(no)?])
     }
 }

@@ -760,6 +760,16 @@ pub(crate) fn known_bridge_leaf(
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
                     || bool_arm(right, |arm| arm.syntax_equal(left), available));
         }
+        if let Some([guard, yes, no]) = condition.pointer_cases() {
+            let guard = guard.operand_view();
+            return [(true, yes), (false, no)]
+                .into_iter()
+                .any(|(selected, arm)| {
+                    holds(&Proposition::condition_is(arm, *truth), available)
+                        && (holds(&guard.truth_claim(selected), available)
+                            || guard_holds(guard, selected, available))
+                });
+        }
         if view.conditional().is_some() {
             return bool_arm(
                 view,

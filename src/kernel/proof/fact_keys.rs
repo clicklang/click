@@ -394,7 +394,10 @@ fn memory_erased_proposition_key_one(proposition: &Proposition) -> MemoryErasedP
         // `Bool` values have no state-blind key yet: they are filed
         // exactly until their checked memory bridge has a structural view.
         Proposition::ConditionIs(condition, _)
-            if condition.operand_view().is_bool_value_form()
+            if matches!(
+                condition.operand_view().root().node(),
+                crate::kernel::KernelTermNode::PointerTermEqual { .. }
+            ) || condition.operand_view().is_bool_value_form()
                 && condition.operand_view().variable().is_none() =>
         {
             MemoryErasedPropositionKey::Exact(proposition.clone())

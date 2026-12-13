@@ -356,17 +356,28 @@ impl Index {
                 self.register_clause(&fact.proposition, &mut derived);
             }
             Proposition::ConditionIs(condition, truth)
-                if condition.operand_view().conditional().is_some() =>
+                if condition.operand_view().conditional().is_some()
+                    || matches!(
+                        condition.operand_view().root().node(),
+                        crate::kernel::KernelTermNode::PointerTermEqual { .. }
+                    ) =>
             {
                 // Knowing the result of a choice constrains only its selected
                 // arm. Watch both implications so guard and result may arrive
                 // in either order. Nested choices are admitted by the queue.
-                let [guard, yes, no] = condition.operand_view().conditional().unwrap();
+                let Some([guard, yes, no]) = condition
+                    .operand_view()
+                    .conditional()
+                    .map(|args| args.map(|a| a.stored_field()))
+                    .or_else(|| condition.pointer_cases())
+                else {
+                    return derived;
+                };
                 for (selected, arm) in [(true, yes), (false, no)] {
                     self.register_clause(
                         &Proposition::Implies(
-                            Box::new(Proposition::condition_is(guard.stored_field(), selected)),
-                            Box::new(Proposition::condition_is(arm.stored_field(), *truth)),
+                            Box::new(Proposition::condition_is(guard.clone(), selected)),
+                            Box::new(Proposition::condition_is(arm, *truth)),
                         ),
                         &mut derived,
                     );

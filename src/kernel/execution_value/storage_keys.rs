@@ -101,6 +101,7 @@ enum ConditionShape {
     Atom(AtomicConditionKey),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
+    Pointer(Pointer),
 }
 impl ConditionStorageKey {
     fn new(shape: ConditionShape) -> Self {
@@ -114,6 +115,18 @@ impl ConditionStorageKey {
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         match root.node() {
+            KernelTermNode::PointerTermEqual { arguments } => Self::new(ConditionShape::Atom(
+                AtomicConditionKey::PointerTermEquality(
+                    arguments.each_ref().map(KernelTerm::condition_storage_key),
+                ),
+            )),
+            // A pointer choice reuses the iterative condition key walk for its
+            // guard and both arms. Each leaf keeps the full written pointer.
+            _ if root.pointer_payload().is_some()
+                && let Some(ProgramValue::Pointer(value)) = root.old_pointer_value() =>
+            {
+                Self::new(ConditionShape::Pointer(value.clone()))
+            }
             KernelTermNode::If { arguments } => Self::new(ConditionShape::If(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
@@ -182,6 +195,7 @@ impl ConditionShape {
             Self::Atom(_) => 0,
             Self::If(_) => 1,
             Self::Equal(_) => 2,
+            Self::Pointer(_) => 3,
         }
     }
 }
@@ -226,6 +240,12 @@ impl Ord for ConditionStorageKey {
                 }
                 (ConditionShape::Equal(a), ConditionShape::Equal(b)) => {
                     pending.extend(a.iter().zip(b).rev())
+                }
+                (ConditionShape::Pointer(a), ConditionShape::Pointer(b)) => {
+                    let order = a.cmp(b);
+                    if !order.is_eq() {
+                        return order;
+                    }
                 }
                 _ => unreachable!("same condition key rank"),
             }
@@ -449,8 +469,11 @@ impl Drop for ConditionStorageKey {
                     ConditionShape::Atom(AtomicConditionKey::Constant(false)),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
-                    ConditionShape::Equal(children) => pending.extend(children),
-                    ConditionShape::Atom(_) => {}
+                    ConditionShape::Equal(children)
+                    | ConditionShape::Atom(AtomicConditionKey::PointerTermEquality(children)) => {
+                        pending.extend(children)
+                    }
+                    ConditionShape::Pointer(_) | ConditionShape::Atom(_) => {}
                 }
             }
         }
@@ -507,7 +530,8 @@ pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionSto
                         pending.extend(arguments.iter().rev().map(|child| (child, false)));
                         continue;
                     }
-                    KernelTermNode::BoolEqual { arguments } => {
+                    KernelTermNode::PointerTermEqual { arguments }
+                    | KernelTermNode::BoolEqual { arguments } => {
                         pending.push((root, true));
                         pending.extend(arguments.iter().rev().map(|child| (child, false)));
                         continue;

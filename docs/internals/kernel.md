@@ -843,13 +843,17 @@ type identifies the result sort. A known guard selects an arm. Otherwise
 simplification uses the result sort's syntax equality. Raw imports preserve
 both arms. The evaluator guards each arm's definedness obligations separately.
 
-For pointer equality and disequality, Click compares complete pointer
-values at the leaves and joins the Boolean results under the original
-guards. When a Boolean conditional is assumed with truth value `b`,
-exact propagation watches two implications. The guard implies that the
-true arm has value `b`, and its negation implies that the false arm has
-value `b`. Either premise may arrive first. This preserves provenance,
-bounds and qualifiers on each pointer arm.
+Pointer equality and disequality retain both typed operands in written
+order when either is conditional. For example, `p == (if c { q } else { r })`
+lowers to `PointerTermEqual(p, If(c, q, r))`. Raising and rewriting can
+therefore recover the whole conditional. During checking, a known guard
+selects an arm for comparison under the ordinary pointer rules. Each
+arm retains its own provenance, bounds and qualifiers.
+
+When a Boolean conditional or a comparison with a pointer conditional is
+assumed with truth value `b`, exact propagation watches two implications.
+The guard implies that the true case has value `b`, and its negation
+implies that the false case has value `b`. Either premise may arrive first.
 A symbolic choice alone supplies no permission to access memory.
 
 The last seven rows are the logic of Click `Bool` (Stage 5 of

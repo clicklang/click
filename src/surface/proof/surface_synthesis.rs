@@ -4032,6 +4032,16 @@ fn synthesize_surface_atomic_proposition(
                 bound_variables,
             );
         }
+        if let crate::kernel::KernelTermNode::PointerTermEqual {
+            arguments: [left, right],
+        } = operand.root().node()
+        {
+            return Some(SyntaxProposition::Comparison {
+                left: raise_kernel_term(left, parameter_binding, state, bound_variables)?,
+                operator: equality,
+                right: raise_kernel_term(right, parameter_binding, state, bound_variables)?,
+            });
+        }
         if let Some(pair) = condition.pointer_equality() {
             return synthesize_pointer_equality_proposition(
                 pair,
@@ -7827,6 +7837,14 @@ fn raise_kernel_term_dispatch(
             state,
             bound_variables,
         )?,
+        Node::PointerTermEqual {
+            arguments: [left, right],
+        } => noted_bool_value(SyntaxProposition::Comparison {
+            left: recurse(left)?,
+            operator: ComparisonOperator::Equal,
+            right: recurse(right)?,
+        })
+        .ok()?,
         Node::PointerEqual(_) | Node::AddressEqual { .. } | Node::AddressOffsetEqual { .. } => {
             raise_pointer_comparison(term, parameter_binding, state, bound_variables)?
         }

@@ -6348,7 +6348,7 @@ fn lower_spec_comparison_proposition_at_state_in(
             {
                 left_path
                     .value
-                    .compare_pointer_choices(operator, &right_path.value, budget)?
+                    .compare_pointer_choices(operator, &right_path.value)?
             } else if ieee_equality {
                 left_path.value.ieee_float_equality(&right_path.value)
             } else {

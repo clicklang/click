@@ -78,6 +78,12 @@ fn visit_equality_inputs(root: &KernelTerm, mut visit: impl FnMut(EqualityInput<
                 visit(EqualityInput::Index(index));
             }
         }),
+        _ if let Some(value) = root.pointer_payload() => {
+            visit_components(value.addresses(), &mut address_component);
+            if let Some(count) = value.element_count_operand() {
+                visit(EqualityInput::Count(count));
+            }
+        }
         KernelTermNode::PointerEqual(pair) => {
             visit_components(
                 pair.arguments().iter().flat_map(SharedPointer::addresses),

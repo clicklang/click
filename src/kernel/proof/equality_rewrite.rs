@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod closed_word32_tests;
+mod pointer_terms;
 pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
@@ -494,8 +495,8 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         if !truth {
             return None;
         }
-        if let Some(pair) = condition.pointer_equality() {
-            return Some(Proposition::condition_is(pair.mirrored(), true));
+        if let Some(mirrored) = condition.mirrored_pointer_equality() {
+            return Some(Proposition::condition_is(mirrored, true));
         }
         if let Some(reversed) = condition
             .root()
@@ -1936,6 +1937,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
     equality: &Proposition,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     if let Proposition::ConditionIs(condition, true) = equality {
+        if let Some(result) = pointer_terms::substitute(goal, condition) {
+            return Ok(result);
+        }
         let view = condition.operand_view();
         if let Some([left, right]) = view.float_identity_operands() {
             let mut rewrite = super::term_rewrite::TermRewrite::for_float_exact(left, right);

@@ -813,6 +813,27 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             KernelTermNode::AlgebraicEqual { arguments } => {
                 collect_algebraic_operand_carriers(arguments, variables);
             }
+            KernelTermNode::PointerTermEqual { arguments } => {
+                let mut stack = Vec::from(arguments.each_ref());
+                let mut visited = BTreeSet::new();
+                while let Some(root) = stack.pop() {
+                    if !visited.insert(root.id()) {
+                        continue;
+                    }
+                    if variables.exhausted() {
+                        return;
+                    }
+                    if let KernelTermNode::If {
+                        arguments: [guard, yes, no],
+                    } = root.node()
+                    {
+                        pending.push(BooleanOperandView::Shared(guard));
+                        stack.extend([yes, no]);
+                    } else if let Some(pointer) = root.pointer_payload() {
+                        collect_complete_pointer_carriers(pointer, variables);
+                    }
+                }
+            }
             KernelTermNode::PointerEqual(pair) => {
                 for pointer in pair.arguments() {
                     collect_complete_pointer_carriers(pointer, variables);

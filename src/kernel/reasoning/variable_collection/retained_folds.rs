@@ -315,6 +315,19 @@ pub(super) fn common_variables(
                     &mut SeenTerms::default(),
                 );
             }
+            _ if let Some(value) = term.pointer_payload() => {
+                if let Some(count) = value.len() {
+                    leaf_variables.extend(common_variables(count, mode, summaries).iter().copied());
+                }
+                for address in value.addresses() {
+                    super::retained_pointers::collect_address_variables_with_summaries(
+                        address,
+                        mode,
+                        &mut leaf_variables,
+                        summaries,
+                    );
+                }
+            }
             KernelTermNode::PointerEqual(pair) => {
                 for value in pair.arguments() {
                     if let Some(count) = value.len() {

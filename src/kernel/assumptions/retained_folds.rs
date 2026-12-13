@@ -154,6 +154,18 @@ pub(super) fn collect_common_memory_loads(
             KernelTermNode::AddressOffsetEqual { arguments } => {
                 push_offset_memory_loads(arguments.iter(), &mut pending)?;
             }
+            KernelTermNode::PointerTermEqual { arguments } => {
+                pending.extend(arguments.iter().rev().map(|term| (term, None)));
+            }
+            _ if let Some(pointer) = term.pointer_payload() => {
+                if let Some(count) = pointer.len() {
+                    pending.push((count, Some(MachineIntegerType::UInt64.carrier_bytes())));
+                }
+                push_offset_memory_loads(
+                    pointer.addresses().map(|address| address.offset()),
+                    &mut pending,
+                )?;
+            }
             KernelTermNode::PointerEqual(pair) => {
                 for count in pair
                     .arguments()

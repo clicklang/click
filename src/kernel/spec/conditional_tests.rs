@@ -339,6 +339,85 @@ fn exact_rewrites_keep_opaque_conditional_observation_identity() {
 }
 
 #[test]
+fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
+    let _session = VerificationSession::enter();
+    let state = ExecutionState::new()
+        .with_local("x", crate::kernel::test_terms::int32_variable_value(998130));
+    let pointer = |id| Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer);
+    let expr = |id| SpecExpression::value(ProgramValue::Pointer(pointer(id)));
+    let choice = SpecExpression::If {
+        condition: Box::new(SpecProposition::Comparison {
+            left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
+            operator: ComparisonOperator::GreaterThan,
+            right: SpecExpression::value(int32(0)),
+        }),
+        then_branch: Box::new(SpecExpression::value(int32(0))),
+        else_branch: Box::new(expr(998131)),
+    };
+    let guard = StoredConditionTerm::machine_compare(
+        MachineIntegerType::Int32,
+        CompareRelation::GreaterThan,
+        OldMachineTerm::var(Variable(998130)),
+        OldMachineTerm::constant(0),
+    );
+    let other = expr(998132);
+    for facts in [
+        PureFactContext::new(),
+        PureFactContext::new().assume_condition_field(guard.clone(), true),
+        PureFactContext::new().assume_condition_field(guard.clone(), false),
+    ] {
+        for (i, left, right) in [(0, &choice, &other), (1, &other, &choice)] {
+            for op in [ComparisonOperator::Equal, ComparisonOperator::NotEqual] {
+                let paths = lower_spec_comparison_proposition_at_state_in(
+                    SpecScope::unbound(&state, None),
+                    left,
+                    op,
+                    right,
+                    false,
+                    &facts,
+                    &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+                )
+                .unwrap();
+                let [path] = paths.as_slice() else {
+                    panic!("one structural comparison")
+                };
+                let Proposition::ConditionIs(test, truth) = &path.proposition else {
+                    panic!("comparison")
+                };
+                assert_eq!(*truth, op == ComparisonOperator::Equal);
+                let KernelTermNode::PointerTermEqual { arguments } =
+                    test.operand_view().root().node()
+                else {
+                    panic!("keep equality outside the choice")
+                };
+                assert_eq!(
+                    arguments[1 - i].old_pointer_value(),
+                    Some(&ProgramValue::Pointer(pointer(998132)))
+                );
+                let KernelTermNode::If {
+                    arguments: [g, yes, no],
+                } = arguments[i].node()
+                else {
+                    panic!("pointer choice")
+                };
+                assert_eq!(StoredConditionTerm::from_root(g.clone()).unwrap(), guard);
+                assert_eq!(
+                    yes.old_pointer_value(),
+                    Some(&ProgramValue::Pointer(Pointer::new(
+                        Address::null(),
+                        ProgramType::Int32Pointer
+                    )))
+                );
+                assert_eq!(
+                    no.old_pointer_value(),
+                    Some(&ProgramValue::Pointer(pointer(998131)))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     let _session = VerificationSession::enter();
     let pointer = Pointer::new(
