@@ -2759,12 +2759,13 @@ impl PureFactContext {
         ))
     }
 
-    pub(in crate::kernel) fn exact_direct_order_step(
+    pub(in crate::kernel) fn exact_direct_order_step<'a>(
         &self,
-        lower: &OldMachineTerm,
-        upper: &OldMachineTerm,
+        lower: impl Into<MachineOperandView<'a>>,
+        upper: impl Into<MachineOperandView<'a>>,
         strict: bool,
     ) -> Option<SignedOrderDerivationStep> {
+        let (lower, upper) = (lower.into(), upper.into());
         use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
         let candidates = if strict {
             [
@@ -2787,15 +2788,39 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 // Less-than and less-or-equal use the normalized, folding word constructors.
                 // The two greater-order candidates probe the exact written spelling.
-                let (source, _) = if matches!(relation, LessThan | LessEqual) {
-                    self.condition_facts
-                        .signed_word_comparison_fact(relation, left, right)
-                } else {
-                    self.condition_facts.retained_comparison_fact(
+                let (source, _) = match (relation, left, right) {
+                    (
+                        LessThan | LessEqual,
+                        MachineOperandView::Old(left),
+                        MachineOperandView::Old(right),
+                    ) => self
+                        .condition_facts
+                        .signed_word_comparison_fact(relation, left, right),
+                    // The signed word constructors read a `uint32` literal as
+                    // its `int32` word.
+                    (LessThan | LessEqual, ..) => {
+                        let word = |view: MachineOperandView<'_>| {
+                            view.written_literal_bits()
+                                .filter(|(format, _)| *format == MachineIntegerType::UInt32)
+                                .map(|(_, bits)| KernelTerm::int32_literal(bits as u32))
+                        };
+                        let (left_word, right_word) = (word(left), word(right));
+                        self.condition_facts.retained_comparison_fact(
+                            MachineIntegerType::Int32,
+                            relation,
+                            [
+                                left_word.as_ref().map_or(left, MachineOperandView::Shared),
+                                right_word
+                                    .as_ref()
+                                    .map_or(right, MachineOperandView::Shared),
+                            ],
+                        )
+                    }
+                    _ => self.condition_facts.retained_comparison_fact(
                         MachineIntegerType::Int32,
                         relation,
-                        [left, right].map(MachineOperandView::Old),
-                    )
+                        [left, right],
+                    ),
                 }?;
                 let fact = self
                     .execution_fact_projection
@@ -2805,12 +2830,7 @@ impl PureFactContext {
                     return None;
                 };
                 (*polarity == truth).then(|| {
-                    SignedOrderDerivationStep::from_views(
-                        MachineOperandView::Old(lower),
-                        MachineOperandView::Old(upper),
-                        strict,
-                        premise.clone(),
-                    )
+                    SignedOrderDerivationStep::from_views(lower, upper, strict, premise.clone())
                 })
             })
     }
