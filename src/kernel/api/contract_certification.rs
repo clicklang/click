@@ -2490,14 +2490,18 @@ pub(crate) fn program_function_execution_candidates_from_completed_outcomes(
                 CompletedExecutionFacts::Retained(candidate) => return candidate,
             };
             let completion_delta = additional.map(|facts| public_execution_pure_facts(&facts));
-            let effect_facts = memory_effect_execution_facts(&facts);
-            let facts = public_execution_pure_facts(&facts);
+            let (facts, effect_facts, effects_public_first) =
+                facts.publication_parts().unwrap_or_else(|| {
+                    let effects = memory_effect_execution_facts(&facts);
+                    let ordered = execution_effects_are_public_first(&effects);
+                    (public_execution_pure_facts(&facts), effects, ordered)
+                });
             FunctionExecutionCandidate {
                 data: Arc::new(FunctionExecutionCandidateData {
                     completion_delta,
                     outcome: Arc::new(outcome),
                     facts,
-                    effects_public_first: execution_effects_are_public_first(&effect_facts),
+                    effects_public_first,
                     effect_facts,
                     obligations: Arc::new(obligations),
                     borrow_evidence,

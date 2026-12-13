@@ -135,10 +135,43 @@ use contract_certification::contract_resource_condition_cases;
 #[cfg(test)]
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
+/// An input to a kernel value constructor: an `int32` literal, a stored
+/// machine term, or a machine root.
+pub trait MachineWordInput {
+    fn into_stored_word(self) -> StoredMachineTerm;
+}
+
+impl MachineWordInput for u32 {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        self.into()
+    }
+}
+
+impl MachineWordInput for StoredMachineTerm {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        self
+    }
+}
+
+impl MachineWordInput for KernelTerm {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        StoredMachineTerm::from_root(self).expect("a machine integer root")
+    }
+}
+
+// TODO(M5-delete): the one bridge for callers that still hold written words,
+// read at `int32` as the removed `From<OldMachineTerm>` read them. Delete it
+// when the last such caller passes a root.
+impl MachineWordInput for OldMachineTerm {
+    fn into_stored_word(self) -> StoredMachineTerm {
+        StoredMachineTerm::from_written_word(MachineIntegerType::Int32, self)
+    }
+}
+
 /// An `int32` value holding `bits`: a literal word, a typed producer, or a
 /// stored operand (see [`machine_value`]).
-pub fn int32(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
-    machine_value(MachineIntegerType::Int32, bits.into())
+pub fn int32(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int32, bits.into_stored_word())
 }
 
 /// `input` as an operand of the 8-, 16- or 32-bit `format`. An operand
@@ -194,9 +227,9 @@ fn machine_value(format: MachineIntegerType, input: StoredMachineTerm) -> Progra
 /// `byte`: the byte rule (Stage 5), the `Bool` `byte != 0` at `uint8`,
 /// carried as its cast (rule C1). A byte that is itself the cast of a `Bool`
 /// carries that `Bool`, and the `uint8` literal 0 or 1 is its truth.
-pub fn bool_value(byte: impl Into<StoredMachineTerm>) -> ProgramValue {
+pub fn bool_value(byte: impl MachineWordInput) -> ProgramValue {
     let format = MachineIntegerType::UInt8;
-    let byte = machine_operand(format, byte.into());
+    let byte = machine_operand(format, byte.into_stored_word());
     let view = byte.operand_view();
     let truth = if let Some((_, condition)) = view.boolean_conversion() {
         condition
@@ -335,31 +368,31 @@ pub(crate) fn program_narrow_integer_range(
 
 /// An `int8` value. A 32-bit literal given for it is read as its value's
 /// word, and a variable is taken at `int8` (see [`machine_operand`]).
-pub fn int8(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
-    machine_value(MachineIntegerType::Int8, bits.into())
+pub fn int8(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int8, bits.into_stored_word())
 }
 
 /// An `int16` value; see [`int8`].
-pub fn int16(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
-    machine_value(MachineIntegerType::Int16, bits.into())
+pub fn int16(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::Int16, bits.into_stored_word())
 }
 
 /// A `uint8` value; see [`int8`].
-pub fn uint8(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
-    machine_value(MachineIntegerType::UInt8, bits.into())
+pub fn uint8(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt8, bits.into_stored_word())
 }
 
 /// A `uint16` value; see [`int8`].
-pub fn uint16(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
-    machine_value(MachineIntegerType::UInt16, bits.into())
+pub fn uint16(bits: impl MachineWordInput) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt16, bits.into_stored_word())
 }
 
 /// A `uint32` value. A 32-bit literal takes the `uint32` format, so it
 /// prints as itself, and a variable is taken at `uint32`.
 #[track_caller]
-pub fn uint32(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
+pub fn uint32(bits: impl MachineWordInput) -> ProgramValue {
     use crate::kernel::machine_integer::format_audit;
-    let bits = bits.into();
+    let bits = bits.into_stored_word();
     let view = bits.operand_view();
     if bits.format() == MachineIntegerType::Int32
         && (matches!(
@@ -387,14 +420,14 @@ pub fn uint32(bits: impl Into<StoredMachineTerm>) -> ProgramValue {
 
 /// A written signed 64-bit value. A 32-bit literal is sign-extended and a
 /// variable is taken at `int64`; a refused input is returned to its caller.
-pub fn int64(bits: impl Into<StoredMachineTerm>) -> Result<ProgramValue, StoredMachineTerm> {
-    word64(MachineIntegerType::Int64, bits.into())
+pub fn int64(bits: impl MachineWordInput) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::Int64, bits.into_stored_word())
 }
 
 /// A written unsigned 64-bit value. A 32-bit literal is zero-extended and a
 /// variable is taken at `uint64`; a refused input is returned to its caller.
-pub fn uint64(bits: impl Into<StoredMachineTerm>) -> Result<ProgramValue, StoredMachineTerm> {
-    word64(MachineIntegerType::UInt64, bits.into())
+pub fn uint64(bits: impl MachineWordInput) -> Result<ProgramValue, StoredMachineTerm> {
+    word64(MachineIntegerType::UInt64, bits.into_stored_word())
 }
 
 /// The 64-bit `format` value holding `input`. An operand of another format
@@ -5175,9 +5208,9 @@ pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
 pub fn substitute_int32_variable_in_proposition(
     proposition: &Proposition,
     variable: Variable,
-    value: impl Into<StoredMachineTerm>,
+    value: impl MachineWordInput,
 ) -> Proposition {
-    let value = value.into();
+    let value = value.into_stored_word();
     substitute_bitvector_variable_in_proposition(proposition, variable, value.operand_view())
 }
 
@@ -5210,7 +5243,10 @@ pub fn forall_instantiation_candidate_values(
     {
         crate::instrumentation::record_deterministic_work(width);
         for value in range.values() {
-            candidates.insert(range.constant(value).into());
+            candidates.insert(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                range.constant(value),
+            ));
         }
     }
     candidates

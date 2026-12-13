@@ -1,6 +1,15 @@
 // Goal-local computational refusal must not traverse the selected states.
 use super::*;
 
+/// An algebraic goal operand as producers hold it: its typed root, built
+/// before the measured check.
+fn rooted(term: AlgebraicTerm) -> Term {
+    let stored = StoredAlgebraicTerm::from(term);
+    Term::Algebraic(
+        StoredAlgebraicTerm::from_root(stored.kernel_operand()).expect("algebraic root"),
+    )
+}
+
 #[test]
 fn wide_integer_conversion_comparison_skips_the_dormant_arm() {
     let _session = VerificationSession::enter();
@@ -169,10 +178,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -275,10 +281,7 @@ fn algebraic_constructor_payload_check_scales_with_written_fields() {
                 }],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -406,16 +409,13 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 ],
             },
         };
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(expected.into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(expected));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
         let depth = depth as usize;
         assert!(
-            (7 * depth..=7 * depth + 32).contains(&work),
+            (5 * depth..=5 * depth + 32).contains(&work),
             "{depth}: {work}"
         );
     }
@@ -450,16 +450,13 @@ fn nested_constructor_payload_check_scales_with_selected_arms() {
                 },
             };
         }
-        let goal = Proposition::Equal(
-            Term::Algebraic(matched.into()),
-            Term::Algebraic(constructor(0).into()),
-        );
+        let goal = Proposition::Equal(rooted(matched), rooted(constructor(0)));
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
         let depth = depth as usize;
         assert!(
-            (3 * depth..=8 * depth + 48).contains(&work),
+            (2 * depth..=4 * depth + 16).contains(&work),
             "{depth}: {work}"
         );
     }
@@ -783,7 +780,7 @@ fn computation_refusal_is_independent_of_memory_history() {
             point: Default::default(),
             memory: before.memory().clone(),
             base: pointer,
-            bytes: (OldMachineTerm::constant(5)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(5),
             wide: false,
         }));
     }

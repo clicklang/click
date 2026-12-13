@@ -9351,8 +9351,8 @@ mod pointer_domain_clause_tests {
                         &base,
                         &MemoryRange::from_bound_operands(
                             base.address().clone(),
-                            StoredMachineTerm::new(kind.machine_format(), start),
-                            StoredMachineTerm::new(kind.machine_format(), end),
+                            StoredMachineTerm::from_written_word(kind.machine_format(), start),
+                            StoredMachineTerm::from_written_word(kind.machine_format(), end),
                             4,
                             kind
                         ),

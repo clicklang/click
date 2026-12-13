@@ -477,26 +477,50 @@ fn logical_binary_with_right_format(
     )
 }
 
+/// The program value of `root` read at the prepared arithmetic `format`.
 #[cfg(test)]
-fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
-    match format {
-        MachineIntegerType::Int32 => crate::kernel::int32(value),
-        MachineIntegerType::Int64 => {
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
-        }
-        MachineIntegerType::UInt32 => {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value))
-        }
-        MachineIntegerType::UInt64 => {
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
-        }
-        _ => unreachable!("prepared arithmetic format"),
-    }
+fn wrap(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+    assert!(matches!(
+        format,
+        MachineIntegerType::Int32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::UInt64
+    ));
+    crate::kernel::execution_value::ExecutionValue::Shared(
+        root.with_machine_observation_type(format),
+    )
+    .into_native()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms as roots;
+
+    /// The literal `value` of `format`, when the format holds it.
+    fn constant_word(format: MachineIntegerType, value: &num_bigint::BigInt) -> Option<KernelTerm> {
+        let constant = crate::kernel::MachineIntegerConstant::from_integer(format.format(), value)?;
+        Some(KernelTerm::machine_word(format, constant.bits()))
+    }
+
+    /// The opaque written word call `name(variable)` read at `format`, as an
+    /// old opaque conversion imports: a written call, not a typed word call.
+    /// TODO(M5-delete): the root form needs a written-call producer.
+    fn opaque(format: MachineIntegerType, name: &str, variable: Variable) -> KernelTerm {
+        KernelTerm::retained_native_machine_operand(
+            format,
+            &OldMachineTerm::opaque_conversion(name, OldMachineTerm::var(variable)),
+        )
+    }
+
+    /// A program value of `format` holding `root`.
+    fn value_of(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
+        crate::kernel::execution_value::ExecutionValue::Shared(
+            root.with_machine_observation_type(format),
+        )
+        .into_native()
+    }
     mod call_tests {
         include!("shared_machine/call_tests.rs");
     }
@@ -571,14 +595,13 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let constant = |n: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into())
-                    .unwrap_or_else(|| {
-                        if format.format().bits() == 32 {
-                            OldMachineTerm::constant(n as u32)
-                        } else {
-                            OldMachineTerm::uint64_constant(n as u64)
-                        }
-                    })
+                constant_word(format, &n.into()).unwrap_or_else(|| {
+                    if format.format().bits() == 32 {
+                        roots::int32_literal(n as u32)
+                    } else {
+                        roots::uint64_literal(n as u64)
+                    }
+                })
             };
             let min = if format.format().bits() == 32 {
                 i32::MIN as i64
@@ -586,7 +609,7 @@ mod tests {
                 i64::MIN
             };
             for (a, b) in [
-                (OldMachineTerm::var(Variable(991901)), constant(2)),
+                (roots::int32_var(Variable(991901)), constant(2)),
                 (constant(min), constant(-1)),
                 (constant(3), constant(0)),
             ] {
@@ -650,19 +673,17 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let constant = |n: u64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
-            };
+            let constant = |n: u64| constant_word(format, &n.into()).unwrap();
             for shift_right in [false, true] {
                 for (left, count) in [
                     (constant(1), constant(0)),
                     (constant(1), constant(1)),
                     (constant(1), constant(u64::from(format.format().bits()))),
-                    (OldMachineTerm::var(Variable(991902)), constant(1)),
-                    (constant(1), OldMachineTerm::var(Variable(991903))),
+                    (roots::int32_var(Variable(991902)), constant(1)),
+                    (constant(1), roots::int32_var(Variable(991903))),
                     (
-                        OldMachineTerm::var(Variable(991902)),
-                        OldMachineTerm::var(Variable(991903)),
+                        roots::int32_var(Variable(991902)),
+                        roots::int32_var(Variable(991903)),
                     ),
                 ] {
                     let left = Box::new(SpecExpression::value(wrap(format, left)));
@@ -685,18 +706,12 @@ mod tests {
     #[test]
     fn signed_available_operands_preserve_values_and_separate_domains() {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let wrap = |bits| {
-                if format == MachineIntegerType::Int32 {
-                    crate::kernel::int32(bits)
-                } else {
-                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
-                }
-            };
+            let wrap = |bits| value_of(format, bits);
             let constant = |n: i64| {
                 if format == MachineIntegerType::Int32 {
-                    OldMachineTerm::constant(n as u32)
+                    roots::int32_literal(n as u32)
                 } else {
-                    OldMachineTerm::int64_constant(n)
+                    roots::int64_literal(n)
                 }
             };
             let maximum = if format == MachineIntegerType::Int32 {
@@ -705,7 +720,7 @@ mod tests {
                 i64::MAX
             };
             let minimum = -maximum - 1;
-            let variable = OldMachineTerm::var(Variable(990004));
+            let variable = roots::int32_var(Variable(990004));
             for (left, right) in [
                 (variable.clone(), variable.clone()),
                 (variable.clone(), constant(0)),
@@ -757,7 +772,7 @@ mod tests {
             let leaf = |n| {
                 Box::new(SpecExpression::value(wrap(
                     format,
-                    OldMachineTerm::var(Variable(n)),
+                    roots::int32_var(Variable(n)),
                 )))
             };
             for expression in [
@@ -773,19 +788,19 @@ mod tests {
                 assert_eq!(evaluate(&expression, false), evaluate(&expression, true));
             }
             let maximum = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(i32::MAX as u32)
+                roots::int32_literal(i32::MAX as u32)
             } else {
-                OldMachineTerm::int64_constant(i64::MAX)
+                roots::int64_literal(i64::MAX)
             };
             let one = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(1)
+                roots::int32_literal(1)
             } else {
-                OldMachineTerm::int64_constant(1)
+                roots::int64_literal(1)
             };
             let zero = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(0)
+                roots::int32_literal(0)
             } else {
-                OldMachineTerm::int64_constant(0)
+                roots::int64_literal(0)
             };
             let expression = SpecExpression::Multiply(
                 Box::new(SpecExpression::Add(
@@ -849,13 +864,15 @@ mod tests {
             }
         }
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let opaque = OldMachineTerm::bool_cast_stored(
-                format,
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(990020)),
-                    OldMachineTerm::constant(0),
-                ),
+            let negative = StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    MachineOperandView::Shared(&roots::int32_var(Variable(990020))),
+                    MachineOperandView::Shared(&roots::int32_literal(0)),
+                ],
             );
+            let opaque = KernelTerm::boolean_cast(format, negative.kernel_operand());
             let leaf = || Box::new(SpecExpression::value(wrap(format, opaque.clone())));
             let expression =
                 SpecExpression::Multiply(Box::new(SpecExpression::Add(leaf(), leaf())), leaf());
@@ -883,12 +900,9 @@ mod tests {
     #[test]
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
-            Box::new(SpecExpression::value(crate::kernel::int32(
-                crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::Int32,
-                    Variable(990005),
-                ),
-            )))
+            Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
+                Variable(990005),
+            ))))
         };
         let expression = SpecExpression::Add(operand(), operand());
         for held in [false, true] {
@@ -912,24 +926,18 @@ mod tests {
     #[test]
     fn unsigned_producers_preserve_exact_words_and_wrapping_results() {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
-            let wrap = |bits| {
-                if format == MachineIntegerType::UInt32 {
-                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits))
-                } else {
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
-                }
-            };
+            let wrap = |bits| value_of(format, bits);
             let one = if format == MachineIntegerType::UInt32 {
-                OldMachineTerm::constant(1)
+                roots::int32_literal(1)
             } else {
-                OldMachineTerm::uint64_constant(1)
+                roots::uint64_literal(1)
             };
             let maximum = if format == MachineIntegerType::UInt32 {
-                OldMachineTerm::constant(u32::MAX)
+                roots::int32_literal(u32::MAX)
             } else {
-                OldMachineTerm::uint64_constant(u64::MAX)
+                roots::uint64_literal(u64::MAX)
             };
-            for left in [OldMachineTerm::var(Variable(990001)), maximum] {
+            for left in [roots::int32_var(Variable(990001)), maximum] {
                 for operator in [
                     MachineBinaryOp::Add,
                     MachineBinaryOp::Subtract,
@@ -952,16 +960,12 @@ mod tests {
     #[test]
     fn result_observations_preserve_opaque_native_identity() {
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let leaf = OldMachineTerm::opaque_conversion(
-                "result_identity",
-                OldMachineTerm::var(Variable(992220)),
-            );
+            let leaf = opaque(format, "result_identity", Variable(992220));
             let expression = SpecExpression::Subtract(
                 Box::new(SpecExpression::value(wrap(format, leaf))),
                 Box::new(SpecExpression::value(wrap(
                     format,
-                    crate::kernel::machine_integer::range::constant_word(format, &1.into())
-                        .unwrap(),
+                    constant_word(format, &1.into()).unwrap(),
                 ))),
             );
             let mut execution = ExecutionBudget::new();
@@ -980,20 +984,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let make = |id| {
             let format = MachineIntegerType::UInt64;
-            let leaf = OldMachineTerm::opaque_conversion(
-                "observation_owner",
-                OldMachineTerm::var(Variable(id)),
-            );
+            let leaf = opaque(format, "observation_owner", Variable(id));
             SpecValue::Shared(KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Subtract,
-                [
-                    KernelTerm::retained_native_machine_operand(format, &leaf),
-                    KernelTerm::retained_native_machine_operand(
-                        format,
-                        &OldMachineTerm::uint64_constant(1),
-                    ),
-                ],
+                [leaf, roots::uint64_literal(1)],
             ))
         };
         let exports = KernelTermExport::machine_export_count();
@@ -1014,20 +1009,16 @@ mod tests {
             let operand = |id| {
                 Box::new(SpecExpression::Requires {
                     requirement: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::value(wrap(
-                            format,
-                            OldMachineTerm::var(Variable(id)),
-                        )),
+                        left: SpecExpression::value(wrap(format, roots::int32_var(Variable(id)))),
                         operator: ComparisonOperator::NotEqual,
                         right: SpecExpression::value(wrap(
                             format,
-                            crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                                .unwrap(),
+                            constant_word(format, &0.into()).unwrap(),
                         )),
                     }),
                     value: Box::new(SpecExpression::value(wrap(
                         format,
-                        OldMachineTerm::var(Variable(id)),
+                        roots::int32_var(Variable(id)),
                     ))),
                 })
             };
@@ -1092,18 +1083,16 @@ mod tests {
     #[test]
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
-            Box::new(SpecExpression::value(crate::kernel::int32(
-                crate::kernel::StoredMachineTerm::variable(
-                    crate::kernel::MachineIntegerType::Int32,
-                    Variable(990002),
-                ),
-            )))
+            Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
+                Variable(990002),
+            ))))
         };
         let unsigned = || {
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                crate::kernel::RetainedUInt64::from_exact_root(&roots::uint64_var(Variable(
                     990003,
-                ))),
+                )))
+                .unwrap(),
             )))
         };
         for expression in [

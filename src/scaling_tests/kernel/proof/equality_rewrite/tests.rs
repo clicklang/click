@@ -542,7 +542,10 @@ fn same_block_pointer_view_rewrite_preserves_span_and_selected_work() {
             AddressBase::ExternalArgument,
             AddressOffset::add(source, AddressOffset::constant(2)),
         ),
-        bytes: (span.clone()).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            span.clone(),
+        ),
         wide: false,
     };
     assert!(
@@ -609,7 +612,10 @@ fn pointer_view_rewrite_preserves_state_span_and_ambient_scaling() {
         point: Default::default(),
         memory: memory.clone(),
         base: source,
-        bytes: (span.clone()).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (span.clone()),
+        ),
         wide: false,
     };
     assert!(

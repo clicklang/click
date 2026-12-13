@@ -288,7 +288,7 @@ fn member_exchange_requires_both_external_body_ownership_and_checked_span() {
         point: Default::default(),
         memory: owned.memory().clone(),
         base: external.clone(),
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     let small = PureFactStore::default().with_fact(span(1));

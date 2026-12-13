@@ -2259,7 +2259,7 @@ fn hashing_a_memory_fact_is_constant_in_the_memory_size() {
             point: Default::default(),
             memory: after,
             base: Address::new("hashed".into(), AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let mut hasher = CountingHasher::default();

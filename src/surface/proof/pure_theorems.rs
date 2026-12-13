@@ -644,7 +644,10 @@ pub(super) fn pure_induction_hypothesis(
         substitute_int32_variable_in_proposition(
             proposition,
             *current_variable,
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(variable),
+            ),
         )
     };
     let mut body = substitute(&opaque_goal);

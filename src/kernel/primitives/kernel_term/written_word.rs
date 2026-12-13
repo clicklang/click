@@ -1376,7 +1376,7 @@ mod tests {
         let outer = MachineIntegerType::UInt8;
         let raw = call("f", vec![g.clone(), choice.clone()]);
         for stored in [
-            StoredMachineTerm::new(outer, raw.clone()),
+            StoredMachineTerm::from_written_word(outer, raw.clone()),
             StoredMachineTerm::from_root(KernelTermImport::default().machine(outer, &raw)).unwrap(),
         ] {
             let exports = KernelTermExport::machine_export_count();
@@ -1414,7 +1414,7 @@ mod tests {
         );
         let supplied = StoredMachineTerm::from_root(g_root.clone()).unwrap();
         let wide = MachineIntegerType::UInt64;
-        let formatted = StoredMachineTerm::new(wide, choice.clone());
+        let formatted = StoredMachineTerm::from_written_word(wide, choice.clone());
         let root = KernelTerm::written_word_call(
             outer,
             "f".into(),

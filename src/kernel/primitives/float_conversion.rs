@@ -325,6 +325,19 @@ fn constant_conversion(name: &str, operand: &OldMachineTerm) -> Option<OldMachin
     fold_numeric_conversion(source, target, operand)
 }
 
+/// The written rebuild's fold of a retained call's literal operand
+/// ([`OldMachineTerm::rebuild_pure_application`]): the converted literal of a
+/// C numeric float conversion, or `None` to keep the call.
+pub(in crate::kernel) fn fold_literal_conversion_root(
+    name: &str,
+    operand: &KernelTerm,
+) -> Option<KernelTerm> {
+    operand.machine_literal()?;
+    let written = MachineOperandView::Shared(operand).written_predicate_operand();
+    let (format, bits) = constant_conversion(name, &written)?.written_literal_bits()?;
+    Some(KernelTerm::machine_word(format, bits))
+}
+
 /// Fold a literal argument after the producer's numeric signature is known.
 /// A symbolic or out-of-range argument keeps the written conversion.
 pub(in crate::kernel) fn fold_numeric_conversion(

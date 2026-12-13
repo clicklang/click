@@ -1627,7 +1627,7 @@ mod tests {
             point: Default::default(),
             memory: crate::kernel::SymbolicMemory::new(),
             base: pointer,
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         };
         let quantified = crate::kernel::quantifiers::test_forall(
@@ -1737,7 +1737,7 @@ mod tests {
             && let Proposition::Implies(_, consequent) = body.as_mut()
             && let Proposition::MemoryLoadable { bytes, .. } = consequent.as_mut()
         {
-            *bytes = OldMachineTerm::constant(2).into();
+            *bytes = crate::kernel::StoredMachineTerm::from(2);
         }
         let wide_guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),

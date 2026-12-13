@@ -84,7 +84,7 @@ fn an_expression_form_names_itself_its_cell_and_its_repair() {
             point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }),
         &PureFactContext::new(),
@@ -130,11 +130,14 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
             point: Default::default(),
             memory: state.memory().clone(),
             base: pointer_base(&values),
-            bytes: (binary_node!(
-                Int32,
-                Multiply,
-                OldMachineTerm::var(Variable(1)),
-                OldMachineTerm::constant(4),
+            bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                binary_node!(
+                    Int32,
+                    Multiply,
+                    OldMachineTerm::var(Variable(1)),
+                    OldMachineTerm::constant(4),
+                ),
             ))
             .into(),
             wide: false,
@@ -144,7 +147,7 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
             point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }),
         &assumptions,
@@ -216,7 +219,7 @@ fn established_conditions_are_named_beside_the_missing_one() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: indexed_cell(&values),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let message = refuse_unproved_conversion_bounds(
@@ -278,7 +281,7 @@ fn an_assumable_obligation_is_not_refused() {
             point: Default::default(),
             memory: state.memory().clone(),
             base: indexed_cell(&values),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         },
     )];

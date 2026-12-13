@@ -975,7 +975,7 @@ pub(super) fn append_string_literal_loadable_facts(
             point: state.memory_point(),
             memory: state.memory().clone(),
             base,
-            bytes: (OldMachineTerm::constant(literal.bytes().len() as u32)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(literal.bytes().len() as u32),
             wide: false,
         };
         if !facts.iter().any(|fact| fact.proposition() == &proposition) {

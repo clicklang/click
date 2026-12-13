@@ -5167,7 +5167,8 @@ pub(in crate::surface) fn store_cause_between_indexes_with_facts_for_tests(
         object: object.to_string(),
         index: CellIndex::Named(index.to_string()),
         element_bytes,
-        index_term: index_term.map(StoredMachineTerm::from),
+        index_term: index_term
+            .map(|word| StoredMachineTerm::from_written_word(MachineIntegerType::Int32, word)),
     };
     describe_same_object_store_cause(
         &spelled(read_index),
@@ -5591,7 +5592,12 @@ fn describe_source_cell_of_width(
                     MachineOperandView::Shared(root) => {
                         StoredMachineTerm::from_root(root.clone()).expect("machine address index")
                     }
-                    MachineOperandView::Old(word) => word.clone().into(),
+                    MachineOperandView::Old(word) => {
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            word.clone(),
+                        )
+                    }
                 };
                 (
                     SourceCell {

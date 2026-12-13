@@ -262,7 +262,7 @@ fn cached_body_loadability_work_is_linear_in_cache_delta_and_selected_facts() {
             point: Default::default(),
             memory,
             base: Address::new("body".into(), AddressOffset::constant(i64::from(index) * 4)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let allowed = (0..size).map(|index| view(before.clone(), index)).collect();
@@ -303,7 +303,7 @@ fn return_materialized_reads_scale_with_the_selected_cells() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer,
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             };
             let roots = base.with_fact(fact.clone());
@@ -964,7 +964,7 @@ fn interface_read_premises_are_indexed_and_check_the_exact_range() {
         point: Default::default(),
         memory,
         base: Address::new(block.into(), AddressOffset::constant(0)),
-        bytes: (OldMachineTerm::constant(width)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(width),
         wide: false,
     };
     let goal = readable(memory.clone(), "selected".into(), 4);

@@ -2154,7 +2154,7 @@ fn while_invariant_is_proof_obligation() {
         point: Default::default(),
         memory: SymbolicMemory::new(),
         base: pointer,
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let state = ExecutionState::new().with_local("x", int32(0));

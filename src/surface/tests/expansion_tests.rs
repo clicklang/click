@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn expanded_branch_exits_reach_the_loop_rule_independently() {
+    let sources = [(
+        "exit.c",
+        "void test(int *p, int flag) { while (1) { if (flag) break; break; } }",
+    )];
+    let source = r#"verifying "exit.c";
+void test(int32 *p, int32 flag) {
+    owns p[0..1];
+} by {
+    loop {
+        owns p[0..1];
+        decreases 0;
+        initialize by close();
+        maintain by {
+            branch {
+                true => { step(); }
+                false => {}
+            }
+            step();
+        }
+    }
+    step_until(function.exit);
+    close();
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "loop {");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(expanded.contains("if at("), "{expanded}");
+    verify_c_sources(&expanded, &sources)
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+}
+
+#[test]
 fn bare_call_expands_with_its_written_write_separation() {
     let (source, sources) = mdtest_sources("mdtests/verified_call_mixed_write_bounds.md");
     let sources = sources

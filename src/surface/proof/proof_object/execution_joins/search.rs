@@ -157,7 +157,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             while proof.is_at_region_boundary() {
                 if proof
                     .execution()
-                    .is_some_and(|execution| execution.core.evidence_completed)
+                    .is_some_and(|execution| execution.core.evidence_completed())
                 {
                     return Ok(None);
                 }

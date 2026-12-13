@@ -4693,8 +4693,11 @@ mod tests {
             body: Box::new(OldMachineTerm::var(crate::kernel::Variable(10))),
         };
         let rendered = render_proposition(&Proposition::Equal(
-            Term::Bitvector32(fold.into()),
-            Term::Bitvector32(OldMachineTerm::constant(0).into()),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                fold,
+            )),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         ));
         assert!(rendered.contains("fold("));
         assert!(rendered.contains("acc=acc, item=item"), "{rendered}");
@@ -4799,7 +4802,7 @@ mod tests {
                 crate::kernel::AddressBase::ExternalArgument,
                 AddressOffset::constant(0),
             ),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         }
     }
@@ -4952,8 +4955,11 @@ mod tests {
             value = binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
         }
         let rendered = render_proposition(&Proposition::Equal(
-            Term::Bitvector32(value.into()),
-            Term::Bitvector32(OldMachineTerm::constant(0).into()),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                value,
+            )),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         ));
         assert!(rendered.contains("truncated"));
     }

@@ -209,7 +209,10 @@ fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
             4u32.into(),
             1,
         )),
-        Box::new(quantity.into()),
+        Box::new(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            quantity,
+        )),
     );
     for retained in [
         ResourceFact::own_composite("frame".into(), Vec::new()),

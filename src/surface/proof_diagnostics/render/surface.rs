@@ -5266,7 +5266,8 @@ mod resource_tests {
         let mut labels = MemoryStateLabels::default();
         labels.source_name(Variable(987551), "left_model".into());
         labels.source_name(Variable(987552), "right_model".into());
-        let left = ResourceFact::own_quantity(resource(987551), OldMachineTerm::constant(2));
+        let left =
+            ResourceFact::own_quantity(resource(987551), crate::kernel::StoredMachineTerm::from(2));
         let right = ResourceFact::View(resource(987552));
         assert_eq!(
             source_resource_fact(&left, &mut labels),

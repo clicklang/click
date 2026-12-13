@@ -675,7 +675,7 @@ mod tests {
         let assumptions = PureFactContext::new();
         let child = ResourceFact::Own(
             fact("list", 1).resource().clone(),
-            Box::new(OldMachineTerm::constant(0).into()),
+            Box::new(crate::kernel::StoredMachineTerm::from(0)),
         );
         let opening = state
             .resources()

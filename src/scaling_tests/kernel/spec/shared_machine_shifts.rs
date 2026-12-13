@@ -44,12 +44,18 @@ fn check_c_shift_prefix_scaling(
         let _session = VerificationSession::enter();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
-        let SpecValue::Shared(mut left) = input(a, &OldMachineTerm::var(Variable(995476)), true)
-        else {
+        let SpecValue::Shared(mut left) = input(
+            a,
+            &crate::kernel::test_terms::int32_var(Variable(995476)),
+            true,
+        ) else {
             panic!()
         };
-        let SpecValue::Shared(mut count) = input(b, &OldMachineTerm::var(Variable(995477)), true)
-        else {
+        let SpecValue::Shared(mut count) = input(
+            b,
+            &crate::kernel::test_terms::int32_var(Variable(995477)),
+            true,
+        ) else {
             panic!()
         };
         let one = KernelTermImport::default().machine(
@@ -127,10 +133,14 @@ fn rust_shift_chains_keep_original_formats_without_exports() {
             let mut previous = None;
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
-                let mut root = input(format, &OldMachineTerm::var(Variable(995493)), true);
+                let mut root = input(
+                    format,
+                    &crate::kernel::test_terms::int32_var(Variable(995493)),
+                    true,
+                );
                 let count = input(
                     MachineIntegerType::UInt64,
-                    &OldMachineTerm::var(Variable(995494)),
+                    &crate::kernel::test_terms::int32_var(Variable(995494)),
                     true,
                 );
                 let exports = KernelTermExport::machine_export_count();

@@ -180,7 +180,7 @@ fn a_loadability_fact_quotes_its_point_state_under_stacked_views() {
                 top.memory(),
                 top.memory_point(),
                 base.clone(),
-                OldMachineTerm::constant(4).into(),
+                crate::kernel::StoredMachineTerm::from(4),
                 false,
             )
         });

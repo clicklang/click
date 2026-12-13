@@ -13013,8 +13013,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Some(argument) = argument else {
                         continue;
                     };
-                    let instantiated =
-                        substitute_int32_variable_in_proposition(body, **var, value.clone());
+                    let instantiated = substitute_int32_variable_in_proposition(
+                        body,
+                        **var,
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            value.clone(),
+                        ),
+                    );
                     let mut guard_facts = Vec::new();
                     let mut current = &instantiated;
                     let mut guards_available = true;
