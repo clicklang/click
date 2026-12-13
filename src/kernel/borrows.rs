@@ -2535,11 +2535,16 @@ impl CheckedBorrowCallEvidenceSequence {
         &self,
         prefix: &CheckedBorrowCallEvidenceSequence,
     ) -> Option<CheckedBorrowCallEvidenceSequence> {
+        // Concatenation reuses the suffix when the prefix is empty. In that
+        // case the suffix can have its own empty root, with no calls to match.
+        if prefix.is_empty() {
+            return Some(self.clone());
+        }
         if self.len < prefix.len {
             return None;
         }
         if self.len == prefix.len {
-            return (self.len == 0 || Arc::ptr_eq(&self.node, &prefix.node))
+            return Arc::ptr_eq(&self.node, &prefix.node)
                 .then(empty_checked_borrow_evidence_sequence);
         }
         let mut node = self.node.clone();
