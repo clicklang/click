@@ -4485,8 +4485,8 @@ mod unsigned_signed_range_tests {
     #[test]
     fn unsigned_small_bound_decision_uses_the_typed_signed_reading() {
         use crate::kernel::test_terms::{
-            conditions, int32_literal, int32_operand_root, int32_var, machine_cast,
-            machine_literal, machine_variable, view,
+            int32_literal, int32_operand_root, int32_var, machine_cast, machine_literal,
+            machine_variable, root_condition as conditions, view,
         };
         for converted_source in [false, true] {
             let unsigned = if converted_source {

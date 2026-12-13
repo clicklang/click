@@ -1,7 +1,7 @@
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::test_terms::{
-    conditions, int32_literal, int32_operand_root, int32_var, machine_literal, machine_variable,
-    view,
+    int32_literal, int32_operand_root, int32_var, machine_literal, machine_variable,
+    root_condition as conditions, view,
 };
 use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
 

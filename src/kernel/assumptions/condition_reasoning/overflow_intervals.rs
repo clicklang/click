@@ -2407,7 +2407,7 @@ mod shared_overflow_query_tests {
     #[test]
     fn exact_signed_add_overflow_keeps_direct_sources_and_requires_both_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        use crate::kernel::test_terms::{conditions, int32_var};
+        use crate::kernel::test_terms::{int32_var, root_condition as conditions};
         let atom = conditions::overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,

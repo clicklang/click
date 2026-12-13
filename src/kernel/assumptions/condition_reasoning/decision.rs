@@ -4331,7 +4331,9 @@ mod shared_equality_dispatch_tests {
                         (product.clone(), z.clone(), Some(case != 10))
                     }
                     13 => {
-                        use crate::kernel::test_terms::{conditions, int32_literal};
+                        use crate::kernel::test_terms::{
+                            int32_literal, root_condition as conditions,
+                        };
                         // Signed facts on `x`: 3 <= x <= 5, x != 3, x != 4.
                         let signed = |relation, bound| {
                             conditions::compare(
@@ -4388,7 +4390,7 @@ mod shared_equality_dispatch_tests {
                 }
                 assert_eq!(actual, expected, "shared {ty:?}, case {case}");
                 // The machine comparison over the same roots decides alike.
-                let machine = crate::kernel::test_terms::conditions::compare(
+                let machine = crate::kernel::test_terms::root_condition::compare(
                     ty,
                     CompareRelation::Equal,
                     &left,
@@ -4463,7 +4465,7 @@ mod intrinsic_context_tests {
     #[test]
     fn intrinsic_queries_never_inherit_context_hypotheses() {
         let _session = crate::kernel::VerificationSession::enter();
-        use crate::kernel::test_terms::{conditions, int32_var};
+        use crate::kernel::test_terms::{int32_var, root_condition as conditions};
         let goal =
             conditions::int32_equal(int32_var(Variable(986001)), int32_var(Variable(986002)));
         for truth in [true, false] {
@@ -4694,7 +4696,9 @@ mod shared_offset_evidence_tests {
     #[test]
     fn shared_offset_evidence_preserves_its_sources() {
         let _session = crate::kernel::VerificationSession::enter();
-        use crate::kernel::test_terms::{conditions, int32_add, int32_literal, int32_var};
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_var, root_condition as conditions,
+        };
         let x = int32_var(Variable(1008100));
         let y = int32_var(Variable(1008101));
         let z = int32_var(Variable(1008102));
@@ -4957,7 +4961,9 @@ mod recovered_word_cast_tests {
 mod promotion_operand_tests {
     use super::*;
     use crate::kernel::KernelTermExport;
-    use crate::kernel::test_terms::{conditions, machine_cast, machine_literal, machine_variable};
+    use crate::kernel::test_terms::{
+        machine_cast, machine_literal, machine_variable, root_condition as conditions,
+    };
     use CompareRelation::{Equal, GreaterEqual, GreaterThan, LessEqual, LessThan};
     use MachineIntegerType as Ty;
 
