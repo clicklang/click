@@ -733,7 +733,7 @@ impl SelectedFacts<'_> {
                 ) || self.proves_condition_from_selected_facts(view, true)
                 {
                     Some(true)
-                } else if bitvector_same_base_nonzero_const_offset(left, right) {
+                } else if bitvector_same_base_nonzero_const_offset(V::Old(left), V::Old(right)) {
                     Some(false)
                 } else {
                     None
