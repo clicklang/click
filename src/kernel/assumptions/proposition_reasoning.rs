@@ -2559,16 +2559,18 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality(evidence) = evidence
         {
+            let Proposition::ConditionIs(condition, true) = proposition else {
+                return false;
+            };
             let Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-                true,
-            )) = proposition.written_machine_comparison()
+            )) = condition.producer_view().comparison()
             else {
                 return false;
             };
-            return evidence.checks(left, right, self);
+            return evidence.checks_views(left, right, self);
         }
         if let AtomicPropositionDerivationEvidence::Int32LeAndNotLtImpliesEquality(evidence) =
             evidence

@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::{IntegerFoldNode, IntegerNode};
 
 #[cfg(test)]
@@ -826,26 +825,6 @@ pub(in crate::kernel) fn bitvector_equality_after_additive_cancellation(
     None
 }
 
-/// The addends of a sum of the 32-bit `format`, and the sum of its
-/// constants; a sum of the other format is an addend of its own.
-pub(in crate::kernel) fn collect_bitvector_add_terms(
-    format: crate::kernel::MachineIntegerType,
-    term: &OldMachineTerm,
-    terms: &mut Vec<OldMachineTerm>,
-    constant: &mut u32,
-) {
-    match term {
-        binary_term!(Bits32 @ found, Add, left, right) if *found == format => {
-            collect_bitvector_add_terms(format, left, terms, constant);
-            collect_bitvector_add_terms(format, right, terms, constant);
-        }
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            *constant = constant.wrapping_add(constant_u32(*value));
-        }
-        term => terms.push(term.clone()),
-    }
-}
-
 struct CountFoldParts<'a> {
     start: MachineOperandView<'a>,
     end: MachineOperandView<'a>,
@@ -1398,52 +1377,7 @@ fn integer_fold_endpoint_terms_proven_equal(
         || integer_affine_forms_equal(left.as_ref(), right.as_ref())
 }
 
-/// Flatten `term` into signed atoms and a wrapping 32-bit constant.
-///
-/// Only `Add`, `Subtract`, and `Constant` are interpreted; every other node,
-/// including the 64-bit constants and arithmetic that share this arena, is an
-/// opaque atom. The walk visits each node of `term` once.
-#[cfg(test)]
-fn collect_bitvector_affine_atoms(
-    term: &OldMachineTerm,
-    positive: bool,
-    atoms: &mut Vec<(bool, OldMachineTerm)>,
-    constant: &mut u32,
-) {
-    match term {
-        binary_term!(Int32, Add, left, right) => {
-            collect_bitvector_affine_atoms(left, positive, atoms, constant);
-            collect_bitvector_affine_atoms(right, positive, atoms, constant);
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            collect_bitvector_affine_atoms(left, positive, atoms, constant);
-            collect_bitvector_affine_atoms(right, !positive, atoms, constant);
-        }
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            *constant = if positive {
-                constant.wrapping_add(constant_u32(*value))
-            } else {
-                constant.wrapping_sub(constant_u32(*value))
-            };
-        }
-        term => atoms.push((positive, term.clone())),
-    }
-}
-
-#[cfg(test)]
-fn bitvector_affine_forms_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let mut left_atoms = Vec::new();
-    let mut left_constant = 0u32;
-    collect_bitvector_affine_atoms(left, true, &mut left_atoms, &mut left_constant);
-
-    let mut right_atoms = Vec::new();
-    let mut right_constant = 0u32;
-    collect_bitvector_affine_atoms(right, true, &mut right_atoms, &mut right_constant);
-
-    left_constant == right_constant && affine_atom_multisets_equal(left_atoms, right_atoms)
-}
-
-/// The Integer counterpart of [`collect_bitvector_affine_atoms`]; `Negate`
+/// Signed atoms of an Integer term with an exact constant; `Negate`
 /// flips the sign of its whole operand and the constant is exact.
 fn collect_integer_affine_atoms(
     term: &IntegerTerm,
@@ -1678,14 +1612,11 @@ mod retained_fold_endpoint_tests {
         VerificationSession,
     };
 
-    fn raw(op: Op, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::written_binary(MachineIntegerType::Int32, op, left, right)
+    fn raw(op: Op, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        crate::kernel::test_terms::binary(MachineIntegerType::Int32, op, left, right)
     }
-    fn retained(format: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, term)
-            .unwrap();
-        let result = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+    fn retained(format: MachineIntegerType, root: &KernelTerm) -> SharedMachineIntegerTerm {
+        let result = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         assert!(!result.has_boxed_operand());
         result
     }
@@ -1693,10 +1624,12 @@ mod retained_fold_endpoint_tests {
     #[test]
     fn shared_fold_affine_matching_preserves_the_native_multiset_rule() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(999001));
-        let y = OldMachineTerm::var(Variable(999002));
-        let one = OldMachineTerm::constant(1);
+        let x = crate::kernel::test_terms::int32_var(Variable(999001));
+        let y = crate::kernel::test_terms::int32_var(Variable(999002));
+        let one = crate::kernel::test_terms::int32_literal(1);
         let sum = raw(Op::Add, x.clone(), y.clone());
+        // Signed atoms compare as multisets, with the wrapping constant;
+        // only constants fold.
         let cases = [
             (
                 raw(
@@ -1705,22 +1638,25 @@ mod retained_fold_endpoint_tests {
                     one.clone(),
                 ),
                 x.clone(),
+                true,
             ),
-            (sum.clone(), raw(Op::Add, y.clone(), x.clone())),
-            (raw(Op::Subtract, sum.clone(), y.clone()), x.clone()),
-            (raw(Op::Add, sum.clone(), one.clone()), sum.clone()),
+            (sum.clone(), raw(Op::Add, y.clone(), x.clone()), true),
+            // Opposite atoms are not cancelled: `(x + y) - y` keeps `+y` and `-y`.
+            (raw(Op::Subtract, sum.clone(), y.clone()), x.clone(), false),
+            (raw(Op::Add, sum.clone(), one.clone()), sum.clone(), false),
             (
                 raw(Op::Add, sum.clone(), sum.clone()),
                 raw(Op::Add, sum.clone(), x.clone()),
+                false,
             ),
         ];
-        for (left, right) in cases {
+        for (left, right, expected) in cases {
             let a = retained(MachineIntegerType::Int32, &left);
             let b = retained(MachineIntegerType::Int32, &right);
             let exports = KernelTermExport::machine_export_count();
             let actual = retained_fold_affine_form(a.operand_view())
                 == retained_fold_affine_form(b.operand_view());
-            assert_eq!(actual, bitvector_affine_forms_equal(&left, &right));
+            assert_eq!(actual, expected, "{left:?} = {right:?}");
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -1744,21 +1680,11 @@ mod retained_fold_endpoint_tests {
             )
             .unwrap();
             assert!(!left.has_boxed_operand() && !right.has_boxed_operand());
-            let native = |variable| {
-                OldMachineTerm::written_binary(
-                    format,
-                    Op::Add,
-                    OldMachineTerm::var(variable),
-                    OldMachineTerm::var(variable),
-                )
-            };
-            let source = StoredConditionTerm::machine_compare(
+            let source = crate::kernel::test_terms::conditions::compare(
                 format,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&native(Variable(999102))),
-                    crate::kernel::MachineOperandView::Old(&native(Variable(999101))),
-                ],
+                right.shared_operand().expect("shared sum"),
+                left.shared_operand().expect("shared sum"),
             );
             let empty = PureFactContext::new();
             let cold_exports = KernelTermExport::machine_export_count();
