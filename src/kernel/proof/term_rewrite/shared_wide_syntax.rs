@@ -267,13 +267,16 @@ mod tests {
                     for right in &inputs {
                         let native = binary(op, left.clone(), right.clone());
                         let root = imported(format, native.clone());
-                        let expected = context.simplify_bitvector_under_assumptions(&native);
+                        let expected = context.simplify_machine_operand_under_assumptions(
+                            MachineOperandView::Shared(&root),
+                            format,
+                        );
                         let exports = KernelTermExport::machine_export_count();
                         let actual = TermRewrite::checking_wide_syntax(&root);
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                         assert_eq!(
-                            actual,
-                            imported(format, expected),
+                            Some(&actual),
+                            expected.shared_operand(),
                             "{format:?} {op:?}: {left:?}, {right:?}"
                         );
                         // A checking reading never replaces the written term.
@@ -363,12 +366,15 @@ mod tests {
                     let native =
                         OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, value);
                     let root = imported(observed, native.clone());
-                    let expected =
-                        PureFactContext::new().simplify_bitvector_under_assumptions(&native);
+                    let expected = PureFactContext::new()
+                        .simplify_machine_operand_under_assumptions(
+                            MachineOperandView::Shared(&root),
+                            observed,
+                        );
                     let exports = KernelTermExport::machine_export_count();
                     assert_eq!(
-                        TermRewrite::checking_wide_syntax(&root),
-                        imported(observed, expected)
+                        Some(&TermRewrite::checking_wide_syntax(&root)),
+                        expected.shared_operand()
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }

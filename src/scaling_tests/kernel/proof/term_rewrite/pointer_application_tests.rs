@@ -244,7 +244,8 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
         }
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut rewrite = TermRewrite::for_bits(&word, &replacement);
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             output
@@ -300,12 +301,14 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
             })
             .collect::<Vec<_>>();
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         costs.push(work);
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            TermRewrite::for_bits(&word_root, &replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         repeated_costs.push(work);
