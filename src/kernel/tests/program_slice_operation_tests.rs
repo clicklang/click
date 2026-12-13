@@ -81,7 +81,9 @@ fn a_constructed_slice_has_its_parts_as_components() {
     };
     assert_eq!(
         slice,
-        thin(975_000).with_element_count(old_word(&count(975_001)))
+        thin(975_000).with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
+            &count(975_001)
+        )))
     );
     assert_eq!(
         evaluated_value(&ProgramExpression::SliceLength(Box::new(built.clone()))),
@@ -232,7 +234,9 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
 fn a_slice_data_pointer_steps_by_its_element() {
     let _session = VerificationSession::enter();
     let data = thin_of(975_030, ProgramType::UInt32Pointer);
-    let slice = data.clone().with_element_count(old_word(&count(975_031)));
+    let slice = data
+        .clone()
+        .with_element_count(crate::kernel::MachineOperandView::Shared(&count(975_031)));
     let one = value(crate::kernel::test_terms::int32_literal_value(1));
     let through_slice = ProgramExpression::Add(
         Box::new(ProgramExpression::SliceData(pointer(&slice))),

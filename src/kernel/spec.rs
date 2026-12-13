@@ -4822,7 +4822,14 @@ fn sequence_member_wide_pointer_equality(
             .node()
             .program_type
             .pointer_types_compatible(right.node().program_type)
-        || (left.element_count_operand().is_none() && right.element_count_operand().is_none())
+        || (left
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .is_none()
+            && right
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .is_none())
     {
         return None;
     }

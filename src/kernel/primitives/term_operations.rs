@@ -6215,8 +6215,9 @@ mod integer_equality_citation_tests {
         let addresses = [Variable(709421), Variable(709422)].map(Address::symbolic);
         let offsets = [Variable(709423), Variable(709424)].map(AddressOffset::variable);
         let pointers = [3, 7].map(|count| {
-            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
-                .with_element_count(OldMachineTerm::uint64_constant(count))
+            Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer).with_element_count(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(count)),
+            )
         });
         let roots = |i: usize, j: usize| {
             [

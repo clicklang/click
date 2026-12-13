@@ -987,7 +987,9 @@ mod pointer_view_tests {
                 AddressBase::Symbolic(Variable(1_099_402)),
                 AddressOffset::constant(8),
             )),
-            plain.with_element_count(OldMachineTerm::var(Variable(1_099_403))),
+            plain.with_element_count(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(1_099_403)),
+            )),
         ]
     }
 

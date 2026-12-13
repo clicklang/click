@@ -66,7 +66,12 @@ fn a_slice_named_by_a_variable_names_its_count() {
     assert_eq!(thin.address(), &Address::symbolic(variable));
     assert_eq!(thin.program_type(), ProgramType::UInt8Pointer);
     assert_eq!(
-        slice.shared().element_count_operand().unwrap().variable(),
+        slice
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&variable.element_count())
     );
 
@@ -74,7 +79,12 @@ fn a_slice_named_by_a_variable_names_its_count() {
     let string = named_slice(text, Variable(964_011));
     assert_eq!(string.program_type(), text);
     assert_eq!(
-        string.shared().element_count_operand().unwrap().variable(),
+        string
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(964_011).element_count())
     );
 
@@ -98,7 +108,9 @@ fn slice_returning_calls_name_their_counts() {
                 Address::symbolic(Variable(964_020)),
                 ProgramType::UInt8Pointer,
             )
-            .with_element_count(old_word(&int32_var(Variable(964_021)))),
+            .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
+                &int32_var(Variable(964_021)),
+            ))),
         ))),
     )
     .with_contract(Vec::new(), Vec::new(), Vec::new(), Vec::new(), true);
@@ -116,7 +128,9 @@ fn slice_returning_calls_name_their_counts() {
     let initial = |id: u64| {
         ProgramValue::Pointer(
             Pointer::new(Address::symbolic(Variable(id)), ProgramType::UInt8Pointer)
-                .with_element_count(old_word(&int32_var(Variable(id + 1)))),
+                .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
+                    &int32_var(Variable(id + 1)),
+                ))),
         )
     };
     let statement = program_seq(
@@ -162,7 +176,12 @@ fn slice_returning_calls_name_their_counts() {
             panic!("a call result is named by its variable: {result:?}");
         };
         assert_eq!(
-            result.shared().element_count_operand().unwrap().variable(),
+            result
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
+                .unwrap()
+                .variable(),
             Some(&variable.element_count())
         );
     }

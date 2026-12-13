@@ -14,7 +14,7 @@ fn thin(id: u64) -> Pointer {
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {
-    thin(pointer).with_element_count(old_word(&count(length)))
+    thin(pointer).with_element_count(crate::kernel::MachineOperandView::Shared(&count(length)))
 }
 
 fn bytes() -> ProgramType {
@@ -74,7 +74,7 @@ fn a_wide_pointer_has_its_slice_pointer_type() {
         Address::symbolic(Variable(960_003)),
         ProgramType::ParameterPointer(parameter),
     )
-    .with_element_count(old_word(&count(960_004)));
+    .with_element_count(crate::kernel::MachineOperandView::Shared(&count(960_004)));
     assert_eq!(
         generic.program_type(),
         ProgramType::SlicePointer(SliceElement::Parameter(parameter))
@@ -131,7 +131,7 @@ fn only_an_element_pointer_widens() {
         Address::symbolic(Variable(960_014)),
         ProgramType::VoidPointer,
     )
-    .with_element_count(old_word(&count(960_015)));
+    .with_element_count(crate::kernel::MachineOperandView::Shared(&count(960_015)));
 }
 
 /// A cast between slice pointer types keeps the count, as Rust's `as`
@@ -300,10 +300,10 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_eq!(equal_counts.decide(&equality), Some(true));
     // Equal addresses in one provenance leave a slice equality open until
     // the counts are equal too.
-    let u = thin(960_043).with_element_count(old_word(&count(n)));
+    let u = thin(960_043).with_element_count(crate::kernel::MachineOperandView::Shared(&count(n)));
     let v = thin(960_043)
         .with_address(Address::symbolic(Variable(960_044)))
-        .with_element_count(old_word(&count(m)));
+        .with_element_count(crate::kernel::MachineOperandView::Shared(&count(m)));
     let addresses = empty.clone().assume_condition_field(
         StoredConditionTerm::address_equal(&u.address().clone(), &v.address().clone()),
         true,
@@ -323,7 +323,12 @@ fn substitution_keeps_a_slice_type() {
     let text = wide(960_050, 960_051).with_type(ProgramType::SlicePointer(SliceElement::Str));
     let mapped = text.map_pointers(Address::clone, |_| old_word(&count(960_052)));
     assert_eq!(
-        mapped.shared().element_count_operand().unwrap().variable(),
+        mapped
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(960_052))
     );
     assert_eq!(mapped.program_type(), text.program_type());
@@ -334,7 +339,12 @@ fn substitution_keeps_a_slice_type() {
         )
         .unwrap();
     assert_eq!(
-        mapped.shared().element_count_operand().unwrap().variable(),
+        mapped
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+            .unwrap()
+            .variable(),
         Some(&Variable(960_053))
     );
     assert_eq!(mapped.program_type(), text.program_type());
@@ -350,7 +360,7 @@ fn an_allocation_rebase_keeps_a_slice_count() {
     let base = Address::symbolic(Variable(960_060));
     let resolved = Address::new("heap:resolved-slice".into(), AddressOffset::constant(0));
     let s = Pointer::new(base.clone(), ProgramType::UInt8Pointer)
-        .with_element_count(old_word(&count(960_061)));
+        .with_element_count(crate::kernel::MachineOperandView::Shared(&count(960_061)));
     let rebased = crate::kernel::eval::rebase_resolved_allocation(&s, &base, &resolved);
     assert_eq!(rebased.address(), &resolved);
     assert_eq!(rebased.len(), s.len());

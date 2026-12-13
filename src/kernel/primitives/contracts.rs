@@ -3017,7 +3017,11 @@ impl MemoryRange {
             })
     }
 
-    pub fn new(base: Address, start: MachineOperandView<'_>, end: MachineOperandView<'_>) -> Self {
+    pub(crate) fn new(
+        base: Address,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
+    ) -> Self {
         Self::new_with_element_width(base, start, end, 4)
     }
 

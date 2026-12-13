@@ -115,7 +115,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     };
     assert_eq!(pointer.as_ptr().export().unwrap(), data);
     assert!(matches!(
-        pointer.element_count_operand(), Some(MachineOperandView::Shared(root)) if root == &count
+        pointer.element_count_root().map(crate::kernel::MachineOperandView::Shared), Some(MachineOperandView::Shared(root)) if root == &count
     ));
 
     let project = || Box::new(SpecExpression::value(slice.clone()));
@@ -234,8 +234,11 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     .unwrap() else {
         panic!("captured bounded slice")
     };
-    let Some(crate::kernel::MachineOperandView::Shared(actual_count)) =
-        bounded.pointer_payload().unwrap().element_count_operand()
+    let Some(crate::kernel::MachineOperandView::Shared(actual_count)) = bounded
+        .pointer_payload()
+        .unwrap()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
     else {
         panic!("captured count")
     };

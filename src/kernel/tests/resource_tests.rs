@@ -4649,7 +4649,7 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
     );
     let projected = ResourceFact::view_memory(MemoryRange::new(
         Address::new("loaded-address-data".into(), AddressOffset::constant(0)),
-        crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(0))),
+        crate::kernel::MachineOperandView::Shared(&int32_literal(0)),
         crate::kernel::MachineOperandView::Old(
             &// Keep the load nested in the bound expression, as it is after
         // lowering an indexed composite member rather than a hand-written

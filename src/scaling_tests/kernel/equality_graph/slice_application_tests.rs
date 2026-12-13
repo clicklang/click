@@ -22,7 +22,8 @@ fn slice_application_counts_ignore_unrelated_applications() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let length = application
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .expect("a slice has a count");
             assert_eq!(
                 length.counted_application(),

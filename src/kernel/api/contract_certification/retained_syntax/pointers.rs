@@ -166,7 +166,10 @@ impl<'a> Value<'a> {
     }
     fn count(self) -> Option<Operand<'a>> {
         match self {
-            Self::Native(value) => value.shared().element_count_operand(),
+            Self::Native(value) => value
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
             Self::Shared(value) => value.len().map(Operand::Shared),
         }
     }

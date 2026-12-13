@@ -64,7 +64,11 @@ fn a_slice_application_names_both_components() {
         shared.shared().map(KernelTerm::node),
         Some(KernelTermNode::PointerCall { .. })
     ));
-    let Some(MachineOperandView::Shared(root)) = slice.shared().element_count_operand() else {
+    let Some(MachineOperandView::Shared(root)) = slice
+        .shared()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
+    else {
         panic!("typed slice count");
     };
     let KernelTermNode::ApplicationCount(count) = root.node() else {
@@ -236,7 +240,10 @@ fn rewriting_a_count_rewrites_its_application() {
             .expect("data and count keep the rewritten producer");
         assert_eq!(producer.arguments(), application(target_id).arguments());
         assert!(matches!(
-            value.shared().element_count_operand(),
+            value
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
             Some(MachineOperandView::Shared(_))
         ));
     }

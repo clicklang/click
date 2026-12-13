@@ -4733,7 +4733,7 @@ fn subobject_pointer(offset: i64, start: i64, width: u32) -> Pointer {
     )
     .with_bounds(Some(SubobjectBounds::new(
         Address::new("pair".into(), AddressOffset::constant(start)),
-        crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(width))),
+        crate::kernel::MachineOperandView::Shared(&int32_literal(width)),
     )))
 }
 
@@ -4821,7 +4821,7 @@ fn substitution_maps_the_bounds_start_with_the_address() {
         Pointer::new(address(4), ProgramType::Int32Pointer).with_bounds(Some(
             SubobjectBounds::new(
                 address(0),
-                crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(4))),
+                crate::kernel::MachineOperandView::Shared(&int32_literal(4)),
             ),
         )),
     );
@@ -4838,7 +4838,7 @@ fn substitution_maps_the_bounds_start_with_the_address() {
         substituted.bounds(),
         Some(&SubobjectBounds::new(
             expected(0),
-            crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(4)))
+            crate::kernel::MachineOperandView::Shared(&int32_literal(4))
         ))
     );
 }

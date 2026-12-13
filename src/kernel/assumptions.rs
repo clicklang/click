@@ -4924,8 +4924,13 @@ impl PureFactContext {
             return true;
         }
         match (
-            left.shared().element_count_operand(),
-            right.shared().element_count_operand(),
+            left.shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
+            right
+                .shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared),
         ) {
             (Some(left), Some(right)) => self.equality_graph.are_uint64_equal(left, right),
             _ => false,

@@ -59,7 +59,10 @@ pub(super) fn raise_slice(
             string,
         ));
     }
-    let count = slice.shared().element_count_operand()?;
+    let count = slice
+        .shared()
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)?;
     let thin = slice.as_ptr();
     if let Some(Named {
         slice: named,
@@ -280,7 +283,8 @@ fn slice_local_holding(
             };
             (held
                 .shared()
-                .element_count_operand()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)
                 .and_then(|word| word.written_input_view().variable())
                 == Some(&count)
                 && matches!(held.address().offset.view(), OffsetView::Constant(0))
@@ -351,7 +355,8 @@ fn slice_parameter_counted<'a>(
                 (Some(_), None) | (None, Some(_)) => false,
                 (None, None) => value
                     .shared()
-                    .element_count_operand()
+                    .element_count_root()
+                    .map(crate::kernel::MachineOperandView::Shared)
                     .is_some_and(|held| held.written_input_view().same_predicate_operand(count)),
             };
             same.then_some((parameter, argument))

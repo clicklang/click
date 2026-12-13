@@ -121,7 +121,9 @@ fn instantiating_a_slice_binder_takes_the_value_count() {
         Address::symbolic(Variable(966_022)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(old_word(&int32_var(Variable(966_023))));
+    .with_element_count(crate::kernel::MachineOperandView::Old(&old_word(
+        &int32_var(Variable(966_023)),
+    )));
     let instantiated =
         crate::kernel::substitute_pointer_value_in_proposition(body, *var, &value).unwrap();
     assert_eq!(instantiated, body_over(&value, other));

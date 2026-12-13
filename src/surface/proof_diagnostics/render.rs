@@ -331,7 +331,8 @@ impl MemoryStateLabels {
                 // the slice (`design/rust-slice-values.md`, step 3b).
                 if let Some(counted) = pointer
                     .shared()
-                    .element_count_operand()
+                    .element_count_root()
+                    .map(crate::kernel::MachineOperandView::Shared)
                     .and_then(|count| count.written_input_view().variable())
                     && let Some(slice) = counted.counted_slice()
                 {
@@ -1005,7 +1006,8 @@ impl MemoryStateLabels {
     ) {
         let Some(count) = slice
             .shared()
-            .element_count_operand()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
             .and_then(|count| count.written_input_view().variable())
         else {
             return;
@@ -3052,7 +3054,11 @@ impl Renderer<'_> {
     }
 
     fn pointer_value(&mut self, value: &crate::kernel::Pointer) {
-        match value.shared().element_count_operand() {
+        match value
+            .shared()
+            .element_count_root()
+            .map(crate::kernel::MachineOperandView::Shared)
+        {
             Some(count) => {
                 self.push("slice::from_raw_parts(");
                 self.pointer(value.address());

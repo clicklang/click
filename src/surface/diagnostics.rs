@@ -11107,7 +11107,9 @@ mod wide_pointer_description_tests {
                 Address::symbolic(Variable(pointer)),
                 crate::kernel::ProgramType::UInt8Pointer,
             )
-            .with_element_count(OldMachineTerm::var(Variable(length)))
+            .with_element_count(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(length)),
+            ))
         };
         let (s, t) = (slice(985_500, 985_501), slice(985_502, 985_503));
         let described = describe_condition_with_context(

@@ -2797,7 +2797,11 @@ fn slice_from_raw_parts(
     let Some(pointer) = data.shared_pointer() else {
         return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
     };
-    if pointer.element_count_operand().is_some() {
+    if pointer
+        .element_count_root()
+        .map(crate::kernel::MachineOperandView::Shared)
+        .is_some()
+    {
         return ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
             operation: "`slice::from_raw_parts`",
         });

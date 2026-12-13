@@ -721,13 +721,8 @@ impl TermClasses {
         // holds the thin remainder.
         let count = pointer
             .shared()
-            .element_count_operand()
-            .map(|view| match view {
-                crate::kernel::MachineOperandView::Shared(root) => {
-                    self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64)
-                }
-                crate::kernel::MachineOperandView::Old(count) => self.intern_uint64(count),
-            });
+            .element_count_root()
+            .map(|root| self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64));
         let metadata = pointer
             .as_ptr()
             .with_address(crate::kernel::Address::null())
@@ -2544,8 +2539,12 @@ impl TermClasses {
         b: &crate::kernel::Pointer,
     ) -> Option<(u64, u64)> {
         let counts = [
-            a.shared().element_count_operand()?,
-            b.shared().element_count_operand()?,
+            a.shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)?,
+            b.shared()
+                .element_count_root()
+                .map(crate::kernel::MachineOperandView::Shared)?,
         ];
         let [left, right] = self.machine_classes(W::Bits64, counts);
         Some((left, right))

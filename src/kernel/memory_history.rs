@@ -10823,7 +10823,9 @@ mod common_boolean_transport_tests {
             Address::symbolic(Variable(972_021)),
             ProgramType::UInt8Pointer,
         )
-        .with_element_count(OldMachineTerm::var(Variable(972_022)));
+        .with_element_count(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::var(Variable(972_022)),
+        ));
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         let framed = transport_framed_atomic_pointer_value(&slice, &after, None).unwrap();

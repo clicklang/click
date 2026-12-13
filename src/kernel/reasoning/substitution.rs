@@ -2346,7 +2346,9 @@ mod resource_frame_substitution_tests {
                             Address::symbolic(provenance),
                             crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
                         )))
-                        .with_element_count(OldMachineTerm::var(count))
+                        .with_element_count(crate::kernel::MachineOperandView::Old(
+                            &OldMachineTerm::var(count),
+                        ))
                 });
                 assert_eq!(pointers[0].address(), pointers[1].address());
                 let [a, b] = &pointers;
@@ -12528,11 +12530,12 @@ fn pointer_condition_freshness_reads_offsets_and_slice_counts() {
     };
     let offset = AddressOffset::scaled_int32_node(fold(51), 4);
     let address = Address::symbolic(Variable(56)).with_offset(offset.clone());
-    let pointer =
-        Pointer::new(address.clone(), ProgramType::Int32Pointer).with_element_count(fold(53));
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+        .with_element_count(crate::kernel::MachineOperandView::Old(&fold(53)));
     let null = Address::null();
-    let empty = Pointer::new(null.clone(), ProgramType::Int32Pointer)
-        .with_element_count(OldMachineTerm::uint64_constant(0));
+    let empty = Pointer::new(null.clone(), ProgramType::Int32Pointer).with_element_count(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+    );
     for (condition, expected) in [
         (
             StoredConditionTerm::written_pointer_equal(&pointer, &empty),
@@ -12868,7 +12871,9 @@ mod scalar_producer_bound_variable_tests {
                 AddressBase::Symbolic(Variable(1_099_502)),
                 AddressOffset::constant(8),
             )),
-            plain.with_element_count(OldMachineTerm::var(Variable(1_099_503))),
+            plain.with_element_count(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(1_099_503)),
+            )),
         ];
         let fields = crate::kernel::ResourceFieldValues::from_minted(
             pointers
