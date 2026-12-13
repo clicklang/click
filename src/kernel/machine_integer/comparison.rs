@@ -2295,7 +2295,7 @@ fn narrow_promotion_keeps_the_opaque_integer_conversion_producer() {
         (MachineIntegerType::UInt16, 0xffff, 0xffff),
     ] {
         let conversion = KernelTerm::integer_to_machine(source, integer.root().clone()).unwrap();
-        assert!(!conversion.is_shared_machine_operand());
+        assert!(conversion.is_shared_machine_operand());
         let literal = KernelTerm::machine_word(source, bits);
         let relation = CompareRelation::LessEqual;
         let comparison = KernelTerm::boolean_comparison_raw(

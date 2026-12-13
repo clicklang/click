@@ -232,7 +232,29 @@ impl KernelTermImport {
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
                     node.with_machine_observation_type(result)
                 }
-                KernelTermNode::Variable(name) if !crate::kernel::eval::is_load_variable(name) => {
+                KernelTermNode::Variable(name)
+                    if (mode == WrittenOperatorImport::Machine && self.exact_field_inputs)
+                        || !crate::kernel::eval::is_load_variable(name) =>
+                {
+                    node.with_machine_observation_type(result)
+                }
+                // An exact field already owns the typed producer. Exporting
+                // and importing it can replace a selected read's declaration.
+                // Numeric import still resolves names nested inside these nodes.
+                KernelTermNode::MachineCast { .. }
+                | KernelTermNode::BoolCast { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::FloatConvert { .. }
+                | KernelTermNode::If { .. }
+                | KernelTermNode::Match(_)
+                | KernelTermNode::Fold(_)
+                | KernelTermNode::Call { .. }
+                | KernelTermNode::MachineWordCall { .. }
+                | KernelTermNode::ApplicationCount(_)
+                | KernelTermNode::IntegerAddress { .. }
+                | KernelTermNode::MemoryLoad { .. }
+                    if mode == WrittenOperatorImport::Machine && self.exact_field_inputs =>
+                {
                     node.with_machine_observation_type(result)
                 }
                 // Arithmetic import refuses an address observation; refuse
@@ -347,6 +369,33 @@ mod tests {
                 Some((format, bits))
             );
         }
+    }
+
+    #[test]
+    fn exact_operator_import_keeps_the_read_and_cast_without_exporting_either() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let read = KernelTerm::scalar_read_descriptor(
+            format,
+            &ProgramPoint::starting_at(&SymbolicMemory::new()),
+            &Address::symbolic(Variable(1024923)),
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let cast = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Generic,
+            MachineIntegerType::UInt32,
+            format,
+            KernelTerm::machine_word(MachineIntegerType::UInt32, 7),
+        );
+        let root =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [read.clone(), cast]);
+        let word = root.written_operator().unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let imported = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        assert_eq!(imported, root);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(!read.has_cached_machine_leaf());
     }
 
     #[test]
