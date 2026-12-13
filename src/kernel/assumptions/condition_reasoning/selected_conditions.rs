@@ -491,7 +491,7 @@ mod memory_condition_match_tests {
                     CompareRelation::LessThan,
                     [V::Shared(&left), V::Shared(&right)],
                 ),
-                // TODO(M5-delete): offset canonicalization in eval/memory_loads.rs
+                // TODO(M5-delete): Y; offset canonicalization in eval/memory_loads.rs
                 // (`canonicalized_offset_index`) keys a root index's raw read and
                 // its named load variable apart, so this pair matches only as
                 // written words.
