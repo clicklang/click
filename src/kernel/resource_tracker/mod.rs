@@ -1067,7 +1067,7 @@ fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
         Term::Condition(condition) => {
             collect_condition_operand_reads(condition.producer_view(), reads)
         }
-        Term::Bitvector32(term) => collect_bitvector_reads(term.old_form(), reads),
+        Term::Bitvector32(term) => collect_operand_reads(term.operand_view(), reads),
         Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
         Term::PointerOffset(offset) => {
             collect_shared_offset_reads(offset.root(), reads);
@@ -1270,8 +1270,8 @@ fn collect_operand_reads(
             }
             crate::instrumentation::record_deterministic_work(1);
         }
-        if let Some(leaf) = view.read_source() {
-            collect_bitvector_reads(&leaf, reads);
+        if view.read_source().is_some() {
+            collect_scalar_read(view, reads);
         } else if let Some((condition, arms)) = view.conditional_view() {
             collect_condition_operand_reads(condition, reads);
             pending.extend(arms.into_iter().rev());
@@ -1434,25 +1434,28 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
     }
 }
 
+/// The cell a read leaf observes, at the point it reads.
+fn collect_scalar_read(leaf: crate::kernel::MachineOperandView<'_>, reads: &mut Vec<ResourceRead>) {
+    if let Some(read) = crate::kernel::eval::scalar_read_observation(leaf) {
+        let at = read.origin.unwrap_or(read.point);
+        let point = at
+            .point_for_read(&read.pointer, read.kind)
+            .unwrap_or_else(|| at.for_exact_read());
+        push_read(
+            reads,
+            OwnedResource::Cell {
+                pointer: read.pointer,
+                bytes: read.bytes.into(),
+            },
+            point,
+        );
+    }
+}
+
 fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>) {
     match term {
         OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_) => {
-            if let Some(read) = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(term),
-            ) {
-                let at = read.origin.unwrap_or(read.point);
-                let point = at
-                    .point_for_read(&read.pointer, read.kind)
-                    .unwrap_or_else(|| at.for_exact_read());
-                push_read(
-                    reads,
-                    OwnedResource::Cell {
-                        pointer: read.pointer,
-                        bytes: read.bytes.into(),
-                    },
-                    point,
-                );
-            }
+            collect_scalar_read(crate::kernel::MachineOperandView::Old(term), reads)
         }
         crate::kernel::binary_bitvector32_term!(left, right) => {
             collect_bitvector_reads(left, reads);
