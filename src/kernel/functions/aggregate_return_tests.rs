@@ -1376,7 +1376,10 @@ fn raw_object_footprint_does_not_resize_or_initialize_parent_storage() {
     let memory = SymbolicMemory::new()
         .with_block(at.base.clone(), 32)
         .with_uninitialized_object(at.offset_by_bytes(8), 8);
-    assert_eq!(memory.block_size(&at.base), Some(&32u32.into()));
+    assert_eq!(
+        memory.block_size(&at.base),
+        Some(&crate::kernel::AllocationSize::int32(32))
+    );
     assert!(memory.may_read_uninitialized_object(&at.offset_by_bytes(8), 8));
     assert!(!memory.may_read_uninitialized_object(&at, 8));
     assert!(!memory.may_read_uninitialized_object(&at.offset_by_bytes(16), 8));

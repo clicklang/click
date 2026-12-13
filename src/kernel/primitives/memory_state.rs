@@ -3687,14 +3687,6 @@ impl MemoryBlock {
         }
     }
 
-    /// The block's byte count. A comparison whose width matters reads it
-    /// through [`Self::allocation_size`].
-    // TODO(M5-delete): A/B — `block_size` callers in eval, functions, api and
-    // borrows read the written word.
-    pub fn size(&self) -> &OldMachineTerm {
-        self.size.bytes()
-    }
-
     /// The block's byte count when it is a 32-bit literal. Any other count
     /// is read through [`Self::allocation_size`].
     pub fn constant_size(&self) -> Option<u32> {
@@ -5726,7 +5718,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationPending {
                     base: prior,
                     allocation_base: base,
-                    bytes: bytes.bytes().clone(),
+                    bytes: bytes.clone(),
                 },
             );
         }
@@ -5925,7 +5917,7 @@ impl SymbolicMemory {
                     MemoryDerivation::HeapAllocated {
                         base: prior,
                         block: resolved_base.base.clone(),
-                        bytes: bytes.bytes().clone(),
+                        bytes: bytes.clone(),
                     },
                 );
             }
@@ -7424,7 +7416,7 @@ impl SymbolicMemory {
                     offset >= 0
                         && offset % i64::from(element_type.byte_width()) == 0
                         && self
-                            .block_allocation_size(&pointer.base)
+                            .block_size(&pointer.base)
                             .and_then(|size| size.byte_operand().word32_constant())
                             .is_some_and(|size| {
                                 offset
@@ -7439,7 +7431,7 @@ impl SymbolicMemory {
             || (fresh
                 && (!matches!(base.offset.view(), OffsetView::Constant(0))
                     || self
-                        .block_allocation_size(&base.base)
+                        .block_size(&base.base)
                         .and_then(|size| size.byte_operand().word32_constant())
                         != Some(bytes)
                     || AliasCandidates::only_block(&base.base)
@@ -7468,7 +7460,7 @@ impl SymbolicMemory {
                 || (fresh
                     && (!matches!(pointer.offset.view(), OffsetView::Constant(0))
                         || self
-                            .block_allocation_size(&pointer.base)
+                            .block_size(&pointer.base)
                             .and_then(|size| size.byte_operand().word32_constant())
                             != Some(bytes)))
             {
@@ -7680,7 +7672,7 @@ impl SymbolicMemory {
                 && (!base.base.is_local_block()
                     || !matches!(base.offset.view(), OffsetView::Constant(0))
                     || self
-                        .block_allocation_size(&base.base)
+                        .block_size(&base.base)
                         .and_then(|size| size.byte_operand().word32_constant())
                         != Some(bytes)
                     || self.cells.runs_in_block(&base.base).next().is_some()
@@ -9793,7 +9785,7 @@ impl SymbolicMemory {
         let stored = crate::kernel::eval::pointer_read_over_immediate_store(base);
         let base = stored.as_ref().unwrap_or(base);
         ReadRegionIdentity {
-            block_size: self.block_allocation_size(&base.base).cloned(),
+            block_size: self.block_size(&base.base).cloned(),
             local_lifetime_ended: self.forgotten.ended_local_blocks.contains(&base.base),
             heap: self.heap.clone(),
         }
@@ -9814,15 +9806,8 @@ impl SymbolicMemory {
             .is_some_and(MemoryBlock::is_read_only)
     }
 
-    pub(in crate::kernel) fn block_size(&self, block: &AddressBase) -> Option<&OldMachineTerm> {
-        self.blocks.get(block).map(MemoryBlock::size)
-    }
-
     /// The block's byte count with its format; see [`MemoryBlock::allocation_size`].
-    pub(in crate::kernel) fn block_allocation_size(
-        &self,
-        block: &AddressBase,
-    ) -> Option<&AllocationSize> {
+    pub(in crate::kernel) fn block_size(&self, block: &AddressBase) -> Option<&AllocationSize> {
         self.blocks.get(block).map(MemoryBlock::allocation_size)
     }
 
@@ -11460,7 +11445,7 @@ impl ExecutionState {
             };
             let detail = allocation.map(|(pointer, bytes)| {
                 let anchor = pointer.address();
-                let bytes = bytes.bytes();
+                let bytes = bytes.stored_bytes();
                 let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
                 detail.chars().take(256).collect::<String>()
             });

@@ -1998,11 +1998,11 @@ impl LocalViewBacking {
         {
             return None;
         }
-        let bytes = memory.block_size(&range.base().base)?.clone();
+        let bytes = memory.block_size(&range.base().base)?;
         let entire = MemoryRange::new_with_element_width(
             range.base().with_offset(super::AddressOffset::constant(0)),
             crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&bytes),
+            bytes.byte_operand(),
             1,
         );
         if !memory_range_is_proven_empty(range, assumptions)
@@ -6598,7 +6598,7 @@ impl BorrowLedger {
     pub(super) fn automatic_storage_retirement_refusal(
         &self,
         block: &AddressBase,
-        size: &OldMachineTerm,
+        size: &super::AllocationSize,
     ) -> Option<BorrowRefusalDiagnostic> {
         #[cfg(test)]
         let _fast =
@@ -6610,7 +6610,7 @@ impl BorrowLedger {
         let attempted = MemoryRange::new_with_element_width(
             Address::new(block.clone(), super::AddressOffset::constant(0)),
             crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&size),
+            size.byte_operand(),
             1,
         );
         Some(BorrowRefusal::ActiveDependency.diagnostic_with_subject(

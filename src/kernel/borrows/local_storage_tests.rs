@@ -108,14 +108,17 @@ fn automatic_storage_retirement_uses_the_retained_backing_identity() {
     let ledger = ledger.apply(&empty.transition).unwrap();
     assert!(
         ledger
-            .automatic_storage_retirement_refusal(&slot.base, &16u32.into())
+            .automatic_storage_retirement_refusal(
+                &slot.base,
+                &crate::kernel::AllocationSize::int32(16)
+            )
             .is_none()
     );
 
     let opening = lend_memory(&ledger, lender, borrower, symbolic.clone());
     let ledger = ledger.apply(&opening.transition).unwrap();
     let refusal = ledger
-        .automatic_storage_retirement_refusal(&slot.base, &16u32.into())
+        .automatic_storage_retirement_refusal(&slot.base, &crate::kernel::AllocationSize::int32(16))
         .expect("the symbolic spelling retains the automatic object's identity");
     assert_eq!(refusal.category(), BorrowRefusalCategory::ActiveDependency);
     assert_eq!(
@@ -124,7 +127,10 @@ fn automatic_storage_retirement_uses_the_retained_backing_identity() {
     );
     assert!(
         ledger
-            .automatic_storage_retirement_refusal(&other.base, &16u32.into())
+            .automatic_storage_retirement_refusal(
+                &other.base,
+                &crate::kernel::AllocationSize::int32(16)
+            )
             .is_none()
     );
     let returned = ledger
@@ -136,12 +142,18 @@ fn automatic_storage_retirement_uses_the_retained_backing_identity() {
         .unwrap();
     assert!(
         ended
-            .automatic_storage_retirement_refusal(&slot.base, &16u32.into())
+            .automatic_storage_retirement_refusal(
+                &slot.base,
+                &crate::kernel::AllocationSize::int32(16)
+            )
             .is_none()
     );
     assert!(
         ledger
-            .automatic_storage_retirement_refusal(&slot.base, &16u32.into())
+            .automatic_storage_retirement_refusal(
+                &slot.base,
+                &crate::kernel::AllocationSize::int32(16)
+            )
             .is_some()
     );
     assert!(ledger.invariant_holds());

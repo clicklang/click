@@ -24393,7 +24393,7 @@ pub(super) fn function_outcome_from_body(
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
                         crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes),
+                        bytes.byte_operand(),
                         1,
                     ),
                 );
@@ -24483,7 +24483,7 @@ pub(super) fn function_outcome_from_body(
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
                         crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes),
+                        bytes.byte_operand(),
                         1,
                     ),
                 );

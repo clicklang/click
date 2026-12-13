@@ -103,7 +103,7 @@ pub(crate) fn memory_access_element_bound(
     Some(MemoryAccessElementBound {
         index,
         count: crate::kernel::reasoning::element_count_from_byte_operand(
-            MachineOperandView::Old(size),
+            size.byte_operand(),
             stride,
         )?,
         stride,

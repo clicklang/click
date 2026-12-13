@@ -401,7 +401,7 @@ pub(super) fn construct_const(
     if declared
         .memory()
         .block_size(&slot.base)
-        .and_then(OldMachineTerm::as_const)
+        .and_then(crate::kernel::AllocationSize::constant_bytes)
         != Some(bytes)
         || element_type.byte_width() != fill.stride
         || cell.offset != 0

@@ -28,7 +28,7 @@ fn automatic_storage_retirement_lookup_scales_with_neither_borrow_bucket() {
                 ledger = ledger.apply(&opening.transition).unwrap();
             }
             let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let size = &16u32.into();
+                let size = &crate::kernel::AllocationSize::int32(16);
                 assert!(
                     ledger
                         .automatic_storage_retirement_refusal(&other.base, size)

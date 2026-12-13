@@ -1719,7 +1719,7 @@ pub(super) fn evaluate_native_expression_paths(
                         state
                             .memory()
                             .block_size(&pointer.address().base)
-                            .and_then(|size| size.as_const()),
+                            .and_then(crate::kernel::AllocationSize::constant_bytes),
                     ) {
                         (Some(offset), Some(size)) => {
                             offset < 0

@@ -3089,7 +3089,7 @@ impl ProgramPoint {
 
         let memory = seen_memory.memory();
         if !matches!(pointer.offset.view(), OffsetView::Constant(0))
-            || memory.block_size(&pointer.base)?.as_const()? != bytes
+            || memory.block_size(&pointer.base)?.constant_bytes()? != bytes
             || !matches!(
                 memory.declared_class(pointer),
                 Some(CAccessClass::Scalar(_))
@@ -3252,7 +3252,7 @@ impl ProgramPoint {
                 .seen_memory()
                 .memory()
                 .block_size(&pointer.base)?
-                .as_const()?
+                .constant_bytes()?
                 != bytes
         {
             return None;

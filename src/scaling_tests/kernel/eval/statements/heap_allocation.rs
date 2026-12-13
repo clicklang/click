@@ -107,7 +107,7 @@ fn heap_object_extent_checks_keep_machine_match_bytes() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
 
-        let written = size.bytes().clone();
+        let written = size.stored_bytes().old_form().clone();
         let legacy = match carrier {
             MachineIntegerType::Int32 => {
                 StoredConditionTerm::unsigned_less_equal(OldMachineTerm::constant(7), written)
