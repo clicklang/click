@@ -2865,7 +2865,7 @@ impl PureFactContext {
             return false;
         };
         let term = OldMachineTerm::var(variable);
-        let Some((lower, upper)) = self.indexed_constant_interval(&term) else {
+        let Some((lower, upper)) = self.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&term), false) else {
             return false;
         };
         let (lower, upper) =

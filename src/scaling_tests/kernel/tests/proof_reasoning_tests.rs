@@ -2316,7 +2316,7 @@ fn direct_compound_interval_ignores_unrelated_facts() {
             );
         }
         let (interval, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.indexed_constant_interval(&x)
+            facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false)
         });
         visited.push(work);
         assert_eq!(interval, Some((i64::from(i32::MIN) + 1, 5)));

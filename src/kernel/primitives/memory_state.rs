@@ -8482,7 +8482,7 @@ impl SymbolicMemory {
                 byte_width: scale,
             } => (
                 match value.operand_view().read_source() {
-                    Some(leaf) => assumptions.signed_interval(&leaf),
+                    Some(leaf) => assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(&leaf)),
                     None => assumptions.signed_interval_view(value.operand_view()),
                 },
                 scale,

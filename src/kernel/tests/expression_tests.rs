@@ -4177,10 +4177,10 @@ fn a_signed_interval_moves_past_excluded_endpoints() {
             )
         },
     );
-    assert_eq!(assumptions.signed_interval(&k), Some((0, 3)));
+    assert_eq!(assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(&k)), Some((0, 3)));
     // `k != 5` lies outside the range and moves nothing.
     assert_eq!(
-        assumptions.signed_interval_past_exclusions(&k),
+        assumptions.signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Old(&k)),
         Some((0, 0))
     );
 }

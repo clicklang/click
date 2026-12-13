@@ -1761,7 +1761,7 @@ impl ResourceContext {
                     let value = i64::from(value as i32);
                     (value, value)
                 })
-                .or_else(|| assumptions.indexed_constant_interval(term))
+                .or_else(|| assumptions.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(term), false))
         };
         let (Some((start_lo, start_hi)), Some((end_lo, end_hi))) = (bound(start), bound(end))
         else {
@@ -1917,7 +1917,7 @@ impl ResourceContext {
                             let value = i64::from(value as i32);
                             (value, value)
                         })
-                        .or_else(|| assumptions.indexed_constant_interval(term))
+                        .or_else(|| assumptions.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(term), false))
                 };
                 matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
             };
@@ -3034,7 +3034,7 @@ fn direct_endpoint_separation(
                 let value = i64::from(value as i32);
                 (value, value)
             })
-            .or_else(|| assumptions.indexed_constant_interval(term))
+            .or_else(|| assumptions.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(term), false))
     };
     match (interval(end), interval(start)) {
         (Some((_, upper)), Some((lower, _))) => upper <= lower,

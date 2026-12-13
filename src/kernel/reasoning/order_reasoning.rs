@@ -44,19 +44,6 @@ pub(in crate::kernel) fn condition_as_order_fact<'a>(
     ))
 }
 
-/// The signed condition `lower < upper` (strict) or `lower <= upper`.
-pub(in crate::kernel) fn order_condition(
-    lower: OldMachineTerm,
-    upper: OldMachineTerm,
-    strict: bool,
-) -> crate::kernel::StoredConditionTerm {
-    if strict {
-        StoredConditionTerm::signed_less_than(lower, upper)
-    } else {
-        StoredConditionTerm::signed_less_equal(lower, upper)
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FiniteForAllRange {
     /// Sorted, disjoint inclusive intervals inside the bounding box.
