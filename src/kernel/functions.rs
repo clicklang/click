@@ -1786,18 +1786,16 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
     // A literal bound selects no read and is already canonical; keep its
     // stored form rather than canonicalizing its written word.
     let format = range.bound_format();
-    let canonical = |bound: &StoredMachineTerm| {
-        if bound
-            .root()
-            .is_some_and(|root| matches!(root.node(), KernelTermNode::MachineLiteral(_)))
-        {
-            bound.clone()
-        } else {
-            StoredMachineTerm::new(
-                format,
-                crate::kernel::eval::canonical_term(bound.old_form()),
-            )
+    let canonical = |bound: &StoredMachineTerm| match bound.root() {
+        Some(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => bound.clone(),
+        Some(root) if root.ty() == &KernelType::Program(format.program_type()) => {
+            StoredMachineTerm::from_root(crate::kernel::eval::canonical_root(root))
+                .expect("machine-integer bound")
         }
+        _ => StoredMachineTerm::new(
+            format,
+            crate::kernel::eval::canonical_term(bound.old_form()),
+        ),
     };
     let (start, end) = range.retained_bounds();
     range.with_stored_bounds(base, canonical(start), canonical(end))

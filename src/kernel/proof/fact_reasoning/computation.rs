@@ -1463,6 +1463,12 @@ pub(super) fn canonical_affine_atom_key(
             });
         }
     }
+    if let MachineOperandView::Shared(root) = operand
+        && let KernelType::Program(ty) = root.ty()
+        && MachineIntegerType::from_program_type(*ty).is_some()
+    {
+        return Some(crate::kernel::eval::canonical_root(root).scalar_storage_key());
+    }
     let written = operand.written_predicate_operand();
     Some(ScalarStorageKey::native(
         &crate::kernel::eval::canonical_term(&written),
