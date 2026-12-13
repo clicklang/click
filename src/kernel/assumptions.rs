@@ -966,6 +966,17 @@ fn word_comparison_match_key_views(
         {
             return NumericWordKey::of_view(operand);
         }
+        if let MachineOperandView::Shared(root) = operand
+            && let Some(key) = unchanged_side_word_key(root, equality)
+        {
+            return key;
+        }
+        // TODO(M5): read-over-write canonicalization (`canonical_term`) has
+        // only the old form, so any other typed side still converts.
+        let _census = crate::omt_census::enter_if(
+            matches!(operand, MachineOperandView::Shared(_)),
+            "comparison_read_canonical_form",
+        );
         let word = operand.written_predicate_operand();
         if equality {
             let canonical = crate::kernel::eval::canonical_term(word.sign_cast32_bits());
@@ -989,6 +1000,39 @@ fn word_comparison_match_key_views(
         ConditionMatchKey::UnsignedOrder(strict, sides)
     } else {
         ConditionMatchKey::Order(strict, sides)
+    }
+}
+
+/// The key of a typed comparison side whose comparison form is its written
+/// word, as `condition_side_word_key` files that word: read-free arithmetic
+/// (which `canonical_word_key` leaves unchanged) under the one `int32` carrier
+/// that equality and order share, and a literal, whose `uint32` word an
+/// equality reads as its `int32` word (rule K1). Any other side, including
+/// arithmetic over a load variable, has a canonical form to take.
+fn unchanged_side_word_key(root: &KernelTerm, equality: bool) -> Option<NumericWordKey> {
+    let operand = MachineOperandView::Shared(root);
+    match root.node() {
+        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => (!root
+            .has_machine_reads()
+            && SharedMachineIntegerTerm::read_free_root_depth(root).is_some())
+        .then(|| {
+            NumericWordKey::Shared(
+                crate::kernel::equality_graph::MachineAtom::from_numeric_operand(
+                    MachineIntegerType::Int32,
+                    operand,
+                ),
+            )
+        }),
+        KernelTermNode::MachineLiteral(_) => {
+            let (format, bits) = operand.written_literal_bits()?;
+            let format = if equality && format == MachineIntegerType::UInt32 {
+                MachineIntegerType::Int32
+            } else {
+                format
+            };
+            Some(NumericWordKey::Atom(ScalarAtom::Constant(format, bits)))
+        }
+        _ => None,
     }
 }
 
@@ -8719,14 +8763,10 @@ impl PureFactContext {
                         self.equality_graph
                             .knows_integer_comparison(op, operands.each_ref(), value)
                     } else if let Some((format, relation, operands)) =
-                        equivalent.written_comparison_operands()
+                        equivalent.producer_view().comparison()
                     {
-                        self.equality_graph.knows_machine_comparison(
-                            format,
-                            relation,
-                            operands.map(MachineOperandView::Old),
-                            value,
-                        )
+                        self.equality_graph
+                            .knows_machine_comparison(format, relation, operands, value)
                     } else if let Some(written) =
                         equivalent.is_pointer_equality().then_some(&equivalent)
                     {
@@ -8794,8 +8834,8 @@ impl PureFactContext {
         {
             return knows_machine(format, relation, operands.map(MachineOperandView::Shared));
         }
-        if let Some((format, relation, operands)) = field.written_comparison_operands() {
-            return knows_machine(format, relation, operands.map(MachineOperandView::Old));
+        if let Some((format, relation, operands)) = view.comparison() {
+            return knows_machine(format, relation, operands);
         }
         if let Some(condition) = field.is_pointer_equality().then_some(field) {
             self.equality_graph.knows_condition(condition, value)
@@ -15989,6 +16029,61 @@ mod shared_load_atom_comparison_tests {
                 "expected the original held read"
             );
             assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn bool_cast_word_equalities_are_known_from_their_typed_roots() {
+        // `(int)c == k` over a typed cast root is read as that root, so an
+        // equality the graph holds for the root (here through `v`, as a
+        // proof's `rewrite(c as int32, v)` states it) decides the comparison.
+        use crate::kernel::{KernelTerm, KernelType, ProgramType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let int32 =
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+        let compare = |relation, arguments| {
+            KernelTerm::boolean_comparison(MachineIntegerType::Int32, relation, arguments)
+        };
+        let condition = compare(
+            CompareRelation::GreaterThan,
+            [int32(996_401), KernelTerm::int32_literal(3)],
+        );
+        let cast = KernelTerm::boolean_cast(MachineIntegerType::Int32, condition);
+        let field = |root| StoredConditionTerm::from_root(root).unwrap();
+        for known in [0, 1] {
+            let context = PureFactContext::new()
+                .assume_condition_field(
+                    field(compare(
+                        CompareRelation::Equal,
+                        [cast.clone(), int32(996_402)],
+                    )),
+                    true,
+                )
+                .assume_condition_field(
+                    field(compare(
+                        CompareRelation::Equal,
+                        [int32(996_402), KernelTerm::int32_literal(known)],
+                    )),
+                    true,
+                );
+            for literal in [0, 1] {
+                let claim = field(compare(
+                    CompareRelation::Equal,
+                    [cast.clone(), KernelTerm::int32_literal(literal)],
+                ));
+                assert!(matches!(
+                    claim.producer_view().comparison(),
+                    Some((_, _, [MachineOperandView::Shared(_), _]))
+                ));
+                assert_eq!(
+                    context.knows_condition_or_stated_separation(&claim, true),
+                    literal == known,
+                    "known={known}, literal={literal}"
+                );
+                if literal == known {
+                    assert!(!context.knows_condition_or_stated_separation(&claim, false));
+                }
+            }
         }
     }
 
