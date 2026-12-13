@@ -8,9 +8,7 @@ use super::written_word::compound::WrittenCompound;
 use super::written_word::{WrittenWordCall, WrittenWordInput};
 use super::*;
 use crate::kernel::RetainedProgramValue;
-use crate::kernel::execution_value::{
-    RetainedScalarKey, WrittenLeafBinary, WrittenOperandLeaf, WrittenProducerView,
-};
+use crate::kernel::execution_value::{RetainedScalarKey, WrittenLeafBinary, WrittenOperandLeaf};
 use crate::kernel::primitives::integer::ApplicationSlot;
 
 /// The key of a written leaf ([`KernelWrittenMachine`]'s identity).
@@ -355,36 +353,10 @@ impl Hash for ScalarKey<'_> {
     }
 }
 
-fn producer_slot<'a>(producer: &WrittenProducerView<'a>) -> Option<SlotKey<'a>> {
-    Some(match *producer {
-        WrittenProducerView::Read(read) => SlotKey::Read(read),
-        WrittenProducerView::Address(address, class) => SlotKey::Address(address, class),
-        WrittenProducerView::MixedCall(_) => return None,
-        WrittenProducerView::Binary(binary) => SlotKey::Binary(binary),
-        WrittenProducerView::Word(slot) => SlotKey::of(slot),
-        WrittenProducerView::IntegerConversion(value, format) => {
-            SlotKey::IntegerConversion(value, format)
-        }
-    })
-}
-
 fn same_scalar(left: &RetainedScalarKey<'_>, right: &RetainedScalarKey<'_>) -> bool {
     use RetainedScalarKey as K;
     match (left, right) {
         (K::Root(left), K::Root(right)) => left == right,
-        (K::Machine(left_carrier, left), K::Machine(right_carrier, right)) => {
-            left_carrier == right_carrier
-                && match (left, right) {
-                    (
-                        WrittenProducerView::MixedCall(left),
-                        WrittenProducerView::MixedCall(right),
-                    ) => left == right,
-                    _ => match (producer_slot(left), producer_slot(right)) {
-                        (Some(left), Some(right)) => left == right,
-                        _ => false,
-                    },
-                }
-        }
         (K::PointerInteger(ln, lp, lk), K::PointerInteger(rn, rp, rk)) => {
             lp == rp && lk == rk && ScalarKey(ln) == ScalarKey(rn)
         }
@@ -400,15 +372,6 @@ fn hash_scalar(key: &RetainedScalarKey<'_>, state: &mut impl Hasher) {
     std::mem::discriminant(key).hash(state);
     match key {
         K::Root(root) => root.hash(state),
-        K::Machine(carrier, producer) => {
-            carrier.hash(state);
-            match producer {
-                WrittenProducerView::MixedCall(call) => call.hash(state),
-                _ => producer_slot(producer)
-                    .expect("a written producer other than a call is a slot")
-                    .hash(state),
-            }
-        }
         K::PointerInteger(numeric, pointer, kind) => {
             pointer.hash(state);
             kind.hash(state);

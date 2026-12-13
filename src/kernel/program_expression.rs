@@ -299,11 +299,11 @@ pub fn uint64_literal(value: u64) -> ProgramExpression {
 }
 
 pub fn float32_literal(bits: u32) -> ProgramExpression {
-    ProgramExpression::value(float32(OldMachineTerm::constant(bits)))
+    ProgramExpression::value(float32(crate::kernel::FloatWord::int32_bits(bits)))
 }
 
 pub fn float64_literal(bits: u64) -> ProgramExpression {
-    ProgramExpression::value(float64(OldMachineTerm::uint64_constant(bits)))
+    ProgramExpression::value(float64(crate::kernel::FloatWord::uint64_bits(bits)))
 }
 
 pub fn pointer_value(pointer: Address) -> ProgramExpression {

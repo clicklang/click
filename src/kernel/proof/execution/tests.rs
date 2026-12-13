@@ -283,7 +283,10 @@ fn constructor_partition_fixture_with_type(
         "entry",
         vec![],
         ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(algebraic_binder(0)),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ),
         ))),
     );
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
@@ -428,8 +431,13 @@ fn case_binders_are_never_reissued_across_regions_of_a_session() {
         .algebraic_case_partition(&root, &value, &[], None, &binders)
         .unwrap();
     let escaped = issued_binders(&in_body)[0];
-    let exit_state = ExecutionState::new()
-        .with_local("model", crate::kernel::int32(OldMachineTerm::var(escaped)));
+    let exit_state = ExecutionState::new().with_local(
+        "model",
+        crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            escaped,
+        )),
+    );
     let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
     let (_, after) = after_loop
         .algebraic_case_partition(&root, &value, &[], None, &binders)
@@ -452,7 +460,11 @@ fn case_binders_stay_above_every_written_binder_index() {
     value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            crate::kernel::int32(OldMachineTerm::var(algebraic_binder(0))).into(),
+            crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ))
+            .into(),
         ),
         crate::kernel::Term::ProgramValue(int32(0).into()),
     )]);
@@ -3108,11 +3120,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(crate::kernel::float32(OldMachineTerm::read_named(
-            point.for_exact_read(),
-            Box::new(slot),
-            LoadKind::Float32
-        )))
+        Some(
+            crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::read_named(
+                point.for_exact_read(),
+                Box::new(slot),
+                LoadKind::Float32
+            ))
+        )
     );
 }
 

@@ -274,7 +274,7 @@ impl KernelTerm {
         } else {
             self.written_machine_slot()?
                 .written_machine_read()
-                .map(|(_, read)| std::borrow::Cow::Borrowed(read))
+                .map(|(_, read)| read)
         }
     }
 

@@ -224,7 +224,7 @@ mod tests {
         let mut values = vec![
             crate::kernel::int32(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
-            crate::kernel::float32(word.clone()),
+            crate::kernel::KernelFloatType::Float32.value(word.clone()),
             ProgramValue::from_written_bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
             crate::kernel::test_terms::int32_literal_value(0),
@@ -307,15 +307,20 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float32),
-                PureFunctionArgument::Value(crate::kernel::float32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::float32(variable)),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float64),
-                PureFunctionArgument::Value(crate::kernel::float64(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::float64(variable)),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::int32(
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        variable,
+                    ),
+                )),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
@@ -431,7 +436,10 @@ mod tests {
         };
         let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
         let c = import.argument(&PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::var(id),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                id,
+            ),
         )));
         let integer = import.integer(&IntegerTerm::Variable(id).into());
         let body = IntegerTerm::Add(

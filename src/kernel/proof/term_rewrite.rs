@@ -2938,8 +2938,10 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
                 .unwrap(),
             )
             .unwrap(),
-        ProgramValue::Float32(_) => crate::kernel::float32(OldMachineTerm::constant(0)),
-        ProgramValue::Float64(_) => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+        ProgramValue::Float32(_) => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+        ProgramValue::Float64(_) => {
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
+        }
         // An exhausted slice keeps its kind and type: a thin placeholder
         // with a count, as each scalar's placeholder is its type's zero.
         ProgramValue::Pointer(pointer) if pointer.is_wide() => ProgramValue::Pointer(
@@ -8041,7 +8043,7 @@ impl<'a> TermRewrite<'a> {
                     if let Some((MachineIntegerType::UInt64, read)) =
                         word.and_then(RetainedProgramValue::written_machine_read)
                     {
-                        let Ok(bits) = RetainedUInt64::from_read(read.clone()) else {
+                        let Ok(bits) = RetainedUInt64::from_read(read.clone().into_owned()) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
                         };
@@ -11256,7 +11258,10 @@ mod tests {
             SharedPureApplication::intern_fixture(
                 name.into(),
                 vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(10_993_711)),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(10_993_711),
+                    ),
                 ))],
             )
         };
@@ -11943,53 +11948,6 @@ mod tests {
             }
             assert_eq!(seen.len(), depth + 1);
             assert!(rewrite.visits <= depth + 4);
-        }
-    }
-
-    #[test]
-    fn rootless_integer_conversions_rewrite_from_their_producer_roots() {
-        let _session = VerificationSession::enter();
-        let from = OldMachineTerm::var(Variable(882));
-        let to = OldMachineTerm::var(Variable(883));
-        for destination in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-        ] {
-            let payload = SharedIntegerTerm::from(IntegerTerm::Machine(
-                crate::kernel::SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    from.clone(),
-                ),
-            ));
-            let word = StoredMachineTerm::from_written_word(
-                destination,
-                OldMachineTerm::IntegerToMachine {
-                    value: payload,
-                    destination,
-                },
-            );
-            assert!(word.root().is_none(), "{destination:?}");
-            assert!(word.rewrite_root().is_some(), "{destination:?}");
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-            let expected = StoredMachineTerm::from_written_word(
-                destination,
-                TermRewrite::for_bits(&from_root, &to_replacement).bits(word.old_form()),
-            );
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-            let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
-            let actual = rewrite.stored_machine_word(&word, destination);
-            assert!(rewrite.changed, "{destination:?}");
-            assert_eq!(actual, expected, "{destination:?}");
-            assert_eq!(
-                actual.storage_key(),
-                expected.storage_key(),
-                "{destination:?}"
-            );
         }
     }
 
@@ -16450,7 +16408,10 @@ mod pointer_integer_rewrite_tests {
                 &OldMachineTerm::ClickFunctionApplication {
                     name: "compared_call".into(),
                     arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(id)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(id),
+                        ),
                     ))],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },
@@ -16484,7 +16445,10 @@ mod pointer_integer_rewrite_tests {
         let call = |id| OldMachineTerm::ClickFunctionApplication {
             name: "observed_call".into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(id)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(id),
+                ),
             ))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };

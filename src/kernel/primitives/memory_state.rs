@@ -3087,7 +3087,7 @@ pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Opti
 /// keys it, and, when it holds a read,
 /// that read's identity ([`held_read_key_hash`]), from the same branch.
 fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)> {
-    if value.program_type() == ProgramType::UInt64 && value.written_machine_read().is_some() {
+    if value.program_type() == ProgramType::UInt64 && value.holds_owned_read() {
         return value.exact_written_read().map(|(_, read)| {
             (
                 held_read_fingerprint(),
@@ -10022,11 +10022,13 @@ impl ProgramPoint {
     }
 
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
+        crate::kernel::KernelFloatType::Float32
+            .value(self.symbolic_scalar_read(pointer, LoadKind::Float32))
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
-        crate::kernel::float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
+        crate::kernel::KernelFloatType::Float64
+            .value(self.symbolic_scalar_read(pointer, LoadKind::Float64))
     }
 
     /// A logical pointer read retains the whole value when its own read

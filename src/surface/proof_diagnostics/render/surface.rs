@@ -1642,9 +1642,9 @@ impl Printer<'_> {
             return elided;
         }
         let value = if single {
-            crate::kernel::float32(value.clone())
+            crate::kernel::KernelFloatType::Float32.value(value.clone())
         } else {
-            crate::kernel::float64(value.clone())
+            crate::kernel::KernelFloatType::Float64.value(value.clone())
         };
         crate::surface::diagnostics::exact_float_literal_spelling(&value).map(atom)
     }
@@ -4362,12 +4362,8 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::value(crate::kernel::float64(OldMachineTerm::var(
-                Variable(7),
-            ))),
-            crate::kernel::ProgramExpression::value(crate::kernel::float32(OldMachineTerm::var(
-                Variable(8),
-            ))),
+            crate::kernel::ProgramExpression::value(crate::kernel::float64(Variable(7))),
+            crate::kernel::ProgramExpression::value(crate::kernel::float32(Variable(8))),
         ];
         let mut labels = MemoryStateLabels::naming(ParameterBinding::new(&parameters, &arguments));
         for (value, expected) in [
@@ -5212,8 +5208,7 @@ mod resource_tests {
             ))
         });
         let slots = reads.clone().map(RetainedProgramValue::from);
-        let literal =
-            crate::kernel::uint8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
+        let literal = crate::kernel::uint8(251);
         let token = |arguments| {
             ResourceFact::View(Resource::Token {
                 name: "pair".into(),
@@ -5249,8 +5244,6 @@ mod resource_tests {
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(slots.iter().all(|slot| !slot.has_written_machine_output()));
-        slots[0].old_form();
-        assert!(slots[0].has_written_machine_output());
     }
 
     mod scaling_tests {

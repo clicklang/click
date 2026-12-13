@@ -375,9 +375,7 @@ impl Words<'_, '_> {
             };
             let expanded = address(add(
                 pointer,
-                E::ProgramExpression(ProgramExpression::value(int32(OldMachineTerm::constant(
-                    index as u32,
-                )))),
+                E::ProgramExpression(ProgramExpression::value(int32(index as u32))),
             ));
             // This is discovery of an equality between already expressible
             // terms, not selection of a spelling for an unnamed kernel term.

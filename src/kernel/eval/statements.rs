@@ -2353,9 +2353,13 @@ struct RequestedAllocationSize {
 
 impl RequestedAllocationSize {
     /// A 32-bit size of the given signedness.
-    fn int32(term: OldMachineTerm, unsigned: bool, needs_size_bound: bool) -> Self {
+    fn int32(term: KernelTerm, unsigned: bool, needs_size_bound: bool) -> Self {
         Self {
-            amount: AllocationSize::int32(term),
+            amount: AllocationSize::from_stored(crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                term,
+            ))
+            .expect("an int32 size"),
             unsigned,
             needs_size_bound,
             wraps: false,
@@ -2364,8 +2368,15 @@ impl RequestedAllocationSize {
 
     /// A symbolic 64-bit size as C's `size_t` argument: a `long` is read as
     /// its conversion, so a negative one is above `PTRDIFF_MAX`.
-    fn uint64(term: OldMachineTerm, wraps: bool) -> Self {
-        Self::wide(AllocationSize::new(term, AllocationSizeKind::UInt64), wraps)
+    fn uint64(term: KernelTerm, wraps: bool) -> Self {
+        Self::wide(
+            AllocationSize::from_stored(crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                term,
+            ))
+            .expect("a uint64 size"),
+            wraps,
+        )
     }
 
     fn wide(size: AllocationSize, wraps: bool) -> Self {
@@ -2460,13 +2471,13 @@ impl RequestedAllocationSize {
             (AllocationSizeKind::UInt64, _) => {
                 uint64_size_at_least(self.amount.byte_operand(), u64::from(bytes))
             }
-            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
-                OldMachineTerm::constant(bytes),
-                self.amount.bytes().clone(),
-            ),
-            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(bytes),
-                self.amount.bytes().clone(),
+            (AllocationSizeKind::Int32, unsigned) => size_compare32(
+                unsigned,
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&super::operators::int32_literal(bytes)),
+                    self.amount.byte_operand(),
+                ],
             ),
         }
     }
@@ -2486,13 +2497,13 @@ impl RequestedAllocationSize {
                     MachineOperandView::Shared(&bound),
                 )
             }
-            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
-                self.amount.bytes().clone(),
-                OldMachineTerm::constant(bytes),
-            ),
-            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
-                self.amount.bytes().clone(),
-                OldMachineTerm::constant(bytes),
+            (AllocationSizeKind::Int32, unsigned) => size_compare32(
+                unsigned,
+                CompareRelation::LessThan,
+                [
+                    self.amount.byte_operand(),
+                    MachineOperandView::Shared(&super::operators::int32_literal(bytes)),
+                ],
             ),
         }
     }
@@ -2536,9 +2547,13 @@ fn realloc_zeroed_prefix(
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
             let shrinks = match old_prefix.kind() {
-                AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(
-                    OldMachineTerm::constant(new),
-                    old_prefix.bytes().clone(),
+                AllocationSizeKind::Int32 => size_compare32(
+                    true,
+                    CompareRelation::LessEqual,
+                    [
+                        MachineOperandView::Shared(&super::operators::int32_literal(new)),
+                        old_prefix.byte_operand(),
+                    ],
                 ),
                 AllocationSizeKind::UInt64 => {
                     uint64_size_at_least(old_prefix.byte_operand(), u64::from(new))
@@ -2610,7 +2625,7 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(
-            term.old_form().clone(),
+            KernelTerm::boolean_cast(MachineIntegerType::Int32, term.truth()),
             true,
             false,
         )),
@@ -2620,27 +2635,34 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
         | ProgramValue::UInt16(_)) => {
             let (_, word) = value.written_integer_operand()?;
             Some(RequestedAllocationSize::int32(
-                word.written_predicate_operand().into_owned(),
+                KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, word),
                 false,
                 false,
             ))
         }
         ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(
-            term.export_written_word()?,
+            term.operand_root().clone(),
             false,
             false,
         )),
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(
-            term.export_written_word()?,
+            KernelTerm::written_machine_operand_view(
+                MachineIntegerType::Int32,
+                term.operand_view(),
+            ),
             true,
             true,
         )),
-        ref value @ ProgramValue::Int64(ref term) => Some(
+        ProgramValue::Int64(term) => Some(
             match MachineOperandView::Shared(term.operand_root()).int64_constant() {
                 Some(value) => fixed_allocation_size(value as u64, false),
                 None => RequestedAllocationSize::uint64(
-                    crate::kernel::spec::program_value_bitvector_term(value)
-                        .map(OldMachineTerm::uint64_from_int64)?,
+                    KernelTerm::machine_cast_folded(
+                        crate::kernel::MachineCastSpelling::UInt64FromInt64,
+                        MachineIntegerType::Int64,
+                        MachineIntegerType::UInt64,
+                        MachineOperandView::Shared(term.operand_root()),
+                    ),
                     false,
                 ),
             },
@@ -2666,9 +2688,25 @@ fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize>
 
 fn fixed_allocation_size(value: u64, wraps: bool) -> RequestedAllocationSize {
     match u32::try_from(value) {
-        Ok(value) => RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false),
-        Err(_) => RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps),
+        Ok(value) => {
+            RequestedAllocationSize::int32(super::operators::int32_literal(value), false, false)
+        }
+        Err(_) => RequestedAllocationSize::uint64(super::operators::uint64_literal(value), wraps),
     }
+}
+
+/// `left relation right` over a 32-bit size, at `uint32` or `int32`.
+fn size_compare32(
+    unsigned: bool,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> StoredConditionTerm {
+    let format = if unsigned {
+        MachineIntegerType::UInt32
+    } else {
+        MachineIntegerType::Int32
+    };
+    StoredConditionTerm::word32_compare_views(format, relation, operands)
 }
 
 /// `calloc(n, w)`'s count `n` and constant element size `w`: the C front end
@@ -2790,19 +2828,19 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: MachineOperandView<'_>, width: u64| {
-        let bound = OldMachineTerm::uint64_constant(i64::MAX as u64 / width);
+        let bound = super::operators::uint64_literal(i64::MAX as u64 / width);
         holds(StoredConditionTerm::unsigned_word64_order_views(
             crate::kernel::CompareRelation::LessEqual,
             term,
-            MachineOperandView::Old(&bound),
+            MachineOperandView::Shared(&bound),
         ))
     };
     let positive = |term: MachineOperandView<'_>| {
-        let zero = OldMachineTerm::uint64_constant(0);
+        let zero = super::operators::uint64_literal(0);
         holds(StoredConditionTerm::unsigned_word64_order_views(
             crate::kernel::CompareRelation::GreaterThan,
             term,
-            MachineOperandView::Old(&zero),
+            MachineOperandView::Shared(&zero),
         ))
     };
     // A symbolic layout's size: an object type's size is at most
@@ -2871,11 +2909,11 @@ fn word_allocation_size_validity_refusal(
         MachineIntegerType::Int32
     };
     let holds = |relation, bound| {
-        let bound = OldMachineTerm::constant(bound);
+        let bound = super::operators::int32_literal(bound);
         let check = StoredConditionTerm::machine_compare_views(
             format,
             relation,
-            [term, MachineOperandView::Old(&bound)],
+            [term, MachineOperandView::Shared(&bound)],
         );
         assumptions.decide_boolean_operand(check.producer_view()) == Some(true)
     };
@@ -5407,19 +5445,23 @@ fn execute_execution_statement_leaf_paths(
             budget,
         )?,
         ProgramStatement::BuiltinConstantP { step } => {
-            let value = OldMachineTerm::var(budget.allocate_kernel_variable()?);
+            let value = crate::kernel::RetainedInt32::variable(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        value.clone(),
-                        OldMachineTerm::constant(constant),
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            value.operand_view(),
+                            MachineOperandView::Shared(&super::operators::int32_literal(constant)),
+                        ],
                     ),
                     true,
                 ))
             };
             let possible_values = Proposition::Or(equals(0), equals(1));
             let mut next = state.clone();
-            next.set_step_result(*step, crate::kernel::int32(value));
+            next.set_step_result(*step, ProgramValue::Int32(value));
             vec![StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(next)),
                 vec![ExecutionPureFact::certified(possible_values)].into(),
@@ -6334,9 +6376,15 @@ pub(in crate::kernel) fn execute_program_assert_paths(
                 if retain && let Some(truth) = retained_program_nonzero_test(&value) {
                     let mut obligations = obligations;
                     let boolean =
-                        OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, truth);
-                    let equality =
-                        StoredConditionTerm::int32_equal(boolean, OldMachineTerm::constant(1));
+                        KernelTerm::boolean_cast(MachineIntegerType::Int32, truth.kernel_operand());
+                    let equality = StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [
+                            MachineOperandView::Shared(&boolean),
+                            MachineOperandView::Shared(&super::operators::int32_literal(1)),
+                        ],
+                    );
                     obligations.push(
                         assertion_proposition_obligation(
                             Proposition::condition_is(equality, true),
@@ -7352,7 +7400,7 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         ExecutionValue::Native(ProgramValue::UInt64(word)) if ty == ProgramType::UInt64 => {
             word.operand_root()
         }
-        ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
+        ExecutionValue::Shared(root) => root,
         _ => panic!("retained local word"),
     };
     // UInt64 is the typed descriptor; Int64 still carries its written slot.
