@@ -5729,14 +5729,12 @@ fn solve_derivations_have_no_step_budget() {
     }
 }
 
-/// Finite quantifiers instantiate over domains of any width: the instances
-/// are the quantifier's own bounds, charged as deterministic work, and a
-/// disjunctive consequent that only instantiation decides is proved for a
-/// domain wider than the old cap of 128.
+/// A disjunctive consequent requiring enumeration exercises the automatic
+/// table budget. Explicit enumeration still visits the full domain.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn finite_forall_instantiates_domains_of_any_width() {
+fn finite_forall_limits_only_automatic_instantiation() {
     for width in [129i64, 200, 400] {
         let i = Variable(7_600_000);
         let i_bits = OldMachineTerm::var(i);
@@ -5786,9 +5784,16 @@ fn finite_forall_instantiates_domains_of_any_width() {
             i,
             Proposition::Implies(Box::new(antecedent), Box::new(consequent)),
         );
-        assert!(
+        assert_eq!(
             crate::kernel::search::ProofSearch::proves(&(PureFactContext::new()), &goal),
-            "a domain of {width} values instantiates"
+            width <= 256,
+            "automatic table of {width} values"
+        );
+        assert_eq!(
+            crate::kernel::finite_forall_goal_instances(&goal, false)
+                .unwrap()
+                .count(),
+            width as usize
         );
     }
 }
@@ -7957,7 +7962,77 @@ fn uint64_unpacking_rules_require_bounded_fields_and_preserve_packed_bits() {
 }
 
 #[test]
-fn finite_forall_lazy_pairs_keep_nearest_first_order_for_unequal_domains() {
+fn finite_forall_sparse_ranges_merge_and_skip_gaps() {
+    let k = Variable(92_116);
+    let range = |lo, hi| {
+        Proposition::Implies(
+            Box::new(int32_half_open_bound(&OldMachineTerm::var(k), lo, hi)),
+            Box::new(Proposition::condition_is(
+                StoredConditionTerm::constant(true),
+                true,
+            )),
+        )
+    };
+    let mut samples = Vec::new();
+    for far in [10, 1000, 1_000_000, 1_000_000_000] {
+        let goal = forall_int32(
+            k,
+            crate::kernel::api::proposition_and_all(vec![
+                range(far, far + 1),
+                range(0, 2),
+                range(-1, 1),
+                range(2, 3),
+            ]),
+        );
+        let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::finite_forall_goal_instances(&goal, false)
+                .unwrap()
+                .take(6)
+                .map(|(values, _)| values[0])
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(actual, [-1, 0, 1, 2, far]);
+        assert!(crate::kernel::automatic_enumeration_fits(&goal));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn finite_forall_automatic_budget_counts_the_product() {
+    let i = Variable(92_117);
+    let j = Variable(92_118);
+    for (width, fits) in [(16, true), (17, false)] {
+        let goal = forall_int32(
+            i,
+            forall_int32(
+                j,
+                Proposition::Implies(
+                    Box::new(Proposition::And(
+                        Box::new(int32_half_open_bound(&OldMachineTerm::var(i), 0, 16)),
+                        Box::new(int32_half_open_bound(&OldMachineTerm::var(j), 0, width)),
+                    )),
+                    Box::new(Proposition::condition_is(
+                        StoredConditionTerm::constant(true),
+                        true,
+                    )),
+                ),
+            ),
+        );
+        assert_eq!(crate::kernel::automatic_enumeration_fits(&goal), fits);
+        assert_eq!(
+            crate::kernel::finite_forall_goal_instances(&goal, true).is_some(),
+            fits
+        );
+        assert!(crate::kernel::finite_forall_goal_instances(&goal, false).is_some());
+    }
+}
+
+#[test]
+fn finite_forall_pairs_keep_nearest_first_order_for_unequal_domains() {
     for (a, b, c, d) in [
         (-3, 2, -1, 4),
         (0, 3, 8, 11),

@@ -463,8 +463,12 @@ charged to visible semantic output rather than hidden ambient state:
   copied steps, and case traversal
   (`path_certificate_merge_work_is_bounded_by_its_input_steps`). Checked loop
   exits share immutable fact lists and their indexed context.
-- A finite quantified proof may enumerate its declared finite range. The range
-  and its bound must be explicit and enforced.
+- Explicit `enumerate()` may visit the product of the guard intervals
+  merged per binder. A wider gap between disjoint intervals must cost no
+  extra instances. Each tuple pays for substitution and structural checking,
+  including indexed fact lookups. Automatic enumeration in `close()` checks
+  the table size before instantiation and declines tables over 256 tuples.
+  Larger symbolic proofs can still use `intro` and targeted instantiation.
 - Unfolding or folding may visit every member of the named definition, but not
   every definition in the project.
 - A resource operation may inspect every resource explicitly consumed or

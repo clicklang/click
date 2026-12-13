@@ -1408,6 +1408,9 @@ impl super::ProofSearch<PureFactContext> {
     ) -> Option<PropositionDerivationRule> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("derive_finite_forall");
+        if !crate::kernel::reasoning::automatic_enumeration_fits(proposition) {
+            return None;
+        }
         let mut instances = context.finite_forall_instantiations(proposition).peekable();
         instances.peek()?;
         instances
@@ -1708,10 +1711,8 @@ impl super::ProofSearch<PureFactContext> {
         let Some(ranges) = finite_forall_ranges(&variables, body) else {
             return false;
         };
-        let Some(instantiation_count) = ranges.iter().try_fold(1usize, |count, range| {
-            let width = usize::try_from(range.upper - range.lower + 1).ok()?;
-            count.checked_mul(width)
-        }) else {
+        let Some(instantiation_count) = crate::kernel::reasoning::automatic_table_size(&ranges)
+        else {
             return false;
         };
         crate::instrumentation::record_deterministic_work(instantiation_count);
@@ -1751,7 +1752,7 @@ impl super::ProofSearch<PureFactContext> {
         }
 
         let range = &ranges[values.len()];
-        for value in range.lower..=range.upper {
+        for value in range.values() {
             values.push(value);
             if !crate::kernel::search::ProofSearch::proves_finite_forall_instantiations(
                 context, body, variables, ranges, values,
