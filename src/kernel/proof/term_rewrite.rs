@@ -8066,11 +8066,12 @@ impl<'a> TermRewrite<'a> {
                         } else {
                             AddressBase::PureFunctionApplication(rewritten)
                         }
-                    } else if let Some(bits) =
-                        word.and_then(RetainedProgramValue::legacy_retained_word)
+                    } else if let Some(bits) = word
+                        .filter(|word| !word.value().is_pointer_integer())
+                        .and_then(RetainedProgramValue::written_operand_root)
                     {
                         let Some(address) = Address::from_integer_address(
-                            crate::kernel::MachineOperandView::Old(&bits),
+                            crate::kernel::MachineOperandView::Shared(bits),
                         ) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();

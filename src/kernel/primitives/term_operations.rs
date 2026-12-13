@@ -4644,11 +4644,9 @@ impl SharedPureApplication {
 
     /// Borrow the selected numeric word of an integer-reconstructed address.
     pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        let operand = self.integer_address_operand()?;
-        if let Some(root) = operand.written_operand_root() {
-            return Some(MachineOperandView::Shared(root));
-        }
-        operand.legacy_retained_word().map(MachineOperandView::Old)
+        self.integer_address_operand()?
+            .written_operand_root()
+            .map(MachineOperandView::Shared)
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
