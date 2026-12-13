@@ -861,15 +861,17 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
-            crate::kernel::KernelFloatType::Float32.written_binary(
-                FloatBinaryOperator::Add,
-                [
-                    &OldMachineTerm::var(Variable(999962)),
-                    &OldMachineTerm::constant(0x3f80_0000),
-                ],
+        SpecPureFunctionArgument::Value(SpecExpression::value(
+            crate::kernel::KernelFloatType::Float32.value(
+                crate::kernel::KernelFloatType::Float32.written_binary(
+                    FloatBinaryOperator::Add,
+                    [
+                        &OldMachineTerm::var(Variable(999962)),
+                        &OldMachineTerm::constant(0x3f80_0000),
+                    ],
+                ),
             ),
-        ))),
+        )),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
             algebraic,
         )))),

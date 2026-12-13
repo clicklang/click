@@ -18,10 +18,7 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
         for index in 0..size {
             memory = memory
                 .with_block(format!("unrelated-word-{index}"), 8)
-                .store(
-                    cell.clone(),
-                    crate::kernel::uint64(OldMachineTerm::uint64_constant(index)).unwrap(),
-                );
+                .store(cell.clone(), ProgramValue::uint64_literal(index));
         }
         let point = ProgramPoint::starting_at(&memory).for_exact_read();
         let from = OldMachineTerm::read_named(point.clone(), cell.clone(), kind);
@@ -232,7 +229,10 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
                     binding_names: Default::default(),
                     variant: "Case".into(),
                     bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                        OldMachineTerm::var(binding),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            binding,
+                        ),
                     ))],
                     body: body.into(),
                 }],

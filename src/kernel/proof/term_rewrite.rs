@@ -2938,8 +2938,10 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
                 .unwrap(),
             )
             .unwrap(),
-        ProgramValue::Float32(_) => crate::kernel::float32(OldMachineTerm::constant(0)),
-        ProgramValue::Float64(_) => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+        ProgramValue::Float32(_) => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+        ProgramValue::Float64(_) => {
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
+        }
         // An exhausted slice keeps its kind and type: a thin placeholder
         // with a count, as each scalar's placeholder is its type's zero.
         ProgramValue::Pointer(pointer) if pointer.is_wide() => ProgramValue::Pointer(
@@ -11256,7 +11258,10 @@ mod tests {
             SharedPureApplication::intern_fixture(
                 name.into(),
                 vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(10_993_711)),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(10_993_711),
+                    ),
                 ))],
             )
         };
@@ -16450,7 +16455,10 @@ mod pointer_integer_rewrite_tests {
                 &OldMachineTerm::ClickFunctionApplication {
                     name: "compared_call".into(),
                     arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(id)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(id),
+                        ),
                     ))],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },
@@ -16484,7 +16492,10 @@ mod pointer_integer_rewrite_tests {
         let call = |id| OldMachineTerm::ClickFunctionApplication {
             name: "observed_call".into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(id)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(id),
+                ),
             ))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };

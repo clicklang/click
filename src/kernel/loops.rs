@@ -3269,7 +3269,7 @@ fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> 
             match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
                     ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
-                    _ => uint32(OldMachineTerm::constant(constant as u32)),
+                    _ => uint32(constant as u32),
                 },
                 None => value.clone(),
             }
@@ -3320,20 +3320,35 @@ fn fresh_loop_local_value(
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
         ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
-        ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
-        ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
+        ProgramType::Int8 => int8(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int8,
+            variable,
+        )),
+        ProgramType::Int16 => int16(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int16,
+            variable,
+        )),
         ProgramType::Int32 => ProgramValue::int32_variable(variable),
-        ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
-        ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
-        ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
+        ProgramType::UInt8 => uint8(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            variable,
+        )),
+        ProgramType::UInt16 => uint16(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt16,
+            variable,
+        )),
+        ProgramType::UInt32 => uint32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt32,
+            variable,
+        )),
         ProgramType::Int64 => MachineIntegerType::Int64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => crate::kernel::float32(variable),
+        ProgramType::Float64 => crate::kernel::float64(variable),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }

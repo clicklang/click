@@ -114,7 +114,7 @@ mod tests {
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
         assert_eq!(
             KernelTermExport::float(&root).unwrap(),
-            crate::kernel::float32(mismatch)
+            crate::kernel::KernelFloatType::Float32.value(mismatch)
         );
     }
 }

@@ -1504,7 +1504,10 @@ mod tests {
         let application = SharedPureApplication::intern(
             "static_load_argument".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    variable,
+                ),
             ))],
         );
         let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);

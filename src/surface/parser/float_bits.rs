@@ -50,9 +50,9 @@ impl Parser {
         }
         self.position += 1;
         let value = if width == 32 {
-            crate::kernel::float32(OldMachineTerm::constant(bits as u32))
+            crate::kernel::float32(crate::kernel::FloatWord::int32_bits(bits as u32))
         } else {
-            crate::kernel::float64(OldMachineTerm::uint64_constant(bits))
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(bits))
         };
         Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             value,

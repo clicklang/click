@@ -1233,8 +1233,14 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
         ExecutionState::new(),
         caller,
         vec![
-            ProgramExpression::value(bool_value(old_word(&int32_var(Variable(80_001))))),
-            ProgramExpression::value(bool_value(old_word(&int32_var(Variable(80_002))))),
+            ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::UInt8,
+                Variable(80_001),
+            ))),
+            ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::UInt8,
+                Variable(80_002),
+            ))),
         ],
         PureFactContext::new(),
         ExecutionEnvironment::new().with_function((helper).with_inline_body()),

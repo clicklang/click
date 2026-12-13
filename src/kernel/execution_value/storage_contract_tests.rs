@@ -64,9 +64,10 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 point.clone().for_indexed_cell_read()
             };
             let arguments = vec![
-                PureFunctionArgument::Value(crate::kernel::float64(
-                    OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0021),
-                )),
+                PureFunctionArgument::Value(
+                    crate::kernel::KernelFloatType::Float64
+                        .value(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0021)),
+                ),
                 PureFunctionArgument::ArrayRef {
                     point: Some(point.clone()),
                     pointer: pointer.clone(),
@@ -137,8 +138,8 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
         let root = selected.root();
         for word in [operation, literal, OldMachineTerm::var(Variable(997550))] {
             let original = match format {
-                KernelFloatType::Float32 => crate::kernel::float32(word),
-                KernelFloatType::Float64 => crate::kernel::float64(word),
+                KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.value(word),
+                KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.value(word),
             };
             let stored = RetainedProgramValue::from(original.clone());
             let recorded = stored.root().expect("typed float producer");
@@ -1755,14 +1756,14 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
         values.push(ProgramValue::from_written_bool(word));
     }
     for bits in [0, 0x80000000, 0x7fc00001, 0x7fc00002] {
-        values.push(crate::kernel::float32(OldMachineTerm::uint32_constant(
-            bits,
-        )));
+        values.push(crate::kernel::float32(
+            crate::kernel::FloatWord::uint32_bits(bits),
+        ));
     }
     for bits in [0, 0x8000000000000000, 0x7ff8000000000001] {
-        values.push(crate::kernel::float64(OldMachineTerm::uint64_constant(
-            bits,
-        )));
+        values.push(crate::kernel::float64(
+            crate::kernel::FloatWord::uint64_bits(bits),
+        ));
     }
     values.push(ProgramValue::Pointer(Pointer::new(
         Address::symbolic(Variable(998603)),
@@ -1814,7 +1815,7 @@ fn float_calls_over_the_two_word_argument_forms_are_one_value() {
         )),
     ];
     let values = arguments.map(|argument| {
-        crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
+        crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::ClickFunctionApplication {
             name: "storage_contract".into(),
             arguments: vec![argument],
             declared: crate::kernel::DeclaredResultType::int32(),
@@ -1855,11 +1856,15 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
                 point.clone().for_indexed_cell_read()
             };
             let word = OldMachineTerm::read_named(point, address.clone(), LoadKind::Float64);
-            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
-                name: "stored_float_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(crate::kernel::float64(word))],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            })
+            crate::kernel::KernelFloatType::Float64.value(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "stored_float_argument".into(),
+                    arguments: vec![PureFunctionArgument::Value(
+                        crate::kernel::KernelFloatType::Float64.value(word),
+                    )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
+                },
+            )
         });
         let exports = KernelTermExport::float_export_count();
         let cells = [exact_first, !exact_first]
@@ -1932,7 +1937,7 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            crate::kernel::float64(OldMachineTerm::PureFunctionApplication {
+            crate::kernel::KernelFloatType::Float64.value(OldMachineTerm::PureFunctionApplication {
                 name: "c_float32_to_float64".into(),
                 arguments: vec![OldMachineTerm::read_named(
                     point,
@@ -2654,7 +2659,7 @@ fn memory_hash_collisions_still_compare_values() {
         0x7ff8000000000001,
         0x7ff8000000000002,
     ]
-    .map(|bits| crate::kernel::float64(OldMachineTerm::uint64_constant(bits)));
+    .map(|bits| crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(bits)));
     let mut map = std::collections::HashMap::<
         StoredMemoryValue,
         usize,
@@ -3080,11 +3085,13 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
             assert_eq!(value.cmp(&shared), Ordering::Equal, "{format:?}");
             assert_eq!(hash(&value), hash(&shared), "{format:?}");
             let call = |argument| {
-                crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
-                    name: "word_argument_forms".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                })
+                crate::kernel::KernelFloatType::Float32.value(
+                    OldMachineTerm::ClickFunctionApplication {
+                        name: "word_argument_forms".into(),
+                        arguments: vec![argument],
+                        declared: crate::kernel::DeclaredResultType::int32(),
+                    },
+                )
             };
             let calls = [call(value.clone()), call(shared.clone())];
             assert_eq!(calls[0], calls[1], "{format:?}");

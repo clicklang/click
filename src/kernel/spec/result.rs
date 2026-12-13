@@ -1141,8 +1141,8 @@ mod pointer_observation_tests {
     fn shared_float_atoms_keep_mixed_call_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for value in [
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7f800123)),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7f800123)),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ] {
             let expected = PureFunctionArgument::Value(value.clone());
             let root = KernelTermImport::default().argument(&expected);

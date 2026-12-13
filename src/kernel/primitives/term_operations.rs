@@ -7138,7 +7138,7 @@ mod retained_value_acceptance_tests {
                 ProgramType::Int32Pointer,
             ),
             ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x3f800000)),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x3f800000)),
         ];
         let targets = [
             ProgramType::UInt32,

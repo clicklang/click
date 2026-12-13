@@ -4260,7 +4260,7 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             if format == T::Int32 {
                 crate::kernel::test_terms::int32_literal_value(n)
             } else {
-                crate::kernel::uint64(OldMachineTerm::uint64_constant(n.into())).unwrap()
+                ProgramValue::uint64_literal(n.into())
             }
         };
         let store = |state: &ExecutionState, n| {

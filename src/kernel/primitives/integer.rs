@@ -4440,7 +4440,10 @@ mod tests {
         let word = OldMachineTerm::ClickFunctionApplication {
             name: "binder_click_call".into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable::spec_fold_binder(0)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable::spec_fold_binder(0),
+                ),
             ))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };
@@ -4689,11 +4692,13 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                call(crate::kernel::float32(OldMachineTerm::read_named(
-                    at,
-                    address.clone(),
-                    LoadKind::Float32,
-                )))
+                call(
+                    crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::read_named(
+                        at,
+                        address.clone(),
+                        LoadKind::Float32,
+                    )),
+                )
             });
             assert_eq!(first, second);
             let key =
@@ -4728,11 +4733,11 @@ mod tests {
                 assert_eq!(at.is_exact_read(), exact);
             }
             let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
-            let a = call(crate::kernel::float32(literal.clone()));
+            let a = call(crate::kernel::KernelFloatType::Float32.value(literal.clone()));
             for other in [
-                crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
-                crate::kernel::float32(OldMachineTerm::constant(0x7fc0_0001)),
-                crate::kernel::float64(literal),
+                crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc0_0002)),
+                crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x7fc0_0001)),
+                crate::kernel::KernelFloatType::Float64.value(literal),
             ] {
                 assert_ne!(a, call(other));
             }
@@ -5474,10 +5479,16 @@ mod tests {
             "counted".to_string(),
             vec![
                 crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(start),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        start,
+                    ),
                 )),
                 crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(end),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        end,
+                    ),
                 )),
             ],
         ));
