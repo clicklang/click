@@ -3048,6 +3048,11 @@ impl StoredConditionTerm {
                 .expect("written machine match")
                 .into_term()
             }
+            // TODO(M5-delete): S2+X — import through `KernelTermImport::machine`.
+            // Switching now (a) exports retained operators in Machine mode,
+            // (b) yields roots `try_retain` refuses (mdtest
+            // compare_integer_conversions_of_a_read), (c) changes cast and
+            // read identities, and (d) adds work in two scaling tests.
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
@@ -3070,10 +3075,12 @@ impl StoredConditionTerm {
         let operands = if format == MachineIntegerType::Int32 {
             Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old))
         } else {
+            // TODO(M5-delete): S — one importer for written arithmetic; the
+            // arithmetic walk declines opaque payloads, which `machine` imports.
             let mut import = KernelTermImport::for_exact_field_inputs();
             [&left, &right].map(|word| {
                 written_arithmetic_operand(format, word, &mut import, false)
-                    .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
+                    .unwrap_or_else(|| import.machine(format, word))
             })
         };
         Self(KernelTerm::boolean_comparison(format, relation, operands))
