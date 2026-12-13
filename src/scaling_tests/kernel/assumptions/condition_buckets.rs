@@ -302,7 +302,10 @@ fn excluded_runs_keep_widths_separate() {
     let wide = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int64,
         CompareRelation::Equal,
-        [&x, &OldMachineTerm::int64_constant(0)],
+        [
+            crate::kernel::MachineOperandView::Old(&x),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+        ],
     );
     index.adjust(&wide, false);
     assert_eq!(

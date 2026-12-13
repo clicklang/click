@@ -112,15 +112,15 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &term(20_000 + index as u64),
-                    &OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Old(&term(20_000 + index as u64)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                         ProgramPoint::at(&memory),
                         Box::new(Address::new(
                             "other".into(),
                             AddressOffset::constant(index as i64 * 4),
                         )),
                         crate::kernel::LoadKind::Int32,
-                    ),
+                    )),
                 ],
             );
             context = context.assume_condition_field(condition, true);
@@ -152,12 +152,12 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &term(90_000),
-                &OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Old(&term(90_000)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     Box::new(Address::new("other".into(), AddressOffset::constant(0))),
                     crate::kernel::LoadKind::Int32,
-                ),
+                )),
             ],
         );
         let extended = scalar_branch.assume_condition_field(extra, true);
@@ -288,7 +288,10 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&term(10_000 + index), &1000.into()],
+                    [
+                        crate::kernel::MachineOperandView::Old(&term(10_000 + index)),
+                        crate::kernel::MachineOperandView::Old(&1000.into()),
+                    ],
                 ),
                 true,
             );
@@ -336,7 +339,10 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::var(variable), &load],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&load),
+                    ],
                 ),
                 true,
             );
@@ -348,7 +354,10 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(reads[0].0), &reads[1].1.clone()],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(reads[0].0)),
+                    crate::kernel::MachineOperandView::Old(&reads[1].1.clone()),
+                ],
             ),
             true,
         );
@@ -360,7 +369,10 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&sum, &7.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&sum),
+                    crate::kernel::MachineOperandView::Old(&7.into()),
+                ],
             ),
             true,
         );

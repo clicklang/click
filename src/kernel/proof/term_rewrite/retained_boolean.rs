@@ -354,7 +354,10 @@ mod tests {
         let comparison = StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::GreaterEqual,
-            [&right, &left],
+            [
+                crate::kernel::MachineOperandView::Old(&right),
+                crate::kernel::MachineOperandView::Old(&left),
+            ],
         );
         for field in [overflow, comparison] {
             let root = field.root().expect("stored predicate");

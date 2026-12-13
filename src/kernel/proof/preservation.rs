@@ -981,7 +981,10 @@ mod tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
-                        [&after_value, &before_value],
+                        [
+                            crate::kernel::MachineOperandView::Old(&after_value),
+                            crate::kernel::MachineOperandView::Old(&before_value),
+                        ],
                     )
                 }
                 _ => StoredConditionTerm::int32_equal(after_value, before_value),
@@ -1029,7 +1032,12 @@ mod tests {
                 let changed = StoredConditionTerm::from_written_machine_comparison(
                     written_format,
                     relation,
-                    [&OldMachineTerm::var(Variable(8_390_999)), right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            8_390_999,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(right),
+                    ],
                 );
                 preservation.result = Proposition::condition_is(changed, truth);
                 assert!(preservation.apply(|p| p == &separation).is_err());
@@ -1499,7 +1507,10 @@ mod tests {
             8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 comparison,
                 CompareRelation::Equal,
-                [&after_read, &before_read],
+                [
+                    crate::kernel::MachineOperandView::Old(&after_read),
+                    crate::kernel::MachineOperandView::Old(&before_read),
+                ],
             ),
             _ => StoredConditionTerm::machine_compare(
                 comparison,

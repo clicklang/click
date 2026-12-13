@@ -525,8 +525,8 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_constant(1),
-                &OldMachineTerm::int64_constant(right),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(right)),
             ],
         );
         for truth in [true, false] {
@@ -540,8 +540,8 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
         MachineIntegerType::Int64,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::constant(1),
-            &OldMachineTerm::int64_constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(1)),
         ],
     );
     assert_eq!(

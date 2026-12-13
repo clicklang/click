@@ -2479,7 +2479,10 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 relation,
-                                [&left, &right],
+                                [
+                                    crate::kernel::MachineOperandView::Old(&left),
+                                    crate::kernel::MachineOperandView::Old(&right),
+                                ],
                             );
                         assert_eq!(
                             context.decide_masked_order(query.producer_view()),

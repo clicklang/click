@@ -57,7 +57,7 @@ fn terms_equal(
         || crate::kernel::assumptions::affine_bitvector_difference_constant(left, right) == Some(0)
         || proves(
             assumptions,
-            StoredConditionTerm::from_written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [left, right]),
+            StoredConditionTerm::from_written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [crate::kernel::MachineOperandView::Old(left), crate::kernel::MachineOperandView::Old(right)]),
         )
 }
 
@@ -72,7 +72,10 @@ fn terms_distinct(
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [left, right],
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                ],
             ),
         ) == Some(false)
 }
@@ -91,7 +94,10 @@ fn index_in_range(
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [index, iterated.upper()],
+            [
+                crate::kernel::MachineOperandView::Old(index),
+                crate::kernel::MachineOperandView::Old(iterated.upper()),
+            ],
         ),
     )
 }
@@ -107,7 +113,10 @@ fn index_out_of_range(
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [index, iterated.lower()],
+            [
+                crate::kernel::MachineOperandView::Old(index),
+                crate::kernel::MachineOperandView::Old(iterated.lower()),
+            ],
         ),
     ) || proves(
         assumptions,
@@ -126,7 +135,10 @@ fn guard_holds_for(
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [cell, iterated.guard().value()],
+            [
+                crate::kernel::MachineOperandView::Old(cell),
+                crate::kernel::MachineOperandView::Old(iterated.guard().value()),
+            ],
         ),
     )?;
     Some(equal == iterated.guard().holds_when_equal())
@@ -552,7 +564,10 @@ fn every_guard(
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&index, iterated.upper()],
+                [
+                    crate::kernel::MachineOperandView::Old(&index),
+                    crate::kernel::MachineOperandView::Old(iterated.upper()),
+                ],
             ),
             true,
         ));

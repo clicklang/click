@@ -10,8 +10,8 @@ fn return_join_visits_fact_suffixes() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(id)),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(id))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             ),
             true,

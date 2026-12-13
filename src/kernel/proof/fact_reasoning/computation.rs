@@ -2739,8 +2739,8 @@ mod tests {
                 format,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::constant(u32::MAX),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             );
             let _root = condition.root().unwrap().clone();

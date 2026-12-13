@@ -827,7 +827,10 @@ fn aggregate_copy_result_preserves_unrelated_entry_byte_history() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&read(memory), &read(&before)],
+                [
+                    crate::kernel::MachineOperandView::Old(&read(memory)),
+                    crate::kernel::MachineOperandView::Old(&read(&before)),
+                ],
             ),
             true,
         )

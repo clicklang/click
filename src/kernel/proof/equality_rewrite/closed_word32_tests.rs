@@ -171,7 +171,10 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                     let input = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
                     );
                     let result = TermRewrite::for_condition_operands(
                         flag.producer_view(),
@@ -204,7 +207,7 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
             format,
             CompareRelation::LessEqual,
             [
-                &OldMachineTerm::If {
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::If {
                     condition: crate::kernel::StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
@@ -213,8 +216,8 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
                     ),
                     then_term: Box::new(variable),
                     else_term: Box::new(word(literal)),
-                },
-                &OldMachineTerm::constant(100),
+                }),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(100)),
             ],
         ),
         true,

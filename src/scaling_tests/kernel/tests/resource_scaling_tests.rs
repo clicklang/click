@@ -861,8 +861,8 @@ fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::var(Variable(left)),
-            &OldMachineTerm::var(Variable(right)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(left))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(right))),
         ],
     )
 }

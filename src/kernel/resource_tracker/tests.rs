@@ -77,7 +77,10 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&load(memory), &OldMachineTerm::constant(5)],
+                [
+                    crate::kernel::MachineOperandView::Old(&load(memory)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
+                ],
             ),
             true,
         )
@@ -103,7 +106,10 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::constant(5), &OldMachineTerm::constant(5)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
+            ],
         ),
         true,
     );
@@ -549,13 +555,13 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::written_binary(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
                 read("global:g"),
                 read("global:h"),
-            ),
-            &OldMachineTerm::constant(0),
+            )),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     );
     let application = crate::kernel::SharedPureApplication::intern(

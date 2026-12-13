@@ -1271,7 +1271,10 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&x, &OldMachineTerm::constant(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            ],
         ),
         true,
     ));

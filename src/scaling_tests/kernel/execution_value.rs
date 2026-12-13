@@ -1184,7 +1184,10 @@ fn written_comparison_import_visits_shared_arithmetic_once_per_carrier() {
             StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
-                [&written, &zero],
+                [
+                    crate::kernel::MachineOperandView::Old(&written),
+                    crate::kernel::MachineOperandView::Old(&zero),
+                ],
             )
         });
         assert_eq!(condition.root().unwrap().children()[0], root);

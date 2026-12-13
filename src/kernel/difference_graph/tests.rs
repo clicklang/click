@@ -142,13 +142,19 @@ fn unsigned_conversion_keeps_a_nonnegative_value() {
     let below = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
-        [&wide, &length],
+        [
+            crate::kernel::MachineOperandView::Old(&wide),
+            crate::kernel::MachineOperandView::Old(&length),
+        ],
     );
     let graph = graph(&[(le(&constant(0), &i), true), (below, true)]);
     let length_positive = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
-        [&OldMachineTerm::uint64_constant(0), &length],
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&length),
+        ],
     );
     assert_eq!(graph.decide_stored(&length_positive), Some(true));
 }
@@ -581,17 +587,26 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [a, b],
+                        [
+                            crate::kernel::MachineOperandView::Old(*a),
+                            crate::kernel::MachineOperandView::Old(*b),
+                        ],
                     ),
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        [a, b],
+                        [
+                            crate::kernel::MachineOperandView::Old(*a),
+                            crate::kernel::MachineOperandView::Old(*b),
+                        ],
                     ),
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::UInt32,
                         CompareRelation::LessThan,
-                        [a, b],
+                        [
+                            crate::kernel::MachineOperandView::Old(*a),
+                            crate::kernel::MachineOperandView::Old(*b),
+                        ],
                     ),
                 ] {
                     let Some(answer) = graph.decide_stored(&query) else {
@@ -961,7 +976,10 @@ fn a_zero_extension_reads_its_operands_bounds() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::LessEqual,
-            [&boxed(a), &T::int64_constant(k)],
+            [
+                crate::kernel::MachineOperandView::Old(&boxed(a).as_ref()),
+                crate::kernel::MachineOperandView::Old(&T::int64_constant(k)),
+            ],
         )
     };
     let bounded = graph(&[
@@ -1014,14 +1032,20 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
     let fits = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
-        [&x, &quotient],
+        [
+            crate::kernel::MachineOperandView::Old(&x),
+            crate::kernel::MachineOperandView::Old(&quotient),
+        ],
     );
     let pinned = graph(&[
         (
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&x, &T::uint64_constant(1 << 32)],
+                [
+                    crate::kernel::MachineOperandView::Old(&x),
+                    crate::kernel::MachineOperandView::Old(&T::uint64_constant(1 << 32)),
+                ],
             ),
             true,
         ),
@@ -1029,7 +1053,10 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&y, &T::uint64_constant(1 << 31)],
+                [
+                    crate::kernel::MachineOperandView::Old(&y),
+                    crate::kernel::MachineOperandView::Old(&T::uint64_constant(1 << 31)),
+                ],
             ),
             true,
         ),
@@ -1040,7 +1067,10 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&x, &T::uint64_constant(1 << 33)],
+                [
+                    crate::kernel::MachineOperandView::Old(&x),
+                    crate::kernel::MachineOperandView::Old(&T::uint64_constant(1 << 33)),
+                ],
             ),
             true,
         ),
@@ -1048,7 +1078,10 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&y, &T::uint64_constant(1 << 31)],
+                [
+                    crate::kernel::MachineOperandView::Old(&y),
+                    crate::kernel::MachineOperandView::Old(&T::uint64_constant(1 << 31)),
+                ],
             ),
             true,
         ),
@@ -1075,14 +1108,20 @@ fn a_constant_mask_bounds_an_unsigned_value() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(k), &low_half],
+            [
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(k)),
+                crate::kernel::MachineOperandView::Old(&low_half),
+            ],
         )
     };
     let one = graph(&[(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&x, &T::uint64_constant(65537)],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(65537)),
+            ],
         ),
         true,
     )]);
@@ -1108,7 +1147,10 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&x, &T::uint64_constant(u64::MAX)],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(u64::MAX)),
+            ],
         ),
         true,
     )]);
@@ -1135,7 +1177,10 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&x, &T::uint64_constant(i64::MAX as u64)],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(i64::MAX as u64)),
+            ],
         ),
         true,
     )]);
@@ -1156,7 +1201,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&n, &T::int64_constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(&n),
+                    crate::kernel::MachineOperandView::Old(&T::int64_constant(7)),
+                ],
             ),
             true,
         ),
@@ -1164,7 +1212,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&d, &T::constant(3)],
+                [
+                    crate::kernel::MachineOperandView::Old(&d),
+                    crate::kernel::MachineOperandView::Old(&T::constant(3)),
+                ],
             ),
             true,
         ),
@@ -1182,7 +1233,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     let positive = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
-        [&remainder, &T::constant(0)],
+        [
+            crate::kernel::MachineOperandView::Old(&remainder),
+            crate::kernel::MachineOperandView::Old(&T::constant(0)),
+        ],
     );
     assert_eq!(pinned.decide_stored(&positive), Some(true));
     let correction = T::If {
@@ -1195,7 +1249,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
             &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&correction, &T::constant(0)]
+                [
+                    crate::kernel::MachineOperandView::Old(&correction),
+                    crate::kernel::MachineOperandView::Old(&T::constant(0))
+                ]
             )
         ),
         Some(false)
@@ -1239,7 +1296,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
             &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&either, &T::constant(0)]
+                [
+                    crate::kernel::MachineOperandView::Old(&either),
+                    crate::kernel::MachineOperandView::Old(&T::constant(0))
+                ]
             )
         ),
         None
@@ -1249,7 +1309,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
             &crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&either, &T::constant(2)]
+                [
+                    crate::kernel::MachineOperandView::Old(&either),
+                    crate::kernel::MachineOperandView::Old(&T::constant(2))
+                ]
             )
         ),
         Some(false)
@@ -1279,7 +1342,10 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         unknown.decide_stored(&StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterEqual,
-            [&x, &remainder]
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&remainder)
+            ]
         )),
         Some(true)
     );
@@ -1294,20 +1360,23 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
     let dividend_bound = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
-        [&by_variable, &x],
+        [
+            crate::kernel::MachineOperandView::Old(&by_variable),
+            crate::kernel::MachineOperandView::Old(&x),
+        ],
     );
     assert_eq!(unknown.decide_stored(&dividend_bound), None);
     let by_zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
         [
-            &T::written_binary(
+            crate::kernel::MachineOperandView::Old(&T::written_binary(
                 MachineIntegerType::UInt64,
                 MachineBinaryOp::Remainder,
                 x.clone(),
                 T::uint64_constant(0),
-            ),
-            &x,
+            )),
+            crate::kernel::MachineOperandView::Old(&x),
         ],
     );
     assert_eq!(unknown.decide_stored(&by_zero), None);
@@ -1315,7 +1384,10 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(1), &variable(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(1)),
+                crate::kernel::MachineOperandView::Old(&variable(1)),
+            ],
         ),
         true,
     )]);
@@ -1324,7 +1396,10 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(4), rounded],
+            [
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(4)),
+                crate::kernel::MachineOperandView::Old(rounded),
+            ],
         )
     };
     assert_eq!(unknown.decide_stored(&at_least_four(&rounded)), None);
@@ -1332,7 +1407,10 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(4), &x],
+            [
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(4)),
+                crate::kernel::MachineOperandView::Old(&x),
+            ],
         ),
         true,
     )]);
@@ -1342,7 +1420,10 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(3), &x],
+            [
+                crate::kernel::MachineOperandView::Old(&T::uint64_constant(3)),
+                crate::kernel::MachineOperandView::Old(&x),
+            ],
         ),
         true,
     )]);
@@ -1364,14 +1445,20 @@ fn a_sign_flip_of_known_sign_is_bounded() {
     let below_zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::LessEqual,
-        [&flipped, &T::constant(u32::MAX)],
+        [
+            crate::kernel::MachineOperandView::Old(&flipped),
+            crate::kernel::MachineOperandView::Old(&T::constant(u32::MAX)),
+        ],
     );
     let ordered = graph(&[
         (
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                [&b, &a],
+                [
+                    crate::kernel::MachineOperandView::Old(&b),
+                    crate::kernel::MachineOperandView::Old(&a),
+                ],
             ),
             true,
         ),
@@ -1379,7 +1466,10 @@ fn a_sign_flip_of_known_sign_is_bounded() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                [&T::constant(0), &b],
+                [
+                    crate::kernel::MachineOperandView::Old(&T::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             ),
             true,
         ),
@@ -1401,13 +1491,13 @@ fn an_unsigned_quotient_of_words_is_bounded() {
         MachineIntegerType::Int32,
         CompareRelation::LessEqual,
         [
-            &flip(x.clone()),
-            &flip(binary_node!(
+            crate::kernel::MachineOperandView::Old(&flip(x.clone())),
+            crate::kernel::MachineOperandView::Old(&flip(binary_node!(
                 UInt32,
                 Divide,
                 T::constant(u32::MAX),
                 y.clone(),
-            )),
+            ))),
         ],
     );
     let pinned = |y_value: u32| {
@@ -1416,7 +1506,10 @@ fn an_unsigned_quotient_of_words_is_bounded() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&x, &T::constant(u32::MAX)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&x),
+                        crate::kernel::MachineOperandView::Old(&T::constant(u32::MAX)),
+                    ],
                 ),
                 true,
             ),
@@ -1424,7 +1517,10 @@ fn an_unsigned_quotient_of_words_is_bounded() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&y, &T::constant(y_value)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&y),
+                        crate::kernel::MachineOperandView::Old(&T::constant(y_value)),
+                    ],
                 ),
                 true,
             ),
@@ -1456,7 +1552,10 @@ fn field_offsets_from_equal_bases_are_equal() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&variable(0), &variable(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&variable(0)),
+                crate::kernel::MachineOperandView::Old(&variable(1)),
+            ],
         ),
         true,
     )]);
@@ -1662,18 +1761,27 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
     let at_most = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
-        [&difference, &a],
+        [
+            crate::kernel::MachineOperandView::Old(&difference),
+            crate::kernel::MachineOperandView::Old(&a),
+        ],
     );
     let below = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
-        [&difference, &a],
+        [
+            crate::kernel::MachineOperandView::Old(&difference),
+            crate::kernel::MachineOperandView::Old(&a),
+        ],
     );
     let ordered = graph(&[(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&b, &a],
+            [
+                crate::kernel::MachineOperandView::Old(&b),
+                crate::kernel::MachineOperandView::Old(&a),
+            ],
         ),
         true,
     )]);
@@ -1684,7 +1792,10 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&b, &a],
+                [
+                    crate::kernel::MachineOperandView::Old(&b),
+                    crate::kernel::MachineOperandView::Old(&a),
+                ],
             ),
             true,
         ),
@@ -1692,7 +1803,10 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&T::uint64_constant(1), &b],
+                [
+                    crate::kernel::MachineOperandView::Old(&T::uint64_constant(1)),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             ),
             true,
         ),
@@ -1739,7 +1853,10 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&boxed(a), &boxed(b)],
+            [
+                crate::kernel::MachineOperandView::Old(&boxed(a).as_ref()),
+                crate::kernel::MachineOperandView::Old(&boxed(b).as_ref()),
+            ],
         )
     };
     let (p, q) = (
@@ -1825,7 +1942,10 @@ fn direct_order_fact_survives_a_high_degree_source() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         )
     };
     let last = EDGE_LIMIT as u64 + 1;
@@ -1873,7 +1993,10 @@ fn word_equality_uses_unsigned_strict_bounds_without_losing_signed_evidence() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             };
             let zero = equal_to(constant(0));
@@ -2250,7 +2373,10 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
             let native_query = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 relation,
-                [&native_root, &seven],
+                [
+                    crate::kernel::MachineOperandView::Old(&native_root),
+                    crate::kernel::MachineOperandView::Old(&seven),
+                ],
             );
             for truth in [false, true] {
                 let parent = ContextDifferenceGraph::default();
@@ -2345,7 +2471,10 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [left, right],
+            [
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            ],
         )
     };
     let length = variable(10);

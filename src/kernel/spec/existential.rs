@@ -152,8 +152,8 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(variable),
-                    &OldMachineTerm::constant(value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
                 ],
             ),
             true,

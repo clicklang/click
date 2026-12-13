@@ -3813,7 +3813,10 @@ mod proposition_identity_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             true,
         )
@@ -5636,8 +5639,10 @@ mod memory_state_alpha_tests {
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::var(element_load),
-                            &OldMachineTerm::constant(1),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                element_load,
+                            )),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                         ],
                     ),
                     true,
@@ -6032,8 +6037,12 @@ mod machine_quantifier_identity_tests {
                             format,
                             relation,
                             [
-                                &OldMachineTerm::var(Variable(981)),
-                                &OldMachineTerm::var(Variable(982)),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    Variable(981),
+                                )),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    Variable(982),
+                                )),
                             ],
                         );
                     let left =
@@ -6119,7 +6128,12 @@ mod machine_quantifier_identity_tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        [&sum(variable, addend), &OldMachineTerm::var(Variable(984))],
+                        [
+                            crate::kernel::MachineOperandView::Old(&sum(variable, addend)),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                984,
+                            ))),
+                        ],
                     )
                 };
                 let integer = operator.written(
@@ -6171,8 +6185,12 @@ mod machine_quantifier_identity_tests {
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
-                                &OldMachineTerm::var(Variable(variable)),
-                                &OldMachineTerm::int64_constant(bound),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    Variable(variable),
+                                )),
+                                crate::kernel::MachineOperandView::Old(
+                                    &OldMachineTerm::int64_constant(bound),
+                                ),
                             ],
                         )
                     } else {
@@ -6180,8 +6198,12 @@ mod machine_quantifier_identity_tests {
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
                             [
-                                &OldMachineTerm::var(Variable(variable)),
-                                &OldMachineTerm::constant(bound as u32),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    Variable(variable),
+                                )),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    bound as u32,
+                                )),
                             ],
                         )
                     },
@@ -6502,8 +6524,12 @@ mod machine_condition_tests {
                     format,
                     relation,
                     [
-                        &OldMachineTerm::var(Variable(998632)),
-                        &OldMachineTerm::narrow_constant(format, 1),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            998632,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                            format, 1,
+                        )),
                     ],
                 );
                 let (operator, left, right) = source.as_fact_comparison().unwrap();

@@ -14,8 +14,8 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             [
-                &OldMachineTerm::var(Variable(950_000)),
-                &OldMachineTerm::constant(20),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(950_000))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(20)),
             ],
         ),
         true,
@@ -36,8 +36,10 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
                     [
-                        &OldMachineTerm::var(Variable(960_000 + index)),
-                        &OldMachineTerm::constant(100),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            960_000 + index,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(100)),
                     ],
                 ),
                 true,

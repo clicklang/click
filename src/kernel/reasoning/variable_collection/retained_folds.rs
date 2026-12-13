@@ -820,7 +820,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &0.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                ],
             )
         });
         let stored = native.each_ref().map(|field| {
@@ -1575,11 +1578,11 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::IntegerToMachine {
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerToMachine {
                         value: integer(62),
                         destination: MachineIntegerType::Int32,
-                    },
-                    &OldMachineTerm::var(Variable(63)),
+                    }),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(63))),
                 ],
             ),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(

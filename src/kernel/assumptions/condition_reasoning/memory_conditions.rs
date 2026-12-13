@@ -744,7 +744,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left_name, &right_name],
+                [
+                    crate::kernel::MachineOperandView::Old(&left_name),
+                    crate::kernel::MachineOperandView::Old(&right_name),
+                ],
             ),
             true,
         );

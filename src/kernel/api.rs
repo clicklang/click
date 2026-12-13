@@ -7182,7 +7182,10 @@ pub fn prove_int32_le_antisymmetric(left: OldMachineTerm, right: OldMachineTerm)
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
         true,
     );
@@ -8818,7 +8821,10 @@ pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&rewritten_left, &rewritten_right],
+                [
+                    crate::kernel::MachineOperandView::Old(&rewritten_left),
+                    crate::kernel::MachineOperandView::Old(&rewritten_right),
+                ],
             ),
             true,
         );

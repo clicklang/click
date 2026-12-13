@@ -892,8 +892,8 @@ fn inactive_instance_quantity_does_not_imply_nonnegativity() {
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
             [
-                &OldMachineTerm::constant(u32::MAX),
-                &OldMachineTerm::constant(0)
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
             ]
         ),
         true,
@@ -2321,7 +2321,10 @@ fn equality(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
         true,
     )
@@ -3206,7 +3209,10 @@ fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [&quantity, &OldMachineTerm::constant(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&quantity),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            ],
         ),
         true,
     );
@@ -3247,7 +3253,10 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                [&quantity, &OldMachineTerm::constant(1)],
+                [
+                    crate::kernel::MachineOperandView::Old(&quantity),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                ],
             ),
             true,
         );
@@ -5691,7 +5700,12 @@ mod constant_range_containment {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&index, &OldMachineTerm::constant(value as u32)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&index),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                            value as u32,
+                        )),
+                    ],
                 ),
                 true,
             )

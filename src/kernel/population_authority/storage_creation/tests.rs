@@ -1587,11 +1587,13 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &spent
-                        .observe_symbolic(&description)
-                        .unwrap()
-                        .written_entry_count(),
-                    &OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(
+                        &spent
+                            .observe_symbolic(&description)
+                            .unwrap()
+                            .written_entry_count(),
+                    ),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 ],
             ),
             true,
@@ -2390,7 +2392,10 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&entry_count, &OldMachineTerm::constant(2)],
+            [
+                crate::kernel::MachineOperandView::Old(&entry_count),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+            ],
         ),
         true,
     ));
@@ -2403,7 +2408,10 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&entry_count, &OldMachineTerm::constant(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&entry_count),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            ],
         ),
         true,
     ));
@@ -2471,7 +2479,10 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::CompareRelation::Equal,
-            [&total, &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&total),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         ),
         true,
     );
@@ -2497,7 +2508,10 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::CompareRelation::Equal,
-            [&total, &quantity],
+            [
+                crate::kernel::MachineOperandView::Old(&total),
+                crate::kernel::MachineOperandView::Old(&quantity),
+            ],
         ),
         true,
     );

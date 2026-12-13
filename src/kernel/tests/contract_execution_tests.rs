@@ -3489,7 +3489,10 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [left, right],
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                ],
             ),
             value,
         )
@@ -4381,8 +4384,8 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(would_be_witness),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(would_be_witness)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             ],
         ),
         true,
@@ -4395,7 +4398,10 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(binder), &OldMachineTerm::constant(0)],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(binder)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             ),
             true,
         ),

@@ -1473,7 +1473,10 @@ fn read_value_equation(
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         CompareRelation::Equal,
-                        [left, right],
+                        [
+                            crate::kernel::MachineOperandView::Old(left),
+                            crate::kernel::MachineOperandView::Old(right),
+                        ],
                     )
                 }
                 _ => StoredConditionTerm::written_machine_comparison_with_raw_reads(
@@ -11263,7 +11266,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::var(variable), &descriptor],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&descriptor),
+                    ],
                 ),
                 true,
             );
@@ -11423,7 +11429,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(variable), &second_load],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                    crate::kernel::MachineOperandView::Old(&second_load),
+                ],
             ),
             true,
         );

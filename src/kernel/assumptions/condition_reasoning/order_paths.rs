@@ -3870,14 +3870,14 @@ mod annotated_alignment_premise_tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_bitwise_and(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
                     OldMachineTerm::object_pointer_address(
                         pointer.clone(),
                         Some(CAccessClass::Scalar(CScalarClass::Int)),
                     ),
                     OldMachineTerm::uint64_constant(7),
-                ),
-                &OldMachineTerm::uint64_constant(0),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         assert_eq!(
@@ -4032,22 +4032,34 @@ mod exact_order_path_tests {
                     0 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     1 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessEqual,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterThan,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterEqual,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                 };
                 context =
@@ -4138,22 +4150,34 @@ mod exact_order_path_tests {
                     0 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::CompareRelation::LessThan,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     1 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::CompareRelation::LessEqual,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     2 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::CompareRelation::GreaterThan,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                     _ => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         crate::kernel::MachineIntegerType::Int32,
                         crate::kernel::CompareRelation::GreaterEqual,
-                        [&left, &right],
+                        [
+                            crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                            crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                        ],
                     ),
                 };
                 context =

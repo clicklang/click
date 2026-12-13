@@ -1057,7 +1057,10 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    [&0.into(), &index],
+                    [
+                        crate::kernel::MachineOperandView::Old(&0.into()),
+                        crate::kernel::MachineOperandView::Old(&index),
+                    ],
                 ),
                 true,
             )
@@ -1065,7 +1068,10 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&index, &64.into()],
+                    [
+                        crate::kernel::MachineOperandView::Old(&index),
+                        crate::kernel::MachineOperandView::Old(&64.into()),
+                    ],
                 ),
                 true,
             );
@@ -1075,8 +1081,10 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        &OldMachineTerm::var(Variable(100_000 + unrelated)),
-                        &1000.into(),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            100_000 + unrelated,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&1000.into()),
                     ],
                 ),
                 true,

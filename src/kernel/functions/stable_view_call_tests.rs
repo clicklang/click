@@ -2703,7 +2703,10 @@ fn nonnegative_quantity(quantity: Variable) -> PureFactContext {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [&OldMachineTerm::var(quantity), &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(quantity)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         ),
         true,
     )
@@ -2937,7 +2940,10 @@ fn refused_composite_assembly_retains_the_failed_source_clause() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
-                [&OldMachineTerm::constant(7), &OldMachineTerm::constant(0)]
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
+                ]
             ),
             true
         )

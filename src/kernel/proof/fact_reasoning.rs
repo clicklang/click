@@ -1550,8 +1550,10 @@ fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTe
         format,
         CompareRelation::Equal,
         [
-            &expand_load_variables_shallow(bound.old_form()),
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Old(&expand_load_variables_shallow(
+                bound.old_form(),
+            )),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     )
 }
@@ -2846,7 +2848,10 @@ mod tests {
             let condition = StoredConditionTerm::from_written_machine_comparison(
                 format,
                 relation,
-                [&right, &left],
+                [
+                    crate::kernel::MachineOperandView::Old(&right),
+                    crate::kernel::MachineOperandView::Old(&left),
+                ],
             );
             let fact = Proposition::condition_is(condition.clone(), truth);
             assert_eq!(
@@ -3075,8 +3080,8 @@ mod tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_constant(1),
-                &OldMachineTerm::uint64_constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
@@ -3091,8 +3096,8 @@ mod tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_constant(u64::MAX),
-                &OldMachineTerm::int64_constant(-1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(-1)),
             ],
         );
         assert!(normalizes_context_free_leaf(&Proposition::condition_is(
@@ -3103,8 +3108,8 @@ mod tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(90_000)),
-                &OldMachineTerm::uint64_constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(90_000))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         assert!(!normalizes_context_free_leaf(&Proposition::condition_is(
@@ -3195,7 +3200,10 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&OldMachineTerm::var(outer), &OldMachineTerm::var(free)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(outer)),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(free)),
+                            ],
                         ),
                         true,
                     )),
@@ -3207,7 +3215,14 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::Equal,
-                                [&OldMachineTerm::var(inner), &OldMachineTerm::var(outer)],
+                                [
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        inner,
+                                    )),
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        outer,
+                                    )),
+                                ],
                             ),
                             true,
                         ),
@@ -3255,8 +3270,8 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(1)),
-                        &OldMachineTerm::constant(value),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(1))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
                     ],
                 ),
                 true,
@@ -3273,7 +3288,12 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::LessThan,
-                            [&OldMachineTerm::var(binder), &OldMachineTerm::var(bound)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    binder,
+                                )),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(bound)),
+                            ],
                         ),
                         true,
                     ),
@@ -3380,7 +3400,10 @@ mod tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&term, &OldMachineTerm::var(index)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&term),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index)),
+                        ],
                     ),
                     true,
                 ),
@@ -3515,7 +3538,10 @@ impl ScalarReadBridgeSide for OldMachineTerm {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             true,
         )
@@ -4476,7 +4502,10 @@ mod integer_reflexivity_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 value,
             );
@@ -4484,7 +4513,10 @@ mod integer_reflexivity_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&right, &left],
+                    [
+                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Old(&left),
+                    ],
                 ),
                 value,
             );

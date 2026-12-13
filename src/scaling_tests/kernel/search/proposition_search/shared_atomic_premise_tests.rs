@@ -15,7 +15,10 @@ fn solve_retains_recorded_equality_edges_instead_of_connected_aliases() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&term(left), &term(right)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&term(left)),
+                        crate::kernel::MachineOperandView::Old(&term(right)),
+                    ],
                 ),
                 true,
             )
@@ -127,7 +130,10 @@ fn solve_retains_recorded_load_address_equality_premises() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             )
@@ -256,7 +262,10 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&load(0), &load(1)],
+                [
+                    crate::kernel::MachineOperandView::Old(&load(0)),
+                    crate::kernel::MachineOperandView::Old(&load(1)),
+                ],
             ),
             true,
         );

@@ -785,12 +785,12 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(free),
-                    &OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(free)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(Address::symbolic(address)),
                         crate::kernel::LoadKind::Int32,
-                    ),
+                    )),
                 ],
             ),
             true,
@@ -1355,8 +1355,8 @@ fn selected_rewrite_premises_never_rebuild_a_context() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(a)),
-                    &OldMachineTerm::var(Variable(b)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(a))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(b))),
                 ],
             ),
             true,
@@ -1408,7 +1408,10 @@ fn selected_rewrite_does_not_discover_a_load_equality_chain() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&a, &b],
+                [
+                    crate::kernel::MachineOperandView::Old(&a),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             ),
             true,
         )

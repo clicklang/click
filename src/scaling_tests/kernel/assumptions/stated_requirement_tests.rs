@@ -16,8 +16,8 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(300)),
-                    &OldMachineTerm::constant(5),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(300))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
                 ],
             ),
             true,
@@ -32,8 +32,10 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(20_000 + index)),
-                    &OldMachineTerm::constant(index as u32),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        20_000 + index,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index as u32)),
                 ],
             ),
             true,

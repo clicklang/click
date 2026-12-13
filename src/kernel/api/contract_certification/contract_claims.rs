@@ -2956,8 +2956,10 @@ mod checked_proposition_index_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(variable)),
-                    &OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        variable,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 ],
             ),
             value,
@@ -3223,8 +3225,8 @@ mod unproved_path_obligation_message_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
                 [
-                    &OldMachineTerm::var(Variable(7)),
-                    &OldMachineTerm::constant(3),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
                 ],
             ),
             true,
@@ -3772,7 +3774,10 @@ mod completion_operand_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&variable, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&variable),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         };
         let cases = [

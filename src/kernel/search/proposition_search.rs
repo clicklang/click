@@ -1823,7 +1823,10 @@ mod monotone_forall_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             )
@@ -1948,7 +1951,10 @@ mod condition_premise_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             )
@@ -2015,7 +2021,10 @@ mod condition_premise_tests {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&term(left), &term(right)],
+            [
+                crate::kernel::MachineOperandView::Old(&term(left)),
+                crate::kernel::MachineOperandView::Old(&term(right)),
+            ],
         )
     }
 
@@ -2024,7 +2033,10 @@ mod condition_premise_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&term(1), &OldMachineTerm::constant(1000)],
+                [
+                    crate::kernel::MachineOperandView::Old(&term(1)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1000)),
+                ],
             )
         } else {
             order(index, index - 1)
@@ -2045,7 +2057,10 @@ mod condition_premise_tests {
         let goal = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&term(size as u64), &OldMachineTerm::constant(1000)],
+            [
+                crate::kernel::MachineOperandView::Old(&term(size as u64)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1000)),
+            ],
         );
         (context, Proposition::condition_is(goal, true))
     }
@@ -2124,7 +2139,10 @@ mod condition_premise_tests {
         let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&load, &term(50)],
+            [
+                crate::kernel::MachineOperandView::Old(&load),
+                crate::kernel::MachineOperandView::Old(&term(50)),
+            ],
         );
         let context = PureFactContext::new()
             .assume_condition_field(fact.clone(), true)
@@ -2135,7 +2153,10 @@ mod condition_premise_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&load, &term(60)],
+                [
+                    crate::kernel::MachineOperandView::Old(&load),
+                    crate::kernel::MachineOperandView::Old(&term(60)),
+                ],
             ),
             true,
         );
@@ -2928,7 +2949,10 @@ mod atomic_reduction_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         };
         let goal = Proposition::condition_is(equal(left.clone(), right.clone()), true);

@@ -460,7 +460,10 @@ fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
     )
 }
@@ -470,7 +473,10 @@ fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
     )
 }

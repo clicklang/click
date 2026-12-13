@@ -458,7 +458,10 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&value, &constant],
+                [
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&constant),
+                ],
             ),
             true,
         )
@@ -698,7 +701,12 @@ fn a_sixty_four_bit_displacement_is_exact_only_where_a_fact_pins_it() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&value, &OldMachineTerm::int64_constant(constant)],
+                [
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(
+                        constant,
+                    )),
+                ],
             ),
             true,
         )
@@ -4707,7 +4715,12 @@ mod wrapped_assumed_span_is_refused {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&symbolic_bytes, &OldMachineTerm::constant(0x6000_0000)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&symbolic_bytes),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                            0x6000_0000,
+                        )),
+                    ],
                 ),
                 true,
             )

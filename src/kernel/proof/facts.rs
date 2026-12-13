@@ -4208,8 +4208,12 @@ mod integer_equality_fact_index_tests {
                             MachineIntegerType::Int32,
                             CompareRelation::GreaterEqual,
                             [
-                                &OldMachineTerm::var(Variable(index)),
-                                &OldMachineTerm::constant(0),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                    Variable(index),
+                                )),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    0,
+                                )),
                             ],
                         ),
                         true,
@@ -4228,13 +4232,23 @@ mod integer_equality_fact_index_tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterThan,
-                        [&measure, &OldMachineTerm::constant(bound as u32)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&measure),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                bound as u32,
+                            )),
+                        ],
                     )
                 } else {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterEqual,
-                        [&measure, &OldMachineTerm::constant(bound as u32)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&measure),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                bound as u32,
+                            )),
+                        ],
                     )
                 };
                 let facts =
@@ -5575,7 +5589,10 @@ mod retained_match_root_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&native, &OldMachineTerm::constant(1)],
+                [
+                    crate::kernel::MachineOperandView::Old(&native),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                ],
             ),
             true,
         );
@@ -5752,8 +5769,8 @@ mod unified_store_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(901_091)),
-                    &OldMachineTerm::constant(7),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(901_091))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
                 ],
             ),
             true,

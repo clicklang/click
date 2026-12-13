@@ -1085,9 +1085,14 @@ mod tests {
                         format,
                         relation,
                         [
-                            &OldMachineTerm::var(Variable(964_096)),
-                            &OldMachineTerm::machine_constant(
-                                MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                964_096,
+                            ))),
+                            crate::kernel::MachineOperandView::Old(
+                                &OldMachineTerm::machine_constant(
+                                    MachineIntegerConstant::from_signed(format.format(), 1)
+                                        .unwrap(),
+                                ),
                             ),
                         ],
                     ),
@@ -1180,7 +1185,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&fold, &OldMachineTerm::var(Variable(971_004))],
+                [
+                    crate::kernel::MachineOperandView::Old(&fold),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(971_004))),
+                ],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
@@ -1215,11 +1223,11 @@ mod tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::IntegerAddress(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerAddress(
                     Box::new(Address::symbolic(from)),
                     crate::kernel::AddressObjectClass::NONE,
-                ),
-                &OldMachineTerm::uint64_constant(0),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         let equality = StoredConditionTerm::boolean_equal_raw(atom.clone(), atom.clone());
@@ -1295,8 +1303,8 @@ mod tests {
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(964_090)),
-                &OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(964_090))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             ],
         );
         let common = KernelTerm::boolean_if_raw([
@@ -1427,8 +1435,8 @@ mod tests {
                 format,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(961_001)),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(961_001))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             )
         };

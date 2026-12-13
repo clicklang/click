@@ -238,12 +238,12 @@ mod tests {
                     ty,
                     CompareRelation::Equal,
                     [
-                        &binary(
+                        crate::kernel::MachineOperandView::Old(&binary(
                             Op::Add,
                             binary(Op::BitwiseAnd, input.clone(), literal(mask)),
                             literal(offset),
-                        ),
-                        &literal(0),
+                        )),
+                        crate::kernel::MachineOperandView::Old(&literal(0)),
                     ],
                 )
             };
@@ -280,8 +280,10 @@ mod tests {
                 format,
                 CompareRelation::GreaterEqual,
                 [
-                    &OldMachineTerm::written_binary(format, op, left, right),
-                    &bound,
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
+                        format, op, left, right,
+                    )),
+                    crate::kernel::MachineOperandView::Old(&bound),
                 ],
             );
             assert_eq!(

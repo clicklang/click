@@ -825,7 +825,10 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&x, &x],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&x),
+            ],
         ),
         true,
     );

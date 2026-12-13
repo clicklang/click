@@ -682,7 +682,10 @@ mod tests {
                 let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&term, &one],
+                    [
+                        crate::kernel::MachineOperandView::Old(&term),
+                        crate::kernel::MachineOperandView::Old(&one),
+                    ],
                 );
                 let root = KernelTermImport::default().stored_condition(&source);
                 let mapped =
@@ -693,7 +696,10 @@ mod tests {
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        [&mapped, &one],
+                        [
+                            crate::kernel::MachineOperandView::Old(&mapped),
+                            crate::kernel::MachineOperandView::Old(&one),
+                        ],
                     )
                 } else if relation != CompareRelation::Equal && format.format().bits() <= 64 {
                     crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(

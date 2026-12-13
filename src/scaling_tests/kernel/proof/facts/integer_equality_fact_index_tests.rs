@@ -18,7 +18,10 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&a, &b],
+                [
+                    crate::kernel::MachineOperandView::Old(&a),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             ),
             true,
         )
@@ -63,7 +66,10 @@ fn a_narrow_equality_does_not_decide_a_wide_one() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&left, &OldMachineTerm::uint64_constant(7)],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(7)),
+            ],
         ),
         true,
     );
@@ -72,7 +78,10 @@ fn a_narrow_equality_does_not_decide_a_wide_one() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &middle],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&middle),
+                ],
             ),
             true,
         ),
@@ -80,7 +89,10 @@ fn a_narrow_equality_does_not_decide_a_wide_one() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&middle, &OldMachineTerm::uint64_constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(&middle),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(7)),
+                ],
             ),
             true,
         ),
@@ -319,7 +331,10 @@ fn proper_conjunct_index_walks_deep_conjunction_iteratively() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         ),
         true,
     );
@@ -463,7 +478,10 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&load(memory), &OldMachineTerm::constant(0)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&load(memory)),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        ],
                     ),
                     true,
                 )
@@ -474,8 +492,8 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &load(memories.last().unwrap()),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&load(memories.last().unwrap())),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             ),
             true,

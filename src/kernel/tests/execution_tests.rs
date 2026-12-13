@@ -2552,8 +2552,8 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(variable))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             ],
         ),
         !nonzero,

@@ -80,7 +80,10 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::Equal,
-            [&wide.bytes().clone(), &other_wide.bytes().clone()],
+            [
+                crate::kernel::MachineOperandView::Old(&wide.bytes().clone()),
+                crate::kernel::MachineOperandView::Old(&other_wide.bytes().clone()),
+            ],
         ),
         false,
     );

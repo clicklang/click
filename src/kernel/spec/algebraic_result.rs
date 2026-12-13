@@ -238,7 +238,10 @@ mod storage_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt32,
                     CompareRelation::Equal,
-                    [&call, &OldMachineTerm::uint32_constant(7)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&call),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint32_constant(7)),
+                    ],
                 ),
             )),
         ];

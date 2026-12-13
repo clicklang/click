@@ -1188,7 +1188,10 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
         let guard = StoredConditionTerm::from_written_machine_comparison(
             format,
             crate::kernel::CompareRelation::Equal,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         );
         assert_eq!(spec_if_comparison_retention(&guard, false), logical);
         assert_eq!(spec_if_comparison_retention(&guard, true), checked);

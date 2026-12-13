@@ -3878,7 +3878,14 @@ mod tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
-                                [&OldMachineTerm::constant(0), &OldMachineTerm::var(variable)],
+                                [
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(0),
+                                    ),
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        variable,
+                                    )),
+                                ],
                             ),
                             true,
                         )),
@@ -3887,8 +3894,12 @@ mod tests {
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessEqual,
                                 [
-                                    &OldMachineTerm::var(variable),
-                                    &OldMachineTerm::constant(16),
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        variable,
+                                    )),
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(16),
+                                    ),
                                 ],
                             ),
                             true,

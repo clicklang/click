@@ -15,8 +15,10 @@ fn source_reference_selected_observation_merge_does_not_scan_ambient_facts() {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(index)),
-                        &OldMachineTerm::constant(7),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            index,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
                     ],
                 ),
                 true,

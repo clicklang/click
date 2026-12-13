@@ -75,8 +75,11 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
             format,
             CompareRelation::Equal,
             [
-                left,
-                &OldMachineTerm::narrow_constant(format, value as u16 as u128),
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                    format,
+                    value as u16 as u128,
+                )),
             ],
         )
     };

@@ -5754,7 +5754,10 @@ mod tests {
                                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                     format,
                                     relation,
-                                    [&left, &right],
+                                    [
+                                        crate::kernel::MachineOperandView::Old(&left),
+                                        crate::kernel::MachineOperandView::Old(&right),
+                                    ],
                                 ),
                                 truth,
                             );
@@ -5926,7 +5929,12 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&wide, &OldMachineTerm::constant(i32::MAX as u32)],
+                [
+                    crate::kernel::MachineOperandView::Old(&wide),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                        i32::MAX as u32,
+                    )),
+                ],
             ),
             true,
         );

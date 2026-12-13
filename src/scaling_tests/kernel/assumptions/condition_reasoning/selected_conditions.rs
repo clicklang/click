@@ -135,7 +135,10 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     Equal,
-                    [&word(left), &word(right)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(left)),
+                        crate::kernel::MachineOperandView::Old(&word(right)),
+                    ],
                 )
             };
             let offset = |left, right| {

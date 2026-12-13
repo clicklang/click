@@ -2060,7 +2060,10 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::CompareRelation::GreaterEqual,
-            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         ),
         true,
     );

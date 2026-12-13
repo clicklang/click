@@ -1671,8 +1671,10 @@ mod planning_index_memo_lifetime_tests {
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::var(Variable(size * 1000 + index)),
-                            &OldMachineTerm::constant(7),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                size * 1000 + index,
+                            ))),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
                         ],
                     ),
                     true,
@@ -13324,8 +13326,10 @@ mod stated_requirement_tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(id)),
-                        &OldMachineTerm::constant(id as u32),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(id))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                            id as u32,
+                        )),
                     ],
                 ),
                 true,
@@ -13343,8 +13347,8 @@ mod stated_requirement_tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(var)),
-                        &OldMachineTerm::constant(4),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(var))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
                     ],
                 ),
                 true,
@@ -14960,7 +14964,10 @@ mod integer_observation_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                [&word(1), &OldMachineTerm::constant(1)],
+                [
+                    crate::kernel::MachineOperandView::Old(&word(1)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                ],
             ),
             true,
         );
@@ -14980,7 +14987,12 @@ mod integer_observation_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::GreaterEqual,
-                    [&word(1), &OldMachineTerm::uint64_constant(32)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(1)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            32,
+                        )),
+                    ],
                 ),
                 crate::kernel::IntegerComparisonOperator::LessEqual
                     .written(constant(32), observe(MachineIntegerType::UInt64, 1)),
@@ -14989,7 +15001,10 @@ mod integer_observation_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::LessThan,
-                    [&OldMachineTerm::uint64_constant(0), &word(1)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                        crate::kernel::MachineOperandView::Old(&word(1)),
+                    ],
                 ),
                 crate::kernel::IntegerComparisonOperator::LessEqual
                     .written(observe(MachineIntegerType::UInt64, 1), constant(0)),
@@ -15286,12 +15301,12 @@ mod execution_variable_ceiling_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &crate::kernel::OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                     word(4),
                     crate::kernel::LoadKind::Int32,
-                ),
-                &OldMachineTerm::constant(0),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             ],
         )
     }
@@ -15308,8 +15323,10 @@ mod execution_variable_ceiling_tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(execution_variable(3)),
-                        &OldMachineTerm::constant(1),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                            execution_variable(3),
+                        )),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     ],
                 ),
                 true,
@@ -16115,7 +16132,9 @@ mod shared_load_atom_comparison_tests {
             let claim = StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                operands.each_ref(),
+                operands
+                    .each_ref()
+                    .map(crate::kernel::MachineOperandView::Old),
             );
             let (known, sources) = collect_consulted_premises(|| {
                 capture_implicit_consulted_premises(|| {
@@ -16230,7 +16249,10 @@ mod shared_load_atom_comparison_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&read, &OldMachineTerm::constant(0)],
+                [
+                    crate::kernel::MachineOperandView::Old(&read),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             )
         };
         let signed = comparison(MachineIntegerType::Int32);
@@ -16268,7 +16290,10 @@ mod shared_load_atom_comparison_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&value, &OldMachineTerm::constant(0)],
+                [
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             )
         };
         let a = atom(a);
@@ -16381,11 +16406,11 @@ mod shared_load_atom_comparison_tests {
                     ty,
                     CompareRelation::LessEqual,
                     [
-                        &mixed,
-                        &OldMachineTerm::machine_constant(
+                        crate::kernel::MachineOperandView::Old(&mixed),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::machine_constant(
                             crate::kernel::MachineIntegerConstant::from_signed(ty.format(), 7)
                                 .unwrap(),
-                        ),
+                        )),
                     ],
                 );
                 assert!(
@@ -16772,7 +16797,12 @@ mod shared_load_atom_comparison_tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 format,
                                 relation,
-                                [&OldMachineTerm::var(variable), &constant],
+                                [
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        variable,
+                                    )),
+                                    crate::kernel::MachineOperandView::Old(&constant),
+                                ],
                             ),
                         );
                     }

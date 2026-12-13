@@ -1214,7 +1214,10 @@ fn int32_le_antisymmetric_axiom_has_the_exact_implications() {
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
         true,
     );
@@ -5374,7 +5377,10 @@ fn symbolic_max_lt_branch_is_native_theorem() {
     let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::LessThan,
-        [&OldMachineTerm::var(a), &OldMachineTerm::var(b)],
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(a)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(b)),
+        ],
     );
     let state = program_max_state(int32(OldMachineTerm::var(a)), int32(OldMachineTerm::var(b)));
 
@@ -5408,7 +5414,10 @@ fn symbolic_max_not_lt_branch_is_native_theorem() {
     let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::LessThan,
-        [&OldMachineTerm::var(a), &OldMachineTerm::var(b)],
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(a)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(b)),
+        ],
     );
     let state = program_max_state(int32(OldMachineTerm::var(a)), int32(OldMachineTerm::var(b)));
 
@@ -5579,7 +5588,10 @@ fn common_base_offset_distinctness_compares_bare_offsets_of_one_block() {
         StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&i, &j],
+            [
+                crate::kernel::MachineOperandView::Old(&i),
+                crate::kernel::MachineOperandView::Old(&j),
+            ],
         ),
         true,
     ));
@@ -6335,7 +6347,10 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
             let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             );
             let facts = PureFactContext::new().assume_condition_field(fact, true);
             assert_eq!(
@@ -7090,7 +7105,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+            ],
         ),
         true,
     );
@@ -7098,7 +7116,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::GreaterThan,
-            [&right, &left],
+            [
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+            ],
         ),
         true,
     );
@@ -7106,7 +7127,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::GreaterEqual,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+            ],
         ),
         false,
     );
@@ -7124,7 +7148,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::GreaterThan,
-            [&right, &left],
+            [
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+            ],
         ),
         true,
     );
@@ -7136,7 +7163,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+            ],
         ),
         true,
     );
@@ -7150,7 +7180,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+            ],
         ),
         true,
     );
@@ -7158,7 +7191,10 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
-            [&right, &left],
+            [
+                crate::kernel::MachineOperandView::Old(&right.as_ref()),
+                crate::kernel::MachineOperandView::Old(&left.as_ref()),
+            ],
         ),
         true,
     );

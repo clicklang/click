@@ -1600,7 +1600,10 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
         condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         ),
         then_term: Box::new(then_term),
         else_term: Box::new(OldMachineTerm::constant(0)),
@@ -1743,7 +1746,10 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&term, &OldMachineTerm::constant(upper)],
+                [
+                    crate::kernel::MachineOperandView::Old(&term),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(upper)),
+                ],
             ),
             true,
         )

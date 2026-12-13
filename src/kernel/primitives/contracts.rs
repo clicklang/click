@@ -5477,7 +5477,10 @@ mod guarded_quantified_cell_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
-                [&variable(index()), &length],
+                [
+                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&length),
+                ],
             ),
         );
         assert_eq!(
@@ -5581,7 +5584,10 @@ mod guarded_quantified_cell_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&variable(index()), &length],
+                [
+                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&length.as_ref()),
+                ],
             ),
         );
         assert_eq!(
@@ -5594,13 +5600,13 @@ mod guarded_quantified_cell_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
                 [
-                    &variable(index()),
-                    &OldMachineTerm::written_binary(
+                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,
                         *(variable(index())),
                         *(length.clone()),
-                    ),
+                    )),
                 ],
             ),
         );
@@ -5613,7 +5619,10 @@ mod guarded_quantified_cell_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
-                [&variable(index()), &length],
+                [
+                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&length.as_ref()),
+                ],
             ),
         );
         assert_eq!(

@@ -2737,7 +2737,10 @@ fn word_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
             StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
-                [left, &OldMachineTerm::constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
+                ],
             )
         };
         let input = compare(&OldMachineTerm::var(Variable(972_000)));
@@ -2789,7 +2792,10 @@ fn load_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         let input = StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&read, &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&read),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         );
         let program_values = (0..unrelated)
             .map(|index| {
@@ -2834,7 +2840,10 @@ fn cast_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::LessThan,
-                [&cast, &OldMachineTerm::int64_constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(&cast),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(7)),
+                ],
             )
         };
         let input = compare(&OldMachineTerm::var(Variable(976_000)));

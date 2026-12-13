@@ -2247,7 +2247,10 @@ fn narrow_promotion_preserves_literal_signedness() {
         let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         );
         for input in [written.producer_view(), BooleanOperandView::Shared(&root)] {
             let promoted = narrow_comparison_as_int32(input).unwrap();
@@ -2558,7 +2561,10 @@ mod borrowed_comparison_tests {
                 let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 );
                 assert_eq!(
                     literal_native_comparison_value(condition.producer_view()),
@@ -2585,7 +2591,12 @@ mod borrowed_comparison_tests {
                 let symbolic = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&OldMachineTerm::var(Variable(992597)), &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            992597,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 );
                 assert_eq!(
                     literal_native_comparison_value(symbolic.producer_view()),
@@ -2700,7 +2711,10 @@ mod borrowed_comparison_tests {
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             R::Equal,
-            [&sum, &OldMachineTerm::int64_constant(-1)],
+            [
+                crate::kernel::MachineOperandView::Old(&sum),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(-1)),
+            ],
         );
         let root = KernelTermImport::default().stored_condition(&condition);
         assert_eq!(
@@ -2729,8 +2743,12 @@ mod borrowed_comparison_tests {
                     format,
                     relation,
                     [
-                        &OldMachineTerm::var(Variable(982412)),
-                        &OldMachineTerm::var(Variable(982413)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            982412,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            982413,
+                        ))),
                     ],
                 );
                 let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();

@@ -317,7 +317,10 @@ impl StoredConditionTerm {
         Self::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [status, &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(status),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         )
     }
 
@@ -6264,10 +6267,14 @@ mod integer_equality_citation_tests {
                 format,
                 CompareRelation::LessThan,
                 [
-                    &crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                        .unwrap(),
-                    &crate::kernel::machine_integer::range::constant_word(format, &2.into())
-                        .unwrap(),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::machine_integer::range::constant_word(format, &0.into())
+                            .unwrap(),
+                    ),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::machine_integer::range::constant_word(format, &2.into())
+                            .unwrap(),
+                    ),
                 ],
             );
             assert!(listed_premise_holds(
@@ -6500,7 +6507,10 @@ mod format_range_premise_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                [&left, &OldMachineTerm::constant(bound as u32)],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+                ],
             ),
             true,
         ))

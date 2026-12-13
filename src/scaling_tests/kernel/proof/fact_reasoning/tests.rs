@@ -175,7 +175,10 @@ fn machine_affine_equality_work_is_linear_in_the_sum() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&forward, &backward],
+                [
+                    crate::kernel::MachineOperandView::Old(&forward),
+                    crate::kernel::MachineOperandView::Old(&backward),
+                ],
             ),
             true,
         );
