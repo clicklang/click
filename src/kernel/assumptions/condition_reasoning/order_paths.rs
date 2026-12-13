@@ -4025,174 +4025,125 @@ mod exact_order_path_tests {
 #[cfg(test)]
 mod memory_order_view_tests {
     use super::*;
-    use crate::kernel::{
-        IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp,
-        SharedMachineIntegerTerm,
+    use crate::kernel::test_terms::{
+        conditions, int32_literal as int, int32_var, machine_binary, machine_cast_spelled,
+        uint64_literal, uint64_var,
     };
+    use crate::kernel::{IntegerTerm, KernelTerm, KernelTermExport, MachineBinaryOp};
 
-    fn observed_condition(condition: &StoredConditionTerm) -> StoredConditionTerm {
-        let (format, relation, [left, right]) = condition.written_comparison_operands().unwrap();
-        let observe = |value: &OldMachineTerm| {
-            IntegerTerm::Machine(
-                SharedMachineIntegerTerm::from_shared(
-                    format,
-                    KernelTermImport::default()
-                        .machine_arithmetic(format, value)
-                        .unwrap(),
+    /// One order query, as a machine comparison over its roots.
+    struct Query(MachineIntegerType, CompareRelation, KernelTerm, KernelTerm);
+
+    impl Query {
+        fn machine(&self) -> StoredConditionTerm {
+            conditions::compare(self.0, self.1, &self.2, &self.3)
+        }
+
+        /// The same comparison over integer observations of the roots.
+        fn observed(&self) -> StoredConditionTerm {
+            use crate::kernel::IntegerComparisonOperator as Op;
+            let observe = |root: &KernelTerm| {
+                IntegerTerm::Machine(
+                    crate::kernel::SharedMachineIntegerTerm::from_shared(
+                        self.0,
+                        root.with_machine_observation_type(self.0),
+                    )
+                    .unwrap(),
                 )
-                .unwrap(),
-            )
-        };
-        let (left, right) = (observe(left), observe(right));
-        match relation {
-            CompareRelation::LessThan => {
-                crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
-            }
-            CompareRelation::LessEqual => {
-                crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right)
-            }
-            CompareRelation::GreaterThan => {
-                crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right)
-            }
-            CompareRelation::GreaterEqual => {
-                crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
-            }
-            CompareRelation::Equal => {
-                crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
+            };
+            let (left, right) = (observe(&self.2), observe(&self.3));
+            match self.1 {
+                CompareRelation::LessThan => Op::LessThan.condition(left, right),
+                CompareRelation::LessEqual => Op::LessEqual.condition(left, right),
+                CompareRelation::GreaterThan => Op::GreaterThan.condition(left, right),
+                CompareRelation::GreaterEqual => Op::GreaterEqual.condition(left, right),
+                CompareRelation::Equal => Op::Equal.condition(left, right),
             }
         }
     }
 
     #[test]
     fn memory_order_views_keep_extremes_successors_and_unsigned_domains() {
-        let x = OldMachineTerm::var(Variable(993201));
-        let y = OldMachineTerm::var(Variable(993202));
-        let sum = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            x.clone(),
-            1u32.into(),
+        use CompareRelation::{GreaterThan, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt32};
+        let x = int32_var(Variable(993201));
+        let y = int32_var(Variable(993202));
+        let sum = machine_binary(Int32, MachineBinaryOp::Add, x.clone(), int(1));
+        let square = machine_binary(Int32, MachineBinaryOp::Multiply, x.clone(), x.clone());
+        let le = |l: &KernelTerm, r: &KernelTerm| Query(Int32, LessEqual, l.clone(), r.clone());
+        let lt = |l: &KernelTerm, r: &KernelTerm| Query(Int32, LessThan, l.clone(), r.clone());
+        let ule = |l: &KernelTerm, r: &KernelTerm| Query(UInt32, LessEqual, l.clone(), r.clone());
+        let zero = int(0);
+        let maximum = int(i32::MAX as u32);
+        let lower = le(&zero, &x).machine();
+        let upper = lt(&x, &maximum).machine();
+        let below_y = lt(&x, &y).machine();
+        let at_most_15 = le(&x, &int(15)).machine();
+        let wide = uint64_var(Variable(993203));
+        let narrowed = machine_cast_spelled(
+            MachineCastSpelling::UInt32From64,
+            MachineIntegerType::UInt64,
+            UInt32,
+            wide.clone(),
         );
-        let square = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Multiply,
-            x.clone(),
-            x.clone(),
-        );
-        let le = StoredConditionTerm::signed_less_equal;
-        let lt = StoredConditionTerm::signed_less_than;
-        let zero = OldMachineTerm::constant(0);
-        let maximum = OldMachineTerm::constant(i32::MAX as u32);
-        let lower = le(zero.clone(), x.clone());
-        let upper = lt(x.clone(), maximum.clone());
-        let below_y = lt(x.clone(), y.clone());
-        let wide = OldMachineTerm::var(Variable(993203));
-        let narrowed = OldMachineTerm::uint32_from_64(wide.clone());
+        let x_is_2 = conditions::int32_equal(x.clone(), int(2));
+        // (premises, query, polarity) -> whether the premises prove it.
         let cases = [
+            (vec![x_is_2.clone()], le(&square, &int(4)), true, true),
+            (vec![x_is_2], le(&square, &int(3)), true, false),
             (
-                vec![StoredConditionTerm::int32_equal(x.clone(), 2u32.into())],
-                le(square.clone(), 4u32.into()),
-                true,
-                true,
-            ),
-            (
-                vec![StoredConditionTerm::int32_equal(x.clone(), 2u32.into())],
-                le(square.clone(), 3u32.into()),
-                true,
-                false,
-            ),
-            (
-                vec![StoredConditionTerm::uint64_equal(
+                vec![conditions::uint64_equal(
                     wide,
-                    OldMachineTerm::uint64_constant(0x1_0000_0007),
+                    uint64_literal(0x1_0000_0007),
                 )],
-                le(narrowed, 7u32.into()),
+                le(&narrowed, &int(7)),
                 true,
                 true,
             ),
-            (vec![], le(sum.clone(), y.clone()), true, false),
-            (
-                vec![below_y.clone()],
-                le(sum.clone(), y.clone()),
-                true,
-                true,
-            ),
-            (
-                vec![below_y.clone()],
-                lt(sum.clone(), y.clone()),
-                true,
-                false,
-            ),
+            (vec![], le(&sum, &y), true, false),
+            (vec![below_y.clone()], le(&sum, &y), true, true),
+            (vec![below_y.clone()], lt(&sum, &y), true, false),
             (
                 vec![below_y],
-                StoredConditionTerm::signed_greater_than(sum.clone(), y),
+                Query(Int32, GreaterThan, sum.clone(), y.clone()),
                 false,
                 true,
             ),
             (
                 vec![lower.clone(), upper.clone()],
-                lt(zero.clone(), sum.clone()),
+                lt(&zero, &sum),
                 true,
                 true,
             ),
+            (vec![lower.clone()], lt(&zero, &sum), true, false),
+            (vec![lower.clone(), upper], le(&int(1), &sum), true, true),
+            (vec![], le(&int(i32::MIN as u32), &square), true, true),
+            (vec![], le(&square, &maximum), true, true),
             (
-                vec![lower.clone()],
-                lt(zero.clone(), sum.clone()),
-                true,
-                false,
-            ),
-            (
-                vec![lower.clone(), upper],
-                le(1u32.into(), sum.clone()),
+                vec![lower, at_most_15.clone()],
+                ule(&sum, &int(17)),
                 true,
                 true,
             ),
-            (
-                vec![],
-                le(OldMachineTerm::constant(i32::MIN as u32), square.clone()),
-                true,
-                true,
-            ),
-            (vec![], le(square, maximum), true, true),
-            (
-                vec![lower, le(x.clone(), 15u32.into())],
-                StoredConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
-                true,
-                true,
-            ),
-            (
-                vec![le(x, 15u32.into())],
-                StoredConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
-                true,
-                false,
-            ),
-            (
-                vec![],
-                StoredConditionTerm::unsigned_less_than(sum, zero),
-                true,
-                false,
-            ),
+            (vec![at_most_15], ule(&sum, &int(17)), true, false),
+            (vec![], Query(UInt32, LessThan, sum, zero), true, false),
         ];
-        for (premises, native, truth, expected) in cases {
+        for (premises, query, truth, expected) in cases {
             let _session = crate::kernel::VerificationSession::enter();
             let facts = premises
                 .into_iter()
                 .fold(PureFactContext::new(), |facts, premise| {
                     facts.assume_condition_field(premise, true)
                 });
-            let shared = observed_condition(&native);
-            let exports = KernelTermExport::machine_export_count();
-            assert_eq!(
-                facts.proves_stored_order_condition_for_memory_resolution(&shared, truth),
-                expected,
-                "shared {native:?}, polarity {truth}"
-            );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(
-                facts.proves_stored_order_condition_for_memory_resolution(&native, truth),
-                expected,
-                "native {native:?}, polarity {truth}"
-            );
+            for condition in [query.machine(), query.observed()] {
+                let exports = KernelTermExport::machine_export_count();
+                assert_eq!(
+                    facts.proves_stored_order_condition_for_memory_resolution(&condition, truth),
+                    expected,
+                    "{condition:?}, polarity {truth}"
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
         }
     }
 
@@ -4475,13 +4426,15 @@ mod shared_byte_rebuild_tests {
     #[test]
     fn byte_rebuild_uses_shared_overflow_query_without_losing_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1018220));
-        let index = SharedMachineIntegerTerm::index(
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_var};
+        let x = int32_var(Variable(1018220));
+        let index = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::Int32,
-            OldMachineTerm::add(x, OldMachineTerm::constant(1)),
-        );
-        let limit = OldMachineTerm::constant(i32::MAX as u32 / 8);
-        let zero = OldMachineTerm::constant(0);
+            int32_add(x, int32_literal(1)),
+        )
+        .unwrap();
+        let limit = int32_literal(i32::MAX as u32 / 8);
+        let zero = int32_literal(0);
         let bound = |left, right| {
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 MachineIntegerType::Int32,
@@ -4489,8 +4442,8 @@ mod shared_byte_rebuild_tests {
                 [left, right],
             )
         };
-        let upper = bound(index.operand_view(), MachineOperandView::Old(&limit));
-        let lower = bound(MachineOperandView::Old(&zero), index.operand_view());
+        let upper = bound(index.operand_view(), MachineOperandView::Shared(&limit));
+        let lower = bound(MachineOperandView::Shared(&zero), index.operand_view());
         let empty = PureFactContext::new();
         let lower_only = empty.clone().assume_condition_field(lower, true);
         let bounded = lower_only.clone().assume_condition_field(upper, true);
