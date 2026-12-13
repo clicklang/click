@@ -420,8 +420,9 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
                 StoredConditionTerm::signed_less_than(value.clone(), upper.clone()),
                 true,
             );
-            // TODO(M5-delete): stays on written words until the root-operand
-            // lookup costs one unit too (it costs three).
+            // TODO(M5-delete): T. Stays on written words until the assumptions
+            // lane removes eager endpoint keying from the root-operand step, which
+            // then costs one unit too; that change moves this test to roots.
             // Measure the direct rule, not construction or other atomic arms.
             let (step, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assumptions.exact_direct_order_step(&value, &upper, true)
