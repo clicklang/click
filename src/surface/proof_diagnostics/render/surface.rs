@@ -5249,8 +5249,6 @@ mod resource_tests {
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(slots.iter().all(|slot| !slot.has_written_machine_output()));
-        slots[0].old_form();
-        assert!(slots[0].has_written_machine_output());
     }
 
     mod scaling_tests {

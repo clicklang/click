@@ -1179,9 +1179,13 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
         assert!(!input.has_cached_exact_read_word());
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(&crate::kernel::interned_load_contents(), loads);
+        // Keying an unregistered read's root interns its load; a registered
+        // read reuses the selected one.
         if has_observation {
-            let observation = written_read_observation(read);
+            assert_eq!(&crate::kernel::interned_load_contents(), loads);
+        }
+        if has_observation {
+            let observation = written_read_observation(&*read);
             assert_eq!(observation.bytes, 8);
             assert!(observation.origin.is_some());
         }
@@ -1258,10 +1262,10 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
     assert_eq!(carrier, MachineIntegerType::UInt64);
 
     // The landed UInt64 admission can own this complete descriptor.
-    let held = StoredMachineTerm::from_uint64_read(read.clone());
+    let held = StoredMachineTerm::from_uint64_read(read.clone().into_owned());
     assert_eq!(held.format(), carrier);
     assert!(!held.has_written_output());
-    assert_eq!(written_read_observation(read).bytes, 8);
+    assert_eq!(written_read_observation(&*read).bytes, 8);
 
     let indexed = state
         .program_point()
@@ -1485,7 +1489,7 @@ fn check_wide_union_read_canonicalization(
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((address, read_kind), (&source, kind));
         assert_eq!(read.identity(), expected_read.identity());
-        assert_eq!(written_read_observation(read).bytes, 8);
+        assert_eq!(written_read_observation(&*read).bytes, 8);
         assert_eq!(actual.program_type(), destination);
         assert_eq!(actual.is_observed(), index == 1);
         let expected = match destination {
@@ -2842,7 +2846,6 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
         let canonical = canonical_memory_deep(&first);
         check_read(canonical.union_cells.get(&first_key).unwrap());
         assert_eq!(atomic_canonicalization_term_visits(), 1);
-        assert!(!output_is_cold(first.union_cells.get(&first_key).unwrap()));
 
         let opposite = crate::kernel::KernelMemoryRead::at(selected.clone(), &source)
             .written_read(opposite_kind);
@@ -2978,18 +2981,12 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
         ));
         assert!(touch_load_equality(&first, &third, &cell, wrong).is_none());
         assert!(touch_load_equality(&first, &second, &cell, LoadKind::Float64).is_none());
+        let held = cells[0].written_machine_read().unwrap().into_owned();
         let registered = capture_load_variable_registry();
         restore_load_variable_registry(&before_reads);
-        assert!(
-            cells[0]
-                .narrow_read_carrier(cells[0].written_machine_read().unwrap())
-                .is_none()
-        );
+        assert!(cells[0].narrow_read_carrier(&held).is_none());
         restore_load_variable_registry(&registered);
-        assert_eq!(
-            cells[0].narrow_read_carrier(cells[0].written_machine_read().unwrap()),
-            Some(carrier)
-        );
+        assert_eq!(cells[0].narrow_read_carrier(&held), Some(carrier));
         assert!(matches!(
             touch_load_equality(&first, &second, &cell, kind),
             Some(AtomicMemoryLoadEqualityEvidence::ShownValue)

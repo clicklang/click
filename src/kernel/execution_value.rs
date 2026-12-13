@@ -893,7 +893,9 @@ impl StoredMemoryValue {
         Self::labeled(self.into_value(), observed)
     }
     /// The cell owns the defining load and the selected read spelling.
-    pub(in crate::kernel) fn written_machine_read(&self) -> Option<&WrittenMachineRead> {
+    pub(in crate::kernel) fn written_machine_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
         self.0.value.written_machine_read().map(|(_, read)| read)
     }
     #[cfg_attr(feature = "omt-census", track_caller)]
@@ -979,12 +981,22 @@ impl StoredMemoryValue {
     /// The registered read this cell already holds, keeping its selected
     /// point and load kind. A descriptor supplies one only as an owned read
     /// ([`KernelTerm::owned_integer_read`]); complete pointer words do not.
+    /// Whether this cell holds an owned integer read, registered or not.
+    pub(in crate::kernel) fn holds_owned_read(&self) -> bool {
+        self.written_machine_read().is_some()
+            || self
+                .0
+                .value
+                .root()
+                .is_some_and(|root| root.integer_read_form().is_some())
+    }
+
     pub(in crate::kernel) fn exact_written_read(
         &self,
     ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         use std::borrow::Cow;
         let (carrier, read) = match self.0.value.written_machine_read() {
-            Some((carrier, read)) => (carrier, Cow::Borrowed(read)),
+            Some((carrier, read)) => (carrier, read),
             None => {
                 let root = self.0.value.root()?;
                 match root.node() {
@@ -2569,20 +2581,22 @@ impl StoredProgramPayload {
         }
     }
 
-    fn written_machine_read(&self) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+    fn written_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         match self {
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 let KernelType::Program(ty) = root.ty() else {
                     return None;
                 };
                 let carrier = MachineIntegerType::from_program_type(*ty)?;
-                match root.owned_integer_read()? {
-                    std::borrow::Cow::Borrowed(read) => Some((carrier, read)),
-                    std::borrow::Cow::Owned(_) => None,
-                }
+                Some((carrier, root.owned_integer_read()?))
             }
             StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) => {
-                Some((MachineIntegerType::UInt64, word.written_read()?))
+                Some((
+                    MachineIntegerType::UInt64,
+                    std::borrow::Cow::Borrowed(word.written_read()?),
+                ))
             }
             _ => None,
         }
@@ -2665,7 +2679,7 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn registered_read_value(&self) -> Option<ProgramValue> {
         let (carrier, read) = self.written_machine_read()?;
-        registered_read_output(carrier, read)
+        registered_read_output(carrier, &*read)
     }
 
     pub(in crate::kernel) fn from_machine_read(
@@ -2807,8 +2821,24 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn written_machine_read(
         &self,
-    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         self.0.value.written_machine_read()
+    }
+
+    /// The selected point, cell and kind of this value's owned read,
+    /// borrowed from its root.
+    pub(in crate::kernel) fn written_read_parts(
+        &self,
+    ) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+        self.written_machine_read()?;
+        match self.0.value.root()?.integer_read_form()? {
+            crate::kernel::IntegerReadForm::Slot(read, _) => Some(read.written_read_parts()),
+            crate::kernel::IntegerReadForm::Descriptor {
+                point,
+                address,
+                kind,
+            } => Some((point, address.borrow_written_address()?, kind)),
+        }
     }
 
     /// The thin pointer's written address and whether it is also its provenance.
@@ -3095,10 +3125,12 @@ mod owned_integer_tests {
 
             let point = &selections[0];
             let raw = KernelMemoryRead::at(point.clone(), &address).scalar_operand(format, kind);
+            // A retained read is its root: the raw read root names the same
+            // registered read.
             assert!(
                 RetainedProgramValue::from(ExecutionValue::Shared(raw.clone()))
                     .registered_read_value()
-                    .is_none()
+                    .is_some()
             );
             assert!(!raw.has_cached_machine_leaf());
             for kind in [LoadKind::Int32, LoadKind::SliceCount] {
@@ -3117,7 +3149,9 @@ mod owned_integer_tests {
             assert!(RetainedUInt64::from_operator_result(words[0].operand_root().clone()).is_err());
             let new_occupant = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
             assert_eq!(new_occupant.identity(), reads[0].identity());
-            assert!(owner.registered_read_value().is_none());
+            // The owner is its descriptor root, which names the new occupant
+            // of the same identity.
+            assert!(owner.registered_read_value().is_some());
             restore_load_interner(&registry);
             assert!(owner.registered_read_value().is_some());
             assert!(!owner.has_written_machine_output());
