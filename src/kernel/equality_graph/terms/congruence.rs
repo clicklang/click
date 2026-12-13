@@ -289,28 +289,6 @@ impl TermClasses {
         left != right && self.close(vec![(left, right)])
     }
 
-    /// Interns a native value of `width` and drains the registrations it
-    /// queued (load applications, sign relations), as a comparison does.
-    #[cfg(test)]
-    pub(in crate::kernel::equality_graph) fn register_typed(&mut self, width: W, term: &T) -> u64 {
-        let id = self.intern_typed_machine(term, width);
-        self.register_pending_loads();
-        id
-    }
-
-    /// Whether two native values of `width` are one class.
-    #[cfg(test)]
-    pub(in crate::kernel::equality_graph) fn are_typed_equal(
-        &mut self,
-        width: W,
-        left: &T,
-        right: &T,
-    ) -> bool {
-        let left = self.intern_typed_machine(left, width);
-        let right = self.intern_typed_machine(right, width);
-        self.root(left) == self.root(right)
-    }
-
     pub(super) fn intern_algebraic(&mut self, term: &crate::kernel::AlgebraicTerm) -> u64 {
         self.intern_algebraic_operand(AlgebraicOperand::Written(term))
     }
@@ -1448,7 +1426,15 @@ impl TermClasses {
                             let (name, slots) = call.parts();
                             Some(CallInput::WrittenMachine(name, slots))
                         }
-                        _ => root.captured_machine_application().map(CallInput::Captured),
+                        _ => root
+                            .captured_machine_application()
+                            .map(CallInput::Captured)
+                            .or_else(|| match root.node() {
+                                crate::kernel::KernelTermNode::Call { name, arguments } => {
+                                    Some(CallInput::Root(name, arguments))
+                                }
+                                _ => None,
+                            }),
                     };
                     if let Some(call) = call {
                         pending.push(Work::RememberCommonMachine(root, width));
@@ -1894,7 +1880,10 @@ impl TermClasses {
                         )
                     {
                         pending.push(Work::Wrap(ArgumentTag::Value(value.ty().program_type())));
-                        values.push(self.retained_machine_class(&value));
+                        // The retained word's shared operand is this root. Keep
+                        // nested calls on the worklist rather than recursing.
+                        debug_assert_eq!(value.shared_operand(), Some(root));
+                        pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
                         continue;
                     }
                     // A root holding a written argument is read as that

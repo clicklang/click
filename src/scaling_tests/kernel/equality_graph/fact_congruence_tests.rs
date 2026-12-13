@@ -34,18 +34,20 @@ fn fact_lookup_does_not_scan_unrelated_facts() {
 }
 
 #[test]
-// TODO(M5-delete): root form overflows the stack: a 512-deep `click_call`
-// application chain over `int32_value` arguments; reported to coordinator.
+// Root-built nested calls are registered on one worklist: a 512-deep chain
+// must not overflow the stack.
 fn nested_application_registration_and_late_merge_scale_with_expression_size() {
-    let var = |id: u64| OldMachineTerm::var(Variable(id));
+    let var = |id: u64| int32_var(Variable(id));
     let call = |name: &str, arguments: Vec<PureFunctionArgument>| {
-        OldMachineTerm::ClickFunctionApplication {
-            name: name.into(),
+        crate::kernel::test_terms::click_call(
+            name,
             arguments,
-            declared: crate::kernel::DeclaredResultType::int32(),
-        }
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
-    let scalar = |term: OldMachineTerm| PureFunctionArgument::Value(crate::kernel::int32(term));
+    let scalar = |term: KernelTerm| {
+        PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(term))
+    };
     let mut costs = Vec::new();
     for size in [8usize, 32, 128, 512] {
         let nested = |mut value| {
