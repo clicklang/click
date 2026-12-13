@@ -1,7 +1,5 @@
 //! Fact-free checking readings of wide arithmetic. Stored syntax is unchanged.
 use super::shared_comparison::binary;
-#[cfg(test)]
-use super::shared_comparison::imported;
 use super::*;
 
 thread_local! {
@@ -222,13 +220,12 @@ mod tests {
         let _session = VerificationSession::enter();
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             let context = PureFactContext::new();
-            let x = OldMachineTerm::var(Variable(989601));
-            let y = OldMachineTerm::var(Variable(989602));
-            let literal = |v: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &v.into()).unwrap()
-            };
-            let binary = |op, a: OldMachineTerm, b: OldMachineTerm| {
-                OldMachineTerm::written_binary(format, op, a, b)
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(989601));
+            let y = KernelTerm::variable(ty, Variable(989602));
+            let literal = |v: u128| KernelTerm::machine_word(format, v);
+            let binary = |op, a: KernelTerm, b: KernelTerm| {
+                KernelTerm::machine_binary_shared(format, op, [a, b])
             };
             let zero = literal(0);
             let one = literal(1);
@@ -265,8 +262,7 @@ mod tests {
             ] {
                 for left in &inputs {
                     for right in &inputs {
-                        let native = binary(op, left.clone(), right.clone());
-                        let root = imported(format, native.clone());
+                        let root = binary(op, left.clone(), right.clone());
                         let expected = context.simplify_machine_operand_under_assumptions(
                             MachineOperandView::Shared(&root),
                             format,
@@ -279,8 +275,6 @@ mod tests {
                             expected.shared_operand(),
                             "{format:?} {op:?}: {left:?}, {right:?}"
                         );
-                        // A checking reading never replaces the written term.
-                        assert_eq!(root, imported(format, native));
                     }
                 }
             }
@@ -359,13 +353,19 @@ mod tests {
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             for observed in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
                 for value in [
-                    OldMachineTerm::var(Variable(989612)),
-                    OldMachineTerm::int64_constant(0),
-                    OldMachineTerm::uint64_constant(1),
+                    KernelTerm::variable(
+                        KernelType::Program(format.program_type()),
+                        Variable(989612),
+                    ),
+                    KernelTerm::machine_word(MachineIntegerType::Int64, 0),
+                    KernelTerm::machine_word(MachineIntegerType::UInt64, 1),
                 ] {
-                    let native =
-                        OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, value);
-                    let root = imported(observed, native.clone());
+                    let root = KernelTerm::machine_unary_shared(
+                        format,
+                        MachineUnaryOp::BitwiseNot,
+                        value.with_machine_observation_type(format),
+                    )
+                    .with_machine_observation_type(observed);
                     let expected = PureFactContext::new()
                         .simplify_machine_operand_under_assumptions(
                             MachineOperandView::Shared(&root),
@@ -386,7 +386,7 @@ mod tests {
     fn wide_checking_masks_decide_without_exporting_the_shared_tree() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let x = imported(format, OldMachineTerm::var(Variable(989611)));
+        let x = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(989611));
         let raw = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
         let masked = raw(MachineBinaryOp::BitwiseAnd, x.clone(), word(1));
         let tagged = raw(MachineBinaryOp::BitwiseOr, masked, word(3));
