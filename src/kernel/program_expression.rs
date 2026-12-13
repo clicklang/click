@@ -1,6 +1,68 @@
-//! Constructors for the shared executable program-expression model.
+//! Constructors and traversal for the shared executable program-expression model.
 
 use super::*;
+
+/// Visit direct children in source order. Callers decide whether to descend
+/// further, e.g. to change how variables are collected under an address.
+pub(super) fn for_each_child(
+    expression: &ProgramExpression,
+    mut inner: impl FnMut(&ProgramExpression),
+) {
+    use ProgramExpression::*;
+    match expression {
+        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {}
+        Cast { expression, .. } => inner(expression),
+        Negate(expression)
+        | FloatNegate(expression)
+        | FloatClassification { expression, .. }
+        | EnumField {
+            value: expression, ..
+        }
+        | EnumIs {
+            value: expression, ..
+        }
+        | SliceLength(expression)
+        | SliceData(expression) => inner(expression),
+        EnumConstruct { fields, .. } => {
+            for field in fields {
+                inner(field);
+            }
+        }
+        Ternary {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            inner(condition);
+            inner(then_branch);
+            inner(else_branch);
+        }
+        AddressOf(body) | CheckedObjectAddress(body) => inner(body),
+        PointerOffsetBytes { pointer, .. }
+        | Subobject { pointer, .. }
+        | TypedLoad { pointer, .. } => inner(pointer),
+        Not(body) | BitwiseNot(body) | Load(body) => inner(body),
+        crate::kernel::binary_c_expression!(left, right)
+        | SliceFromRawParts {
+            data: left,
+            count: right,
+        } => {
+            inner(left);
+            inner(right);
+        }
+    }
+}
+
+pub(super) fn collect_variables(
+    expression: &ProgramExpression,
+    names: &mut std::collections::BTreeSet<BindingName>,
+) {
+    if let ProgramExpression::Variable(name) = expression {
+        names.insert(name.clone());
+    } else {
+        for_each_child(expression, |child| collect_variables(child, names));
+    }
+}
 
 pub fn variable(name: impl Into<BindingName>) -> ProgramExpression {
     ProgramExpression::Variable(name.into())
