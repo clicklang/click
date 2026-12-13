@@ -3529,6 +3529,8 @@ fn pointer_offset_by_index_paths(
             assumptions,
         ),
         PointerIndex::Wide(word, unsigned) => {
+            // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
+            // takes 32-bit roots only.
             let offset = canonicalized_offset_index_term(word);
             pointer_offset_by_elements_paths(
                 state,
@@ -3556,6 +3558,8 @@ pub(super) fn pointer_add_unsigned_word_paths(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
+    // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
+    // takes 32-bit roots only.
     let offset = canonicalized_offset_index_term(offset);
     pointer_offset_by_elements_paths(
         state,
