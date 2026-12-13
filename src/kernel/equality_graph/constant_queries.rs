@@ -291,25 +291,21 @@ mod tests {
     fn wide_source_index_keeps_a_written_endpoint_when_canonicalization_changes_it() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let written = OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: format,
-            to: format,
-            value: Box::new(OldMachineTerm::var(Variable(995879))),
-        };
-        assert_ne!(crate::kernel::canonical_term(&written), written);
-        let operand = SharedMachineIntegerTerm::from_shared(
+        // The same-format conversion of a variable is rewritten by
+        // canonicalization; the index must keep the written endpoint.
+        let written = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
             format,
-            KernelTermImport::default()
-                .machine_arithmetic(format, &written)
-                .unwrap(),
-        )
-        .unwrap();
+            format,
+            crate::kernel::test_terms::machine_variable(format, Variable(995879)),
+        );
+        assert_ne!(crate::kernel::eval::canonical_root(&written), written);
+        let operand = SharedMachineIntegerTerm::from_shared(format, written.clone()).unwrap();
         let source = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&written, &OldMachineTerm::uint64_constant(7)],
+                [&written, &crate::kernel::test_terms::uint64_literal(7)],
             ),
             true,
         );

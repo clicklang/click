@@ -378,9 +378,10 @@ pub(super) fn alpha_value<const ALLOW_LOADS: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{binary, int32_literal, int32_var, read_word, shared_machine};
     use crate::kernel::{
-        KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm, SubobjectBounds,
-        VerificationSession,
+        KernelTermExport, MachineBinaryOp, StoredMachineTerm, SubobjectBounds, VerificationSession,
+        test_terms::machine_variable,
     };
     fn pointer(offset: AddressOffset) -> Pointer {
         let address = Address::new(AddressBase::Concrete("shared-key".into()), offset);
@@ -388,12 +389,16 @@ mod tests {
             .with_provenance(address.clone())
             .with_bounds(Some(SubobjectBounds::new(
                 address,
-                OldMachineTerm::written_binary(
+                // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
+                StoredMachineTerm::from_root(binary(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(1010002)),
-                    OldMachineTerm::constant(4),
-                ),
+                    int32_var(Variable(1010002)),
+                    int32_literal(4),
+                ))
+                .expect("an int32 width")
+                .old_form()
+                .clone(),
             )))
             .with_bounds_owner(Some(Address::symbolic(Variable(1010001))))
     }
@@ -407,8 +412,7 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let scalar =
-                SharedMachineIntegerTerm::index(ty, OldMachineTerm::var(Variable(1010003)));
+            let scalar = shared_machine(ty, machine_variable(ty, Variable(1010003)));
             let scaled = if matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
                 AddressOffset::int32_scaled(scalar, -4)
             } else {
@@ -442,9 +446,9 @@ mod tests {
         );
         let make = |memory| {
             pointer(AddressOffset::int32_scaled(
-                SharedMachineIntegerTerm::index(
+                shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::read_named(
+                    read_word(
                         crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(address.clone()),
                         LoadKind::Int32,

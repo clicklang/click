@@ -1032,6 +1032,10 @@ mod tests {
     use super::*;
     use crate::kernel::machine_integer::{Operation, representation};
     use crate::kernel::proof::PureFactStore;
+    use crate::kernel::test_terms::{
+        binary, int32_literal, int32_var, int32_width_range, integer_observation,
+        integer_to_machine, machine_variable, root_condition, shared_machine,
+    };
 
     fn known(goal: &Proposition, premises: &[Proposition]) -> bool {
         let facts = PureFactStore::from_ordered(premises);
@@ -1044,16 +1048,17 @@ mod tests {
         )
     }
     fn operation(ty: MachineIntegerType, op: Operation) -> Option<(IntegerTerm, IntegerTerm)> {
-        let a = OldMachineTerm::var(Variable(995701));
-        let b = OldMachineTerm::var(Variable(995702));
-        let native =
-            representation::operation_word(ty, op, Box::new(a.clone()), Box::new(b.clone()))?;
+        let a = machine_variable(ty, Variable(995701));
+        let b = machine_variable(ty, Variable(995702));
+        let observed = representation::operation_observation(
+            ty,
+            op,
+            &shared_machine(ty, a.clone()),
+            &shared_machine(ty, b.clone()),
+        )?;
         Some((
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(ty, native)),
-            op.exact(
-                IntegerTerm::from_machine(ty, a)?,
-                IntegerTerm::from_machine(ty, b)?,
-            ),
+            observed,
+            op.exact(integer_observation(ty, a)?, integer_observation(ty, b)?),
         ))
     }
     fn bounds(value: &IntegerTerm, ty: MachineIntegerType) -> [Proposition; 2] {
@@ -1068,13 +1073,12 @@ mod tests {
     fn known_signed_quotient_observation_checks_operands_and_domain() {
         let _session = VerificationSession::enter();
         for ty in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let x = OldMachineTerm::var(Variable(995701));
-            let y = OldMachineTerm::var(Variable(995702));
-            let quotient =
-                OldMachineTerm::written_binary(ty, MachineBinaryOp::Divide, x.clone(), y.clone());
-            let observed = IntegerTerm::from_machine(ty, quotient).unwrap();
-            let dividend = IntegerTerm::from_machine(ty, x.clone()).unwrap();
-            let divisor = IntegerTerm::from_machine(ty, y.clone()).unwrap();
+            let x = machine_variable(ty, Variable(995701));
+            let y = machine_variable(ty, Variable(995702));
+            let quotient = binary(ty, MachineBinaryOp::Divide, x.clone(), y.clone());
+            let observed = integer_observation(ty, quotient).unwrap();
+            let dividend = integer_observation(ty, x.clone()).unwrap();
+            let divisor = integer_observation(ty, y.clone()).unwrap();
             let exact = IntegerTerm::truncating_quotient(dividend.clone(), divisor.clone());
             let goal = equality(observed.clone(), exact);
             let premises = [
@@ -1083,7 +1087,11 @@ mod tests {
                         .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
                     true,
                 ),
-                Proposition::signed_division_exclusion(ty, &x, &y),
+                Proposition::signed_division_exclusion_views(
+                    ty,
+                    MachineOperandView::Shared(&x),
+                    MachineOperandView::Shared(&y),
+                ),
             ];
             assert!(known(&goal, &premises), "{ty:?}");
             assert!(!known(&goal, &premises[..1]), "missing overflow guard");
@@ -1133,10 +1141,10 @@ mod tests {
     fn known_footprint_separation_checks_selected_members() {
         let _session = VerificationSession::enter();
         let cell = |n| {
-            Resource::Memory(MemoryRange::new_with_element_width(
+            Resource::Memory(int32_width_range(
                 Address::symbolic(Variable(n)),
-                0u32.into(),
-                1u32.into(),
+                int32_literal(0),
+                int32_literal(1),
                 4,
             ))
         };
@@ -1186,15 +1194,9 @@ mod tests {
     fn adjacent_footprint_needs_order_and_the_exact_boundary() {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(997400));
-        let endpoint = OldMachineTerm::var(Variable(997401));
-        let memory = |base, end| {
-            Resource::Memory(MemoryRange::new_with_element_width(
-                base,
-                0u32.into(),
-                end,
-                4,
-            ))
-        };
+        let endpoint = int32_var(Variable(997401));
+        let memory =
+            |base, end| Resource::Memory(int32_width_range(base, int32_literal(0), end, 4));
         let write = memory(base.clone(), endpoint.clone());
         let before = ExecutionState::new();
         let footprint = Resource::Footprint(RegionFootprint::sequence(
@@ -1204,10 +1206,9 @@ mod tests {
             [write].into_iter().collect(),
             true,
         ));
-        let boundary =
-            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&endpoint), 4);
+        let boundary = base.offset_by_elements(MachineOperandView::Shared(&endpoint), 4);
         let held = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(0u32.into(), endpoint),
+            root_condition::signed_less_equal(int32_literal(0), endpoint),
             true,
         );
         let check = |offset, facts: &PureFactStore| {
@@ -1218,7 +1219,7 @@ mod tests {
                         boundary.offset.clone(),
                         AddressOffset::constant(offset),
                     )),
-                    1u32.into(),
+                    int32_literal(1),
                 )),
             };
             crate::instrumentation::measure_deterministic_work(|| {
@@ -1229,9 +1230,9 @@ mod tests {
             let unrelated = (0..count)
                 .map(|i| {
                     Proposition::condition_is(
-                        StoredConditionTerm::signed_less_equal(
-                            0u32.into(),
-                            OldMachineTerm::var(Variable(997500 + i)),
+                        root_condition::signed_less_equal(
+                            int32_literal(0),
+                            int32_var(Variable(997500 + i)),
                         ),
                         true,
                     )
@@ -1287,12 +1288,9 @@ mod tests {
         let _session = VerificationSession::enter();
         for ty in crate::kernel::machine_integer::FORMATS {
             let operand = IntegerTerm::var(Variable(995705));
-            let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            let observed = IntegerTerm::Machine(shared_machine(
                 ty,
-                OldMachineTerm::IntegerToMachine {
-                    value: operand.clone().into(),
-                    destination: ty,
-                },
+                integer_to_machine(ty, SharedIntegerTerm::from(operand.clone())),
             ));
             let goal = equality(observed.clone(), operand.clone());
             let bounds = bounds(&operand, ty);
@@ -1359,13 +1357,13 @@ mod tests {
         }
     }
     fn native_binary(ty: MachineIntegerType, op: MachineBinaryOp, count: i32) -> IntegerTerm {
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        IntegerTerm::Machine(shared_machine(
             ty,
-            OldMachineTerm::written_binary(
+            binary(
                 ty,
                 op,
-                OldMachineTerm::var(Variable(995710)),
-                OldMachineTerm::constant(count as u32),
+                int32_var(Variable(995710)),
+                int32_literal(count as u32),
             ),
         ))
     }
@@ -1373,7 +1371,7 @@ mod tests {
     fn known_shift_and_mask_rules_keep_their_literal_and_sign_guards() {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let source = IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(995710))).unwrap();
+        let source = integer_observation(ty, int32_var(Variable(995710))).unwrap();
         for count in [0, 1, 2, 31] {
             let exact = IntegerTerm::Multiply(
                 source.clone().into(),
