@@ -150,8 +150,12 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                     StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        OldMachineTerm::var(anchor),
-                        OldMachineTerm::var(Variable(1001100 + index)),
+                        [
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(anchor)),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                1001100 + index,
+                            ))),
+                        ],
                     ),
                     true,
                 );

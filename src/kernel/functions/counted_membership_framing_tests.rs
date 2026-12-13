@@ -100,9 +100,13 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
         1,
         "original owners are exclusion hints, not kept ranges"
     );
-    assert!(!kept.holds_access(&cell.offset_by_elements(1u32.into(), 4), 4, &assumptions));
+    assert!(!kept.holds_access(
+        &cell.offset_by_elements(crate::kernel::MachineOperandView::Old(&1u32.into()), 4),
+        4,
+        &assumptions
+    ));
 
-    let right = cell.offset_by_elements(2u32.into(), 4);
+    let right = cell.offset_by_elements(crate::kernel::MachineOperandView::Old(&2u32.into()), 4);
     let fragments = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range(
         cell.clone(),
         2u32.into(),

@@ -3520,8 +3520,12 @@ fn pointer_arithmetic_preserves_external_object_identity() {
         AddressBase::ExternalArgument,
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(31_101)), 4),
     );
-    let derived_left = left.offset_by_int32_elements(OldMachineTerm::var(Variable(31_102)));
-    let derived_right = right.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let derived_left = left.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::var(Variable(31_102)),
+    ));
+    let derived_right = right.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
 
     assert_eq!(
         pointer_object_identity_condition(&derived_left, &derived_right),
@@ -3859,7 +3863,8 @@ fn additive_upper_bound_covers_incremented_pointer_access() {
     let j_bits = OldMachineTerm::var(j);
     let incremented = OldMachineTerm::add(j_bits.clone(), OldMachineTerm::constant(1));
     let base = Address::new("p".into(), AddressOffset::constant(0));
-    let pointer = base.offset_by_int32_elements(incremented.clone());
+    let pointer =
+        base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&incremented));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_greater_equal(j_bits.clone(), OldMachineTerm::constant(0)),
@@ -5368,8 +5373,10 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
     let zero = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt32,
         crate::kernel::CompareRelation::Equal,
-        right.clone(),
-        OldMachineTerm::constant(0),
+        [
+            crate::kernel::MachineOperandView::Old(&right),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        ],
     );
     for known in [None, Some(false), Some(true)] {
         let assumptions = known.map_or_else(PureFactContext::new, |value| {

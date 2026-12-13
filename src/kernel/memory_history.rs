@@ -276,13 +276,7 @@ pub(crate) fn resources_directly_match(
                 "kernel",
                 "resource context equality",
                 "resource direct match: bitvector value",
-                || {
-                    bitvector_terms_proven_equal_for_memory_resolution(
-                        &left.written_predicate_operand(),
-                        &right.written_predicate_operand(),
-                        assumptions,
-                    )
-                },
+                || bitvector_operands_proven_equal_for_memory_resolution(left, right, assumptions),
             )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
@@ -5854,8 +5848,8 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
         let same_native = crate::kernel::canonical_term(&native_origin)
             == crate::kernel::canonical_term(&native_read)
             && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-                &native_origin,
-                &native_read,
+                (&native_origin).into(),
+                (&native_read).into(),
             );
         assert_eq!(same_native, expected);
         assert_eq!(canonical_read_values_equal(&origin, &read), expected);
@@ -7630,7 +7624,9 @@ fn transport_framed_atomic_pointer(
         // word. Carry loads inside that word across the same checked frame
         // as offset loads; cloning the block would retain the old state.
         let word = transport_framed_atomic_bitvector(bits, after, assumptions)?;
-        Address::from_integer_address(word)?.base.clone()
+        Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))?
+            .base
+            .clone()
     } else {
         pointer.base.clone()
     };
@@ -8694,7 +8690,10 @@ mod opaque_pointer_frame_tests {
         ));
         // Arithmetic resemblance to a typed producer supplies no read
         // identity: an address indexed by the cell's scalar is not the read.
-        let scalar_indexed = field.offset_by_elements(cell_bits(&right), 4);
+        let scalar_indexed = field.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&cell_bits(&right)),
+            4,
+        );
         assert!(!complete_pointer_reads_equal_across_frame(
             &a,
             &scalar_indexed,
@@ -9910,8 +9909,11 @@ mod retained_offset_evidence_tests {
             let _scope = context.enter_id_scope();
             for (left, right) in &pairs {
                 let expected =
-                    int32_values_proven_equal_for_memory_resolution(left, right, &context)
-                        || explicit_atomic_equality_from_memory_derivations(left, right, &context);
+                    int32_values_proven_equal_for_memory_resolution(
+                        left.into(),
+                        right.into(),
+                        &context,
+                    ) || explicit_atomic_equality_from_memory_derivations(left, right, &context);
                 let (a, b) = (offset(left, 4), offset(right, 4));
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(
@@ -10432,7 +10434,8 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
         OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Bits64),
         OldMachineTerm::read_named(second.clone(), cell, LoadKind::Bits64),
     );
-    let address = Address::from_integer_address(word.clone()).expect("written address");
+    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+        .expect("written address");
     let AddressBase::PureFunctionApplication(application) = &address.base else {
         panic!("expected reconstructed address");
     };

@@ -3454,8 +3454,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    rewritten_left,
-                    rewritten_right,
+                    [
+                        crate::kernel::MachineOperandView::Old(&rewritten_left),
+                        crate::kernel::MachineOperandView::Old(&rewritten_right),
+                    ],
                 )
             } else {
                 rebuild_goal_machine_comparison(operator, rewritten_left, rewritten_right)
@@ -3821,7 +3823,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_950));
         let other_base = Address::symbolic(Variable(998_951));
-        let other_offset = from.offset_by_int32_elements(OldMachineTerm::var(Variable(998_953)));
+        let other_offset = from.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::var(Variable(998_953)),
+        ));
         for (to, format, relation, kind, bytes) in [
             (
                 &other_base,
@@ -3938,8 +3942,10 @@ mod tests {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
-                    x.clone(),
-                    y.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&x),
+                        crate::kernel::MachineOperandView::Old(&y),
+                    ],
                 ),
                 true,
             );
@@ -3973,7 +3979,8 @@ mod tests {
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
-            let address = base.offset_by_int32_elements(index.clone());
+            let address =
+                base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
             // The read's producer records that it accesses `bytes` bytes.
             let read = crate::kernel::eval::canonical_form_of_load_at_width(
                 &ProgramPoint::at(&memory),
@@ -6221,10 +6228,14 @@ mod numeric_address_annotation_tests {
         assert!(!right.has_cached_machine_leaf());
         check(p, q);
         check(
-            Address::from_integer_address(OldMachineTerm::var(Variable(998_823)))
-                .expect("numeric test address"),
-            Address::from_integer_address(OldMachineTerm::var(Variable(998_824)))
-                .expect("numeric test address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(998_823)),
+            ))
+            .expect("numeric test address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(998_824)),
+            ))
+            .expect("numeric test address"),
         );
     }
 }
@@ -6239,9 +6250,8 @@ mod numeric_pointer_rewrite_tests {
         let source = OldMachineTerm::var(Variable(998_830));
         let replacement = OldMachineTerm::var(Variable(998_831));
         let masked = |word| {
-            Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-                word,
-                OldMachineTerm::uint64_constant(!3),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(!3)),
             ))
             .expect("numeric test address")
         };

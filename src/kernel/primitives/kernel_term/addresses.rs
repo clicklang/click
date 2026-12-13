@@ -893,8 +893,10 @@ mod tests {
                 let equality = StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    read,
-                    OldMachineTerm::constant(0),
+                    [
+                        crate::kernel::MachineOperandView::Old(&read),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    ],
                 );
                 let (_, CompareRelation::Equal, [left, _]) =
                     equality.written_comparison_operands().unwrap()

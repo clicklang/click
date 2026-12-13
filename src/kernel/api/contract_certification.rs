@@ -3273,9 +3273,11 @@ pub(crate) fn condition_holds_by_memory_resolution(
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                     return names_of_one_cell_framed(left, right, assumptions)
+                        // TODO(M5-delete): the comparison's operands are read as
+                        // written words by the other rules here.
                         || int32_values_proven_equal_for_memory_resolution(
-                            left,
-                            right,
+                            left.into(),
+                            right.into(),
                             assumptions,
                         )
                         || assumptions.has_anchored_bitvector_equality_fact_for_memory_resolution(
@@ -3590,8 +3592,12 @@ mod shared_contract_operand_tests {
                 8,
                 RangeIndexKind::UInt64,
             );
-            let expected =
-                base.offset_by_typed_elements(OldMachineTerm::uint64_constant(bits), 8, true, true);
+            let expected = base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(bits)),
+                8,
+                true,
+                true,
+            );
             assert_eq!(range.start_pointer(), expected);
             assert_eq!(range.end_pointer(), expected);
         }

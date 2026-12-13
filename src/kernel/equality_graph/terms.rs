@@ -3477,7 +3477,9 @@ mod tests {
                 OldMachineTerm::var(Variable(991_303)),
                 OldMachineTerm::uint64_constant(8),
             );
-            let address = Address::from_integer_address(bits.clone()).unwrap();
+            let address =
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                    .unwrap();
             let AddressBase::PureFunctionApplication(application) = &address.base else {
                 panic!("reconstructed address");
             };

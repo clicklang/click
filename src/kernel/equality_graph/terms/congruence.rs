@@ -4059,8 +4059,12 @@ mod root_bool_call_tests {
             condition: crate::kernel::StoredConditionTerm::machine_compare(
                 MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
-                OldMachineTerm::var(Variable(base + 2)),
-                OldMachineTerm::constant(0),
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        base + 2,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             ),
             then_term: Box::new(variable(base + 3)),
             else_term: Box::new(leaf.clone()),

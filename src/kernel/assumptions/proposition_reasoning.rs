@@ -573,7 +573,11 @@ impl PureFactContext {
             )
         }) || crate::kernel::api::canonicalize_atomic_loads(left)
             == crate::kernel::api::canonicalize_atomic_loads(right)
-            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
+            // TODO(M5-delete): the canonical-load comparison above reads written words.
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
+                left.into(),
+                right.into(),
+            )
     }
 
     fn proves_atomic_without_search_in(&self, proposition: &Proposition, premises: bool) -> bool {
@@ -680,8 +684,8 @@ impl PureFactContext {
                                     );
                             let bytes_match = crate::kernel::api::canonicalize_atomic_loads(fact_bytes.old_form())
                                 == crate::kernel::api::canonicalize_atomic_loads(bytes.old_form())
-                                || crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                                    fact_bytes.old_form(), bytes.old_form(), self,
+                                || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                                    fact_bytes.operand_view(), bytes.operand_view(), self,
                                 );
                             base_match
                                 && bytes_match
@@ -6000,8 +6004,10 @@ mod shared_wide_order_evidence_tests {
                         StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
-                            native(987001),
-                            native(987002),
+                            [
+                                crate::kernel::MachineOperandView::Old(&native(987001)),
+                                crate::kernel::MachineOperandView::Old(&native(987002)),
+                            ],
                         )
                     } else {
                         crate::kernel::IntegerComparisonOperator::LessEqual
@@ -6189,8 +6195,10 @@ mod shared_wide_order_evidence_tests {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    a.clone(),
-                    native,
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&native),
+                    ],
                 ),
                 true,
             );
@@ -6321,8 +6329,10 @@ mod contradiction_condition_order_tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    left.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {

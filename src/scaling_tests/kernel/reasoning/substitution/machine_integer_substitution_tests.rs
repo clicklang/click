@@ -65,8 +65,10 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
         let equality = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             crate::kernel::CompareRelation::Equal,
-            chain,
-            target,
+            [
+                crate::kernel::MachineOperandView::Old(&chain),
+                crate::kernel::MachineOperandView::Old(&target),
+            ],
         );
         let substituted =
             BitvectorSubstitution::new(Variable(151_000), &OldMachineTerm::constant(1))

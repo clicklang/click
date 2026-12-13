@@ -1147,7 +1147,10 @@ fn parameter_validity_still_refuses_related_overlaps() {
     );
 
     let field = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-        parameter_base(target).offset_by_elements(OldMachineTerm::constant(2), 4),
+        parameter_base(target).offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+            4,
+        ),
         0,
         1,
     ));
@@ -1223,7 +1226,10 @@ fn one_parameter_separation_query_is_linear_in_the_owned_objects() {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, assumptions) = parameter_frame(size);
         let field = |identity: u64| {
-            parameter_base(identity).offset_by_elements(OldMachineTerm::constant(1), 4)
+            parameter_base(identity).offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                4,
+            )
         };
         let (left, right) = (
             field(FIRST_PARAMETER + size as u64 - 2),
@@ -1261,7 +1267,10 @@ fn a_proved_parameter_separation_reads_only_the_nominated_members() {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, assumptions) = parameter_frame(size);
         let field = |identity: u64| {
-            parameter_base(identity).offset_by_elements(OldMachineTerm::constant(1), 4)
+            parameter_base(identity).offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                4,
+            )
         };
         let range = |identity: u64| {
             Resource::Memory(crate::kernel::test_terms::int32_literal_range(
@@ -1745,7 +1754,7 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let base = symbolic_base(TARGET_HEAP);
     let alias = symbolic_base(2 * TARGET_HEAP);
     let index = OldMachineTerm::var(Variable(3 * TARGET_HEAP));
-    let displaced = base.offset_by_elements(index.clone(), 1);
+    let displaced = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 1);
     let facts = PureFactContext::new()
         .assume_condition(address_equal(alias.clone(), displaced), true)
         .assume_condition_field(

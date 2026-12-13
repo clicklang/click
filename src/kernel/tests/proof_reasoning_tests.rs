@@ -2187,7 +2187,9 @@ fn order_check_does_not_resolve_loads_across_an_unrelated_local_store() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(100_001)), 4),
     );
     let position = owner.clone();
-    let length = owner.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let length = owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
     let local = SymbolicMemory::local_pointer("temporary");
     let fact_memory = SymbolicMemory::new()
         .with_block("call-havoc:0", 0)
@@ -2312,7 +2314,7 @@ mod loadable_range_narrowing {
         Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: origin.offset_by_int32_elements(start.clone()),
+            base: origin.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&start)),
             bytes: (OldMachineTerm::multiply(
                 OldMachineTerm::subtract(end.clone(), start.clone()),
                 OldMachineTerm::constant(4),
@@ -2517,7 +2519,7 @@ mod loadable_range_narrowing {
         let byte_goal = Proposition::MemoryLoadable {
             point: Default::default(),
             memory: memory.clone(),
-            base: origin.offset_by_elements(c.clone(), 1),
+            base: origin.offset_by_elements(crate::kernel::MachineOperandView::Old(&c), 1),
             bytes: (OldMachineTerm::multiply(
                 OldMachineTerm::subtract(d.clone(), c.clone()),
                 OldMachineTerm::constant(1),
@@ -2564,7 +2566,9 @@ fn deferred_obligations_keep_contextual_memory_proofs_explicit() {
     let element = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: base.offset_by_int32_elements(OldMachineTerm::constant(1)),
+        base: base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2650,7 +2654,9 @@ fn memory_derivation_records_the_selected_range_candidate() {
     let target = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(OldMachineTerm::constant(1)),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2675,7 +2681,7 @@ fn loadable_symbolic_subrange_proves_an_indexed_cell() {
     let range = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
-        base: data.offset_by_int32_elements(split.clone()),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&split)),
         bytes: (OldMachineTerm::multiply(
             OldMachineTerm::subtract(len.clone(), split.clone()),
             OldMachineTerm::constant(4),
@@ -2686,7 +2692,7 @@ fn loadable_symbolic_subrange_proves_an_indexed_cell() {
     let target = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(index.clone()),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index)),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2736,7 +2742,9 @@ fn adjacent_loadable_regions_certify_their_concatenation() {
     let next_cell = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
-        base: data.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2760,7 +2768,9 @@ fn adjacent_loadable_regions_certify_their_concatenation() {
     assert!(premises.contains(&next_cell));
 
     let stored_memory = SymbolicMemory::new().store(
-        data.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2),
+        )),
         crate::kernel::test_terms::int32_literal_value(9),
     );
     let stored_goal = Proposition::MemoryLoadable {
@@ -2782,7 +2792,9 @@ fn adjacent_loadable_regions_certify_their_concatenation() {
     let gap = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(OldMachineTerm::constant(4)),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(4),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2809,7 +2821,9 @@ fn quantified_int32_fact_does_not_certify_an_instantiated_load() {
     let fact_index = Variable(2_100_000);
     let target_index = Variable(2_100_001);
     let length = OldMachineTerm::var(Variable(2_100_002));
-    let indexed_fact_pointer = data.offset_by_int32_elements(OldMachineTerm::var(fact_index));
+    let indexed_fact_pointer = data.offset_by_int32_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(fact_index)),
+    );
     let loaded_value = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
         Box::new(indexed_fact_pointer),
@@ -2856,7 +2870,9 @@ fn quantified_int32_fact_does_not_certify_an_instantiated_load() {
     let target = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::var(target_index),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -2909,7 +2925,9 @@ fn quantified_loadability_fact_certifies_an_instantiated_load() {
             Box::new(Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
-                base: data.offset_by_int32_elements(OldMachineTerm::var(fact_index)),
+                base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::var(fact_index),
+                )),
                 bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             }),
@@ -2924,7 +2942,9 @@ fn quantified_loadability_fact_certifies_an_instantiated_load() {
         &Proposition::MemoryLoadable {
             point: Default::default(),
             memory,
-            base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
+            base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(target_index)
+            )),
             bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }
@@ -2996,7 +3016,7 @@ fn quantified_atomic_derivation_retains_its_specialization_and_guards() {
     let indexed_load = |value| {
         OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-            Box::new(data.offset_by_int32_elements(value)),
+            Box::new(data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&value))),
             crate::kernel::LoadKind::Int32,
         )
     };
@@ -3079,7 +3099,7 @@ fn a_quantified_instantiation_guard_needing_a_derivation_is_refused() {
     let indexed_load = |value| {
         OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-            Box::new(data.offset_by_int32_elements(value)),
+            Box::new(data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&value))),
             crate::kernel::LoadKind::Int32,
         )
     };
@@ -3133,7 +3153,9 @@ fn quantified_int32_fact_certifies_a_concrete_indexed_load() {
     let index_term = OldMachineTerm::var(index);
     let indexed_load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(data.offset_by_int32_elements(index_term.clone())),
+        Box::new(
+            data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index_term)),
+        ),
         crate::kernel::LoadKind::Int32,
     );
     let guarded_fact = forall_int32(
@@ -3162,17 +3184,20 @@ fn quantified_int32_fact_certifies_a_concrete_indexed_load() {
         ),
     );
     let concrete_index = OldMachineTerm::constant(1);
-    let target = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                Box::new(data.offset_by_int32_elements(concrete_index.clone())),
-                crate::kernel::LoadKind::Int32,
+    let target =
+        Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::read_named(
+                    ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+                    Box::new(data.offset_by_int32_elements(
+                        crate::kernel::MachineOperandView::Old(&concrete_index),
+                    )),
+                    crate::kernel::LoadKind::Int32,
+                ),
+                concrete_index,
             ),
-            concrete_index,
-        ),
-        true,
-    );
+            true,
+        );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new().assume_proposition(guarded_fact)),
@@ -3196,7 +3221,7 @@ fn quantified_copy_fact_certifies_concrete_pointer_indices() {
     let load = |base: &Address, index: OldMachineTerm| {
         OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-            Box::new(base.offset_by_int32_elements(index)),
+            Box::new(base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index))),
             crate::kernel::LoadKind::Int32,
         )
     };
@@ -3254,7 +3279,9 @@ fn quantified_int32_fact_does_not_certify_its_complete_guarded_range() {
     let index_bits = OldMachineTerm::var(index);
     let loaded_value = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(data.offset_by_int32_elements(index_bits.clone())),
+        Box::new(
+            data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index_bits)),
+        ),
         crate::kernel::LoadKind::Int32,
     );
     let guarded_fact = forall_int32(
@@ -4647,7 +4674,8 @@ fn known_memory_block_bounds_prove_symbolic_element_access() {
             true,
         );
     let memory = SymbolicMemory::new().with_block("local:a", 12);
-    let pointer = SymbolicMemory::local_pointer("a").offset_by_int32_elements(index_bits);
+    let pointer = SymbolicMemory::local_pointer("a")
+        .offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index_bits));
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -4702,7 +4730,9 @@ fn symbolic_int32_range_directly_proves_constant_element_loadable() {
         &Proposition::MemoryLoadable {
             point: Default::default(),
             memory,
-            base: base.offset_by_int32_elements(OldMachineTerm::constant(1)),
+            base: base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::constant(1)
+            )),
             bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }
@@ -4715,7 +4745,8 @@ fn assumptions_prove_forall_int32_array_range_body() {
     let index_bits = OldMachineTerm::var(index);
     let memory = SymbolicMemory::new().with_block("block", 12);
     let base = Address::new("block".into(), AddressOffset::constant(0));
-    let indexed_pointer = base.offset_by_int32_elements(index_bits.clone());
+    let indexed_pointer =
+        base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index_bits));
     let in_segment = Proposition::And(
         Box::new(Proposition::condition_is(
             StoredConditionTerm::signed_greater_equal(
@@ -4797,7 +4828,7 @@ fn loadability_transports_to_state_with_symbolic_index_bounds() {
         &Proposition::MemoryLoadable {
             point: Default::default(),
             memory: state_memory,
-            base: base.offset_by_int32_elements(index),
+            base: base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index)),
             bytes: (OldMachineTerm::constant(4)).into(),
             wide: false,
         }
@@ -5202,8 +5233,12 @@ fn same_block_pointer_equality_transports_through_equal_offsets() {
     );
 
     assert!(pointers_proven_equal_for_memory_resolution(
-        &left.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &right.offset_by_int32_elements(OldMachineTerm::constant(1)),
+        &left.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &right.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
         &assumptions,
     ));
 }
@@ -5223,7 +5258,9 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
             AddressOffset::scale_int32(index.clone(), 4),
         ),
     );
-    let goal_left = source_left.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let goal_left = source_left.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
     let goal_right = Address::new(
         AddressBase::ExternalArgument,
         AddressOffset::raw_add(

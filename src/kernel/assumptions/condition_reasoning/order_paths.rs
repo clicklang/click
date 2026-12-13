@@ -279,8 +279,10 @@ impl PureFactContext {
             let field = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                a.clone(),
-                b.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&a),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             );
             return field.producer_view().constant().or_else(|| {
                 self.decide_machine_order_rules(
@@ -635,8 +637,10 @@ impl PureFactContext {
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::Equal,
-                            left,
-                            right,
+                            [
+                                crate::kernel::MachineOperandView::Old(&left),
+                                crate::kernel::MachineOperandView::Old(&right),
+                            ],
                         )
                         .producer_view(),
                     );
@@ -3473,8 +3477,10 @@ mod slice_index_tests {
                                     StoredConditionTerm::machine_compare(
                                         format,
                                         CompareRelation::LessEqual,
-                                        wide.clone(),
-                                        constant(20),
+                                        [
+                                            crate::kernel::MachineOperandView::Old(&wide),
+                                            crate::kernel::MachineOperandView::Old(&constant(20)),
+                                        ],
                                     ),
                                     true,
                                 )
@@ -3482,8 +3488,10 @@ mod slice_index_tests {
                                     StoredConditionTerm::machine_compare(
                                         format,
                                         CompareRelation::LessEqual,
-                                        constant(20),
-                                        wide,
+                                        [
+                                            crate::kernel::MachineOperandView::Old(&constant(20)),
+                                            crate::kernel::MachineOperandView::Old(&wide),
+                                        ],
                                     ),
                                     true,
                                 )
@@ -4460,8 +4468,10 @@ mod shared_read_equality_rule_tests {
         let read_index = OldMachineTerm::var(Variable(995_781));
         let write_index = OldMachineTerm::var(Variable(995_782));
         let base = Address::new("selected-word".into(), AddressOffset::constant(0));
-        let pointer = base.offset_by_elements(read_index.clone(), 4);
-        let written = base.offset_by_elements(write_index.clone(), 4);
+        let pointer =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&read_index), 4);
+        let written =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&write_index), 4);
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::signed_less_than(read_index, write_index),
             true,
@@ -4640,8 +4650,10 @@ mod shared_read_order_bridge_tests {
         let read_index = OldMachineTerm::var(Variable(995_801));
         let write_index = OldMachineTerm::var(Variable(995_802));
         let base = Address::new("order-read-bridge".into(), AddressOffset::constant(0));
-        let pointer = base.offset_by_elements(read_index.clone(), 4);
-        let write = base.offset_by_elements(write_index.clone(), 4);
+        let pointer =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&read_index), 4);
+        let write =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&write_index), 4);
         let separation = StoredConditionTerm::signed_less_than(read_index, write_index);
         let separated = PureFactContext::new().assume_condition_field(separation, true);
         let before = SymbolicMemory::new().with_block("order-read-bridge", 64);

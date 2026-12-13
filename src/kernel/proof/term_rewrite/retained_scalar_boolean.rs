@@ -416,12 +416,17 @@ mod tests {
                 predicate.producer_view().comparison(),
                 Some((MachineIntegerType::Int64, _, _))
             ) {
-                OldMachineTerm::int64_constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int64,
+                    0,
+                )
             } else {
-                OldMachineTerm::constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                )
             };
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integers = BTreeMap::from([(integer_from, IntegerTerm::constant_i64(0))]);
             let algebraic = BTreeMap::new();
             let (expected, native_refusal) =
@@ -518,10 +523,11 @@ mod tests {
             let atom = KernelTerm::variable(KernelType::Bool, Variable(998183));
             let program = BTreeMap::from([(
                 Variable(998183),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_root(root.clone()).unwrap(),
-                )),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::bool_cast_root(
+                        &StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    ),
+                ),
             )]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();

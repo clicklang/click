@@ -274,7 +274,8 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
                     point: Default::default(),
                     at: None,
                     memory: SymbolicMemory::new(),
-                    pointer: Address::symbolic(Variable(9_200_101)).offset_by_elements(index, 4),
+                    pointer: Address::symbolic(Variable(9_200_101))
+                        .offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
                     value_type: ProgramType::Int32,
                 }),
             ),

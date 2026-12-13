@@ -6123,8 +6123,10 @@ mod tests {
                     StoredConditionTerm::machine_compare(
                         comparison_format,
                         relation,
-                        word.clone(),
-                        endpoint,
+                        [
+                            crate::kernel::MachineOperandView::Old(&word),
+                            crate::kernel::MachineOperandView::Old(&endpoint),
+                        ],
                     ),
                     true,
                 )

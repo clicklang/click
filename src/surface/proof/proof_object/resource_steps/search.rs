@@ -118,36 +118,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             // The body holds `missing`, or holds a resource whose own body
             // does: a box inside an option of one, opened one layer per
-            // retry.
-            let body_facts = |definition: &ResourceDefinition,
-                              clause: &ResourceClause|
-             -> Option<Vec<ResourceFact>> {
-                let body = definition.composite_body()?;
-                let substitutions = resource_argument_substitutions(
-                    definition,
-                    clause,
-                    context.claim_label.printed(),
-                    context.tactic_index,
-                )
-                .ok()?;
-                Some(
-                    body.contains()
-                        .iter()
-                        .filter_map(|contained| {
-                            let contained =
-                                instantiate_resource_clause(contained, &substitutions).ok()?;
-                            lower(&contained).ok()
-                        })
-                        .collect(),
-                )
+            // retry. The children are the compiled body's at the held
+            // arguments.
+            let Ok(outer) = crate::kernel::lower_composite_resource_contained(
+                held.resource(),
+                context.function.composite_resource_definitions(),
+                state,
+                assumptions,
+            ) else {
+                continue;
             };
             let holds = |facts: &[ResourceFact]| {
                 crate::kernel::ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_facts(facts.to_vec())
                     .satisfies_fact(missing, assumptions)
-            };
-            let Some(outer) = body_facts(definition, &clause) else {
-                continue;
             };
             // A resource the body holds whose pointer argument is the
             // missing memory's base: the box inside an option of one. This
