@@ -6657,15 +6657,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             let assumptions = search_input.facts().assumptions();
-            let term = OldMachineTerm::var(variable);
+            let term = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                variable,
+            );
             // A `uint32` goal's bounds are `uint32` orders, filed in their
             // own index.
             let entries = assumptions
-                .signed_order_bound_entries(&term)
+                .signed_order_bound_views(MachineOperandView::Shared(&term))
                 .map(|entry| (MachineIntegerType::Int32, entry))
                 .chain(
                     unsigned_goal
-                        .then(|| assumptions.uint32_order_bound_entries(&term))
+                        .then(|| {
+                            assumptions.uint32_order_bound_views(MachineOperandView::Shared(&term))
+                        })
                         .into_iter()
                         .flatten()
                         .map(|entry| (MachineIntegerType::UInt32, entry)),
@@ -6684,7 +6689,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     } else {
                         CompareRelation::LessEqual
                     },
-                    [&left, &right].map(MachineOperandView::Old),
+                    [left, right],
                 );
                 let fact = Proposition::condition_is(condition, true);
                 let mut found = false;
@@ -7830,10 +7835,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // costs work in the whole context at each atomic leaf.
             let mut seen = BTreeSet::new();
             for variable in &goal_variables {
-                for (endpoint, other, strict, forward) in search_input
-                    .facts()
-                    .assumptions()
-                    .signed_order_bound_entries(&OldMachineTerm::var(*variable))
+                for (endpoint, other, strict, forward) in
+                    search_input.facts().assumptions().signed_order_bound_views(
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                            crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                            *variable,
+                        )),
+                    )
                 {
                     let (left, right) = if forward {
                         (endpoint, other)
@@ -7847,7 +7855,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         } else {
                             CompareRelation::LessEqual
                         },
-                        [&left, &right].map(MachineOperandView::Old),
+                        [left, right],
                     );
                     let fact = Proposition::condition_is(condition, true);
                     for bound in
@@ -11055,7 +11063,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for (endpoint, other, strict, forward) in search_input
             .facts()
             .assumptions()
-            .signed_order_bound_entries(pivot)
+            .signed_order_bound_views(MachineOperandView::Old(pivot))
         {
             if premises.len() == MAX_INCREMENT_HEADROOM_PREMISES {
                 break;
@@ -11077,7 +11085,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     } else {
                         CompareRelation::LessEqual
                     },
-                    [&endpoint, &other].map(MachineOperandView::Old),
+                    [endpoint, other],
                 ),
                 true,
             );

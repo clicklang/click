@@ -287,7 +287,8 @@ pub(in crate::kernel) fn array_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::assumptions::test_terms::*;
+    use crate::kernel::test_terms::root_condition::*;
+    use crate::kernel::test_terms::*;
 
     #[test]
     fn strict_paths_follow_values_not_variable_identifiers_or_insertion_order() {
@@ -306,7 +307,10 @@ mod tests {
                 edges.reverse();
             }
             for pair in edges {
-                let edge = signed_less_than(int32_var(pair[0]), int32_var(pair[1]));
+                let edge = signed_less_than(
+                    machine_variable(MachineIntegerType::Int32, pair[0]),
+                    machine_variable(MachineIntegerType::Int32, pair[1]),
+                );
                 context = context.assume_condition_field(edge.clone(), true);
                 if pair[0] != variables[1] {
                     broken = broken.assume_condition_field(edge, true);
@@ -319,7 +323,10 @@ mod tests {
                 assert_eq!(span.root, first.root);
                 assert_eq!(span.rank, position);
             }
-            let query = signed_less_than(int32_var(variables[0]), int32_var(variables[4]));
+            let query = signed_less_than(
+                machine_variable(MachineIntegerType::Int32, variables[0]),
+                machine_variable(MachineIntegerType::Int32, variables[4]),
+            );
             assert_eq!(
                 context.decide_from_variable_chain(query.producer_view()),
                 Some(true)
@@ -333,7 +340,7 @@ mod tests {
 
     #[test]
     fn branching_orders_do_not_order_siblings() {
-        let variable = |id| int32_var(Variable(id));
+        let variable = |id| int32_variable(id);
         let context = PureFactContext::new()
             .assume_condition_field(signed_less_than(variable(1), variable(3)), true)
             .assume_condition_field(signed_less_than(variable(2), variable(3)), true);
@@ -355,7 +362,8 @@ mod tests {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
-    use crate::kernel::assumptions::test_terms::*;
+    use crate::kernel::test_terms::root_condition::*;
+    use crate::kernel::test_terms::*;
 
     #[test]
     fn ordered_store_filter_keeps_only_disjoint_ranks_and_checks_wide_neighbors() {
@@ -373,21 +381,30 @@ mod memory_tests {
         let mut context = PureFactContext::new();
         for pair in variables.windows(2) {
             context = context.assume_condition_field(
-                signed_less_than(int32_var(pair[0]), int32_var(pair[1])),
+                signed_less_than(
+                    machine_variable(MachineIntegerType::Int32, pair[0]),
+                    machine_variable(MachineIntegerType::Int32, pair[1]),
+                ),
                 true,
             );
         }
         for (index, variable) in variables.iter().enumerate() {
             context = context.assume_condition_field(
-                int32_equal(int32_var(*variable), lit32(index as u32 + 1)),
+                int32_equal(
+                    machine_variable(MachineIntegerType::Int32, *variable),
+                    int32_literal(index as u32 + 1),
+                ),
                 true,
             );
         }
         let pointer = |variable, stride| {
             Address::new(AddressBase::from("ordered"), AddressOffset::constant(0))
                 .offset_by_shared_elements(
-                    crate::kernel::MachineOperandView::Shared(&int32_var(variable))
-                        .retain(MachineIntegerType::Int32),
+                    crate::kernel::MachineOperandView::Shared(&machine_variable(
+                        MachineIntegerType::Int32,
+                        variable,
+                    ))
+                    .retain(MachineIntegerType::Int32),
                     stride,
                 )
         };

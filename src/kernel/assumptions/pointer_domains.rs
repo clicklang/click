@@ -384,14 +384,22 @@ mod tests {
         let selected = member(&pointer(997_031));
         let returned = pointer(997_032);
         let facts = equal(PureFactContext::new(), &returned, &selected);
-        let held = crate::kernel::assumptions::test_terms::wide_range(&selected, 0, 1, 4);
-        assert!(facts.access_provenance_match(returned.access_provenance(), &held));
-        let outside = crate::kernel::assumptions::test_terms::wide_range(
-            &selected,
-            1 << 32,
-            (1 << 32) + 1,
+        use crate::kernel::test_terms::{uint64_literal, uint64_range};
+        let held = uint64_range(
+            selected.address().clone(),
+            uint64_literal(0),
+            uint64_literal(1),
             4,
-        );
+        )
+        .with_pointer_carrier(&selected);
+        assert!(facts.access_provenance_match(returned.access_provenance(), &held));
+        let outside = uint64_range(
+            selected.address().clone(),
+            uint64_literal(1 << 32),
+            uint64_literal((1 << 32) + 1),
+            4,
+        )
+        .with_pointer_carrier(&selected);
         assert!(!facts.access_provenance_match(returned.access_provenance(), &outside));
     }
 }

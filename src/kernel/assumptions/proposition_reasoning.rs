@@ -2606,26 +2606,11 @@ impl SelectedFacts<'_> {
 }
 
 impl PureFactContext {
-    /// The signed-order bound entries for a term, looked up under its own
-    /// term and, when different, its canonical form. Each entry yields the
-    /// fact's own endpoint term first, so callers can cite the exact fact
-    /// even when the query reached it through the canonical form.
-    pub(crate) fn signed_order_bound_entries(
-        &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (OldMachineTerm, OldMachineTerm, bool, bool)> + '_ {
-        self.signed_order_bound_views(MachineOperandView::Old(term))
-            .map(|(endpoint, other, strict, forward)| {
-                (
-                    endpoint.retain(MachineIntegerType::Int32).value().clone(),
-                    other.retain(MachineIntegerType::Int32).value().clone(),
-                    strict,
-                    forward,
-                )
-            })
-    }
-
-    pub(in crate::kernel) fn signed_order_bound_views<'a>(
+    /// The indexed signed `int32` order bounds on `term` and, when different,
+    /// its canonical form. Each entry yields the fact's own endpoint first, so
+    /// callers can cite the exact fact even when the query reached it through
+    /// the canonical form.
+    pub(crate) fn signed_order_bound_views<'a>(
         &'a self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
@@ -2647,37 +2632,28 @@ impl PureFactContext {
             .flat_map(|bounds| bounds.operand_keys())
     }
 
-    /// The `uint32` counterpart of [`Self::signed_order_bound_entries`],
-    /// read from `uint32_order_bounds`.
-    pub(crate) fn uint32_order_bound_entries(
-        &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (OldMachineTerm, OldMachineTerm, bool, bool)> + '_ {
-        let direct = self.uint32_order_bounds.get(term);
-        let alias = {
-            let canonical = crate::kernel::eval::canonical_term(term);
-            if &canonical == term {
-                None
-            } else {
-                self.uint32_order_bounds.get(&canonical)
-            }
-        };
+    /// The `uint32` counterpart of [`Self::signed_order_bound_views`], read
+    /// from `uint32_order_bounds`.
+    pub(crate) fn uint32_order_bound_views<'a>(
+        &'a self,
+        term: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
+    {
+        use super::checked_scalar_facts::ScalarOperandKey as Key;
+        let direct = self.uint32_order_bounds.get_operand(term);
+        let format = MachineIntegerType::UInt32;
+        let key = Key::for_format(format, term);
+        let canonical = Key::canonical(format, term);
+        let alias = (canonical != key)
+            .then(|| {
+                self.uint32_order_bounds
+                    .get_operand(canonical.operand_view())
+            })
+            .flatten();
         direct
             .into_iter()
             .chain(alias)
             .flat_map(|bounds| bounds.operand_keys())
-            .map(|(fact_endpoint, other, strict, forward)| {
-                // This derivation API returns written endpoints for proof construction.
-                (
-                    fact_endpoint
-                        .retain(MachineIntegerType::UInt32)
-                        .value()
-                        .clone(),
-                    other.retain(MachineIntegerType::UInt32).value().clone(),
-                    strict,
-                    forward,
-                )
-            })
     }
 
     fn exact_direct_strict_upper_bound_step(

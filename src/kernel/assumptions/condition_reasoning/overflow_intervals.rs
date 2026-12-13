@@ -54,7 +54,8 @@ impl PureFactContext {
         match term {
             MachineOperandView::Old(term) => {
                 let canonical = crate::kernel::eval::canonical_term(term);
-                self.checked_order_bounds.interval(&canonical, unsigned)
+                self.checked_order_bounds
+                    .interval_view(MachineOperandView::Old(&canonical), unsigned)
             }
             // Shared arithmetic contains no atomic load payloads to replace.
             MachineOperandView::Shared(_) => {
