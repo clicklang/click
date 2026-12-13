@@ -1812,8 +1812,7 @@ fn structural_index_read_chains_have_near_linear_producer_work() {
                     if cold {
                         crate::kernel::memory_history::clear_canonical_form_caches();
                     }
-                    let mut facts = ExecutionFacts::new();
-                    index = canonicalized_offset_index_term(index, &mut facts);
+                    index = canonicalized_offset_index_term(index);
                     let address = Address::new(
                         AddressBase::Concrete("array".into()),
                         AddressOffset::scaled_int32_node(index, 4),

@@ -5921,11 +5921,11 @@ fn lower_spec_memory_loadable_at_state_in(
         let base = if start.operand_view().written_input_view().written_word32() == Some(0) {
             base
         } else {
-            let mut discarded_facts = ExecutionFacts::new();
-            let start_offset = crate::kernel::canonicalized_offset_index_term(
-                start.old_form().clone(),
-                &mut discarded_facts,
-            );
+            let start_offset =
+                crate::kernel::eval::canonicalized_offset_index(start.operand_view())
+                    .expect("a range bound is an int32 index")
+                    .structural_value()
+                    .clone();
             base.with_offset(canonical_offset_sum(
                 base.offset.clone(),
                 canonical_scaled_offset(start_offset, i64::from(element_width)),
