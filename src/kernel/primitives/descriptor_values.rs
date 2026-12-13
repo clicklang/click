@@ -3048,8 +3048,9 @@ impl StoredConditionTerm {
                 .expect("written machine match")
                 .into_term()
             }
+            // PROBE (not for merge): import through `KernelTermImport::machine`.
             MachineOperandView::Old(written) => {
-                KernelTerm::written_machine_operand(format, written)
+                KernelTermImport::for_exact_field_inputs().machine(format, written)
             }
         }
     }
