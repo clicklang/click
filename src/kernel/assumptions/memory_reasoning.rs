@@ -277,7 +277,10 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
 fn stored_operand(view: MachineOperandView<'_>) -> Option<StoredMachineTerm> {
     match view {
         MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
-        MachineOperandView::Old(word) => Some(word.clone().into()),
+        MachineOperandView::Old(word) => Some(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            word.clone(),
+        )),
     }
 }
 

@@ -19,26 +19,12 @@ const OPS: [MachineBinaryOp; 5] = [
     MachineBinaryOp::Remainder,
 ];
 
-fn native(format: MachineIntegerType, term: OldMachineTerm) -> ProgramValue {
-    match format {
-        MachineIntegerType::Int8 => {
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(term))
-        }
-        MachineIntegerType::UInt8 => {
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(term))
-        }
-        MachineIntegerType::Int16 => {
-            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(term))
-        }
-        MachineIntegerType::UInt16 => {
-            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(term))
-        }
-        _ => wrap(format, term),
-    }
+fn native(format: MachineIntegerType, term: KernelTerm) -> ProgramValue {
+    value_of(format, term)
 }
-fn operand(format: MachineIntegerType, value: &OldMachineTerm, shared: bool) -> SpecValue {
+fn operand(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> SpecValue {
     if shared {
-        KernelTerm::retained_machine_operand(format, MachineOperandView::Old(value)).into()
+        value.with_machine_observation_type(format).into()
     } else {
         native(format, value.clone()).into()
     }
@@ -93,12 +79,9 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..4 {
                         let term = |format: MachineIntegerType, id| match case {
-                            0 => OldMachineTerm::var(Variable(id)),
-                            1 => OldMachineTerm::opaque_conversion(
-                                "mixed_operand",
-                                OldMachineTerm::var(Variable(id)),
-                            ),
-                            2 => crate::kernel::machine_integer::range::constant_word(
+                            0 => roots::int32_var(Variable(id)),
+                            1 => opaque(format, "mixed_operand", Variable(id)),
+                            2 => constant_word(
                                 format,
                                 &0.into(),
                             )
@@ -113,7 +96,7 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                                 } else {
                                     high - 1u8
                                 };
-                                crate::kernel::machine_integer::range::constant_word(format, &n)
+                                constant_word(format, &n)
                                     .unwrap()
                             }
                         };
@@ -181,7 +164,7 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         let leaf = |format, id| {
             Box::new(SpecExpression::value(native(
                 format,
-                OldMachineTerm::var(Variable(id)),
+                roots::int32_var(Variable(id)),
             )))
         };
         let expression = SpecExpression::Add(

@@ -10,8 +10,10 @@ use crate::kernel::{
 
 mod offsets;
 pub(crate) mod root_condition;
+mod values;
 mod words;
 pub(crate) use offsets::*;
+pub(crate) use values::*;
 pub(crate) use words::*;
 
 /// A declared machine integer variable at `format`.
@@ -123,7 +125,8 @@ pub(crate) fn uint64_entry_read_bound_forms(
     crate::kernel::eval::record_read_access_width(&point, address, kind, 8);
     let read =
         crate::kernel::WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
-    let written = StoredMachineTerm::new(MachineIntegerType::UInt64, read.into_word());
+    let written =
+        StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, read.into_word());
     let descriptor =
         KernelTerm::scalar_read_descriptor(MachineIntegerType::UInt64, &point, address, kind)
             .expect("uint64 read descriptor");

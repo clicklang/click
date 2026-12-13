@@ -232,7 +232,7 @@ mod tests {
             let instantiated = substitute_int32_variable_in_proposition(
                 &body,
                 *var,
-                OldMachineTerm::constant(witness),
+                crate::kernel::StoredMachineTerm::from(witness),
             );
             assert!(PureFactContext::new().proves_exact(&Proposition::Not(Box::new(instantiated))));
         }

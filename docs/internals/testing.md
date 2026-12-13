@@ -1415,9 +1415,10 @@ the check also flags; a bounded window (a cost that climbs with the statements
 near it, then holds) passes once the shape runs past it. Roles name statements
 with each number replaced by one `#`, so `x9` and `x10` share a role. The proof's `unfold` and `fold`
 tactics are held to the same rule, each tactic name one role in proof order.
-Uncharged costs do not show in work; the script's mean step time is the check
-for those. Shapes whose every step sees the
-same growing state (unrelated facts, aliases, owned objects) compare one
+Use the script's mean exclusive step time to check for uncharged costs.
+The timing log includes nested tactics in elapsed time but charges work
+separately. The script subtracts each direct child's elapsed time once.
+Shapes whose every step sees the same growing state (unrelated facts, aliases, owned objects) compare one
 step across two sizes instead. Known growth is asserted as still present
 (`known_drift_` tests naming their issue or bug), so a fix fails the test that
 records it and the record is updated with it. `step-scaling-hunt.py` runs the
@@ -1570,7 +1571,7 @@ parameter objects, more stated aliases, longer order-fact chains, deeper
 pointer chains, longer increment chains, more sequential branches and loops,
 more constant-index stores, more callees, more unrelated facts, more live heap
 objects), verifies it, and reports each size's largest step in work units,
-its mean step time, and its largest `loop` or `branch` clause. A shape whose steps stay flat in both is fine.
+its mean exclusive step time, and its largest `loop` or `branch` clause. A shape whose steps stay flat in both is fine.
 One that grows is a defect with the shape as its reproduction: fix it with an
 ordinary multi-size regression, or ask the user before filing it in `bugs/`. A step whose own input
 grows, such as one statement summing N fields or a `return` that releases N

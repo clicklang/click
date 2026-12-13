@@ -1934,7 +1934,7 @@ impl<'a> Proof<'a> {
             && arms.iter().zip(completed_arms).all(|(arm, completed)| {
                 arm.execution.core.frontier_loop_rules.is_empty()
                     && arm.execution.presentation.loop_return_proofs.is_empty()
-                    && completed.path_count() == arm.execution.core.execution_evidence.len()
+                    && completed.path_count() == arm.execution.core.execution_evidence().len()
                     && arm.introduced_facts.iter().all(|fact| {
                         completed.common_facts_contain(&ExecutionPureFact::new(fact.clone()))
                     })
@@ -1962,8 +1962,8 @@ impl<'a> Proof<'a> {
                 completed_arms,
                 parent_execution.core.publication_case_prefix(),
             );
-            let mut evidence = arms[0].execution.core.execution_evidence.clone();
-            evidence.append_shared(&arms[1].execution.core.execution_evidence);
+            let mut evidence = arms[0].execution.core.execution_evidence().clone();
+            evidence.append_shared(arms[1].execution.core.execution_evidence());
             let arm_evidence = |arm: &CheckedExecutionJoinArm<'_>| {
                 if arm.execution.presentation.outcome_evidence.is_empty() {
                     vec![arm.execution.evidence_for_outcome(0)].into()
@@ -1989,7 +1989,7 @@ impl<'a> Proof<'a> {
                     .frontier
                     .execution()
                     .expect("validated terminal arm is at function exit");
-                if completed.paths().len() != arm.execution.core.execution_evidence.len() {
+                if completed.paths().len() != arm.execution.core.execution_evidence().len() {
                     return Err(self.step_error(format!(
                         "{} terminal branch arm lost its checked execution evidence",
                         if arm_index == 0 { "then" } else { "else" }
@@ -2017,7 +2017,7 @@ impl<'a> Proof<'a> {
                         if inherited_guards.insert(Arc::as_ptr(guard)) {
                             paths.push(path.clone());
                             execution_evidence.push(
-                                arm.execution.core.execution_evidence[arm_path_index].clone(),
+                                arm.execution.core.execution_evidence()[arm_path_index].clone(),
                             );
                             outcome_evidence.push(path_evidence);
                         }
@@ -2107,7 +2107,7 @@ impl<'a> Proof<'a> {
                     }
                     paths.push(published);
                     execution_evidence
-                        .push(arm.execution.core.execution_evidence[arm_path_index].clone());
+                        .push(arm.execution.core.execution_evidence()[arm_path_index].clone());
                     // Proof cases and terminal routes retain their decision
                     // when the checked arm opens, so this path already shares
                     // the complete ordered case history. A join must not
@@ -2151,14 +2151,11 @@ impl<'a> Proof<'a> {
         execution.core.frontier.position = FrontierPosition::FunctionExit {
             execution: outcomes,
         };
-        execution.core.execution_evidence = execution_evidence;
+        execution.core.finish_terminal_join(execution_evidence);
         // Each arm's completed paths, the returned loop paths it retained
         // among them, are in the joined set above.
         execution.core.clear_pending_loop_returns();
         execution.core.borrow_evidence = crate::kernel::empty_checked_borrow_evidence_sequence();
-        execution.core.evidence_completed = true;
-        execution.core.evidence_state = None;
-        execution.core.evidence_source = None;
         execution.presentation.branch_decisions =
             parent_execution.presentation.branch_decisions.clone();
         execution.presentation.outcome_evidence = outcome_evidence;
@@ -2371,6 +2368,7 @@ impl<'a> Proof<'a> {
                     PostExecutionTactic::If {
                         condition: surface_condition.clone(),
                         disjunction: split_condition.is_cases(),
+                        local_join: false,
                         execution_route: terminal_route,
                         ensuring: None,
                         then_tactics: Arc::new(then_post_execution),
@@ -3694,11 +3692,11 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn execution_frontier_is_switch(
+    pub(in crate::surface::proof) fn execution_frontier_statement(
         &self,
-    ) -> Result<bool, ClickError> {
+    ) -> Result<Option<&ProgramStatement>, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(false);
+            return Ok(None);
         };
         let execution = self
             .execution()
@@ -3707,13 +3705,22 @@ impl<'a> Proof<'a> {
             FrontierPosition::FunctionEntry => context.function.body(),
             FrontierPosition::StatementEntry { remaining } => remaining.as_ref(),
             FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary => {
-                return Ok(false);
+                return Ok(None);
             }
         };
         while let ProgramStatement::Seq(statements) = statement {
             statement = statements.first();
         }
-        Ok(matches!(statement, ProgramStatement::Switch { .. }))
+        Ok(Some(statement))
+    }
+
+    pub(in crate::surface::proof) fn execution_frontier_is_switch(
+        &self,
+    ) -> Result<bool, ClickError> {
+        Ok(matches!(
+            self.execution_frontier_statement()?,
+            Some(ProgramStatement::Switch { .. })
+        ))
     }
 
     /// Restores the parent frontier around a decided arm that rests at its

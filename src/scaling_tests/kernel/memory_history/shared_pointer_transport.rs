@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, read_word, root_condition};
 
 #[test]
 fn shared_pointer_transport_walks_offset_dags_once_beside_unrelated_state() {
@@ -8,10 +9,7 @@ fn shared_pointer_transport_walks_offset_dags_once_beside_unrelated_state() {
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1008000 + i)),
-                    OldMachineTerm::constant(1),
-                ),
+                root_condition::int32_equal(int32_var(Variable(1008000 + i)), int32_literal(1)),
                 true,
             );
         }
@@ -20,14 +18,12 @@ fn shared_pointer_transport_walks_offset_dags_once_beside_unrelated_state() {
             .clone()
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         for size in [16, 64, 256] {
-            let index = KernelTermImport::default().machine(
-                MachineIntegerType::Int32,
-                &OldMachineTerm::read_named(
-                    ProgramPoint::at(&before),
-                    Box::new(field.clone()),
-                    LoadKind::Int32,
-                ),
-            );
+            let index = read_word(
+                ProgramPoint::at(&before),
+                Box::new(field.clone()),
+                LoadKind::Int32,
+            )
+            .with_machine_observation_type(MachineIntegerType::Int32);
             let mut offset = KernelAddressOffset::Int32Scaled {
                 value: index,
                 byte_width: 4,

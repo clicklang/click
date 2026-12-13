@@ -105,9 +105,6 @@ fn allocation_element_ranges_keep_the_written_count_cold() {
             assert_eq!(range.end_bound.format(), format);
             assert!(size.stored_element_count(8).is_none());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-
-            let legacy_count = size.element_count(4).unwrap();
-            assert_eq!(range, size.range(base.clone(), legacy_count, 4));
         }
     }
 }
@@ -124,25 +121,25 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
         n.clone(),
         OldMachineTerm::uint64_constant(4),
     ));
-    assert_eq!(product.element_count(4), Some(n.clone()));
-    assert_eq!(product.element_count(8), None);
-    assert_eq!(product.element_count(1), Some(product.bytes().clone()));
+    assert_eq!(written_count_of(&product, 4), Some(n.clone()));
+    assert_eq!(written_count_of(&product, 8), None);
+    assert_eq!(written_count_of(&product, 1), Some(product.bytes().clone()));
     let constant = wide(OldMachineTerm::uint64_constant(1 << 35));
     assert_eq!(
-        constant.element_count(8),
+        written_count_of(&constant, 8),
         Some(OldMachineTerm::uint64_constant(1 << 32))
     );
     assert_eq!(
-        wide(OldMachineTerm::uint64_constant((1 << 35) + 2)).element_count(4),
+        written_count_of(&wide(OldMachineTerm::uint64_constant((1 << 35) + 2)), 4),
         None
     );
     let narrow = AllocationSize::int32(OldMachineTerm::multiply(
         n.clone(),
         OldMachineTerm::constant(4),
     ));
-    assert_eq!(narrow.element_count(4), Some(n.clone()));
+    assert_eq!(written_count_of(&narrow, 4), Some(n.clone()));
     assert_eq!(
-        AllocationSize::int32(product.bytes().clone()).element_count(4),
+        written_count_of(&AllocationSize::int32(product.bytes().clone()), 4),
         None
     );
 }
@@ -190,8 +187,9 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
         original, replacement,
         "native equality observes the argument ID"
     );
-    let mapped = AllocationSize::int32(original)
-        .map_stored_bytes(|word| crate::kernel::StoredMachineTerm::new(word.format(), replacement));
+    let mapped = AllocationSize::int32(original).map_stored_bytes(|word| {
+        crate::kernel::StoredMachineTerm::from_written_word(word.format(), replacement)
+    });
     let OldMachineTerm::ClickFunctionApplication { arguments, .. } = mapped.bytes() else {
         panic!("call");
     };
@@ -203,4 +201,10 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
         format!("{:?}", after.structural_value()),
         "rewrite must keep the new producer payload"
     );
+}
+
+/// TODO(M5-delete): C — the expected counts are written words.
+fn written_count_of(size: &AllocationSize, element_width: u32) -> Option<OldMachineTerm> {
+    size.stored_element_count(element_width)
+        .map(|count| count.old_form().clone())
 }

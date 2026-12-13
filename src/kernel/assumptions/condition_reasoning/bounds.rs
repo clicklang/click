@@ -1227,10 +1227,6 @@ mod shared_bound_tests {
         )
     }
 
-    fn int32_word(value: i32) -> KernelTerm {
-        KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(value as u32))
-    }
-
     fn int32_compare(
         relation: crate::kernel::CompareRelation,
         left: &KernelTerm,

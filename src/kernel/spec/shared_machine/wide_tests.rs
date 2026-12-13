@@ -14,11 +14,11 @@ const FORMATS: [MachineIntegerType; 10] = [
     MachineIntegerType::UInt128,
 ];
 
-fn word(format: MachineIntegerType, n: num_bigint::BigInt) -> OldMachineTerm {
-    crate::kernel::machine_integer::range::constant_word(format, &n).unwrap()
+fn word(format: MachineIntegerType, n: num_bigint::BigInt) -> KernelTerm {
+    constant_word(format, &n).unwrap()
 }
-fn root(format: MachineIntegerType, value: &OldMachineTerm) -> KernelTerm {
-    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(value))
+fn root(format: MachineIntegerType, value: &KernelTerm) -> KernelTerm {
+    value.with_machine_observation_type(format)
 }
 fn integer(value: &SharedIntegerTerm) -> IntegerTerm {
     use IntegerTerm as I;
@@ -74,28 +74,22 @@ fn wide_casts_match_all_existing_integer_directions() {
             }
             let (min, max) = source.format().bounds();
             let mut leaves = vec![
-                OldMachineTerm::var(Variable(995700)),
+                roots::int32_var(Variable(995700)),
                 word(source, 0.into()),
                 word(source, min),
                 word(source, max),
             ];
             if source.format().bits() <= 64 {
-                leaves.push(OldMachineTerm::opaque_conversion(
-                    "wide_cast",
-                    OldMachineTerm::var(Variable(995701)),
-                ));
+                leaves.push(opaque(source, "wide_cast", Variable(995701)));
             }
-            leaves.push(OldMachineTerm::IntegerToMachine {
-                destination: source,
-                value: IntegerTerm::constant_i64(7).into(),
-            });
+            leaves.push(roots::integer_to_machine(source, IntegerTerm::constant_i64(7)));
             for leaf in leaves {
                 super::super::super::signedness_cast_tests::check_native_parity(
                     root(source, &leaf),
                     destination,
                 );
             }
-            let initial = root(source, &OldMachineTerm::var(Variable(995702)));
+            let initial = root(source, &roots::int32_var(Variable(995702)));
             let intermediate = if source == destination {
                 initial
             } else {
@@ -171,16 +165,13 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                     budget.program_definedness = defined;
                     for case in 0..6 {
                         let operand = |format: MachineIntegerType, id| match case {
-                            0 => OldMachineTerm::var(Variable(id)),
+                            0 => roots::int32_var(Variable(id)),
                             1 => word(format, 0.into()),
                             2 => word(format, format.format().bounds().1),
                             3 if id == 995710 => word(format, format.format().bounds().0),
                             3 if format.format().is_signed() => word(format, (-1).into()),
-                            5 if format.format().bits() <= 64 => OldMachineTerm::opaque_conversion(
-                                "wide_operand",
-                                OldMachineTerm::var(Variable(id)),
-                            ),
-                            5 => OldMachineTerm::read_named(
+                            5 if format.format().bits() <= 64 => opaque(format, "wide_operand", Variable(id)),
+                            5 => roots::read_word(
                                 ProgramPoint::at(
                                     &(crate::kernel::intern_memory(SymbolicMemory::new())),
                                 ),
@@ -198,22 +189,18 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                             } else {
                                 SpecDivision::Total
                             },
-                            &a.value_from_term(left.clone()).expect("written test value"),
-                            &b.value_from_term(right.clone())
-                                .expect("written test value"),
+                            &value_of(a, left.clone()),
+                            &value_of(b, right.clone()),
                             &ExecutionFacts::default(),
                             &[],
                         );
                         for (ls, rs) in [(false, false), (true, false), (false, true), (true, true)]
                         {
-                            let make = |format, term: &OldMachineTerm, shared| {
+                            let make = |format, term: &KernelTerm, shared| {
                                 if shared {
                                     SpecValue::Shared(root(format, term))
                                 } else {
-                                    SpecValue::Native(
-                                        MachineIntegerType::value_from_term(format, term.clone())
-                                            .expect("test value admits its written operand"),
-                                    )
+                                    SpecValue::Native(value_of(format, term.clone()))
                                 }
                             };
                             let l = make(a, &left, ls);
@@ -235,9 +222,14 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                     let term =
                                         crate::kernel::spec::program_value_bitvector_term(value)
                                             .expect("written arithmetic result");
-                                    format
-                                        .value_from_term(native_term(&term))
-                                        .expect("written test value")
+                                    // TODO(M5-delete): the oracle normalizes written words.
+                                    value_of(
+                                        format,
+                                        KernelTerm::retained_native_machine_operand(
+                                            format,
+                                            &native_term(&term),
+                                        ),
+                                    )
                                 };
                                 assert_eq!(
                                     normalize(&actual_value),
@@ -275,7 +267,7 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-        let value: SpecValue = root(format, &OldMachineTerm::var(Variable(995712))).into();
+        let value: SpecValue = root(format, &roots::int32_var(Variable(995712))).into();
         for op in [
             MachineBinaryOp::Add,
             MachineBinaryOp::Subtract,
@@ -292,8 +284,8 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
             format,
             MachineBinaryOp::Add,
             [
-                root(format, &OldMachineTerm::var(Variable(995713))),
-                root(format, &OldMachineTerm::var(Variable(995714))),
+                root(format, &roots::int32_var(Variable(995713))),
+                root(format, &roots::int32_var(Variable(995714))),
             ],
         );
         assert!(cast(&invalid.clone().into(), ProgramType::Int32).is_none());

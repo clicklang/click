@@ -335,17 +335,24 @@ fn certification_binary(
     assumptions.simplify_machine_operand_under_assumptions(Operand::Shared(&root), format)
 }
 
+/// The retained `int32` byte count of the literal `bits`.
+fn int32_literal_index(bits: u32) -> SharedMachineIntegerTerm {
+    SharedMachineIntegerTerm::from_shared(
+        MachineIntegerType::Int32,
+        KernelTerm::int32_literal(bits),
+    )
+    .expect("an int32 literal is a machine operand")
+}
+
 fn pointer_offset_bytes(
     assumptions: &PureFactContext,
     offset: &AddressOffset,
 ) -> Option<SharedMachineIntegerTerm> {
-    let literal = |n| {
-        SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, OldMachineTerm::constant(n))
-    };
+    let literal = int32_literal_index;
     if let Some(bytes) = offset.as_const() {
         return u32::try_from(bytes).ok().map(literal);
     }
-    let zero = OldMachineTerm::constant(0);
+    let zero = KernelTerm::int32_literal(0);
     let max = i32::MAX as u32;
     let le =
         |a: Operand<'_>, b: Operand<'_>| certification_proves_signed_le_views(assumptions, a, b);
@@ -360,18 +367,18 @@ fn pointer_offset_bytes(
                 left.operand_view(),
                 right.operand_view(),
             );
-            (le(Operand::Old(&zero), left.operand_view())
-                && le(Operand::Old(&zero), right.operand_view())
-                && le(Operand::Old(&zero), sum.operand_view())
+            (le(Operand::Shared(&zero), left.operand_view())
+                && le(Operand::Shared(&zero), right.operand_view())
+                && le(Operand::Shared(&zero), sum.operand_view())
                 && le(left.operand_view(), sum.operand_view())
                 && le(right.operand_view(), sum.operand_view()))
             .then_some(sum)
         }
         OffsetView::Int32Scaled { index, byte_width } => {
             let width = u32::try_from(byte_width).ok().filter(|width| *width > 0)?;
-            let limit = OldMachineTerm::constant(max / width);
-            (le(Operand::Old(&zero), index.operand_view())
-                && (width == 1 || le(index.operand_view(), Operand::Old(&limit))))
+            let limit = KernelTerm::int32_literal(max / width);
+            (le(Operand::Shared(&zero), index.operand_view())
+                && (width == 1 || le(index.operand_view(), Operand::Shared(&limit))))
             .then(|| {
                 if width == 1 {
                     index.clone()
@@ -380,7 +387,7 @@ fn pointer_offset_bytes(
                         assumptions,
                         MachineBinaryOp::Multiply,
                         index.operand_view(),
-                        Operand::Old(&OldMachineTerm::constant(width)),
+                        Operand::Shared(&KernelTerm::int32_literal(width)),
                     )
                 }
             })
@@ -396,10 +403,7 @@ fn pointer_offset_byte_delta(
     fact_offset: &AddressOffset,
 ) -> Option<SharedMachineIntegerTerm> {
     if goal_offset == fact_offset {
-        return Some(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            OldMachineTerm::constant(0),
-        ));
+        return Some(int32_literal_index(0));
     }
     if let OffsetView::Add(left, right) = goal_offset.view() {
         if left == fact_offset {
@@ -469,7 +473,7 @@ pub fn execution_state_justifies_loadability_obligation(
                 memory,
                 point.clone(),
                 pointer.clone(),
-                OldMachineTerm::constant(value_type.byte_width()).into(),
+                value_type.byte_width().into(),
                 false,
             );
             execution_state_justifies_loadability_obligation(state, &loadable, assumptions)
@@ -660,7 +664,7 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                 ) {
                     return u64::from(delta) + u64::from(width) <= u64::from(span);
                 }
-                let start = OldMachineTerm::constant(0);
+                let start = KernelTerm::int32_literal(0);
                 let end = certification_binary(
                     assumptions,
                     MachineBinaryOp::Add,
@@ -680,7 +684,7 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                         le,
                     );
                 let ends_in_bounds = nonwrapping_sum
-                    && ((le(Operand::Old(&start), span.operand_view())
+                    && ((le(Operand::Shared(&start), span.operand_view())
                         && le(end.operand_view(), span.operand_view()))
                         || {
                             let (end_base, end_shift) = split_additive_constant(end.operand_view());
@@ -689,8 +693,8 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                             end_shift <= i32::MAX as u32
                                 && span_shift <= i32::MAX as u32
                                 && end_shift <= span_shift
-                                && le(Operand::Old(&start), end_base.operand_view())
-                                && le(Operand::Old(&start), span_base.operand_view())
+                                && le(Operand::Shared(&start), end_base.operand_view())
+                                && le(Operand::Shared(&start), span_base.operand_view())
                                 && le(end_base.operand_view(), end.operand_view())
                                 && le(end_base.operand_view(), span_base.operand_view())
                         });
@@ -1519,8 +1523,9 @@ pub(in crate::kernel) fn slice_parameter_entry_facts(
         StoredConditionTerm::unsigned_word64_order_views(
             CompareRelation::LessEqual,
             length.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                i64::MAX as u64 / u64::from(width),
+            MachineOperandView::Shared(&KernelTerm::machine_word(
+                MachineIntegerType::UInt64,
+                u128::from(i64::MAX as u64 / u64::from(width)),
             )),
         ),
         true,
@@ -2485,14 +2490,18 @@ pub(crate) fn program_function_execution_candidates_from_completed_outcomes(
                 CompletedExecutionFacts::Retained(candidate) => return candidate,
             };
             let completion_delta = additional.map(|facts| public_execution_pure_facts(&facts));
-            let effect_facts = memory_effect_execution_facts(&facts);
-            let facts = public_execution_pure_facts(&facts);
+            let (facts, effect_facts, effects_public_first) =
+                facts.publication_parts().unwrap_or_else(|| {
+                    let effects = memory_effect_execution_facts(&facts);
+                    let ordered = execution_effects_are_public_first(&effects);
+                    (public_execution_pure_facts(&facts), effects, ordered)
+                });
             FunctionExecutionCandidate {
                 data: Arc::new(FunctionExecutionCandidateData {
                     completion_delta,
                     outcome: Arc::new(outcome),
                     facts,
-                    effects_public_first: execution_effects_are_public_first(&effect_facts),
+                    effects_public_first,
                     effect_facts,
                     obligations: Arc::new(obligations),
                     borrow_evidence,

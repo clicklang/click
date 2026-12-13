@@ -1925,7 +1925,10 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_allocation(
                 alias.clone(),
-                bytes.bytes().clone(),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    bytes.bytes().clone(),
+                ),
             ))
             .unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(alias.clone(), 0, 4),
@@ -3109,7 +3112,7 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
                     point: point.path_link().clone(),
                     memory: memory.clone(),
                     base: pointer.clone(),
-                    bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
                     wide: false,
                 });
             assert_eq!(
@@ -3145,7 +3148,7 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
             point: point.path_link().clone(),
             memory: memory.clone(),
             base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         });
         assert_eq!(

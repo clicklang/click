@@ -45,6 +45,41 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
 }
 
 #[test]
+fn restricting_one_condition_does_not_hash_unselected_pointer_reads() {
+    let samples = [4, 16, 64, 256].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let mut context = PureFactContext::new();
+        for index in 0..size {
+            let cell = Address::symbolic(Variable(720_000 + index));
+            let variable = crate::kernel::eval::mint_load_variable_at(
+                &point,
+                &cell,
+                LoadKind::Int32,
+                &point,
+                C_POINTER_BYTE_WIDTH,
+            );
+            context.file_typed_pointer_read(variable, &point, &cell, &Address::symbolic(variable));
+        }
+        let selected = [(StoredConditionTerm::variable(Variable(700_000)), true)];
+        let (restricted, work) = crate::instrumentation::measure_deterministic_work(|| {
+            context.restricted_to_stored_facts(&selected, &[])
+        });
+        let clean = PureFactContext::new().restricted_to_stored_facts(&selected, &[]);
+        assert_eq!(restricted.content_fingerprint, clean.content_fingerprint);
+        work
+    });
+    eprintln!("restriction beside typed pointer reads: {samples:?}");
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
@@ -62,7 +97,7 @@ fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(720_000 + index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             });
         }
@@ -295,7 +330,7 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                         point: Default::default(),
                         memory: source,
                         base: base.clone(),
-                        bytes: crate::kernel::StoredMachineTerm::new(
+                        bytes: crate::kernel::StoredMachineTerm::from_written_word(
                             if wide {
                                 crate::kernel::MachineIntegerType::UInt64
                             } else {
@@ -312,7 +347,7 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                 }
                 let selected = selected.unwrap();
                 let proves = |context: &PureFactContext, bytes: &OldMachineTerm| {
-                    let bytes = &crate::kernel::StoredMachineTerm::new(
+                    let bytes = &crate::kernel::StoredMachineTerm::from_written_word(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {

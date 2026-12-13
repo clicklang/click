@@ -5090,15 +5090,15 @@ impl Address {
         }
 
         if matches!(base.offset.view(), OffsetView::Constant(0)) {
-            return crate::kernel::reasoning::element_index_from_offset(&self.offset, byte_width);
+            return written_element_index_from_offset(&self.offset, byte_width);
         }
 
         match self.offset.view() {
             OffsetView::Add(left, right) if left == &base.offset => {
-                crate::kernel::reasoning::element_index_from_offset(right, byte_width)
+                written_element_index_from_offset(right, byte_width)
             }
             OffsetView::Add(left, right) if right == &base.offset => {
-                crate::kernel::reasoning::element_index_from_offset(left, byte_width)
+                written_element_index_from_offset(left, byte_width)
             }
             _ => {
                 if let Some(rest) = offset_less_base(&self.offset, &base.offset)
@@ -5107,8 +5107,8 @@ impl Address {
                     return Some(index);
                 }
                 if let (Some(pointer_index), Some(base_index)) = (
-                    crate::kernel::reasoning::element_index_from_offset(&self.offset, byte_width),
-                    crate::kernel::reasoning::element_index_from_offset(&base.offset, byte_width),
+                    written_element_index_from_offset(&self.offset, byte_width),
+                    written_element_index_from_offset(&base.offset, byte_width),
                 ) {
                     Some(OldMachineTerm::subtract(pointer_index, base_index))
                 } else {
@@ -5229,6 +5229,22 @@ impl Address {
 /// as the kernel spells an index less a constant: a negative trailing
 /// constant is `index - c`, the form [`OldMachineTerm::subtract`] gives
 /// `(b + i) - (b + c)`, rather than the residue `index + (2^32 - c)`.
+/// TODO(M5-delete): X — the written element index this file still builds
+/// its native answers from.
+fn written_element_index_from_offset(
+    offset: &AddressOffset,
+    byte_width: u32,
+) -> Option<OldMachineTerm> {
+    if let OffsetView::Constant(bytes) = offset.view() {
+        return (byte_width != 0 && bytes % i64::from(byte_width) == 0)
+            .then(|| i32::try_from(bytes / i64::from(byte_width)).ok())
+            .flatten()
+            .map(|index| OldMachineTerm::constant(index as u32));
+    }
+    crate::kernel::reasoning::shared_element_index_from_offset(offset, byte_width)
+        .map(|index| index.structural_value().clone())
+}
+
 fn native_element_index_of_difference(
     difference: &AddressOffset,
     byte_width: u32,
@@ -5237,16 +5253,14 @@ fn native_element_index_of_difference(
         && let OffsetView::Constant(bytes) = constant.view()
         && bytes < 0
     {
-        let elements = crate::kernel::reasoning::element_index_from_offset(
-            &AddressOffset::constant(-bytes),
-            byte_width,
-        )?;
+        let elements =
+            written_element_index_from_offset(&AddressOffset::constant(-bytes), byte_width)?;
         return Some(OldMachineTerm::subtract(
-            crate::kernel::reasoning::element_index_from_offset(symbolic, byte_width)?,
+            written_element_index_from_offset(symbolic, byte_width)?,
             elements,
         ));
     }
-    crate::kernel::reasoning::element_index_from_offset(difference, byte_width)
+    written_element_index_from_offset(difference, byte_width)
 }
 
 fn element_index_of_difference(
@@ -6880,10 +6894,12 @@ mod folded_arithmetic_tests {
         use MachineIntegerType::{Int32, UInt32};
         for format in [Int32, UInt32] {
             for (left, right) in operands {
-                let expected =
-                    StoredMachineTerm::new(format, written(format, left.clone(), right.clone()));
+                let expected = StoredMachineTerm::from_written_word(
+                    format,
+                    written(format, left.clone(), right.clone()),
+                );
                 let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::new(
+                    StoredMachineTerm::from_written_word(
                         format,
                         OldMachineTerm::operand32(format, operand.clone()),
                     )
@@ -6985,12 +7001,12 @@ mod folded_arithmetic_tests {
         ];
         for format in [Int32, UInt32] {
             for (left, right) in &operands {
-                let written = StoredMachineTerm::new(
+                let written = StoredMachineTerm::from_written_word(
                     format,
                     OldMachineTerm::multiply_at(format, left.clone(), right.clone()),
                 );
                 let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::new(
+                    StoredMachineTerm::from_written_word(
                         format,
                         OldMachineTerm::operand32(format, operand.clone()),
                     )

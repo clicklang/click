@@ -5912,38 +5912,38 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
         .assume_condition_field(edge.clone(), true)
         .assume_condition_field(conditions::int32_equal(b.clone(), int32_literal(7)), true);
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        context.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&b)),
+        context.bitvector_constant_from_direct_equalities_view(view(&b)),
         Some(7)
     );
     let pin = conditions::int32_equal(a.clone(), int32_literal(7));
     let explicit = context.clone().assume_condition_field(pin.clone(), true);
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        context.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let restricted = explicit.restricted_to_stored_facts(&[(edge, true)], &[]);
     assert_eq!(
-        restricted.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        restricted.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let contradictory = explicit.clone().assume_condition_field(pin, false);
     assert!(contradictory.is_inconsistent());
     // Opposite assumptions do not withdraw the original written premise.
     assert_eq!(
-        contradictory.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        contradictory.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     let compound = int32_sum(a.clone(), int32_literal(1));
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&compound)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&compound)),
         None
     );
     let with_compound = explicit.clone().assume_condition_field(
@@ -5951,24 +5951,24 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
         true,
     );
     assert_eq!(
-        with_compound.bitvector_constant_from_direct_equalities(&old_word(&compound)),
+        with_compound.bitvector_constant_from_direct_equalities_view(view(&compound)),
         Some(8)
     );
     let wide = PureFactContext::new()
         .assume_condition_field(conditions::uint64_equal(a.clone(), uint64_literal(7)), true);
     assert_eq!(
-        wide.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        wide.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let conflicting = explicit
         .clone()
         .assume_condition_field(conditions::int32_equal(a.clone(), int32_literal(9)), true);
     assert_eq!(
-        conflicting.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        conflicting.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
@@ -5983,7 +5983,7 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
             );
             let facts = PureFactContext::new().assume_condition_field(fact, true);
             assert_eq!(
-                facts.bitvector_constant_from_direct_equalities(&old_word(&a)),
+                facts.bitvector_constant_from_direct_equalities_view(view(&a)),
                 Some(u32::MAX)
             );
         }
