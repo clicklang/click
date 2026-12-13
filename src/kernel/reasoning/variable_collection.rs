@@ -8588,10 +8588,7 @@ mod integer_expression_tests {
         let left: SharedIntegerTerm = IntegerTerm::Variable(variable).into();
         let right: SharedIntegerTerm = IntegerTerm::Constant(0.into()).into();
         let condition = IntegerComparisonOperator::LessEqual.written_lookup(&left, &right);
-        let value = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: condition.clone(),
-        });
+        let value = ProgramValue::of_stored_bool(condition.clone());
         let exports = KernelTermExport::machine_export_count();
         let mut integer = BTreeSet::new();
         collect_program_value_integer_variables(&value, &mut integer, &mut Default::default());
@@ -8667,8 +8664,11 @@ mod integer_expression_tests {
         assert_eq!(variables, BTreeSet::from([variable]));
         variables.clear();
         let field = AlgebraicValue::Integer(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::var(variable))
-                .unwrap(),
+            crate::kernel::test_terms::integer_observation(
+                MachineIntegerType::Int32,
+                crate::kernel::test_terms::int32_var(variable),
+            )
+            .unwrap(),
         );
         collect_algebraic_value_bitvector_variables(&field, &mut variables);
         assert_eq!(variables, BTreeSet::from([variable]));
@@ -8750,7 +8750,10 @@ mod shared_read_walker_tests {
                         binding,
                         instance: LocalStorageInstance::Implicit,
                     },
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(*bound), 4),
+                    crate::kernel::test_terms::scaled_int32_node(
+                        crate::kernel::test_terms::int32_var(*bound),
+                        4,
+                    ),
                 );
                 StoredConditionTerm::written_address_equal(&local, &Address::symbolic(free))
             });
@@ -8889,52 +8892,42 @@ mod shared_read_walker_tests {
             )),
             AddressOffset::constant(0),
         );
-        let native = OldMachineTerm::read_named(
+        let root = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
+            pointer,
             LoadKind::Int32,
         );
-        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
         assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
-        let mut expected = BTreeSet::new();
-        collect_bitvector_integer_variables(&native, &mut expected);
         let mut actual = BTreeSet::new();
         let mut seen = SeenTerms::default();
         visit_machine_operand_carrier_leaves(MachineOperandView::Shared(&root), |leaf| {
             collect_operand_integer_variables_seen(leaf, &mut actual, &mut seen);
         });
-        assert_eq!(actual, expected);
-        assert!(actual.contains(&Variable(994120)));
+        assert_eq!(actual, BTreeSet::from([Variable(994120)]));
     }
 
     #[test]
-    fn shared_read_carriers_match_native_addresses_without_export_or_registry() {
+    fn shared_read_carriers_collect_their_addresses_without_export_or_registry() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(994100)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(994101)), 4),
+            crate::kernel::test_terms::scaled_int32_node(
+                crate::kernel::test_terms::int32_var(Variable(994101)),
+                4,
+            ),
         );
-        let raw = OldMachineTerm::read_named(
+        let leaf = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Box::new(pointer),
+            pointer,
             LoadKind::Int32,
         );
-        let leaf = KernelTermImport::default().machine(MachineIntegerType::Int32, &raw);
         let root = KernelTerm::arithmetic_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
             [leaf.clone(), leaf],
         )
         .unwrap();
-        let native = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            raw.clone(),
-            raw,
-        );
         crate::kernel::eval::clear_load_variable_registry();
-        let mut expected = BTreeSet::new();
-        collect_bitvector_variables(&native, &mut expected);
         let exports = KernelTermExport::machine_export_count();
         let mut actual = BTreeSet::new();
         let mut reads = 0;
@@ -8942,9 +8935,7 @@ mod shared_read_walker_tests {
             reads += usize::from(leaf.read().is_some());
             collect_operand_bitvector_variables(leaf, &mut actual);
         });
-        assert_eq!(actual, expected);
-        assert!(actual.contains(&Variable(994100)));
-        assert!(actual.contains(&Variable(994101)));
+        assert_eq!(actual, BTreeSet::from([Variable(994100), Variable(994101)]));
         assert_eq!(reads, 1, "a shared read is selected once");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -9241,22 +9232,31 @@ mod expression_pointer_value_tests {
     use super::*;
     use crate::kernel::KernelTermImport;
 
-    /// A retained pointer value names the variables its compatibility export
-    /// names: the walk reads the borrowed handle.
+    /// A retained pointer value names its address, provenance and count
+    /// variables: the walk reads the borrowed handle.
     #[test]
-    fn a_retained_pointer_value_keeps_its_exported_variables() {
+    fn a_retained_pointer_value_keeps_its_variables() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = |variable| Address::symbolic(Variable(variable));
         let plain = Pointer::new(address(1_099_600), ProgramType::Int32Pointer);
         let mut walked = 0;
-        for pointer in [
-            plain.clone(),
-            plain.clone().with_test_provenance(address(1_099_601)),
-            plain.clone().with_address(Address::new(
-                AddressBase::Symbolic(Variable(1_099_602)),
-                AddressOffset::constant(8),
-            )),
-            plain.with_element_count(OldMachineTerm::var(Variable(1_099_603))),
+        for (pointer, expected) in [
+            (plain.clone(), vec![1_099_600]),
+            (
+                plain.clone().with_test_provenance(address(1_099_601)),
+                vec![1_099_600, 1_099_601],
+            ),
+            (
+                plain.clone().with_address(Address::new(
+                    AddressBase::Symbolic(Variable(1_099_602)),
+                    AddressOffset::constant(8),
+                )),
+                vec![1_099_600, 1_099_602],
+            ),
+            (
+                plain.with_element_count_variable(Variable(1_099_603)),
+                vec![1_099_600, 1_099_603],
+            ),
         ] {
             let native = ProgramValue::Pointer(pointer);
             let value = ExecutionValue::Shared(
@@ -9264,9 +9264,11 @@ mod expression_pointer_value_tests {
             );
             let mut retained = BTreeSet::new();
             collect_expression_value_bitvector_variables(&value, &mut retained);
-            let mut exported = BTreeSet::new();
-            collect_program_value_bitvector_variables(&value.native(), &mut exported);
-            assert_eq!(retained, exported, "{native:?}");
+            assert_eq!(
+                retained,
+                expected.into_iter().map(Variable).collect(),
+                "{native:?}"
+            );
             walked += usize::from(value.pointer().is_some());
         }
         assert!(walked > 0, "no retained pointer was walked");
@@ -9287,7 +9289,11 @@ mod integer_root_tests {
         let word = Variable(1_019_002);
         let format = MachineIntegerType::Int32;
         let observed = SharedIntegerTerm::from(
-            IntegerTerm::from_machine(format, OldMachineTerm::var(word)).unwrap(),
+            crate::kernel::test_terms::integer_observation(
+                format,
+                crate::kernel::test_terms::int32_var(word),
+            )
+            .unwrap(),
         )
         .root()
         .clone();
