@@ -1099,12 +1099,20 @@ fn candidate_local_array_view_uses_a_checked_borrow_and_recovers() {
         1,
         "the local view must have a checked entry and discharge"
     );
+    // Replay joins the branch's first call onto a separately created empty history.
+    let root = empty_checked_borrow_evidence_sequence();
+    let calls = &paths[0].borrow_evidence;
+    let joined = crate::kernel::concat_checked_borrow_evidence(&root, calls);
+    assert_eq!(joined.suffix_since(&root).as_ref(), Some(calls));
+    let rebuilt = append_checked_borrow_evidence(&root, Some(calls.to_vec()[0].clone()));
+    assert!(joined.suffix_since(&rebuilt).is_none());
     assert!(matches!(
         paths.as_slice(),
         [FunctionPath {
             outcome: FunctionOutcome::Return { state, .. },
             ..
-        }] if state.borrow_ledger().is_none_or(|ledger| !ledger.has_active_memory_borrows())
+        }] if state.borrow_ledger() == caller.borrow_ledger()
+            && state.borrow_participant() == caller.borrow_participant()
     ));
 }
 
