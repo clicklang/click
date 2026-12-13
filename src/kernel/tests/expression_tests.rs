@@ -219,11 +219,11 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
             .unwrap();
             assert_eq!(
                 modular,
-                crate::kernel::int32(old_word(&convert(
+                crate::kernel::int32(convert(
                     MachineIntegerType::UInt64,
                     MachineIntegerType::UInt32,
                     value.clone()
-                )))
+                ))
             );
             assert!(obligations.is_empty());
             let result = crate::kernel::eval::coerce_program_value_to_type_as(
@@ -3639,7 +3639,7 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
     let base = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(base.clone()))
-        .with_local("i", int32(old_word(&i_bits.clone())))
+        .with_local("i", int32(i_bits.clone()))
         .with_memory(memory.clone())
         .with_resource_context(own_memory_context(base.clone(), 0, n_bits.clone()));
     let statement = program_store(
@@ -4228,7 +4228,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         }
         let mut obligations = Vec::new();
         let result = convert(
-            int32(old_word(&value.clone())),
+            int32(value.clone()),
             IntegerConversion::Checked,
             &mut obligations,
             &assumptions,
@@ -4249,10 +4249,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         // It is filed as values and as the 32-bit word comparison of the
         // narrow value's widening with the operand.
         assert_eq!(
-            crate::kernel::eval::checked_narrowing_identity(
-                &int32(old_word(&value.clone())),
-                &checked
-            ),
+            crate::kernel::eval::checked_narrowing_identity(&int32(value.clone()), &checked),
             vec![
                 Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::Equal.condition(
@@ -4287,7 +4284,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         // reasoning (`narrowed_cast_identity`), not a choice made here.
         let mut obligations = Vec::new();
         let modular = convert(
-            int32(old_word(&value.clone())),
+            int32(value.clone()),
             IntegerConversion::Modular,
             &mut obligations,
             &assumptions,
@@ -4945,7 +4942,7 @@ fn array_index_conversion_is_independent_of_bounds() {
         ProgramType::Int32Pointer,
     );
     for index in [
-        crate::kernel::int32(old_word(&i.clone())),
+        crate::kernel::int32(i.clone()),
         ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
             &i.clone(),
         ))),

@@ -3296,38 +3296,6 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     })
 }
 
-// The typed visitor is the production API.  Keep this narrow compatibility
-// shim for the legacy unit tests that exercise the old one-map helper directly;
-// both carrier maps start from the test's bindings, while the visitor itself
-// still applies carrier-aware scope handling.
-#[cfg(test)]
-fn alpha_bitvector_key<const ALLOW_LOADS: bool>(
-    term: &OldMachineTerm,
-    bindings: &mut BTreeMap<Variable, usize>,
-    next_binder: &mut usize,
-) -> Option<AlphaBitvectorKey> {
-    let mut typed = AlphaBindings {
-        integer: bindings.clone(),
-        bitvector: bindings.clone(),
-        algebraic: bindings.clone(),
-        integer_scope: 0,
-        bitvector_scope: 0,
-        next_scope_id: 1,
-        state_aware: false,
-        checked_state_binder: None,
-        raw_state_load_seen: false,
-        registered_load_stack: BTreeSet::new(),
-        registered_load_memo: HashMap::new(),
-        pointer_load_stack: BTreeSet::new(),
-        pointer_load_memo: HashMap::new(),
-        load_interner: None,
-        work_units: 0,
-    };
-    let result = alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(term, &mut typed, next_binder);
-    *bindings = typed.bitvector;
-    result
-}
-
 // Alpha identity preserves the written relation and truth. In particular,
 // `obtain` must not silently mirror a named existential's body.
 fn alpha_machine_relation(relation: crate::kernel::CompareRelation) -> u8 {
@@ -3768,12 +3736,19 @@ mod pointer_load_key_tests {
 
         let mut bindings = fold_keys::bindings();
         bindings.state_aware = true;
-        let word = OldMachineTerm::read_named(ProgramPoint::at(&memory), cell, LoadKind::Bits64);
-        let Some(AlphaBitvectorKey::RegisteredLoad(word)) =
-            alpha_bitvector_key_with_bindings::<true>(&word, &mut bindings, &mut 0)
+        let word =
+            crate::kernel::test_terms::read_word(ProgramPoint::at(&memory), cell, LoadKind::Bits64);
+        let key = alpha_machine_key::<true>(
+            crate::kernel::MachineOperandView::Shared(&word),
+            &mut bindings,
+            &mut 0,
+        )
+        .expect("a state-aware integer read has a key");
+        let AlphaMachineNode::Leaf(AlphaBitvectorKey::RegisteredLoad(word)) = &key.nodes[key.root]
         else {
             panic!("a state-aware integer read keys as a registered load");
         };
+        let word = word.clone();
         assert_ne!(first, word);
     }
 }
@@ -3781,11 +3756,14 @@ mod pointer_load_key_tests {
 #[cfg(test)]
 mod proposition_identity_tests {
     use super::*;
+    use crate::kernel::test_terms::{
+        int32_literal, int32_var, read_word, root_condition, scale_int32,
+    };
     use crate::kernel::{ProgramValue, SymbolicMemory};
 
-    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn equal(left: KernelTerm, right: KernelTerm) -> Proposition {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
@@ -3815,7 +3793,7 @@ mod proposition_identity_tests {
                 memory: memory.clone(),
                 pointer: Address::new(
                     "local:defined-array".into(),
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 1),
+                    scale_int32(int32_var(Variable(variable)), 1),
                 ),
                 value_type: ProgramType::UInt8,
             },
@@ -3870,14 +3848,14 @@ mod proposition_identity_tests {
     fn pure_function_applications_compare_equal_up_to_binder_numbering() {
         let application = |bound: u64| {
             equal(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "count".to_string(),
-                    arguments: vec![crate::kernel::PureFunctionArgument::Value(
+                crate::kernel::test_terms::click_call(
+                    "count",
+                    vec![crate::kernel::PureFunctionArgument::Value(
                         crate::kernel::test_terms::int32_variable_value(bound),
                     )],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-                OldMachineTerm::constant(1),
+                    crate::kernel::DeclaredResultType::int32(),
+                ),
+                int32_literal(1),
             )
         };
         let left = forall(2_000_000, application(2_000_000));
@@ -3903,9 +3881,9 @@ mod proposition_identity_tests {
                 Variable(binder),
                 Sort::Algebraic(ty.clone()),
                 equal(
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: "walk".into(),
-                        arguments: vec![
+                    crate::kernel::test_terms::click_call(
+                        "walk",
+                        vec![
                             PureFunctionArgument::ArrayRef {
                                 point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                                 pointer: ProgramValue::pointer(pointer.clone()),
@@ -3916,9 +3894,9 @@ mod proposition_identity_tests {
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             }),
                         ],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                    OldMachineTerm::constant(0),
+                        crate::kernel::DeclaredResultType::int32(),
+                    ),
+                    int32_literal(0),
                 ),
             )
         };
@@ -3941,14 +3919,14 @@ mod proposition_identity_tests {
             Variable(2_000_000),
             Sort::Algebraic(ty),
             equal(
-                OldMachineTerm::read_named(
+                read_word(
                     crate::kernel::ProgramPoint::of_memory(
                         &SymbolicMemory::new().with_block("alpha-array", 8),
                     ),
                     Box::new(pointer),
                     crate::kernel::LoadKind::Int32,
                 ),
-                OldMachineTerm::constant(0),
+                int32_literal(0),
             ),
         );
         assert!(quantified_algebraic_captured_array_identity_key(&raw_load).is_none());
@@ -3963,18 +3941,12 @@ mod proposition_identity_tests {
                 Variable(2),
                 Sort::Bitvector32,
                 Proposition::And(
-                    Box::new(equal(
-                        OldMachineTerm::var(Variable(1)),
-                        OldMachineTerm::var(Variable(2)),
-                    )),
+                    Box::new(equal(int32_var(Variable(1)), int32_var(Variable(2)))),
                     Box::new(Proposition::Or(
-                        Box::new(equal(
-                            OldMachineTerm::var(Variable(2)),
-                            OldMachineTerm::var(Variable(1_000)),
-                        )),
+                        Box::new(equal(int32_var(Variable(2)), int32_var(Variable(1_000)))),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::var(Variable(1)),
-                            OldMachineTerm::constant(0),
+                            int32_var(Variable(1)),
+                            int32_literal(0),
                         )))),
                     )),
                 ),
@@ -3987,18 +3959,12 @@ mod proposition_identity_tests {
                 Variable(12),
                 Sort::Bitvector32,
                 Proposition::And(
-                    Box::new(equal(
-                        OldMachineTerm::var(Variable(11)),
-                        OldMachineTerm::var(Variable(12)),
-                    )),
+                    Box::new(equal(int32_var(Variable(11)), int32_var(Variable(12)))),
                     Box::new(Proposition::Or(
-                        Box::new(equal(
-                            OldMachineTerm::var(Variable(12)),
-                            OldMachineTerm::var(Variable(1_000)),
-                        )),
+                        Box::new(equal(int32_var(Variable(12)), int32_var(Variable(1_000)))),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::var(Variable(11)),
-                            OldMachineTerm::constant(0),
+                            int32_var(Variable(11)),
+                            int32_literal(0),
                         )))),
                     )),
                 ),
@@ -4012,10 +3978,7 @@ mod proposition_identity_tests {
                 "right".into(),
                 Variable(12),
                 Sort::Bitvector32,
-                equal(
-                    OldMachineTerm::var(Variable(11)),
-                    OldMachineTerm::var(Variable(1_001)),
-                ),
+                equal(int32_var(Variable(11)), int32_var(Variable(1_001))),
             ),
         );
         assert!(!propositions_are_alpha_equal(&left, &changed_free));
@@ -4023,14 +3986,8 @@ mod proposition_identity_tests {
 
     #[test]
     fn alpha_identity_rejects_sort_quantifier_and_nonbinder_changes() {
-        let body = equal(
-            OldMachineTerm::var(Variable(7)),
-            OldMachineTerm::constant(3),
-        );
-        let renamed = equal(
-            OldMachineTerm::var(Variable(8)),
-            OldMachineTerm::constant(3),
-        );
+        let body = equal(int32_var(Variable(7)), int32_literal(3));
+        let renamed = equal(int32_var(Variable(8)), int32_literal(3));
         assert!(propositions_are_alpha_equal(
             &forall(7, body.clone()),
             &forall(8, renamed)
@@ -4057,13 +4014,7 @@ mod proposition_identity_tests {
         ));
         assert!(!propositions_are_alpha_equal(
             &forall(7, body),
-            &forall(
-                8,
-                equal(
-                    OldMachineTerm::var(Variable(8)),
-                    OldMachineTerm::constant(4)
-                )
-            ),
+            &forall(8, equal(int32_var(Variable(8)), int32_literal(4))),
         ));
         assert!(!propositions_are_alpha_equal(
             &Proposition::Predicate {
@@ -4083,10 +4034,7 @@ mod proposition_identity_tests {
             forall(
                 outer,
                 Proposition::And(
-                    Box::new(equal(
-                        OldMachineTerm::var(Variable(outer)),
-                        OldMachineTerm::constant(0),
-                    )),
+                    Box::new(equal(int32_var(Variable(outer)), int32_literal(0))),
                     Box::new(Proposition::Or(
                         Box::new(Proposition::Implies(
                             Box::new(crate::kernel::quantifiers::test_exists(
@@ -4094,18 +4042,15 @@ mod proposition_identity_tests {
                                 Variable(inner),
                                 Sort::Bitvector32,
                                 Proposition::Not(Box::new(equal(
-                                    OldMachineTerm::var(Variable(witness)),
-                                    OldMachineTerm::constant(1),
+                                    int32_var(Variable(witness)),
+                                    int32_literal(1),
                                 ))),
                             )),
-                            Box::new(equal(
-                                OldMachineTerm::var(Variable(outer)),
-                                OldMachineTerm::constant(2),
-                            )),
+                            Box::new(equal(int32_var(Variable(outer)), int32_literal(2))),
                         )),
                         Box::new(Proposition::Not(Box::new(equal(
-                            OldMachineTerm::var(Variable(outer)),
-                            OldMachineTerm::constant(3),
+                            int32_var(Variable(outer)),
+                            int32_literal(3),
                         )))),
                     )),
                 ),
@@ -4176,10 +4121,10 @@ mod proposition_identity_tests {
                 crate::kernel::registered_load_point_for_variable(&load)
                     .expect("registered load should retain its exact version");
             let spelled = equal(
-                OldMachineTerm::read_named(registered_point, registered_pointer, kind),
-                OldMachineTerm::constant(7),
+                read_word(registered_point, registered_pointer, kind),
+                int32_literal(7),
             );
-            let named = equal(OldMachineTerm::var(load), OldMachineTerm::constant(7));
+            let named = equal(int32_var(load), int32_literal(7));
             (spelled, named)
         };
         let (spelled, named) = read_pair(&before.program_point());
@@ -4757,8 +4702,25 @@ pub(crate) fn memory_free_quantified_key(
 #[cfg(test)]
 mod integer_alpha_scaling_tests {
     use super::*;
-    use crate::kernel::{SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedMachineIntegerTerm};
+    use crate::kernel::test_terms::{int32_literal, integer_to_machine, shared_machine};
+    use crate::kernel::{SharedIntegerRangeEndpoint, SharedIntegerTerm};
     use std::collections::hash_map::DefaultHasher;
+
+    /// The alpha key of a machine root with `bound` as the scope's first
+    /// binders, as `alpha_bitvector_key` keyed a written word.
+    fn root_key(root: &KernelTerm, bound: &[Variable]) -> Option<AlphaMachineKey> {
+        let mut bindings = fold_keys::bindings();
+        for (index, variable) in bound.iter().enumerate() {
+            bindings.integer.insert(*variable, index);
+            bindings.bitvector.insert(*variable, index);
+            bindings.algebraic.insert(*variable, index);
+        }
+        alpha_machine_key::<false>(
+            crate::kernel::MachineOperandView::Shared(root),
+            &mut bindings,
+            &mut bound.len(),
+        )
+    }
     use std::hash::{Hash, Hasher};
 
     #[test]
@@ -4816,23 +4778,23 @@ mod integer_alpha_scaling_tests {
 
     #[test]
     fn alpha_integer_to_machine_keys_rename_math_binders_and_include_destination() {
-        let make = |variable, destination| OldMachineTerm::IntegerToMachine {
-            value: SharedIntegerTerm::from(IntegerTerm::Variable(variable)),
-            destination,
+        let make = |variable, destination| {
+            integer_to_machine(
+                destination,
+                SharedIntegerTerm::from(IntegerTerm::Variable(variable)),
+            )
         };
         let left = make(Variable(881), MachineIntegerType::Int32);
         let right = make(Variable(882), MachineIntegerType::Int32);
-        let renamed_left =
-            alpha_bitvector_key::<false>(&left, &mut BTreeMap::from([(Variable(881), 0)]), &mut 1);
-        let renamed_right =
-            alpha_bitvector_key::<false>(&right, &mut BTreeMap::from([(Variable(882), 0)]), &mut 1);
+        let renamed_left = root_key(&left, &[Variable(881)]);
+        let renamed_right = root_key(&right, &[Variable(882)]);
+        assert!(renamed_left.is_some());
         assert_eq!(renamed_left, renamed_right);
         assert_ne!(
             renamed_left,
-            alpha_bitvector_key::<false>(
+            root_key(
                 &make(Variable(882), MachineIntegerType::UInt32),
-                &mut BTreeMap::from([(Variable(882), 0)]),
-                &mut 1,
+                &[Variable(882)],
             )
         );
     }
@@ -4840,15 +4802,11 @@ mod integer_alpha_scaling_tests {
     #[test]
     fn wide_cast_alpha_keys_include_source_and_destination_and_rename_operands() {
         let make = |variable, source, destination| {
-            OldMachineTerm::machine_integer_cast(source, destination, OldMachineTerm::var(variable))
+            crate::kernel::test_terms::machine_variable(source, variable)
+                .checking_machine_cast(source, destination)
         };
         let key = |variable, source, destination| {
-            alpha_bitvector_key::<false>(
-                &make(variable, source, destination),
-                &mut BTreeMap::from([(variable, 0)]),
-                &mut 1,
-            )
-            .unwrap()
+            root_key(&make(variable, source, destination), &[variable]).unwrap()
         };
         let left = key(
             Variable(149_007),
@@ -4932,16 +4890,16 @@ mod integer_alpha_scaling_tests {
         let accumulator = Variable(50_001);
         let item = Variable(50_002);
         let index = crate::kernel::IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(1)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(int32_literal(1)).unwrap(),
         };
         let body = |variable| {
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            IntegerTerm::Machine(shared_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::IntegerToMachine {
-                    value: SharedIntegerTerm::from(IntegerTerm::var(variable)),
-                    destination: MachineIntegerType::Int32,
-                },
+                integer_to_machine(
+                    MachineIntegerType::Int32,
+                    SharedIntegerTerm::from(IntegerTerm::var(variable)),
+                ),
             ))
         };
         let captures_accumulator = IntegerTerm::range_fold(
@@ -4983,9 +4941,10 @@ mod integer_alpha_scaling_tests {
                 [root.clone(), root],
             );
         }
-        let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(Variable(997999)))
-            .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
-            .unwrap();
+        let endpoint = SharedIntegerRangeEndpoint::from_shared(
+            root.with_machine_observation_type(MachineIntegerType::Int32),
+        )
+        .unwrap();
         assert!(!endpoint.machine_operand().has_boxed_operand());
         let index = if format == MachineIntegerType::UInt64 {
             crate::kernel::IntegerRangeFoldIndex::UInt64 {
@@ -5029,38 +4988,6 @@ mod integer_alpha_scaling_tests {
                 "endpoints stay in outer scope even when the item binder uses that name"
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let mut written = OldMachineTerm::IntegerToMachine {
-                destination: format,
-                value: IntegerTerm::var(a).into(),
-            };
-            for _ in 0..3 {
-                written = OldMachineTerm::written_binary(
-                    format,
-                    crate::kernel::MachineBinaryOp::Add,
-                    written.clone(),
-                    written,
-                );
-            }
-            let endpoint = SharedIntegerRangeEndpoint::intern(written);
-            let mut native = left.clone();
-            let IntegerTerm::RangeFold { index, .. } = &mut native else {
-                unreachable!()
-            };
-            *index = if format == MachineIntegerType::UInt64 {
-                crate::kernel::IntegerRangeFoldIndex::UInt64 {
-                    start: endpoint.clone(),
-                    end: endpoint,
-                }
-            } else {
-                crate::kernel::IntegerRangeFoldIndex::Int32 {
-                    start: endpoint.clone(),
-                    end: endpoint,
-                }
-            };
-            assert_eq!(
-                key,
-                alpha_integer_key(&native, &mut BTreeMap::from([(a, 0)])).unwrap()
-            );
             keys.push(key);
         }
         assert_ne!(keys[0], keys[1], "index width remains part of identity");
@@ -5075,11 +5002,17 @@ mod integer_alpha_scaling_tests {
 #[cfg(test)]
 mod memory_state_alpha_tests {
     use super::*;
+    use crate::kernel::test_terms::{
+        int32_literal, int32_var, read_word, root_condition, scale_int32, shared_machine,
+    };
     use crate::kernel::{
         IntegerRangeFoldIndex, ProgramValue, SharedIntegerRangeEndpoint, SharedIntegerTerm,
         SharedMachineIntegerTerm, SymbolicMemory,
     };
 
+    // TODO(M5-delete): needs root API for written word call slots
+    // (`WrittenWordSlot::Call`, `Read`, `Address`); `owned_written_machine_operand`
+    // takes the written word.
     #[test]
     fn nested_word_call_keys_keep_calls_and_selected_reads_cold() {
         use crate::kernel::{MachineOperandView, ProgramPoint, WrittenWordSlot};
@@ -5147,6 +5080,9 @@ mod memory_state_alpha_tests {
         assert!(address_output.get().is_none());
     }
 
+    // TODO(M5-delete): needs root API for a written mixed call slot
+    // (`WrittenWordSlot::MixedCall`); `owned_written_machine_operand` takes the
+    // written word.
     #[test]
     fn alpha_call_keys_keep_boxed_integer_arguments_cold() {
         use crate::kernel::{MachineOperandView, SharedPureApplication, WrittenWordSlot};
@@ -5221,10 +5157,11 @@ mod memory_state_alpha_tests {
 
     #[test]
     fn retained_read_alpha_keys_preserve_selection_budget_and_refusal() {
-        use crate::kernel::{KernelTermImport, MachineOperandView, ProgramPoint};
+        use crate::kernel::{MachineOperandView, ProgramPoint};
 
+        /// `retained` keys as the `reference` root of the same read does.
         fn compare<const ALLOW_LOADS: bool>(
-            word: &OldMachineTerm,
+            reference: &KernelTerm,
             retained: &KernelTerm,
             state_aware: bool,
             admitted: bool,
@@ -5234,8 +5171,11 @@ mod memory_state_alpha_tests {
             let mut shared = fold_keys::bindings();
             shared.state_aware = state_aware;
 
-            let expected =
-                alpha_machine_key::<ALLOW_LOADS>(MachineOperandView::Old(word), &mut old, &mut 0);
+            let expected = alpha_machine_key::<ALLOW_LOADS>(
+                MachineOperandView::Shared(reference),
+                &mut old,
+                &mut 0,
+            );
             assert_eq!(expected.is_some(), admitted);
             let actual = alpha_machine_key::<ALLOW_LOADS>(
                 MachineOperandView::Shared(retained),
@@ -5256,12 +5196,17 @@ mod memory_state_alpha_tests {
         let pointer = Address::new(block.into(), AddressOffset::variable(Variable(1_029_528)));
         for point in [detached, exact] {
             let read = crate::kernel::WrittenMachineRead::named(
-                point,
+                point.clone(),
                 Box::new(pointer.clone()),
                 LoadKind::Bits64,
             );
-            let word = read.clone().into_word();
-            let retained = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+            let word = crate::kernel::test_terms::read_root(
+                MachineIntegerType::Int64,
+                point.clone(),
+                Box::new(pointer.clone()),
+                LoadKind::Bits64,
+            );
+            let retained = word.clone();
             assert!(!retained.has_cached_machine_leaf());
             compare::<false>(&word, &retained, false, false);
             compare::<true>(&word, &retained, false, true);
@@ -5278,37 +5223,29 @@ mod memory_state_alpha_tests {
             compare::<false>(&word, &held, true, true);
             assert_eq!(
                 memory_operands::operand(MachineOperandView::Shared(&held)),
-                memory_operands::operand(MachineOperandView::Old(&word)),
+                memory_operands::operand(MachineOperandView::Shared(&word)),
             );
             assert!(!held.has_cached_machine_leaf());
         }
 
-        let word = OldMachineTerm::IntegerAddress(
-            Box::new(pointer.clone()),
-            crate::kernel::primitives::AddressObjectClass::NONE,
-        );
         let retained =
             KernelTerm::rewritten_integer_address(MachineIntegerType::Int64, &pointer, None);
-        compare::<false>(&word, &retained, false, true);
-        compare::<false>(&word, &retained, true, true);
-        assert_eq!(
-            memory_operands::operand(MachineOperandView::Shared(&retained)),
-            memory_operands::operand(MachineOperandView::Old(&word)),
-        );
+        compare::<false>(&retained, &retained, false, true);
+        compare::<false>(&retained, &retained, true, true);
         assert!(!retained.has_cached_machine_leaf());
     }
 
     fn int32_index() -> IntegerRangeFoldIndex {
         IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+            start: SharedIntegerRangeEndpoint::from_shared(int32_literal(0)).unwrap(),
+            end: SharedIntegerRangeEndpoint::from_shared(int32_literal(2)).unwrap(),
         }
     }
 
     fn fold_body(memory: &SharedMemory, item: Variable) -> IntegerTerm {
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+        IntegerTerm::Machine(shared_machine(
             MachineIntegerType::Int32,
-            OldMachineTerm::read_named(
+            read_word(
                 crate::kernel::ProgramPoint::at(memory),
                 Box::new(Address::new(
                     "retained_state-alpha".into(),
@@ -5402,34 +5339,29 @@ mod memory_state_alpha_tests {
         let (nested_point, nested_registered_pointer) =
             crate::kernel::eval::registered_load_point_for_variable(&nested_load)
                 .expect("nested load should have a registry entry");
-        let fold_with_body = |body: OldMachineTerm| {
+        let fold_with_body = |body: KernelTerm| {
             IntegerTerm::range_fold(
                 int32_index(),
                 IntegerTerm::constant_i64(0),
                 Variable(313_100),
                 Variable(313_101),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    body,
-                )),
+                IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, body)),
             )
         };
-        let explicit_first: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
+        let explicit_first: SharedIntegerTerm = fold_with_body(read_word(
             first_point,
             Box::new(first_registered_pointer),
             crate::kernel::LoadKind::Int32,
         ))
         .into();
-        let registered_first: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::var(first_load)).into();
-        let explicit_nested: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
+        let registered_first: SharedIntegerTerm = fold_with_body(int32_var(first_load)).into();
+        let explicit_nested: SharedIntegerTerm = fold_with_body(read_word(
             nested_point,
             Box::new(nested_registered_pointer),
             crate::kernel::LoadKind::Int32,
         ))
         .into();
-        let registered_nested: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::var(nested_load)).into();
+        let registered_nested: SharedIntegerTerm = fold_with_body(int32_var(nested_load)).into();
 
         assert_eq!(
             integer_fold_alpha_key(&explicit_first),
@@ -5492,9 +5424,9 @@ mod memory_state_alpha_tests {
             IntegerTerm::constant_i64(0),
             Variable(312_000),
             Variable(312_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            IntegerTerm::Machine(shared_machine(
                 MachineIntegerType::Int32,
-                OldMachineTerm::read_named(
+                read_word(
                     crate::kernel::ProgramPoint::at(&memory),
                     Box::new(Address::new(
                         "retained_state-alpha".into(),
@@ -5539,10 +5471,7 @@ mod memory_state_alpha_tests {
                 IntegerTerm::constant_i64(0),
                 accumulator,
                 item,
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    OldMachineTerm::var(load),
-                )),
+                IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
             )
         };
         let before_key = integer_equality_alpha_key(&equality(make(
@@ -5596,7 +5525,7 @@ mod memory_state_alpha_tests {
         let every_element_is_one = |base: Variable, binder: Variable| {
             let element = Address::new(
                 AddressBase::Symbolic(base),
-                AddressOffset::scale_int32(OldMachineTerm::var(binder), 4),
+                scale_int32(int32_var(binder), 4),
             );
             let element_load = crate::kernel::load_variable_for_cell_with_origin(
                 &point,
@@ -5610,15 +5539,10 @@ mod memory_state_alpha_tests {
                 binder,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    root_condition::written_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                element_load,
-                            )),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                        ],
+                        [&int32_var(element_load), &int32_literal(1)],
                     ),
                     true,
                 ),
@@ -5644,15 +5568,15 @@ mod memory_state_alpha_tests {
         let make = |accumulator: Variable, item: Variable| {
             IntegerTerm::range_fold(
                 IntegerRangeFoldIndex::Int32 {
-                    start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(start)),
-                    end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(end)),
+                    start: SharedIntegerRangeEndpoint::from_shared(int32_var(start)).unwrap(),
+                    end: SharedIntegerRangeEndpoint::from_shared(int32_var(end)).unwrap(),
                 },
                 IntegerTerm::constant_i64(0),
                 accumulator,
                 item,
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::var(payload),
+                    int32_var(payload),
                 )),
             )
         };
@@ -5813,10 +5737,7 @@ mod memory_state_alpha_tests {
             IntegerTerm::constant_i64(0),
             Variable(322_000),
             Variable(322_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
         );
         let tactic = crate::instrumentation::TacticEvent {
             source_tactic_path: None,
@@ -5876,9 +5797,9 @@ mod memory_state_alpha_tests {
                 IntegerTerm::constant_i64(0),
                 Variable(324_100 + index * 2),
                 Variable(324_101 + index * 2),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::read_named(
+                    read_word(
                         crate::kernel::ProgramPoint::at(&memory),
                         Box::new(Address::new(block.into(), AddressOffset::constant(0))),
                         crate::kernel::LoadKind::Int32,
@@ -5908,9 +5829,9 @@ mod memory_state_alpha_tests {
                 IntegerTerm::constant_i64(0),
                 Variable(325_000 + index * 2),
                 Variable(325_001 + index * 2),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                IntegerTerm::Machine(shared_machine(
                     MachineIntegerType::Int32,
-                    OldMachineTerm::read_named(
+                    read_word(
                         crate::kernel::ProgramPoint::at(&memory),
                         Box::new(Address::new(block.into(), AddressOffset::constant(0))),
                         crate::kernel::LoadKind::Int32,
@@ -5942,7 +5863,9 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
     let key = |name: &str, outer: Variable, free: Variable, swap: bool| {
         let word = |variable| {
             PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                crate::kernel::test_terms::retained_uint32(crate::kernel::test_terms::uint32_var(
+                    variable,
+                )),
             ))
         };
         let mut arguments = vec![
@@ -5955,7 +5878,6 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
         }
         let call = SharedPureApplication::intern(name.to_owned(), arguments);
         let count = KernelTerm::application_count(&call);
-        let native = OldMachineTerm::PureApplicationCount(call);
         let mut bindings = fold_keys::bindings();
         bindings.bitvector.insert(outer, 0);
         bindings.integer.insert(outer, 1);
@@ -5963,10 +5885,6 @@ fn count_alpha_keys_use_ordered_arguments_in_the_enclosing_binder_scope() {
         let typed_key =
             alpha_machine_key::<false>(MachineOperandView::Shared(&count), &mut bindings, &mut 2)
                 .unwrap();
-        let written_key =
-            alpha_machine_key::<false>(MachineOperandView::Old(&native), &mut bindings, &mut 2)
-                .unwrap();
-        assert_eq!(typed_key, written_key);
         assert_eq!(KernelTermExport::machine_export_count(), before);
         typed_key
     };
@@ -6007,37 +5925,20 @@ mod machine_quantifier_identity_tests {
                 (CompareRelation::GreaterEqual, Op::GreaterEqual),
             ] {
                 for truth in [false, true] {
-                    let native =
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                            format,
-                            relation,
-                            [
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                    Variable(981),
-                                )),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                    Variable(982),
-                                )),
-                            ],
-                        );
-                    let left =
-                        IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(981)))
-                            .unwrap()
-                            .into();
-                    let right =
-                        IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(982)))
-                            .unwrap()
-                            .into();
+                    use crate::kernel::test_terms::{integer_observation, machine_variable};
+                    let [x, y] = [981, 982].map(|id| machine_variable(format, Variable(id)));
+                    let native = crate::kernel::test_terms::root_condition::written_comparison(
+                        format,
+                        relation,
+                        [&x, &y],
+                    );
+                    let left = integer_observation(format, x.clone()).unwrap().into();
+                    let right = integer_observation(format, y.clone()).unwrap().into();
                     let shared = operator.written(left, right);
                     let stored = crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
                         relation,
-                        [
-                            OldMachineTerm::var(Variable(981)),
-                            OldMachineTerm::var(Variable(982)),
-                        ]
-                        .each_ref()
-                        .map(crate::kernel::MachineOperandView::Old),
+                        [&x, &y].map(crate::kernel::MachineOperandView::Shared),
                     );
                     let native = native;
                     let quantified = |condition, truth| {
@@ -6078,19 +5979,20 @@ mod machine_quantifier_identity_tests {
     #[test]
     fn quantified_word_comparisons_over_arithmetic_share_identity() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{
+            binary, int32_literal, integer_observation, machine_variable, uint32_literal,
+        };
         use IntegerComparisonOperator as Op;
         for (format, one) in [
-            (MachineIntegerType::Int32, OldMachineTerm::constant(1)),
-            (
-                MachineIntegerType::UInt32,
-                OldMachineTerm::uint32_constant(1),
-            ),
+            (MachineIntegerType::Int32, int32_literal(1)),
+            (MachineIntegerType::UInt32, uint32_literal(1)),
         ] {
-            let sum = |variable, addend: &OldMachineTerm| {
-                OldMachineTerm::written_binary(
+            let var = |variable| machine_variable(format, Variable(variable));
+            let sum = |variable, addend: &KernelTerm| {
+                binary(
                     format,
                     crate::kernel::MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(variable)),
+                    var(variable),
                     addend.clone(),
                 )
             };
@@ -6099,25 +6001,16 @@ mod machine_quantifier_identity_tests {
                 (CompareRelation::LessThan, Op::LessThan),
                 (CompareRelation::GreaterEqual, Op::GreaterEqual),
             ] {
-                let native = |variable, addend: &OldMachineTerm| {
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let native = |variable, addend: &KernelTerm| {
+                    crate::kernel::test_terms::root_condition::written_comparison(
                         format,
                         relation,
-                        [
-                            crate::kernel::MachineOperandView::Old(&sum(variable, addend)),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                                984,
-                            ))),
-                        ],
+                        [&sum(variable, addend), &var(984)],
                     )
                 };
                 let integer = operator.written(
-                    IntegerTerm::from_machine(format, sum(981, &one))
-                        .unwrap()
-                        .into(),
-                    IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(984)))
-                        .unwrap()
-                        .into(),
+                    integer_observation(format, sum(981, &one)).unwrap().into(),
+                    integer_observation(format, var(984)).unwrap().into(),
                 );
                 let quantified = |variable, condition| {
                     crate::kernel::quantifiers::test_forall(
@@ -6156,29 +6049,21 @@ mod machine_quantifier_identity_tests {
                 Sort::ProgramInt64,
                 Proposition::condition_is(
                     if wide {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
                             [
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                    Variable(variable),
-                                )),
-                                crate::kernel::MachineOperandView::Old(
-                                    &OldMachineTerm::int64_constant(bound),
-                                ),
+                                &crate::kernel::test_terms::int64_var(Variable(variable)),
+                                &crate::kernel::test_terms::int64_literal(bound),
                             ],
                         )
                     } else {
-                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        crate::kernel::test_terms::root_condition::written_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
                             [
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
-                                    Variable(variable),
-                                )),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    bound as u32,
-                                )),
+                                &crate::kernel::test_terms::int32_var(Variable(variable)),
+                                &crate::kernel::test_terms::int32_literal(bound as u32),
                             ],
                         )
                     },
@@ -6229,6 +6114,8 @@ fn assert_stored_proposition_keys(
 mod float_condition_tests {
     use super::*;
 
+    // TODO(M5-delete): needs root API `memory_erased_float_condition_key` over a
+    // root predicate; `FloatCondition` holds written words.
     #[test]
     fn float_predicate_keys_preserve_written_width_operands_and_polarity() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -6398,8 +6285,8 @@ mod offset_condition_tests {
                 let source = StoredConditionTerm::written_offset_equal(
                     &AddressOffset::raw_add(
                         AddressOffset::constant(0),
-                        AddressOffset::scaled_int64_node(
-                            OldMachineTerm::var(Variable(998600)),
+                        crate::kernel::test_terms::scaled_int64_node(
+                            crate::kernel::test_terms::int64_var(Variable(998600)),
                             width,
                             unsigned,
                         ),
@@ -6435,8 +6322,8 @@ mod raw_pointer_condition_tests {
             let source = StoredConditionTerm::written_address_equal(
                 &Address::new(
                     block,
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::var(Variable(998611)),
+                    crate::kernel::test_terms::scaled_int64_node(
+                        crate::kernel::test_terms::int64_var(Variable(998611)),
                         8,
                         true,
                     ),
@@ -6469,9 +6356,12 @@ mod complete_pointer_condition_tests {
         for value in [
             a.clone(),
             a.clone().with_root_bounds(),
+            // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
             a.clone().with_bounds(Some(SubobjectBounds::new(
                 Address::null(),
-                OldMachineTerm::constant(4),
+                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(4))
+                    .old_form()
+                    .clone(),
             ))),
         ] {
             let source = StoredConditionTerm::written_pointer_equal(&value, &a.clone());
@@ -6495,18 +6385,16 @@ mod machine_condition_tests {
         use CompareRelation::*;
         for format in crate::kernel::machine_integer::FORMATS {
             for relation in [Equal, LessThan, LessEqual, GreaterThan, GreaterEqual] {
-                let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                let source = crate::kernel::test_terms::root_condition::written_comparison(
                     format,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
-                            998632,
-                        ))),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
-                            format, 1,
-                        )),
+                        &crate::kernel::test_terms::machine_variable(format, Variable(998632)),
+                        &crate::kernel::test_terms::machine_literal(format, 1),
                     ],
                 );
+                // TODO(M5-delete): needs root API `as_fact_comparison` and
+                // `memory_erased_bitvector_key` over operand views.
                 let (operator, left, right) = source.as_fact_comparison().unwrap();
                 let expected = MemoryErasedConditionKey::Comparison(
                     operator,
@@ -6531,13 +6419,16 @@ mod machine_condition_tests {
                 crate::kernel::OverflowOperation::ShiftLeft,
             ] {
                 use crate::kernel::{MachineOperandView, StoredConditionTerm};
-                let words = [998630, 998631].map(|id| OldMachineTerm::var(Variable(id)));
+                let words = [998630, 998631]
+                    .map(|id| crate::kernel::test_terms::machine_variable(format, Variable(id)));
                 let stored = StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    words.each_ref().map(MachineOperandView::Old),
+                    words.each_ref().map(MachineOperandView::Shared),
                 );
-                let [left, right] = words.each_ref().map(memory_erased_bitvector_key);
+                let [left, right] = words
+                    .each_ref()
+                    .map(|word| memory_operands::operand(MachineOperandView::Shared(word)));
                 let expected = MemoryErasedConditionKey::Comparison(
                     BitvectorComparisonOp::Overflows(format, op),
                     left,

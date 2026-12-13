@@ -452,44 +452,39 @@ pub(crate) fn alpha_equivalent(left: &KernelFold, right: &KernelFold) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::{int32_literal, int32_var, machine_variable, read_word};
     use crate::kernel::{IntegerRangeFoldIndex, KernelTermImport};
 
-    fn machine_fold(accumulator: u64, item: u64, body: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::RangeFold {
-            start: Box::new(OldMachineTerm::constant(0)),
-            end: Box::new(OldMachineTerm::constant(9)),
-            initial: Box::new(OldMachineTerm::var(Variable(80))),
-            accumulator: Variable(accumulator),
-            item: Variable(item),
-            body: Box::new(body),
-        }
+    /// The `int32` fold over `0..9` from `v80` with `body`, unsimplified.
+    fn machine_fold(accumulator: u64, item: u64, body: KernelTerm) -> KernelFold {
+        KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(accumulator),
+            Variable(item),
+            [
+                int32_literal(0),
+                int32_literal(9),
+                int32_var(Variable(80)),
+                body,
+            ],
+        )
+        .unwrap()
     }
 
     #[test]
     fn common_machine_fold_keys_agree_with_native_binders_and_free_variables() {
-        let left = machine_fold(81, 82, OldMachineTerm::var(Variable(81)));
+        let left = machine_fold(81, 82, int32_var(Variable(81)));
         // The accumulator body matches only the other fold's accumulator; a
         // free variable of the same id, or the item binder, does not.
         for (right, expected) in [
-            (
-                machine_fold(91, 92, OldMachineTerm::var(Variable(91))),
-                Some(true),
-            ),
-            (
-                machine_fold(91, 92, OldMachineTerm::var(Variable(81))),
-                Some(false),
-            ),
-            (
-                machine_fold(91, 92, OldMachineTerm::var(Variable(92))),
-                Some(false),
-            ),
+            (machine_fold(91, 92, int32_var(Variable(91))), Some(true)),
+            (machine_fold(91, 92, int32_var(Variable(81))), Some(false)),
+            (machine_fold(91, 92, int32_var(Variable(92))), Some(false)),
         ] {
-            let left = KernelFold::import_machine(&left).unwrap();
-            let right = KernelFold::import_machine(&right).unwrap();
             assert_eq!(alpha_equivalent(&left, &right), expected);
             assert_ne!(left, right);
         }
-        let a = KernelFold::import_machine(&left).unwrap();
+        let a = left;
         assert_eq!(alpha_equivalent(&a, &a), Some(true));
     }
 
@@ -517,12 +512,7 @@ mod tests {
         let mut changed = b.clone();
         changed.arguments[2] = KernelTerm::variable(KernelType::Integer, Variable(91));
         assert_eq!(alpha_equivalent(&a, &changed), Some(false));
-        let machine_bound = |format| {
-            KernelTerm::retained_machine_operand(
-                format,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(80))),
-            )
-        };
+        let machine_bound = |format| machine_variable(format, Variable(80));
         let fold = |kind, format| {
             KernelFold::new(
                 kind,
@@ -615,16 +605,15 @@ mod tests {
             crate::kernel::test_terms::int32_literal_value(1),
         );
         let fold = |memory: &crate::kernel::SymbolicMemory| {
-            let native = machine_fold(
+            machine_fold(
                 81,
                 82,
-                OldMachineTerm::read_named(
+                read_word(
                     crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
                     Box::new(pointer.clone()),
                     LoadKind::Int32,
                 ),
-            );
-            KernelFold::import_machine(&native).unwrap()
+            )
         };
         let a = fold(&memory);
         let b = fold(&later);

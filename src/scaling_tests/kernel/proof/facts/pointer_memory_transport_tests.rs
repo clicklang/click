@@ -54,17 +54,21 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&source));
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(992_100 + index)),
-                    OldMachineTerm::constant(7),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(Variable(992_100 + index)),
+                    crate::kernel::test_terms::int32_literal(7),
                 ),
                 true,
             ));
         }
         for index in 0..size {
+            // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
+            let width = crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(u32::try_from(index + 1).unwrap()),
+            );
             let selected = pointer(&before).with_bounds(Some(SubobjectBounds::new(
                 cell.clone(),
-                OldMachineTerm::constant(u32::try_from(index + 1).unwrap()),
+                width.old_form().clone(),
             )));
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),

@@ -239,47 +239,63 @@ pub(crate) fn retained_alpha_equivalent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AlgebraicBitvectorMatchArm, AlgebraicValue};
+    use crate::kernel::test_terms::{click_call, machine_variable};
+    use crate::kernel::{AlgebraicValue, KernelMatch, KernelMatchArm, KernelTermImport};
 
-    fn selected_match(bound: u64, count: usize) -> OldMachineTerm {
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(AlgebraicTerm {
-                algebraic_type: crate::kernel::AlgebraicType::parameter("Payload".into()),
-                node: AlgebraicTermNode::Variable(Variable(900)),
-            }),
-            arms: (0..count)
-                .map(|index| AlgebraicBitvectorMatchArm {
-                    variant: format!("Arm{index}"),
-                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                        crate::kernel::StoredMachineTerm::variable(
-                            crate::kernel::MachineIntegerType::Int32,
-                            Variable(bound),
-                        ),
-                    ))],
-                    body: OldMachineTerm::var(Variable(bound)),
-                    binding_names: Default::default(),
-                })
-                .collect(),
-        }
+    /// The `format` match over `Payload` v900 whose arms `Arm{i}` each bind
+    /// `bound` at `format` and return the given bodies.
+    fn match_with_bodies(
+        format: MachineIntegerType,
+        bound: u64,
+        bodies: Vec<KernelTerm>,
+    ) -> KernelMatch {
+        let mut import = KernelTermImport::default();
+        let scrutinee = import.algebraic(&payload(900));
+        let arms = bodies
+            .into_iter()
+            .enumerate()
+            .map(|(index, body)| {
+                KernelMatchArm::import(
+                    &mut import,
+                    &format!("Arm{index}"),
+                    &[AlgebraicValue::Program(
+                        format.symbolic_value(Variable(bound)),
+                    )],
+                    body,
+                    &Default::default(),
+                )
+            })
+            .collect();
+        KernelMatch::new(KernelType::Program(format.program_type()), scrutinee, arms).unwrap()
     }
 
-    fn key(term: &OldMachineTerm) -> Option<AlphaBitvectorKey> {
-        alpha_bitvector_key::<false>(term, &mut BTreeMap::new(), &mut 0)
+    /// `count` arms, each returning its binder `bound`.
+    fn selected_match(format: MachineIntegerType, bound: u64, count: usize) -> KernelMatch {
+        let bodies = (0..count)
+            .map(|_| machine_variable(format, Variable(bound)))
+            .collect();
+        match_with_bodies(format, bound, bodies)
+    }
+
+    fn key(term: &KernelMatch) -> Option<AlphaBitvectorKey> {
+        retained_machine::<false>(term, &mut fold_keys::bindings(), &mut 0)
     }
 
     #[test]
     fn match_operands_have_the_same_stored_and_written_comparison_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            let source = crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&selected_match(100, 2)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(101))),
+                    &selected_match(format, 100, 2).into_term(),
+                    &machine_variable(format, Variable(101)),
                 ],
             );
-            let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
+            let root = source.root().cloned().unwrap();
+            // TODO(M5-delete): needs root API `as_fact_comparison` and
+            // `memory_erased_bitvector_key` over operand views.
             let (operator, left, right) = source.as_fact_comparison().unwrap();
             let expected = MemoryErasedConditionKey::Comparison(
                 operator,
@@ -292,32 +308,32 @@ mod tests {
 
     #[test]
     fn match_alpha_keys_preserve_free_variables_and_arm_scope() {
-        let left = selected_match(100, 2);
-        let right = selected_match(200, 2);
+        let int32 = MachineIntegerType::Int32;
+        let left = selected_match(int32, 100, 2);
+        let right = selected_match(int32, 200, 2);
         assert!(key(&left).is_some());
         assert_eq!(key(&left), key(&right));
-        let mut different = right.clone();
-        let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut different else {
-            unreachable!()
-        };
-        arms[1].body = OldMachineTerm::var(Variable(100));
+        let different = match_with_bodies(
+            int32,
+            200,
+            vec![
+                machine_variable(int32, Variable(200)),
+                machine_variable(int32, Variable(100)),
+            ],
+        );
         assert_ne!(key(&left), key(&different));
 
         // A C binder must not capture an algebraic argument with the same ID.
         let with_free_algebraic = |bound| {
-            let mut term = selected_match(bound, 1);
-            let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut term else {
-                unreachable!()
-            };
-            arms[0].body = OldMachineTerm::ClickFunctionApplication {
-                name: "read".into(),
-                arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
+            let body = click_call(
+                "read",
+                vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                     algebraic_type: crate::kernel::AlgebraicType::parameter("Other".into()),
                     node: AlgebraicTermNode::Variable(Variable(bound)),
                 })],
-                declared: crate::kernel::DeclaredResultType::int32(),
-            };
-            term
+                crate::kernel::DeclaredResultType::int32(),
+            );
+            match_with_bodies(int32, bound, vec![body])
         };
         assert_ne!(
             key(&with_free_algebraic(100)),
@@ -327,45 +343,23 @@ mod tests {
 
     #[test]
     fn common_match_alpha_keys_agree_with_native_scopes() {
-        use crate::kernel::{KernelMatch, KernelTermImport, MachineIntegerType};
         for format in [
             MachineIntegerType::Int32,
             MachineIntegerType::Int128,
             MachineIntegerType::UInt128,
         ] {
-            let at_format = |bound| {
-                let mut matched = selected_match(bound, 2);
-                let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut matched else {
-                    unreachable!()
-                };
-                for arm in arms {
-                    arm.bindings = vec![AlgebraicValue::Program(
-                        format.symbolic_value(Variable(bound)),
-                    )];
-                }
-                matched
-            };
-            let left = at_format(100);
-            let mut changed = at_format(200);
-            let OldMachineTerm::AlgebraicMatch { arms, .. } = &mut changed else {
-                unreachable!()
-            };
-            arms[1].body = OldMachineTerm::var(Variable(100));
-            for (right, expected) in [(at_format(200), true), (changed, false)] {
+            let left = selected_match(format, 100, 2);
+            let changed = match_with_bodies(
+                format,
+                200,
+                vec![
+                    machine_variable(format, Variable(200)),
+                    machine_variable(format, Variable(100)),
+                ],
+            );
+            for (right, expected) in [(selected_match(format, 200, 2), true), (changed, false)] {
                 assert_eq!(key(&left).unwrap() == key(&right).unwrap(), expected);
-                let a =
-                    KernelMatch::import_machine(&mut KernelTermImport::default(), format, &left)
-                        .unwrap();
-                let b =
-                    KernelMatch::import_machine(&mut KernelTermImport::default(), format, &right)
-                        .unwrap();
-                for (retained, written) in [(&a, &left), (&b, &right)] {
-                    assert_eq!(
-                        retained_machine::<false>(retained, &mut fold_keys::bindings(), &mut 0),
-                        key(written),
-                    );
-                }
-                assert_eq!(retained_alpha_equivalent(&a, &b), Some(expected));
+                assert_eq!(retained_alpha_equivalent(&left, &right), Some(expected));
             }
         }
     }

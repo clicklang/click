@@ -4,8 +4,8 @@ use super::*;
 fn match_alpha_identity_work_scales_with_selected_arms() {
     let samples = [16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = selected_match(100, size);
-        let right = selected_match(200, size);
+        let left = selected_match(MachineIntegerType::Int32, 100, size);
+        let right = selected_match(MachineIntegerType::Int32, 200, size);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(key(&left), key(&right));
         });
@@ -22,24 +22,11 @@ fn match_alpha_identity_work_scales_with_selected_arms() {
 
 #[test]
 fn common_match_alpha_identity_keeps_shared_arm_body() {
-    use crate::kernel::{
-        KernelMatch, KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp,
-        MachineIntegerType,
-    };
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut left = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &selected_match(100, 1),
-        )
-        .unwrap();
-        let mut right = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &selected_match(200, 1),
-        )
-        .unwrap();
+        let mut left = selected_match(MachineIntegerType::Int32, 100, 1);
+        let mut right = selected_match(MachineIntegerType::Int32, 200, 1);
         for (matched, id) in [(&mut left, 100), (&mut right, 200)] {
             let mut body =
                 KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));

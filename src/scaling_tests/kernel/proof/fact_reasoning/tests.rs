@@ -10,9 +10,9 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 fn enumerate_equality_leaf_lookup_is_independent_of_ambient_facts() {
     let equality = |a, b| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(a)),
-                OldMachineTerm::var(Variable(b)),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                int32_var(Variable(a)),
+                int32_var(Variable(b)),
             ),
             true,
         )
@@ -50,9 +50,9 @@ fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
                 Variable(2),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(1)),
-                        OldMachineTerm::var(Variable(2)),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        int32_var(Variable(1)),
+                        int32_var(Variable(2)),
                     ),
                     true,
                 ),
@@ -88,9 +88,9 @@ fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
 fn quantified_nested_matching_work_is_linear_and_context_indexed() {
     let nested = |depth: usize, base: u64| {
         let mut p = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(base)),
-                OldMachineTerm::constant(0),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                int32_var(Variable(base)),
+                crate::kernel::test_terms::int32_literal(0),
             ),
             true,
         );
@@ -123,9 +123,9 @@ fn quantified_nested_matching_work_is_linear_and_context_indexed() {
                 Variable(9000),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(9000)),
-                        OldMachineTerm::constant(index as u32 + 1),
+                    crate::kernel::test_terms::root_condition::int32_equal(
+                        int32_var(Variable(9000)),
+                        crate::kernel::test_terms::int32_literal(index as u32 + 1),
                     ),
                     true,
                 ),
@@ -157,11 +157,11 @@ fn machine_affine_equality_work_is_linear_in_the_sum() {
     let mut costs = Vec::new();
     for size in [16u64, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |index: u64| OldMachineTerm::var(Variable(97_000 + index));
+        let variable = |index: u64| crate::kernel::test_terms::uint64_var(Variable(97_000 + index));
         let sum = |order: &mut dyn Iterator<Item = u64>| {
             let first = variable(order.next().unwrap());
             order.fold(first, |sum, index| {
-                OldMachineTerm::written_binary(
+                binary(
                     MachineIntegerType::UInt64,
                     MachineBinaryOp::Add,
                     sum,
@@ -172,7 +172,7 @@ fn machine_affine_equality_work_is_linear_in_the_sum() {
         let forward = sum(&mut (0..size));
         let backward = sum(&mut (0..size).rev());
         let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [

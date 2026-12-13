@@ -12,7 +12,7 @@ pub(in crate::kernel) enum ResolvedMemoryLoad {
 }
 
 impl ResolvedMemoryLoad {
-    pub(super) fn operand(&self) -> MachineOperandView<'_> {
+    pub(in crate::kernel) fn operand(&self) -> MachineOperandView<'_> {
         match self {
             Self::Retained(root) => MachineOperandView::Shared(root),
             Self::Native(word) => MachineOperandView::Old(word),
@@ -369,6 +369,7 @@ impl PureFactContext {
             }
         };
         let value = if let Some(read) = named {
+            // TODO(M5-delete): X; a written word is canonicalized as written.
             let canonical = crate::kernel::eval::canonical_term(&value);
             if MachineOperandView::Old(&canonical)
                 .held_read_identity()

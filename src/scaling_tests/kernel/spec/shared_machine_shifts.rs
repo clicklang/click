@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, int64_literal};
 
 // Keep both count-width promotion and signed shifts in the gate, at three
 // sizes. The complete type/operator matrix and longer chains run nightly.
@@ -92,9 +93,8 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let mut root =
-            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995478)));
-        let one = KernelTermImport::default().machine(format, &OldMachineTerm::int64_constant(1));
+        let mut root = int32_var(Variable(995478)).with_machine_observation_type(format);
+        let one = int64_literal(1).with_machine_observation_type(format);
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -102,7 +102,7 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
                 [root, one.clone()],
             );
         }
-        let maximum = OldMachineTerm::int64_constant(i64::MAX);
+        let maximum = int64_literal(i64::MAX);
         let exports = KernelTermExport::machine_export_count();
         let (condition, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -110,7 +110,7 @@ fn retained_int64_order_uses_root_width_bounds_without_walking_prefixes() {
                 CompareRelation::LessEqual,
                 [
                     MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&maximum),
+                    MachineOperandView::Shared(&maximum),
                 ],
             )
         });

@@ -2,7 +2,7 @@
 
 #[test]
 fn intrinsic_integer_normalization_reads_only_selected_bounds() {
-    use crate::kernel::{IntegerTerm, MachineBinaryOp, OldMachineTerm, SharedIntegerTerm};
+    use crate::kernel::{IntegerTerm, MachineBinaryOp, SharedIntegerTerm};
     use num_bigint::BigInt;
     let ty = MachineIntegerType::UInt64;
     let word = int32_var(Variable(973_001));
