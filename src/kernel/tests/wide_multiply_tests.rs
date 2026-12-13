@@ -17,8 +17,16 @@ fn product_and_bounds(
     right: MachineIntegerType,
 ) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
-        IntegerTerm::from_machine(left, old_word(&int32_var(Variable(150_001)))).unwrap(),
-        IntegerTerm::from_machine(right, old_word(&int32_var(Variable(150_002)))).unwrap(),
+        IntegerTerm::from_machine(
+            left,
+            crate::kernel::MachineOperandView::Old(&old_word(&int32_var(Variable(150_001)))),
+        )
+        .unwrap(),
+        IntegerTerm::from_machine(
+            right,
+            crate::kernel::MachineOperandView::Old(&old_word(&int32_var(Variable(150_002)))),
+        )
+        .unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [

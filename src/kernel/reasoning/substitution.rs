@@ -10150,9 +10150,11 @@ mod machine_integer_pointer_substitution_tests {
             Box::new(source.clone()),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let term =
-            IntegerTerm::from_machine(crate::kernel::MachineIntegerType::UInt64, bits.clone())
-                .unwrap();
+        let term = IntegerTerm::from_machine(
+            crate::kernel::MachineIntegerType::UInt64,
+            crate::kernel::MachineOperandView::Old(&bits.clone()),
+        )
+        .unwrap();
         let proposition = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .condition(term, IntegerTerm::constant_i64(0)),
@@ -10227,9 +10229,12 @@ mod integer_function_traversal_tests {
                 vec![
                     PureFunctionArgument::Value(crate::kernel::int32(machine.clone())),
                     PureFunctionArgument::Integer(
-                        IntegerTerm::from_machine(MachineIntegerType::Int32, machine)
-                            .unwrap()
-                            .into(),
+                        IntegerTerm::from_machine(
+                            MachineIntegerType::Int32,
+                            crate::kernel::MachineOperandView::Old(&machine),
+                        )
+                        .unwrap()
+                        .into(),
                     ),
                 ],
             ))
@@ -11160,10 +11165,10 @@ mod integer_mixed_quantifier_tests {
         let inner_pointer = Variable(9_222);
         let replacement = IntegerTerm::from_machine(
             MachineIntegerType::UInt64,
-            OldMachineTerm::IntegerAddress(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerAddress(
                 Box::new(Address::symbolic(inner_pointer)),
                 crate::kernel::AddressObjectClass::NONE,
-            ),
+            )),
         )
         .expect("pointer observations are Integer-valued");
         let pointer_value = |variable| {

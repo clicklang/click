@@ -431,7 +431,9 @@ fn explicit_operation_identity_keeps_its_read_operands() {
         address,
         LoadKind::Int32,
     );
-    let observe = |value| IntegerTerm::from_machine(format, value).unwrap();
+    let observe = |value: OldMachineTerm| {
+        IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&value)).unwrap()
+    };
     let sum = observe(OldMachineTerm::logical_machine_binary(
         format,
         crate::kernel::MachineBinaryOp::Add,
@@ -486,8 +488,11 @@ fn boxed_machine_operation_of_integer_value(
                 let as_written =
                     (machine.ty().format().bits() == ty.format().bits()).then_some(word);
                 let word = as_written.into_iter().chain([widened]).find(|word| {
-                    IntegerTerm::from_machine(ty, word.clone())
-                        .is_some_and(|observed| observed.value_read() == side.value_read())
+                    IntegerTerm::from_machine(
+                        ty,
+                        crate::kernel::MachineOperandView::Old(&word.clone()),
+                    )
+                    .is_some_and(|observed| observed.value_read() == side.value_read())
                 })?;
                 let (low, high) = range::range(machine.ty());
                 Some((word, low, high))
@@ -504,7 +509,7 @@ fn boxed_machine_operation_of_integer_value(
     let (right_word, right_low, right_high) = operand(right)?;
     let word =
         representation::operation_word(ty, operation, Box::new(left_word), Box::new(right_word))?;
-    let observed = IntegerTerm::from_machine(ty, word)?;
+    let observed = IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&word))?;
     let (read_ty, value) = mathematical(&observed)?;
     if read_ty != ty || !same_exact_value(&value, exact) {
         return None;
@@ -538,8 +543,11 @@ fn inverse_operation_mapping_matches_boxed_conversion_routes() {
     use crate::kernel::{KernelTermExport, Variable};
     let _session = crate::kernel::VerificationSession::enter();
     for source in super::FORMATS {
-        let value =
-            IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(989781))).unwrap();
+        let value = IntegerTerm::from_machine(
+            source,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(989781))),
+        )
+        .unwrap();
         for target in super::FORMATS {
             for rhs in [
                 value.clone(),
@@ -547,10 +555,10 @@ fn inverse_operation_mapping_matches_boxed_conversion_routes() {
                 IntegerTerm::constant((-1).into()),
                 IntegerTerm::from_machine(
                     source,
-                    OldMachineTerm::IntegerToMachine {
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerToMachine {
                         value: IntegerTerm::Variable(Variable(989782)).into(),
                         destination: source,
-                    },
+                    }),
                 )
                 .unwrap(),
             ] {

@@ -2156,8 +2156,11 @@ mod tests {
             pointer,
             crate::kernel::LoadKind::Int32,
         );
-        let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, load.clone())
-            .expect("a symbolic int32 load is a mathematical observation");
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&load.clone()),
+        )
+        .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .written(IntegerTerm::constant_i64(0).into(), observed.into()),
@@ -2313,8 +2316,11 @@ mod tests {
             pointer,
             crate::kernel::LoadKind::Int32,
         );
-        let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, second_load)
-            .expect("a symbolic int32 load is a mathematical observation");
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&second_load),
+        )
+        .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .written(IntegerTerm::constant_i64(0).into(), observed.into()),

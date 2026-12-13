@@ -209,12 +209,16 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
         // `x`'s. Building the observation imports the boxed operand, the
         // cost of any first observation of it; reading it walks only the σ
         // roots, the same work at every size.
-        let read =
-            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, operand.clone())
-                .map(|observed| observed.value_read().clone());
-        let observed =
-            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, back.clone())
-                .expect("σ(σ(x)) is observable");
+        let read = crate::kernel::IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&operand.clone()),
+        )
+        .map(|observed| observed.value_read().clone());
+        let observed = crate::kernel::IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&back.clone()),
+        )
+        .expect("σ(σ(x)) is observable");
         let (reading, observe_work) =
             crate::instrumentation::measure_deterministic_work(|| observed.value_read().clone());
         assert_eq!(Some(reading), read, "σ(σ(x)) reads as x, size {size}");

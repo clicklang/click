@@ -1740,7 +1740,9 @@ mod tests {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
-                        OldMachineTerm::var(Variable(981_702)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            981_702,
+                        ))),
                     )
                     .unwrap(),
                     IntegerTerm::constant_i64(17),

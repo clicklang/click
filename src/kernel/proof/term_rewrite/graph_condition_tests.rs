@@ -227,7 +227,11 @@ fn check_binder_bodies(scalar: bool) {
         item: Variable(51),
         body: Box::new(choice()),
     };
-    let integer_body = IntegerTerm::from_machine(MachineIntegerType::Int32, choice()).unwrap();
+    let integer_body = IntegerTerm::from_machine(
+        MachineIntegerType::Int32,
+        crate::kernel::MachineOperandView::Old(&choice()),
+    )
+    .unwrap();
     let integer_fold = IntegerTerm::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
             start: SharedIntegerRangeEndpoint::intern(old_word(&int32_literal(0))),
@@ -324,12 +328,18 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             [view(&a), view(&b)],
         ),
         crate::kernel::IntegerComparisonOperator::Equal.written(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&a))
-                .unwrap()
-                .into(),
-            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&b))
-                .unwrap()
-                .into(),
+            IntegerTerm::from_machine(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Old(&old_word(&a)),
+            )
+            .unwrap()
+            .into(),
+            IntegerTerm::from_machine(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Old(&old_word(&b)),
+            )
+            .unwrap()
+            .into(),
         ),
     ] {
         let proposition = Proposition::condition_is(condition, true);

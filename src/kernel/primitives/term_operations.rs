@@ -6534,10 +6534,12 @@ mod format_range_premise_tests {
             assert!(!holds(GreaterEqual, widen(source, 7), lo + 1), "{source:?}");
             assert!(!holds(LessEqual, widen(source, 7), hi - 1), "{source:?}");
             // The Integer reading of the narrow value has the same range.
-            let observed: SharedIntegerTerm =
-                IntegerTerm::from_machine(source, OldMachineTerm::var(Variable(8)))
-                    .unwrap()
-                    .into();
+            let observed: SharedIntegerTerm = IntegerTerm::from_machine(
+                source,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8))),
+            )
+            .unwrap()
+            .into();
             let at_least = |bound: i64| {
                 holds_by_format_range(&Proposition::condition_is(
                     crate::kernel::IntegerComparisonOperator::LessEqual

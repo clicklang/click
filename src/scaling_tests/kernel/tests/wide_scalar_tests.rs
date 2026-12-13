@@ -13,7 +13,9 @@ fn wide_scalar_observation_work_scales_with_explicit_values() {
                 .map(|index| {
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt128,
-                        OldMachineTerm::var(Variable(149_000 + index)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            149_000 + index,
+                        ))),
                     )
                     .unwrap()
                 })

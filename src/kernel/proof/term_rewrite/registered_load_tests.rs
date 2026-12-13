@@ -362,7 +362,11 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
         let parent = Resource::Composite {
             name: "storage".into(),
             arguments: vec![AlgebraicValue::Integer(
-                IntegerTerm::from_machine(MachineIntegerType::Int32, term.clone()).unwrap(),
+                IntegerTerm::from_machine(
+                    MachineIntegerType::Int32,
+                    crate::kernel::MachineOperandView::Old(&term.clone()),
+                )
+                .unwrap(),
             )]
             .into(),
         };

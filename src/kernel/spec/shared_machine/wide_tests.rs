@@ -23,7 +23,11 @@ fn root(format: MachineIntegerType, value: &KernelTerm) -> KernelTerm {
 fn integer(value: &SharedIntegerTerm) -> IntegerTerm {
     use IntegerTerm as I;
     match value.as_ref() {
-        I::Machine(m) => IntegerTerm::from_machine(m.ty(), native_term(m.value())).unwrap(),
+        I::Machine(m) => IntegerTerm::from_machine(
+            m.ty(),
+            crate::kernel::MachineOperandView::Old(&native_term(m.value())),
+        )
+        .unwrap(),
         I::Add(a, b) => I::add(integer(a), integer(b)),
         I::Subtract(a, b) => I::subtract(integer(a), integer(b)),
         I::Multiply(a, b) => I::multiply(integer(a), integer(b)),
@@ -82,7 +86,10 @@ fn wide_casts_match_all_existing_integer_directions() {
             if source.format().bits() <= 64 {
                 leaves.push(opaque(source, "wide_cast", Variable(995701)));
             }
-            leaves.push(roots::integer_to_machine(source, IntegerTerm::constant_i64(7)));
+            leaves.push(roots::integer_to_machine(
+                source,
+                IntegerTerm::constant_i64(7),
+            ));
             for leaf in leaves {
                 super::super::super::signedness_cast_tests::check_native_parity(
                     root(source, &leaf),
@@ -105,9 +112,10 @@ fn wide_reads_keep_type_and_state_in_casts_and_observations() {
     let _session = VerificationSession::enter();
     let address = Address::symbolic(Variable(995703));
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
-    let after = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into()))),
-    );
+    let after = crate::kernel::intern_memory(SymbolicMemory::new().store(
+        address.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+    ));
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         let kind = crate::kernel::LoadKind::of_type(format.program_type()).unwrap();
         let roots = [before.clone(), after.clone()].map(|memory| {
@@ -170,7 +178,9 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                             2 => word(format, format.format().bounds().1),
                             3 if id == 995710 => word(format, format.format().bounds().0),
                             3 if format.format().is_signed() => word(format, (-1).into()),
-                            5 if format.format().bits() <= 64 => opaque(format, "wide_operand", Variable(id)),
+                            5 if format.format().bits() <= 64 => {
+                                opaque(format, "wide_operand", Variable(id))
+                            }
                             5 => roots::read_word(
                                 ProgramPoint::at(
                                     &(crate::kernel::intern_memory(SymbolicMemory::new())),

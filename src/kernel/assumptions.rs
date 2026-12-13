@@ -13791,9 +13791,12 @@ mod integer_observation_tests {
     }
 
     fn observe(ty: MachineIntegerType, variable: u64) -> SharedIntegerTerm {
-        IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(variable)))
-            .expect("a machine variable has an exact observation")
-            .into()
+        IntegerTerm::from_machine(
+            ty,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(variable))),
+        )
+        .expect("a machine variable has an exact observation")
+        .into()
     }
 
     fn constant(value: i64) -> SharedIntegerTerm {
@@ -14027,7 +14030,9 @@ mod integer_observation_tests {
         let rearranged = add(word(1861), add(word(1862), word(1860)));
         let source = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                IntegerTerm::from_machine(ty, left).unwrap().into(),
+                IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left))
+                    .unwrap()
+                    .into(),
                 observe(ty, 1863),
             ),
             true,
@@ -14085,9 +14090,15 @@ mod integer_observation_tests {
     fn observation_equalities_preserve_additive_cancellation() {
         let ty = MachineIntegerType::Int32;
         let sum = |variable| {
-            IntegerTerm::from_machine(ty, OldMachineTerm::add(word(variable), word(1872)))
-                .unwrap()
-                .into()
+            IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    word(variable),
+                    word(1872),
+                )),
+            )
+            .unwrap()
+            .into()
         };
         let source = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.written(sum(1870), sum(1871)),
@@ -14108,8 +14119,12 @@ mod integer_observation_tests {
         let left = OldMachineTerm::add(word(1890), word(1892));
         let right = OldMachineTerm::add(word(1891), word(1892));
         let equality = Op::Equal.written(
-            IntegerTerm::from_machine(ty, left.clone()).unwrap().into(),
-            IntegerTerm::from_machine(ty, right.clone()).unwrap().into(),
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&left.clone()))
+                .unwrap()
+                .into(),
+            IntegerTerm::from_machine(ty, crate::kernel::MachineOperandView::Old(&right.clone()))
+                .unwrap()
+                .into(),
         );
         let order = StoredConditionTerm::signed_less_than(left, right);
         let mut index = contradictions::ContextContradictions::default();
@@ -14127,9 +14142,12 @@ mod integer_observation_tests {
     fn cancelled_observation_disequalities_keep_the_original_source() {
         let ty = MachineIntegerType::Int32;
         let observe_sum = |a, b| {
-            IntegerTerm::from_machine(ty, OldMachineTerm::add(a, b))
-                .unwrap()
-                .into()
+            IntegerTerm::from_machine(
+                ty,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(a, b)),
+            )
+            .unwrap()
+            .into()
         };
         let source = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::NotEqual.written(
@@ -14402,10 +14420,12 @@ mod integer_observation_tests {
             from: MachineIntegerType::Int32,
             to: MachineIntegerType::UInt8,
         };
-        let observed: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::UInt8, byte.clone())
-                .unwrap()
-                .into();
+        let observed: SharedIntegerTerm = IntegerTerm::from_machine(
+            MachineIntegerType::UInt8,
+            crate::kernel::MachineOperandView::Old(&byte.clone()),
+        )
+        .unwrap()
+        .into();
         let condition = Op::LessThan.written(observed, constant(255));
         let (native, truth) =
             native_comparison_of_integer_observation(condition.producer_view(), true).unwrap();
@@ -14431,12 +14451,12 @@ mod integer_observation_tests {
         // but its byte, 0, is.
         let sum = IntegerTerm::from_machine(
             MachineIntegerType::UInt8,
-            binary_node!(
+            crate::kernel::MachineOperandView::Old(&binary_node!(
                 Int32,
                 Add,
                 OldMachineTerm::var(Variable(812)),
                 OldMachineTerm::constant(1),
-            ),
+            )),
         )
         .unwrap();
         let condition = Op::LessThan.written(sum.into(), constant(255));

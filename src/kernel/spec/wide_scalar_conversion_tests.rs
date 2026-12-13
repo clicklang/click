@@ -6,12 +6,12 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
     let product = IntegerTerm::multiply(
         IntegerTerm::from_machine(
             MachineIntegerType::Int128,
-            program_value_bitvector_term(&left).unwrap(),
+            crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&left).unwrap()),
         )
         .unwrap(),
         IntegerTerm::from_machine(
             MachineIntegerType::Int128,
-            program_value_bitvector_term(&right).unwrap(),
+            crate::kernel::MachineOperandView::Old(&program_value_bitvector_term(&right).unwrap()),
         )
         .unwrap(),
     );

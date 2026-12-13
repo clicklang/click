@@ -620,7 +620,13 @@ mod tests {
                 LoadKind::Int32,
             ),
         ]
-        .map(|machine| IntegerTerm::from_machine(MachineIntegerType::Int32, machine).unwrap());
+        .map(|machine| {
+            IntegerTerm::from_machine(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Old(&machine),
+            )
+            .unwrap()
+        });
         let root = KernelTerm::integer_operation(
             KernelIntegerOperator::Add,
             vec![

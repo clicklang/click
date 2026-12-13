@@ -13,7 +13,9 @@ const FORMATS: [MachineIntegerType; 8] = [
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern_declared(
         name.into(),
-        vec![PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(995810))],
+        vec![PureFunctionArgument::Value(
+            crate::kernel::test_terms::int32_variable_value(995810),
+        )],
         crate::kernel::DeclaredResultType::int32(),
     );
     KernelTermImport::default().machine_call(format, &application)
@@ -22,38 +24,39 @@ fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
 // the call's typed value. Production readers keep these handles retained.
 fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
     match value {
-        OldMachineTerm::ClickFunctionApplication { name, arguments, .. } => {
-            OldMachineTerm::ClickFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|arg| match arg {
-                        PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                            value
-                                .ty()
-                                .value_from_term(native_term(value.value()))
-                                .expect("test value admits its written operand"),
-                        ),
-                        PureFunctionArgument::Value(value) => {
-                            if value.written_integer_operand().is_some()
-                                && let Some(term) =
-                                    crate::kernel::spec::program_value_bitvector_term(value)
-                            {
-                                PureFunctionArgument::Value(
-                                    MachineIntegerType::from_program_type(value.program_type())
-                                        .unwrap()
-                                        .value_from_term(native_term(&term))
-                                        .expect("test value admits its written operand"),
-                                )
-                            } else {
-                                arg.clone()
-                            }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => OldMachineTerm::ClickFunctionApplication {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|arg| match arg {
+                    PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
+                        value
+                            .ty()
+                            .value_from_term(native_term(value.value()))
+                            .expect("test value admits its written operand"),
+                    ),
+                    PureFunctionArgument::Value(value) => {
+                        if value.written_integer_operand().is_some()
+                            && let Some(term) =
+                                crate::kernel::spec::program_value_bitvector_term(value)
+                        {
+                            PureFunctionArgument::Value(
+                                MachineIntegerType::from_program_type(value.program_type())
+                                    .unwrap()
+                                    .value_from_term(native_term(&term))
+                                    .expect("test value admits its written operand"),
+                            )
+                        } else {
+                            arg.clone()
                         }
-                        arg => arg.clone(),
-                    })
-                    .collect(), declared: crate::kernel::DeclaredResultType::int32(),
-            }
-        }
+                    }
+                    arg => arg.clone(),
+                })
+                .collect(),
+            declared: crate::kernel::DeclaredResultType::int32(),
+        },
         OldMachineTerm::Cast {
             spelling,
             from,
@@ -70,9 +73,11 @@ fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
 }
 fn native_integer(value: &SharedIntegerTerm) -> IntegerTerm {
     match value.as_ref() {
-        IntegerTerm::Machine(m) => {
-            IntegerTerm::from_machine(m.ty(), native_term(m.value())).unwrap()
-        }
+        IntegerTerm::Machine(m) => IntegerTerm::from_machine(
+            m.ty(),
+            crate::kernel::MachineOperandView::Old(&native_term(m.value())),
+        )
+        .unwrap(),
         IntegerTerm::Add(a, b) => IntegerTerm::add(native_integer(a), native_integer(b)),
         IntegerTerm::Subtract(a, b) => IntegerTerm::subtract(native_integer(a), native_integer(b)),
         IntegerTerm::Multiply(a, b) => IntegerTerm::multiply(native_integer(a), native_integer(b)),
@@ -102,7 +107,10 @@ fn native_domain(value: &Proposition) -> Proposition {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [crate::kernel::MachineOperandView::Old(&native_term(left)), crate::kernel::MachineOperandView::Old(&native_term(right))],
+                    [
+                        crate::kernel::MachineOperandView::Old(&native_term(left)),
+                        crate::kernel::MachineOperandView::Old(&native_term(right)),
+                    ],
                 ),
                 *truth,
             )
@@ -546,9 +554,7 @@ fn actual_call_comparisons_preserve_native_fact_forms() {
         let expression = call_expression(format, vec![]);
         let actual = produced_paths(&expression, false).pop().unwrap().value;
         let expected = produced_paths(&expression, true).pop().unwrap().value;
-        let other = SpecValue::Native(
-            value_of(format, roots::int32_var(Variable(995832))),
-        );
+        let other = SpecValue::Native(value_of(format, roots::int32_var(Variable(995832))));
         for op in [
             ComparisonOperator::Equal,
             ComparisonOperator::NotEqual,
@@ -1069,7 +1075,11 @@ fn static_array_versions_select_their_own_write_across_disjoint_calls() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(id),
-                &[crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1)],
+                &[crate::kernel::test_terms::int32_literal_range(
+                    address.clone(),
+                    0,
+                    1,
+                )],
                 &assumptions,
                 None,
             ))
@@ -1189,7 +1199,11 @@ fn automatic_array_versions_select_writes_across_disjoint_local_effects() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(id),
-                &[crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1)],
+                &[crate::kernel::test_terms::int32_literal_range(
+                    address.clone(),
+                    0,
+                    1,
+                )],
                 &assumptions,
                 None,
             ))
@@ -1403,7 +1417,11 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(index),
-                &[crate::kernel::test_terms::int32_literal_range(changed.clone(), 0, 1)],
+                &[crate::kernel::test_terms::int32_literal_range(
+                    changed.clone(),
+                    0,
+                    1,
+                )],
                 &assumptions,
                 None,
             ))

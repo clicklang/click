@@ -158,14 +158,18 @@ fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
             from: MachineIntegerType::UInt8,
             to: MachineIntegerType::Int32,
         };
-        let observed: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::Int32, widening)
-                .expect("a widening has an observation")
-                .into();
-        let original: SharedIntegerTerm =
-            IntegerTerm::from_machine(MachineIntegerType::UInt8, byte)
-                .expect("a byte has an observation")
-                .into();
+        let observed: SharedIntegerTerm = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Old(&widening),
+        )
+        .expect("a widening has an observation")
+        .into();
+        let original: SharedIntegerTerm = IntegerTerm::from_machine(
+            MachineIntegerType::UInt8,
+            crate::kernel::MachineOperandView::Old(&byte),
+        )
+        .expect("a byte has an observation")
+        .into();
         assert_ne!(observed, original, "the observation keeps its widening");
         widened = Some(match widened {
             Some(sum) => IntegerTerm::Add(sum, observed).into(),

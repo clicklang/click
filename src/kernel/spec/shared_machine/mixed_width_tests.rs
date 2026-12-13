@@ -34,7 +34,11 @@ fn operand(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> Spec
 // opaque operand behind a retained cast rather than a boxed native tree.
 pub(super) fn native_integer(value: &SharedIntegerTerm) -> IntegerTerm {
     match value.as_ref() {
-        IntegerTerm::Machine(m) => IntegerTerm::from_machine(m.ty(), m.value().clone()).unwrap(),
+        IntegerTerm::Machine(m) => IntegerTerm::from_machine(
+            m.ty(),
+            crate::kernel::MachineOperandView::Old(&m.value().clone()),
+        )
+        .unwrap(),
         IntegerTerm::Add(a, b) => IntegerTerm::add(native_integer(a), native_integer(b)),
         IntegerTerm::Subtract(a, b) => IntegerTerm::subtract(native_integer(a), native_integer(b)),
         IntegerTerm::Multiply(a, b) => IntegerTerm::multiply(native_integer(a), native_integer(b)),
@@ -81,11 +85,7 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                         let term = |format: MachineIntegerType, id| match case {
                             0 => roots::int32_var(Variable(id)),
                             1 => opaque(format, "mixed_operand", Variable(id)),
-                            2 => constant_word(
-                                format,
-                                &0.into(),
-                            )
-                            .unwrap(),
+                            2 => constant_word(format, &0.into()).unwrap(),
                             _ => {
                                 let high = num_bigint::BigInt::from(1u8)
                                     << (format.format().bits()
@@ -96,8 +96,7 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                                 } else {
                                     high - 1u8
                                 };
-                                constant_word(format, &n)
-                                    .unwrap()
+                                constant_word(format, &n).unwrap()
                             }
                         };
                         let left = term(a, 995450);

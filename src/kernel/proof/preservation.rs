@@ -631,8 +631,10 @@ fn integer_equality(
         MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
             StoredConditionTerm::integer_comparison(
                 IntegerComparisonOperator::Equal,
-                IntegerTerm::from_machine(format, left)?.into(),
-                IntegerTerm::from_machine(format, right)?.into(),
+                IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&left))?
+                    .into(),
+                IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&right))?
+                    .into(),
             )
         }
     })
@@ -1509,8 +1511,16 @@ mod tests {
         let operand = |bits| OldMachineTerm::machine_integer_cast(format, comparison, bits);
         let condition = match bytes {
             16 => crate::kernel::IntegerComparisonOperator::Equal.condition(
-                IntegerTerm::from_machine(format, after_read.clone()).unwrap(),
-                IntegerTerm::from_machine(format, before_read.clone()).unwrap(),
+                IntegerTerm::from_machine(
+                    format,
+                    crate::kernel::MachineOperandView::Old(&after_read.clone()),
+                )
+                .unwrap(),
+                IntegerTerm::from_machine(
+                    format,
+                    crate::kernel::MachineOperandView::Old(&before_read.clone()),
+                )
+                .unwrap(),
             ),
             8 => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 comparison,

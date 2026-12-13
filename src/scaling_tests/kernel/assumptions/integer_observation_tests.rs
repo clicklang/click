@@ -146,7 +146,9 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
                         exact.into(),
                         IntegerTerm::from_machine(
                             format,
-                            crate::kernel::OldMachineTerm::var(Variable(983000 + step as u64)),
+                            crate::kernel::MachineOperandView::Old(
+                                &crate::kernel::OldMachineTerm::var(Variable(983000 + step as u64)),
+                            ),
                         )
                         .unwrap()
                         .into(),

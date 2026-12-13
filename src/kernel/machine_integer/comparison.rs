@@ -1111,7 +1111,8 @@ fn observation_comparison(
             } else {
                 literal
             };
-            IntegerTerm::from_machine(format, literal).expect("typed comparison literal")
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&literal))
+                .expect("typed comparison literal")
         } else {
             IntegerTerm::Machine(match operand {
                 V::Old(value) => SharedMachineIntegerTerm::intern(format, value.clone()),
@@ -1409,9 +1410,12 @@ impl NativeComparisonView<'_> {
                 .observe(self.format)
                 .expect("comparison literal has its declared format")
                 .into(),
-            other => IntegerTerm::from_machine(self.format, other.boxed_value().clone())
-                .expect("comparison carrier has its declared format")
-                .into(),
+            other => IntegerTerm::from_machine(
+                self.format,
+                crate::kernel::MachineOperandView::Old(&other.boxed_value().clone()),
+            )
+            .expect("comparison carrier has its declared format")
+            .into(),
         })
     }
 

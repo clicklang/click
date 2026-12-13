@@ -22,8 +22,12 @@ fn loaded_fact_of_format(
     );
     let guard = if shared {
         crate::kernel::IntegerComparisonOperator::LessThan.written(
-            IntegerTerm::from_machine(format, left).unwrap().into(),
-            IntegerTerm::from_machine(format, right).unwrap().into(),
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&left))
+                .unwrap()
+                .into(),
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&right))
+                .unwrap()
+                .into(),
         )
     } else {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(

@@ -16,7 +16,9 @@ fn comparing_conversions_of_a_read_reuses_the_native_operand() {
             Box::new(Address::symbolic(Variable(999742))),
             LoadKind::UInt32,
         );
-        let observed = IntegerTerm::from_machine(format, read).unwrap();
+        let observed =
+            IntegerTerm::from_machine(format, crate::kernel::MachineOperandView::Old(&read))
+                .unwrap();
         let mut input = KernelTermImport::default().integer(&observed.into());
         let one = KernelTerm::integer_literal(1.into());
         for _ in 0..size {
