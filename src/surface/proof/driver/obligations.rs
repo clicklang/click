@@ -412,10 +412,78 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
-        let is_switch =
-            matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()?;
+        let can_write = matches!(
+            step,
+            ProofStep::Step
+                | ProofStep::StepBind(_)
+                | ProofStep::StepContract(_)
+                | ProofStep::StepCall(_)
+        );
+        let statement = if can_write {
+            driver_proof.execution_frontier_statement()?
+        } else {
+            None
+        };
+        let is_switch = matches!(step, ProofStep::Step)
+            && matches!(statement, Some(ProgramStatement::Switch { .. }));
+        // Prepare the written obligations once for direct calls on values
+        // and simple arithmetic. Address-taking and inline reads still need
+        // the bare execution's state. With live views, require an explicit
+        // memory write: consuming a borrowing head can itself release the
+        // view, so its abstract footprint is not an entry write bound.
+        let written_call = match statement {
+            Some(
+                ProgramStatement::Call {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    reference_binding: None,
+                    ..
+                }
+                | ProgramStatement::CallResult {
+                    function_name,
+                    arguments,
+                    callee: None,
+                    ..
+                },
+            ) => {
+                let value = |arg: &ProgramExpression| {
+                    matches!(
+                        arg,
+                        ProgramExpression::Variable(_) | ProgramExpression::Value(_)
+                    )
+                };
+                !implicit_solve_disabled()
+                    && arguments.iter().all(|arg| match arg {
+                        ProgramExpression::Add(left, right)
+                        | ProgramExpression::Subtract(left, right)
+                        | ProgramExpression::Multiply(left, right) => value(left) && value(right),
+                        _ => value(arg),
+                    })
+                    && driver_proof.execution_context().is_some_and(|context| {
+                        let Some(function) =
+                            context.function_environment.get_function(function_name)
+                        else {
+                            return false;
+                        };
+                        !function.has_inline_body()
+                            && driver_proof.execution().is_some_and(|execution| {
+                                let borrows = execution.core.reached_state().borrow_ledger();
+                                borrows.is_none_or(|ledger| !ledger.has_active_memory_borrows())
+                                    || function.resource_requires().iter().any(|spec| {
+                                        spec.family() == ResourceFamily::Memory
+                                            && !spec.is_view()
+                                            && spec.guard().is_none()
+                                    })
+                            })
+                    })
+            }
+            _ => false,
+        };
         let prepare = if is_switch {
             Proof::prepare_bare_switch_step
+        } else if written_call {
+            Proof::prepare_written_step
         } else {
             Proof::prepare_step
         };
@@ -469,17 +537,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // a written step proof will check during expansion replay. Keep the
         // bare fast-path requirements for refusal diagnostics when the step
         // genuinely fails to verify.
-        let use_written = !is_switch
-            && matches!(
-                step,
-                ProofStep::Step
-                    | ProofStep::StepBind(_)
-                    | ProofStep::StepContract(_)
-                    | ProofStep::StepCall(_)
-            );
+        let reprepare = can_write && !is_switch && !written_call;
         let bare_refusals = recorded.refusals;
         let bare_recorded = recorded.recorded;
-        let (probe, refusals, recorded) = if use_written {
+        let (probe, refusals, recorded) = if reprepare {
             let (probe, recorded) = driver_proof.prepare_written_step(&step);
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded.refusals, recorded.recorded)
@@ -547,7 +608,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // the fast path's own diagnostic for it; another open
             // obligation it did prove is not what is wrong.
             Err(missed) => {
-                if use_written {
+                if reprepare {
                     let bare_open = distinct_requirements(bare_recorded.clone());
                     let bare_open_refs = bare_open.iter().collect::<Vec<_>>();
                     if let Err(bare_missed) = self

@@ -1092,3 +1092,99 @@ fn check_word_store_source_publication(
         "{lvalue} publication grew with RHS depth: {publication_work:?}"
     );
 }
+
+/// Keep the call and its selected contract fixed while adding unrelated
+/// premises. Check the written certificate independently of implicit solve.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: direct calls with expression domains and active views"]
+fn prepared_calls_collect_domains_and_write_bounds_once() {
+    let (view, files) = crate::surface::tests::expansion_tests::mdtest_sources(
+        "mdtests/verified_call_mixed_write_bounds.md",
+    );
+    let argument = r#"verifying "call.c";
+extern int32 callee(int32 x) {
+    requires x > 0;
+    ensures result == x;
+}
+int32 caller(int32 a, int32 spare) {
+    requires a >= 0;
+    requires a < 2147483647;
+    ensures result == a + 1;
+} by {
+    step();
+    step();
+    close();
+}"#;
+    for (name, c, proof, function) in [
+        (
+            "call.c",
+            "int32 caller(int32 a, int32 spare) { return callee(a + 1); }".to_string(),
+            argument.to_string(),
+            "caller",
+        ),
+        (
+            files[0].0.as_str(),
+            files[0].1.replace(
+                "read_saved(struct cells *p, int enabled)",
+                "read_saved(struct cells *p, int enabled, int spare)",
+            ),
+            view.replace(
+                "read_saved(struct cells* p, int32 enabled)",
+                "read_saved(struct cells* p, int32 enabled, int32 spare)",
+            ),
+            "read_saved",
+        ),
+    ] {
+        let sources = [(name, c.as_str())];
+        let work = [1, 4, 16, 64].map(|size| {
+            let spare = (1..=size)
+                .map(|k| format!("    requires spare != -{k};\n"))
+                .collect::<String>();
+            let start = proof.find(&format!("int32 {function}(")).unwrap();
+            let mut source = proof.clone();
+            source.insert_str(start + proof[start..].find("{\n").unwrap() + 2, &spare);
+            let (result, events) =
+                crate::instrumentation::collect(|| verify_c_sources(&source, &sources));
+            result.unwrap_or_else(|error| panic!("{function} {size}: {}", error.report()));
+            let calls = events
+                .iter()
+                .filter(|event| {
+                    matches!(event,
+                        crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                        if name == "verification statement: call"
+                    )
+                })
+                .count();
+            assert_eq!(calls, 1, "{function} {size}");
+            if size == 1 {
+                let label = crate::surface::claim_labels::claim(&source, &sources, "} ‸by");
+                let expanded =
+                    crate::surface::expand_c_claim_source_by_label(&source, &sources, &label)
+                        .unwrap();
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim_after_expansion(
+                        &source, &expanded, &sources, &label,
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+                )
+                .unwrap();
+            }
+            events
+                .iter()
+                .find_map(|event| match event {
+                    crate::instrumentation::VerificationEvent::TacticFinished {
+                        tactic,
+                        work,
+                        ..
+                    } if tactic.tactic_name == "step" => Some(*work),
+                    _ => None,
+                })
+                .unwrap()
+        });
+        assert!(
+            work.iter().all(|&w| w <= work[0] + 8),
+            "{function}: {work:?}"
+        );
+    }
+}
