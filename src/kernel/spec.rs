@@ -5889,18 +5889,14 @@ fn lower_spec_memory_loadable_at_state_in(
             MemoryRange::from_retained_address_bounds(base.clone(), start, end, element_width)?;
         let mut obligations = path.obligations;
         if range.kind() == RangeIndexKind::UInt64 {
-            let canonical_bound = |bound: &StoredMachineTerm| match bound.operand_view() {
-                MachineOperandView::Shared(_) => bound.clone(),
-                MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(
-                    MachineIntegerType::UInt64,
-                    crate::kernel::eval::canonical_term(word),
-                ),
-            };
+            // Both bounds are stored roots (`from_retained_address_bounds`
+            // stores each through `StoredMachineTerm::from_value`), which the
+            // range keeps as written.
             let (start, end) = range.retained_bounds();
             let range = MemoryRange::from_bound_operands(
                 base.with_offset(crate::kernel::eval::canonical_offset_term(&base.offset)),
-                canonical_bound(start),
-                canonical_bound(end),
+                start.clone(),
+                end.clone(),
                 element_width,
                 RangeIndexKind::UInt64,
             );

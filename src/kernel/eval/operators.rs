@@ -7541,10 +7541,10 @@ mod wide_range_reader_tests {
         assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let wide = AllocationSize::new(
+        let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
             OldMachineTerm::uint64_constant(1_u64 << 35),
-            AllocationSizeKind::UInt64,
-        );
+        ));
         let limit = wide_allocation_element_limit(&wide, 8, T::Int64);
         assert_eq!(V::Shared(&limit).int64_constant(), Some(1_i64 << 32));
 

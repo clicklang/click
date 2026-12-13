@@ -527,10 +527,10 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
 /// `n * 4` bytes for a symbolic `size_t` count `n`: a 64-bit size
 /// (`design/heap-allocation-sizes.md`, stage 2).
 fn wide_allocation_size(count: &OldMachineTerm) -> AllocationSize {
-    AllocationSize::new(
+    AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
-        AllocationSizeKind::UInt64,
-    )
+    ))
 }
 
 /// The wide owned range `base[0..count]` of `uint32` elements.
@@ -673,7 +673,10 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
             let (memory, _, base) = memory
                 .with_pending_heap_allocation(
                     pending.clone(),
-                    AllocationSize::new(bytes(identity), AllocationSizeKind::UInt64),
+                    AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::UInt64,
+                        bytes(identity),
+                    )),
                     false,
                 )
                 .resolve_pending_heap_allocation(&pending, true)
