@@ -5006,7 +5006,7 @@ pub fn substitute_int32_variable_in_proposition(
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
-/// constant-bounded binder range. Simple check never calls this; the
+/// small constant-bounded binder range. Simple check never calls this; the
 /// selected value is recorded explicitly in the emitted certificate.
 pub fn forall_instantiation_candidate_values(
     quantified: &Proposition,
@@ -5028,10 +5028,10 @@ pub fn forall_instantiation_candidate_values(
     let variables = vec![**var];
     if let Some(ranges) = crate::kernel::reasoning::finite_forall_ranges(&variables, body)
         && let [range] = ranges.as_slice()
-        && let Ok(width) = usize::try_from(range.upper - range.lower + 1)
+        && let Some(width) = crate::kernel::reasoning::automatic_table_size(&ranges)
     {
         crate::instrumentation::record_deterministic_work(width);
-        for value in range.lower..=range.upper {
+        for value in range.values() {
             candidates.insert(range.constant(value).into());
         }
     }

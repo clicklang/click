@@ -136,6 +136,7 @@ pub(crate) use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
 pub(crate) mod reasoning;
+pub(crate) use reasoning::order_reasoning::automatic_enumeration_fits;
 #[cfg(test)]
 pub(crate) use reasoning::variable_collection::count_cells_collected;
 pub(crate) mod resource_tracker;

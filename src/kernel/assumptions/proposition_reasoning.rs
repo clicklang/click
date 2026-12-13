@@ -254,7 +254,7 @@ fn canonical_contradiction_condition(condition: &StoredConditionTerm) -> StoredC
 /// request nearest pairs first so wider spans can cite their neighbours.
 pub(crate) fn finite_forall_goal_instances(
     proposition: &Proposition,
-    nearest_pairs: bool,
+    automatic: bool,
 ) -> Option<impl Iterator<Item = (Vec<i64>, Proposition)> + '_> {
     let mut variables = Vec::new();
     let body = collect_forall_chain(proposition, &mut variables);
@@ -263,63 +263,44 @@ pub(crate) fn finite_forall_goal_instances(
     }
     let ranges =
         crate::kernel::reasoning::finite_forall_ranges_allowing_empty(&variables, body, true)?;
-    let empty = ranges.iter().any(|range| range.lower > range.upper);
-    let values: Box<dyn Iterator<Item = Vec<i64>>> = if nearest_pairs && ranges.len() == 2 && !empty
-    {
-        let (a, b) = (i128::from(ranges[0].lower), i128::from(ranges[0].upper));
-        let (c, d) = (i128::from(ranges[1].lower), i128::from(ranges[1].upper));
-        let minimum = 0.max(a - d).max(c - b);
-        let maximum = (a - d).abs().max((b - c).abs());
-        Box::new((minimum..=maximum).flat_map(move |span| {
-            // Each orientation contributes one interval of first indices.
-            // Merge their union to visit (distance, first, second) in order
-            // without walking the gap between disjoint intervals.
-            let mut intervals = [
-                (a.max(c - span), b.min(d - span)),
-                (a.max(c + span), b.min(d + span)),
-            ];
-            intervals.sort_unstable();
-            let [(mut low, mut high), (mut next_low, mut next_high)] = intervals;
-            if low > high {
-                (low, high) = (next_low, next_high);
-                (next_low, next_high) = (1, 0);
-            } else if next_low <= next_high && next_low <= high + 1 {
-                high = high.max(next_high);
-                (next_low, next_high) = (1, 0);
+    if automatic {
+        crate::kernel::reasoning::automatic_table_size(&ranges)?;
+    }
+    let bounds = ranges.clone();
+    let mut positions = vec![0; bounds.len()];
+    let mut current = bounds
+        .iter()
+        .map(|range| range.intervals.first().map(|r| r.0))
+        .collect::<Option<Vec<_>>>();
+    let ordered = std::iter::from_fn(move || {
+        let result = current.as_ref()?.clone();
+        let values = current.as_mut().expect("a live cursor");
+        for index in (0..values.len()).rev() {
+            let spans = &bounds[index].intervals;
+            let pos = &mut positions[index];
+            if values[index] < spans[*pos].1 {
+                values[index] += 1;
+                return Some(result);
             }
-            (low..=high)
-                .chain(next_low..=next_high)
-                .flat_map(move |first| {
-                    [first - span, first + span]
-                        .into_iter()
-                        .enumerate()
-                        .filter(move |(orientation, second)| {
-                            c <= *second && *second <= d && (span != 0 || *orientation == 0)
-                        })
-                        .map(move |(_, second)| vec![first as i64, second as i64])
-                })
-        }))
+            *pos += 1;
+            if let Some(&(lo, _)) = spans.get(*pos) {
+                values[index] = lo;
+                return Some(result);
+            }
+            *pos = 0;
+            values[index] = spans[0].0;
+        }
+        current = None;
+        Some(result)
+    });
+    // Only small automatic tables need dependency order. Sort their actual
+    // pairs, so even a billion-wide gap costs no distance scan.
+    let values: Box<dyn Iterator<Item = Vec<i64>>> = if automatic && ranges.len() == 2 {
+        let mut pairs = ordered.collect::<Vec<_>>();
+        pairs.sort_unstable_by_key(|v| (v[0].abs_diff(v[1]), v[0], v[1]));
+        Box::new(pairs.into_iter())
     } else {
-        let mut current =
-            (!empty).then(|| ranges.iter().map(|range| range.lower).collect::<Vec<_>>());
-        let bounds = ranges.clone();
-        Box::new(std::iter::from_fn(move || {
-            let result = current.as_ref()?.clone();
-            let values = current.as_mut().expect("a live cursor");
-            let mut advanced = false;
-            for index in (0..values.len()).rev() {
-                if values[index] < bounds[index].upper {
-                    values[index] += 1;
-                    advanced = true;
-                    break;
-                }
-                values[index] = bounds[index].lower;
-            }
-            if !advanced {
-                current = None;
-            }
-            Some(result)
-        }))
+        Box::new(ordered)
     };
     Some(values.map(move |values| {
         crate::instrumentation::record_deterministic_work(1);
@@ -3201,9 +3182,10 @@ impl PureFactContext {
                         .forall_instantiations_for_condition_view(proposition, condition)
                         .iter()
                         .any(|body| self.proposition_proves_condition(body, condition, value))
-                    || self
-                        .finite_forall_instantiations(proposition)
-                        .any(|body| self.proposition_proves_condition(&body, condition, value))
+                    || (crate::kernel::automatic_enumeration_fits(proposition)
+                        && self
+                            .finite_forall_instantiations(proposition)
+                            .any(|body| self.proposition_proves_condition(&body, condition, value)))
             }
             _ => false,
         }

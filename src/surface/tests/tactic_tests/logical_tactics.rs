@@ -2548,6 +2548,20 @@ fn enumerate_closes_a_constant_bounded_universal_goal() {
 }
 
 #[test]
+fn close_uses_a_symbolic_proof_for_a_large_finite_universal() {
+    let source = "theorem large() {
+        ensures forall (k: int32) { 0 <= k and k < 1000000 implies k >= 0 } by close();
+    }";
+    let position =
+        crate::surface::expansion::position_at_offset(source, source.find("close();").unwrap());
+    let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
+        .expect("large ranges leave room for symbolic introduction");
+    assert!(!expanded.contains("enumerate()"), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
+        .expect("the symbolic proof cold-replays");
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_16")]
 fn enumerate_requires_each_in_range_instance_as_an_available_fact() {
     let c_source = r#"
