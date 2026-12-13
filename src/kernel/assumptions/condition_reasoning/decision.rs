@@ -742,15 +742,10 @@ impl PureFactContext {
         }
         // The remaining rules still need native operands. Read them only
         // after the retained rules have had a chance to decide the predicate.
-        let held = operands.map(held_predicate_operand);
-        if let Some(value) = self.known_machine_comparison_value(
-            view,
-            format,
-            relation,
-            predicate_operand_views(operands, &held),
-        ) {
+        if let Some(value) = self.known_machine_comparison_value(view, format, relation, operands) {
             return Some(value);
         }
+        let held = operands.map(held_predicate_operand);
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -1497,13 +1492,7 @@ impl PureFactContext {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
             }
-            let held = operands.map(held_predicate_operand);
-            return self.known_machine_comparison_value(
-                view,
-                format,
-                relation,
-                predicate_operand_views(operands, &held),
-            );
+            return self.known_machine_comparison_value(view, format, relation, operands);
         }
         // Float predicates have exact fact keys. Neither the machine observation
         // index nor the equality graph supplies additional float comparisons.
