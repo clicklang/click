@@ -2068,9 +2068,14 @@ mod tests {
     fn int64_constant_division_and_remainder_are_partial_without_panicking() {
         use crate::kernel::MachineBinaryOp;
         let fold = |op, n: i64, d: i64| {
-            KernelTerm::literal_machine_binary(MachineIntegerType::Int64, op, &word64(n), &word64(d))
-                .and_then(|term| MachineOperandView::Shared(&term).written_literal_bits())
-                .map(|(_, bits)| bits as u64 as i64)
+            KernelTerm::literal_machine_binary(
+                MachineIntegerType::Int64,
+                op,
+                &word64(n),
+                &word64(d),
+            )
+            .and_then(|term| MachineOperandView::Shared(&term).written_literal_bits())
+            .map(|(_, bits)| bits as u64 as i64)
         };
         for (n, d, quotient, remainder) in [
             (7, 3, Some(2), Some(1)),

@@ -14179,7 +14179,9 @@ mod integer_observation_tests {
             );
         }
         assert_eq!(
-            PureFactContext::new().signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Old(&word(1879))),
+            PureFactContext::new().signed_interval_past_exclusions_view(
+                crate::kernel::MachineOperandView::Old(&word(1879))
+            ),
             Some((i64::from(i32::MIN), i64::from(i32::MAX)))
         );
     }

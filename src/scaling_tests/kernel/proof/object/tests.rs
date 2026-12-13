@@ -1754,11 +1754,17 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
             context
                 .clone()
                 .assume_proposition(written)
-                .indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&payload), false)
+                .indexed_constant_interval_view(
+                    crate::kernel::MachineOperandView::Old(&payload),
+                    false,
+                )
         });
         assert_eq!(interval, Some((i64::from(i32::MIN), 8)));
         assert_eq!(
-            context.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&payload), false),
+            context.indexed_constant_interval_view(
+                crate::kernel::MachineOperandView::Old(&payload),
+                false
+            ),
             Some((i64::from(i32::MIN), 99))
         );
         let facts = PureFactStore::from_ordered(&premises);

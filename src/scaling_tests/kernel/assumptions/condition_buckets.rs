@@ -49,9 +49,15 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     let interval = if unsigned {
-                        facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&var(0)), true)
+                        facts.indexed_constant_interval_view(
+                            crate::kernel::MachineOperandView::Old(&var(0)),
+                            true,
+                        )
                     } else {
-                        facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&var(0)), false)
+                        facts.indexed_constant_interval_view(
+                            crate::kernel::MachineOperandView::Old(&var(0)),
+                            false,
+                        )
                     };
                     assert_eq!(interval, Some((0, 100)));
                 }
@@ -75,13 +81,25 @@ fn direct_order_extrema_preserve_truth_formats_and_branch_isolation() {
     let parent = PureFactContext::new()
         .assume_condition_field(upper.clone(), false)
         .assume_condition_field(lower, false);
-    assert_eq!(parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false), Some((10, 99)));
+    assert_eq!(
+        parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
+        Some((10, 99))
+    );
     assert!(parent.has_exact_strict_upper_bound(&x));
-    assert_eq!(parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), true), None);
+    assert_eq!(
+        parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), true),
+        None
+    );
     let tighter = StoredConditionTerm::signed_less_equal(x.clone(), 80u32.into());
     let child = parent.clone().assume_condition_field(tighter.clone(), true);
-    assert_eq!(child.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false), Some((10, 80)));
-    assert_eq!(parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false), Some((10, 99)));
+    assert_eq!(
+        child.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
+        Some((10, 80))
+    );
+    assert_eq!(
+        parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
+        Some((10, 99))
+    );
 }
 
 #[test]
@@ -101,7 +119,10 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
             crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
-                        facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
+                        facts.indexed_constant_interval_view(
+                            crate::kernel::MachineOperandView::Old(&x),
+                            false
+                        ),
                         Some((i64::from(i32::MIN), 100))
                     );
                     assert!(facts.has_exact_strict_upper_bound(&x));
@@ -217,7 +238,10 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 assert_eq!(facts.signed_constant_known_equal(&var(0)), Some(7));
-                assert_eq!(facts.signed_interval_view(crate::kernel::MachineOperandView::Old(&var(0))), Some((7, 7)));
+                assert_eq!(
+                    facts.signed_interval_view(crate::kernel::MachineOperandView::Old(&var(0))),
+                    Some((7, 7))
+                );
                 assert!(
                     facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
                         &var(0),
@@ -268,7 +292,9 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
             for _ in 0..4 {
                 assert!(facts.range_facts_force_equal(&x, &size.into()));
                 assert_eq!(
-                    facts.signed_interval_past_exclusions_view(crate::kernel::MachineOperandView::Old(&x)),
+                    facts.signed_interval_past_exclusions_view(
+                        crate::kernel::MachineOperandView::Old(&x)
+                    ),
                     Some((i64::from(size), i64::from(size)))
                 );
             }

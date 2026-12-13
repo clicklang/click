@@ -290,7 +290,12 @@ impl ResourceContext {
             let bound = |term: &OldMachineTerm| {
                 term.as_const()
                     .map(|n| (i64::from(n as i32), i64::from(n as i32)))
-                    .or_else(|| assumptions.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(term), false))
+                    .or_else(|| {
+                        assumptions.indexed_constant_interval_view(
+                            crate::kernel::MachineOperandView::Old(term),
+                            false,
+                        )
+                    })
             };
             let at = |value: i64| {
                 coordinate.checked_add(&AffineOffset::constant(
@@ -343,11 +348,22 @@ fn enclosing_bounds(range: &MemoryRange, facts: &PureFactContext) -> Option<(i12
     let lower = start
         .as_const()
         .map(|value| i64::from(value as i32))
-        .or_else(|| facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(start), false).map(|(lo, _)| lo))?;
+        .or_else(|| {
+            facts
+                .indexed_constant_interval_view(
+                    crate::kernel::MachineOperandView::Old(start),
+                    false,
+                )
+                .map(|(lo, _)| lo)
+        })?;
     let upper = end
         .as_const()
         .map(|value| i64::from(value as i32))
-        .or_else(|| facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(end), false).map(|(_, hi)| hi))?;
+        .or_else(|| {
+            facts
+                .indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(end), false)
+                .map(|(_, hi)| hi)
+        })?;
     (lower <= upper).then_some((
         i128::from(lower) * i128::from(range.element_width()),
         i128::from(upper) * i128::from(range.element_width()),
@@ -408,7 +424,12 @@ fn checked_pair(
         let bound = |term: &OldMachineTerm| {
             term.as_const()
                 .map(|value| (i64::from(value as i32), i64::from(value as i32)))
-                .or_else(|| facts.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(term), false))
+                .or_else(|| {
+                    facts.indexed_constant_interval_view(
+                        crate::kernel::MachineOperandView::Old(term),
+                        false,
+                    )
+                })
         };
         matches!((bound(a), bound(b)), (Some((_, upper)), Some((lower, _))) if upper < lower)
     };
