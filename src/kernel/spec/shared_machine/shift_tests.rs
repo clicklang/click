@@ -13,13 +13,11 @@ const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::UInt64,
 ];
 const OPS: [MachineBinaryOp; 2] = [MachineBinaryOp::ShiftLeft, MachineBinaryOp::ShiftRight];
-fn input(format: MachineIntegerType, value: &OldMachineTerm, shared: bool) -> SpecValue {
+fn input(format: MachineIntegerType, value: &KernelTerm, shared: bool) -> SpecValue {
     if shared {
-        KernelTerm::retained_machine_operand(format, MachineOperandView::Old(value)).into()
+        value.with_machine_observation_type(format).into()
     } else {
-        format
-            .value_from_term(value.clone())
-            .expect("written test value")
+        value_of(format, value.clone())
             .into()
     }
 }
@@ -88,29 +86,23 @@ fn check_shift_parity(rust: bool) {
     for a in FORMATS {
         for b in FORMATS {
             let mut counts = vec![
-                OldMachineTerm::var(Variable(995471)),
-                OldMachineTerm::opaque_conversion(
-                    "shift_count",
-                    OldMachineTerm::var(Variable(995472)),
-                ),
+                roots::int32_var(Variable(995471)),
+                opaque(b, "shift_count", Variable(995472)),
             ];
             for n in [-1i64, 0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 1 << 32] {
                 if let Some(word) =
-                    crate::kernel::machine_integer::range::constant_word(b, &n.into())
+                    constant_word(b, &n.into())
                 {
                     counts.push(word);
                 }
             }
             let (low, high) = a.format().bounds();
             let mut operands = vec![
-                OldMachineTerm::var(Variable(995473)),
-                OldMachineTerm::opaque_conversion(
-                    "shift_value",
-                    OldMachineTerm::var(Variable(995474)),
-                ),
+                roots::int32_var(Variable(995473)),
+                opaque(a, "shift_value", Variable(995474)),
             ];
             for n in [low, high, 0.into(), 1.into()] {
-                operands.push(crate::kernel::machine_integer::range::constant_word(a, &n).unwrap());
+                operands.push(constant_word(a, &n).unwrap());
             }
             for op in OPS {
                 for left in &operands {
@@ -118,9 +110,8 @@ fn check_shift_parity(rust: bool) {
                         let mut expected = if rust {
                             crate::kernel::eval::apply_spec_rust_shift(
                                 op,
-                                &a.value_from_term(left.clone()).expect("written test value"),
-                                &b.value_from_term(right.clone())
-                                    .expect("written test value"),
+                                &value_of(a, left.clone()),
+                                &value_of(b, right.clone()),
                                 &ExecutionFacts::default(),
                                 &[],
                             )
@@ -128,9 +119,8 @@ fn check_shift_parity(rust: bool) {
                             crate::kernel::eval::apply_spec_machine_arithmetic(
                                 op,
                                 SpecDivision::Total,
-                                &a.value_from_term(left.clone()).expect("written test value"),
-                                &b.value_from_term(right.clone())
-                                    .expect("written test value"),
+                                &value_of(a, left.clone()),
+                                &value_of(b, right.clone()),
                                 &ExecutionFacts::default(),
                                 &[],
                             )
@@ -235,9 +225,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     for format in FORMATS {
         for op in OPS {
             let leaf = SpecExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(995490)))
-                    .expect("written test value"),
+                value_of(format, roots::int32_var(Variable(995490))),
             );
             let count = || {
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
@@ -267,9 +255,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             assert!(matches!(paths[0].value, SpecValue::Shared(_)));
             assert_eq!(paths[0].value.program_type(), format.program_type());
             assert_eq!(native_results(paths), evaluate(&expression, true));
-            let value = format
-                .value_from_term(OldMachineTerm::var(Variable(995491)))
-                .expect("written test value")
+            let value = value_of(format, roots::int32_var(Variable(995491)))
                 .into();
             let count = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(u64::from(
                 format.format().bits(),
@@ -306,8 +292,8 @@ fn a_narrow_rust_left_shift_is_the_native_shift_the_frontend_builds() {
         MachineIntegerType::Int16,
     ] {
         for count_format in [MachineIntegerType::UInt32, MachineIntegerType::Int32] {
-            let value = input(format, &OldMachineTerm::var(Variable(995495)), true);
-            let count = input(count_format, &OldMachineTerm::var(Variable(995496)), true);
+            let value = input(format, &roots::int32_var(Variable(995495)), true);
+            let count = input(count_format, &roots::int32_var(Variable(995496)), true);
             let surface = shifts::rust(MachineBinaryOp::ShiftLeft, &value, &count).unwrap();
             let program =
                 narrow::execution_shift_left(format, &value, &count).expect("native narrow shift");
@@ -407,21 +393,25 @@ fn shifts_keep_the_literal_count_root_when_its_width_has_no_word_evaluation() {
 fn signed_shift_discarding_high_bits_preserves_the_unfolded_operation() {
     use MachineIntegerType::{Int64, UInt32};
     let _session = VerificationSession::enter();
-    let left = KernelTerm::machine_word(Int64, 1 << 62);
-    let count = KernelTerm::machine_word(UInt32, 2);
-    let result = logical_binary(Int64, MachineBinaryOp::ShiftLeft, left, count);
+    let left_literal = || KernelTerm::machine_word(Int64, 1 << 62);
+    let count_literal = || KernelTerm::machine_word(UInt32, 2);
+    let result =
+        logical_binary(Int64, MachineBinaryOp::ShiftLeft, left_literal(), count_literal());
     assert!(matches!(
         result.node(),
         KernelTermNode::MachineBinary { .. }
     ));
     assert_eq!(MachineOperandView::Shared(&result).int64_constant(), None);
-    let native = OldMachineTerm::int64_shift_left(
-        OldMachineTerm::int64_constant(1 << 62),
-        OldMachineTerm::uint32_constant(2),
+    // The written constructor kept this overflowing literal shift as its
+    // operator node, as the logical one does.
+    assert_eq!(
+        result,
+        KernelTerm::machine_binary_folded(
+            Int64,
+            MachineBinaryOp::ShiftLeft,
+            [MachineOperandView::Shared(&left_literal()), MachineOperandView::Shared(&count_literal())],
+        )
     );
-    assert!(matches!(native, OldMachineTerm::RetainedBinary { .. }));
-    assert_eq!(native.int64_as_const(), None);
-    assert_eq!(KernelTermExport::machine(&result).unwrap(), native);
 }
 
 #[test]

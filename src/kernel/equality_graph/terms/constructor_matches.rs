@@ -11,8 +11,8 @@
 use super::TermClasses;
 use crate::kernel::equality_graph::AlgebraicOperand;
 use crate::kernel::{
-    AlgebraicTerm, AlgebraicTermNode, CarrierWidth as W, KernelTerm, KernelTermExport,
-    KernelTermImport, KernelTermNode, StoredAlgebraicTerm,
+    AlgebraicTermNode, CarrierWidth as W, KernelTerm, KernelTermExport, KernelTermNode,
+    StoredAlgebraicTerm,
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::sync::Arc;
@@ -194,9 +194,6 @@ fn taken_arm(term: &KernelTerm, witness: &StoredAlgebraicTerm) -> Option<KernelT
         return None;
     };
     let mut matched = matched.clone();
-    matched.arguments[0] = match witness.root() {
-        Some(root) => root.clone(),
-        None => KernelTermImport::default().algebraic(witness.old_form()),
-    };
+    matched.arguments[0] = witness.kernel_operand();
     crate::kernel::proof::term_rewrite::TermRewrite::reduce_constructor_match(&matched)
 }

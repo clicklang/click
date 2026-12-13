@@ -86,7 +86,7 @@ The review question for any change is: does this re-validate something the
 same session produced? If so, restructure it so the producing operation is the
 only one. Existing produce-then-check code is a defect, tracked in
 [`roadmap/scaling.md`](https://github.com/clicklang/click/blob/master/roadmap/scaling.md)
-cause 4.
+and the evidence lifecycle entry below.
 
 ### Ownership construction and raw admission
 
@@ -518,11 +518,16 @@ charged to visible semantic output rather than hidden ambient state:
   kernel extends a `CheckedPathContext` at each recorded transition by its
   context's projection diff, admitted case facts, and retained effects, and
   records it when a statement completes; kernel facts name their states,
-  so earlier facts hold at the path's end. A dropped or changed fact, a
-  changed reasoning policy or resource composition (a join, `branch
-  ensuring`, a heap operation, a call), or a diff larger than the case facts
-  and effects a restart would fold restarts it, and the restart defers that
-  fold until as many transitions have recorded since or the path completes.
+  so earlier facts hold at the path's end. A verified loop can prefer
+  symbolic external loads and defer checks of conditions and memory reads
+  that need more than an exact fact. A prepared step can retain obligations
+  for the driver. The kernel keeps the checked prefix and installs the next
+  policy before admitting new facts
+  (`returns_after_loops_reuse_the_checked_path`).
+  A dropped or changed fact, another policy change, a changed resource
+  composition, or a diff larger than the case facts and effects to fold
+  restarts the context. The restart defers that fold until as many
+  transitions have recorded since or the path completes.
   The surface `EffectLeaf` holds each statement's facts with the path's
   effects, extended through `PureFactStore::introduced_since_within` up to the
   effects a rebuild refolds. Retained-trace walks visit each shared node once;
@@ -576,6 +581,14 @@ grows both same-base separation facts and aliases at 4, 16, 64, and 256
 entries. Establishing a missing symbolic separation uses ordinary tactics.
 The legacy interval and alias write guard remains test-only.
 
+Open traces maintain ordered projections for public premises and memory
+effects. A fact can belong to both. Each append preserves the original
+fact object and occurrence order, and a return shares both projections
+and their membership indexes. Edits and context blocks use the ordinary
+filter when a projection is unavailable.
+`early_return_publication_does_not_read_the_shared_prefix` checks four
+forks at 4, 16, 64 and 256 facts and effects apiece.
+
 The following are known violations of the fast-part rule (see also the
 [operation audit ledger](#operation-audit-ledger)).
 Their mechanisms are described here; their cost is not accepted.
@@ -584,9 +597,8 @@ Their mechanisms are described here; their cost is not accepted.
   128-return expansion executes 3.12 billion instructions and the 64-return
   one 1.43 billion (2.2x; 5.85 and 2.07 billion, 2.8x, before the sharing
   above). The rest is per-path or per-step work over the prefix: each step
-  still lists every case fact of its path, each return filters its path's
-  whole fact and effect history into the candidate's public and memory
-  streams, each terminal join visits every path of its arms to record its
+  still lists every case fact of its path, each terminal join visits
+  every path of its arms to record its
   route decision, and completion walks each path's trace from entry. The
   post-execution `have` closers of the claim expansion grow
   `post-execution claim tactics` 2.6x per doubling: each path imports all of
@@ -871,6 +883,14 @@ After checking each `int32` addition's overflow guard, execution combines a
 trailing constant offset with the next constant when the sum fits, so a chain
 of increments stays shallow and later overflow decisions do not walk every
 earlier increment (`signed_increment_overflow_checks_stay_flat_per_assignment`).
+
+A left-associated sum of exact `int32` loads keeps its written operands.
+On a single path, each load's certified equality to a literal can establish
+the next sum's value and definedness by checked addition. The evaluator
+carries the admitted prefix into the next operand. It retains the ordinary
+overflow split when the addition fails and keeps written obligations on
+the written proof path (`summing_exact_alias_reads_tracks_the_number_of_terms`,
+`alias_sum_checks_the_result_and_the_final_overflow`).
 
 The graph decides difference constraints only. Non-linear arithmetic,
 relations between sums of variables, and an overflow bound resting on a guard
@@ -1160,6 +1180,13 @@ argument-direct bodies. Controls: `repeated_writing_calls_ignore_unrelated_folde
 `call_frame_preparation_must_not_open_unrelated_composites`. Resource-family
 selection and selected-address composite candidates remain.
 
+A framed call writing through symbolic pointers can select concrete
+cells from the same pointer-reachable projection as a store. Private
+scalar slots stay out of that selection. Explicit aliases and direct
+writes retain the full candidate rule
+(`releasing_one_box_ignores_private_pointer_slots`,
+`call_havoc_private_slot_selection_matches_full_invalidation`).
+
 **Statement exit.** Result publication has a test-build discovery guard;
 condition fact transport is registered as discovery. Cell-map and effect
 queries, ownership validation and composite framing during preparation still
@@ -1175,7 +1202,11 @@ checks naming consistency independently of these cost measurements.
 `interface_abstraction_work_scales_with_unrelated_locals_and_memory` allows 3x
 work per doubling of stable state: a loose check, not ambient independence.
 `abstract_execution_state_for_interface_join_across` already uses persistent
-differences for parts of the join. Writing loop heads reuse the cache's
+differences for parts of the join. An interface branch records its
+checked successor on the common trace. Each following split reads the
+difference from that context
+(`sequential_branch_work_ignores_previous_interfaces`).
+Writing loop heads reuse the cache's
 pointer-reachable projection and skip private scalar slots
 (`loop_head_havoc_ignores_private_scalar_slots`). Loop exit reconciliation
 selects changes from persistent differences
@@ -1187,9 +1218,10 @@ measured.
 **E1 and Q1, evidence lifecycle and binders (coverage gap).** Count executor
 invocations and producer/result comparisons through complete explicit steps,
 rewrites, joins and final publication, including uncharged work; reuse
-checked producer results rather than adding a checker. Step and fold
-preparation do not re-execute
-(`prepared_call_obligations_execute_once_as_contract_and_context_grow`).
+checked producer results rather than adding a checker. Direct calls with value
+arguments and no active memory borrows prepare once in
+`prepared_call_obligations_execute_once_as_contract_and_context_grow`.
+Measure calls with argument definedness or borrow bounds separately.
 `freshen_integer_forall_body` still collects body variables and substitutes
 on a binder collision; nested `Integer` introduction needs a complete curve
 with and without collisions. `named_unfold_constructs_the_selected_arm_once`

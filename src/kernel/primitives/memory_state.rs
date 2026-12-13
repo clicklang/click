@@ -1139,6 +1139,71 @@ mod call_havoc_local_retention_tests {
     }
 
     #[test]
+    fn call_havoc_private_slot_selection_matches_full_invalidation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let registries = capture_block_registries();
+        set_never_address_taken_locals(BTreeSet::from(["private".into()]));
+        let value = crate::kernel::test_terms::int32_literal_value(41);
+        let state = ExecutionState::new()
+            .with_local("private", value.clone())
+            .with_local("exposed", value.clone());
+        let private = state.locals.slot("private").unwrap().clone();
+        let exposed = state.locals.slot("exposed").unwrap().clone();
+        let before = SymbolicMemory::new()
+            .with_block(private.base.clone(), 4)
+            .store(private.clone(), value.clone())
+            .with_block(exposed.base.clone(), 4)
+            .store(exposed.clone(), value.clone());
+        let pointer = Address::symbolic(Variable(944_031));
+        let ranges = [MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into())];
+        for alias in [None, Some(&exposed), Some(&private)] {
+            // A later source bundle can take the address of a previously
+            // private slot. Its address can then occur in a real alias.
+            if alias == Some(&private) {
+                assert!(withdraw_never_address_taken_locals(&BTreeSet::from([
+                    "private".into()
+                ])));
+            }
+            let mut facts = PureFactContext::new();
+            if let Some(target) = alias {
+                facts = facts.assume_proposition(Proposition::condition_is(
+                    StoredConditionTerm::address_equal(&pointer, target),
+                    true,
+                ));
+            }
+            assert_eq!(call_only_through_pointers(&ranges, &facts), alias.is_none());
+            // With no frame the original selector visits every candidate.
+            // The empty frame below must yield exactly the same observations.
+            let full =
+                before
+                    .clone()
+                    .with_call_memory_havoc(Variable(944_032), &ranges, &facts, None);
+            let kept = CallKeptOwnership::new(
+                ResourceContext::new(),
+                CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                &facts,
+            );
+            let after = before.clone().with_call_memory_havoc(
+                Variable(944_032),
+                &ranges,
+                &facts,
+                Some(&kept),
+            );
+            assert!(after.matches_call_memory_havoc_result(&before, &ranges, &facts, Some(&kept)));
+            for slot in [&private, &exposed] {
+                assert_eq!(after.known_value(slot), full.known_value(slot));
+            }
+            if let Some(target) = alias {
+                assert_eq!(after.known_value(target), None);
+            } else {
+                assert_eq!(after.known_value(&private), Some(value.clone()));
+                assert_eq!(after.known_value(&exposed), None);
+            }
+        }
+        restore_block_registries(&registries);
+    }
+
+    #[test]
     fn call_havoc_drops_local_cell_when_write_range_is_assumed_equal_to_it() {
         let local = Address::new(
             AddressBase::Concrete("local:t".to_string()),
@@ -3618,6 +3683,21 @@ impl MemoryBlock {
 /// and the checker both visit these alone.
 fn call_havoc_candidates(mutable_ranges: &[MemoryRange]) -> AliasCandidates {
     AliasCandidates::of_blocks(mutable_ranges.iter().map(|range| &range.base().base))
+}
+
+/// Like a store through a pointer value, a write through a symbolic
+/// parameter cannot reach a scalar whose address the program never takes.
+/// This is the same exclusion as `AddressBase::proven_distinct`. Keep
+/// the full selection for an explicitly aliased base or a direct object.
+fn call_only_through_pointers(ranges: &[MemoryRange], assumptions: &PureFactContext) -> bool {
+    !ranges.is_empty()
+        && ranges.iter().all(|range| {
+            matches!(range.base().base, AddressBase::Symbolic(_))
+                && assumptions
+                    .exact_pointer_aliases(range.base())
+                    .next()
+                    .is_none()
+        })
 }
 
 /// The physical bounds of one exact local byte write. These offsets stay
@@ -6576,6 +6656,7 @@ impl SymbolicMemory {
             kept.map(|kept| &kept.residual),
             &candidates,
             &cells_kept,
+            preserve_local_slots && call_only_through_pointers(mutable_ranges, assumptions),
         );
         let scope = match selected.as_ref() {
             Some(selected) => ForgetScope::Ordered {
@@ -6910,6 +6991,7 @@ impl SymbolicMemory {
             kept.map(|kept| &kept.residual),
             &candidates,
             &cells_kept,
+            call_only_through_pointers(mutable_ranges, assumptions),
         );
         let entries = before.cells.candidate_cell_widths(
             &candidates,
