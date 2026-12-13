@@ -3227,11 +3227,15 @@ fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> Kerne
                 .float_to_machine(carrier, call)
                 .expect("numeric float conversion to a machine word")
         }
-        // TODO(M5-delete): X — an opaque word call and float arithmetic keep
-        // their written payload until PureFunctionApplication and
-        // FloatArithmetic leave OldMachineTerm.
-        word @ (OldMachineTerm::PureFunctionApplication { .. }
-        | OldMachineTerm::FloatArithmetic(_)) => {
+        // An opaque word call is its written call root, which the equality
+        // graph identifies with a fact over the same written call, whatever
+        // its arguments' formats.
+        word @ OldMachineTerm::PureFunctionApplication { .. } => {
+            KernelTerm::owned_written_machine_operand(carrier, word)
+        }
+        // TODO(M5-delete): X — float arithmetic keeps its written payload
+        // until FloatArithmetic leaves OldMachineTerm.
+        word @ OldMachineTerm::FloatArithmetic(_) => {
             KernelTerm::owned_written_machine_operand(carrier, word)
         }
     };

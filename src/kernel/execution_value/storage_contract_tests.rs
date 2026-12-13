@@ -3054,3 +3054,39 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
         }
     }
 }
+
+/// A fact about a written word call applies to the stored call.
+#[test]
+fn a_fact_about_a_written_word_call_applies_to_the_stored_call() {
+    use crate::kernel::equality_graph::EqualityGraph;
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let sized = KernelTerm::machine_word(MachineIntegerType::UInt32, 5)
+        .with_machine_observation_type(format)
+        .retained_machine_leaf()
+        .expect("literal leaf");
+    let unsized_argument = OldMachineTerm::var(Variable(997_811));
+    let seven = KernelTerm::machine_word(format, 7);
+    for argument in [sized, unsized_argument] {
+        let call = OldMachineTerm::PureFunctionApplication {
+            name: "opaque_word".into(),
+            arguments: vec![argument],
+        };
+        let stored = RetainedProgramValue::from_machine_word(format, call.clone());
+        let root = stored.producer_root().expect("stored word call").clone();
+        // The fact names the written call; the query names the stored root.
+        let mut graph = EqualityGraph::default();
+        graph.add_uint64_equality(
+            MachineOperandView::Old(&call),
+            MachineOperandView::Shared(&seven),
+        );
+        assert!(
+            graph.are_uint64_equal(
+                MachineOperandView::Shared(&root),
+                MachineOperandView::Shared(&seven)
+            ),
+            "{call:?}"
+        );
+    }
+}
