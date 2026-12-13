@@ -364,8 +364,8 @@ mod memory_condition_match_tests {
             format,
             relation,
             [
-                &OldMachineTerm::var(Variable(left)),
-                &OldMachineTerm::var(Variable(right)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(left))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(right))),
             ],
         )
     }

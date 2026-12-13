@@ -24,8 +24,8 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [
-                    word,
-                    &OldMachineTerm::written_binary(
+                    crate::kernel::MachineOperandView::Old(word),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,
                         address.clone(),
@@ -35,7 +35,7 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                             word.clone(),
                             OldMachineTerm::uint64_constant(1),
                         ),
-                    ),
+                    )),
                 ],
             ),
             true,
@@ -45,7 +45,10 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&copied, &word],
+            [
+                crate::kernel::MachineOperandView::Old(&copied),
+                crate::kernel::MachineOperandView::Old(&word),
+            ],
         ),
         true,
     );
@@ -79,8 +82,12 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(720_000 + index)),
-                        &OldMachineTerm::uint64_constant(index),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            720_000 + index,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            index,
+                        )),
                     ],
                 ),
                 true,
@@ -120,8 +127,8 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [
-                    word,
-                    &OldMachineTerm::written_binary(
+                    crate::kernel::MachineOperandView::Old(word),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,
                         address.clone(),
@@ -131,7 +138,7 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
                             word.clone(),
                             OldMachineTerm::uint64_constant(1),
                         ),
-                    ),
+                    )),
                 ],
             ),
             true,
@@ -144,7 +151,10 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&copied, &word],
+                [
+                    crate::kernel::MachineOperandView::Old(&copied),
+                    crate::kernel::MachineOperandView::Old(&word),
+                ],
             ),
             true,
         ));
@@ -187,15 +197,19 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::ClickFunctionApplication {
-                        name: "parent_is".into(),
-                        arguments: vec![PureFunctionArgument::Value(ProgramValue::typed_pointer(
-                            pointer.clone(),
-                            ProgramType::Int32Pointer,
-                        ))],
-                        declared: crate::kernel::DeclaredResultType::int32(),
-                    },
-                    &OldMachineTerm::constant(value),
+                    crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::ClickFunctionApplication {
+                            name: "parent_is".into(),
+                            arguments: vec![PureFunctionArgument::Value(
+                                ProgramValue::typed_pointer(
+                                    pointer.clone(),
+                                    ProgramType::Int32Pointer,
+                                ),
+                            )],
+                            declared: crate::kernel::DeclaredResultType::int32(),
+                        },
+                    ),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
                 ],
             ),
             true,

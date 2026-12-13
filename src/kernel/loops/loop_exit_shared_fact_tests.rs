@@ -8,8 +8,8 @@ fn fact(variable: u64, value: i64) -> Proposition {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(variable)),
-                &OldMachineTerm::constant(value as _),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(variable))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value as _)),
             ],
         ),
         true,

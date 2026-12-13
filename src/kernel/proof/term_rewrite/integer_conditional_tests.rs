@@ -14,8 +14,8 @@ fn is_zero(id: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::var(Variable(id)),
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(id))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     )
 }
@@ -40,12 +40,18 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&literal(0), &literal(0)],
+                [
+                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
+                ],
             ),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessThan,
-                [&literal(1), &literal(0)],
+                [
+                    crate::kernel::MachineOperandView::Old(&literal(1).as_ref()),
+                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
+                ],
             ),
             StoredConditionTerm::written_overflow(
                 format,

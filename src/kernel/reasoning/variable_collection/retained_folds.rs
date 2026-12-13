@@ -847,7 +847,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &0.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                ],
             )
         });
         let stored = native.each_ref().map(|field| {

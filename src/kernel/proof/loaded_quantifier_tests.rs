@@ -29,7 +29,10 @@ fn loaded_fact_of_format(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::LessThan,
-            [&left, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         )
     };
     let read = OldMachineTerm::read_named(
@@ -132,7 +135,10 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 relation,
-                [&changed_left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&changed_left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             truth,
         );

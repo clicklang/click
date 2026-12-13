@@ -406,7 +406,10 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
             condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&load, &u32_value],
+                [
+                    crate::kernel::MachineOperandView::Old(&load),
+                    crate::kernel::MachineOperandView::Old(&u32_value),
+                ],
             ),
             then_term: Box::new(load.clone()),
             else_term: Box::new(u32_value.clone()),
@@ -477,7 +480,12 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
                     condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&term, &OldMachineTerm::constant(depth as u32)]
+                        [
+                            crate::kernel::MachineOperandView::Old(&term),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                depth as u32
+                            ))
+                        ]
                     ),
                     then_term: Box::new(unresolved_canonicalization_test_load()),
                     else_term: Box::new(OldMachineTerm::constant(depth as u32 + 1)),

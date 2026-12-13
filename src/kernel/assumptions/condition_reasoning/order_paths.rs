@@ -3735,14 +3735,14 @@ mod annotated_alignment_premise_tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_bitwise_and(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
                     OldMachineTerm::object_pointer_address(
                         pointer.clone(),
                         Some(CAccessClass::Scalar(CScalarClass::Int)),
                     ),
                     OldMachineTerm::uint64_constant(7),
-                ),
-                &OldMachineTerm::uint64_constant(0),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         assert_eq!(

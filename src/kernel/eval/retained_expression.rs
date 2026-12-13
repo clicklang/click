@@ -6404,7 +6404,10 @@ mod tests {
         let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             relation,
-            [&value, &value],
+            [
+                crate::kernel::MachineOperandView::Old(&value),
+                crate::kernel::MachineOperandView::Old(&value),
+            ],
         );
         let word = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,

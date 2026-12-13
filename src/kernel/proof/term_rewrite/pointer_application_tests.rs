@@ -306,7 +306,10 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&fold, &observed],
+            [
+                crate::kernel::MachineOperandView::Old(&fold),
+                crate::kernel::MachineOperandView::Old(&observed),
+            ],
         ),
         true,
     );

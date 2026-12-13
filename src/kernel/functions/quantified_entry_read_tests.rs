@@ -115,7 +115,10 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                [&OldMachineTerm::constant(4), &OldMachineTerm::constant(0)]
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
+                ]
             ),
             true
         )));

@@ -5366,20 +5366,23 @@ mod annotated_alignment_conflict_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&masked_address, &zero]
+                [
+                    crate::kernel::MachineOperandView::Old(&masked_address),
+                    crate::kernel::MachineOperandView::Old(&zero)
+                ]
             ),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::uint64_bitwise_and(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
                         OldMachineTerm::object_pointer_address(
                             Address::symbolic(Variable(970_001)),
                             None,
                         ),
                         OldMachineTerm::uint64_constant(7),
-                    ),
-                    &zero
+                    )),
+                    crate::kernel::MachineOperandView::Old(&zero)
                 ]
             ),
         );
@@ -5391,7 +5394,10 @@ mod annotated_alignment_conflict_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&zero, &masked_address],
+                [
+                    crate::kernel::MachineOperandView::Old(&zero),
+                    crate::kernel::MachineOperandView::Old(&masked_address),
+                ],
             ),
             false,
         );

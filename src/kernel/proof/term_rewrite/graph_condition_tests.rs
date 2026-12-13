@@ -329,7 +329,10 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&a, &b],
+            [
+                crate::kernel::MachineOperandView::Old(&a),
+                crate::kernel::MachineOperandView::Old(&b),
+            ],
         ),
         crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::from_machine(MachineIntegerType::Int32, a)

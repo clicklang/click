@@ -414,12 +414,12 @@ mod tests {
                         format,
                         CompareRelation::LessThan,
                         [
-                            &OldMachineTerm::read_named(
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
                                 Box::new(pointer.clone()),
                                 LoadKind::Int32,
-                            ),
-                            &OldMachineTerm::constant(0),
+                            )),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                         ],
                     ),
                     then_term: IntegerTerm::constant_i64(1).into(),

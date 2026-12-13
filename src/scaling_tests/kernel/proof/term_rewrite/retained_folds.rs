@@ -382,8 +382,8 @@ fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                &OldMachineTerm::constant(u32::MAX),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             ],
         ),
         StoredConditionTerm::written_overflow(

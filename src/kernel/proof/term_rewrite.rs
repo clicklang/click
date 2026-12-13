@@ -11676,7 +11676,10 @@ mod tests {
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::var(variable), &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         );
         let conditions = ConditionFacts::default().with_inserted(condition.clone(), true);
         let input = OldMachineTerm::RangeFold {
@@ -12131,7 +12134,12 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&variable, &OldMachineTerm::uint64_constant(i32::MAX as u64)],
+                [
+                    crate::kernel::MachineOperandView::Old(&variable),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                        i32::MAX as u64,
+                    )),
+                ],
             ),
             true,
         );
@@ -12388,8 +12396,10 @@ mod tests {
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::var(Variable(20_000 + index)),
-                            &OldMachineTerm::constant(0),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                                20_000 + index,
+                            ))),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                         ],
                     ),
                     then_term: Box::new(fanout),
@@ -12400,12 +12410,14 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &crate::kernel::OldMachineTerm::read_named(
-                        crate::kernel::ProgramPoint::of_memory(&memory),
-                        pointer.clone(),
-                        crate::kernel::LoadKind::Int32,
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::OldMachineTerm::read_named(
+                            crate::kernel::ProgramPoint::of_memory(&memory),
+                            pointer.clone(),
+                            crate::kernel::LoadKind::Int32,
+                        ),
                     ),
-                    &right,
+                    crate::kernel::MachineOperandView::Old(&right),
                 ],
             )
         };
@@ -16621,7 +16633,10 @@ mod comparison_read_batch_tests {
             let native = StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&reads[index], &value],
+                [
+                    crate::kernel::MachineOperandView::Old(&reads[index]),
+                    crate::kernel::MachineOperandView::Old(&value),
+                ],
             );
             let shared = StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 format,
@@ -16770,7 +16785,10 @@ mod comparison_read_batch_tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        [&read, &literal(rhs)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&read),
+                            crate::kernel::MachineOperandView::Old(&literal(rhs)),
+                        ],
                     ),
                     true,
                 );
