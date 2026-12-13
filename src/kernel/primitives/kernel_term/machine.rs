@@ -1307,6 +1307,20 @@ impl KernelTermImport {
             Old::PureFunctionApplication { name, arguments } => {
                 return self.machine_word_call(result, name, arguments);
             }
+            Old::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } => {
+                return Some(Self::click_call_root(
+                    result,
+                    &SharedPureApplication::intern_carried(
+                        name.clone(),
+                        arguments.clone(),
+                        declared.clone(),
+                    ),
+                ));
+            }
             Old::AlgebraicMatch { .. } => {
                 return Some(KernelMatch::import_machine(self, result, term)?.into_term());
             }
@@ -1402,6 +1416,24 @@ impl KernelTermImport {
     /// Construct a common machine call root. Numeric children retain their
     /// structure; opaque argument
     /// descriptors retain this producer's exact payload, not a semantic alias.
+    /// The one root of a Click call that every identity entry shares
+    /// (`SharedMachineIntegerTerm::click_call`). It is built by the default
+    /// import, whatever the caller's import settings, so all entries agree.
+    /// A call naming a binder has this root too: the binder is a variable
+    /// leaf the root raises by its retained name.
+    // TODO(theorem-parameter binders): theorem parameters share the
+    // `AlgebraicBinder` range with inner quantifier, let and pattern binders;
+    // a distinct parameter variable kind would let `mentions_binder` tell them
+    // apart.
+    pub(crate) fn click_call_root(
+        result: MachineIntegerType,
+        application: &SharedPureApplication,
+    ) -> KernelTerm {
+        let root = Self::default().machine_call(result, application);
+        root.retain_call_application(application);
+        root
+    }
+
     pub(crate) fn machine_call(
         &mut self,
         result: MachineIntegerType,

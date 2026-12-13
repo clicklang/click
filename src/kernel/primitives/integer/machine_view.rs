@@ -650,7 +650,6 @@ impl SharedMachineIntegerTerm {
                         .unwrap_or(MachineOperandView::Shared(term))
                 }
             }
-            MachineIntegerOperand::Application { producer, .. } => producer.native_call().into(),
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => value.written().into(),
         }

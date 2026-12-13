@@ -381,6 +381,27 @@ impl TermRewrite<'_> {
                     let arguments = arguments.iter().map(get).collect::<Option<_>>()?;
                     KernelTerm::machine_word_call(format, name.clone(), arguments)
                 }
+                // A Click call root is rebuilt from its rewritten application,
+                // so the new root carries its producer as the original did.
+                KernelTermNode::Call { .. }
+                    if let Some(application) = term.captured_machine_application() =>
+                {
+                    let rewritten = self.rewrite_application(application)?;
+                    if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        let KernelType::Program(ty) = term.ty() else {
+                            unreachable!("a Click call root has a program type")
+                        };
+                        let ty = MachineIntegerType::from_program_type(*ty)
+                            .expect("a Click call root has a machine integer type");
+                        KernelTermImport::click_call_root(ty, &rewritten)
+                            .with_machine_observation_type(format)
+                    }
+                }
+                // A call imported with written machine arguments retains no
+                // application (`machine_call`): it is rebuilt over its
+                // rewritten children, whose application identity keys it.
                 KernelTermNode::Call { arguments, .. } => {
                     let mut rewritten = Vec::with_capacity(arguments.len());
                     for argument in arguments {

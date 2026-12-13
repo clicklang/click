@@ -211,6 +211,7 @@ impl<'a, R: PointerRewrite> Rewrite<'a, R> {
             program_type: source.program_type,
             qualifiers: source.qualifiers.clone(),
             metadata,
+            evidence_derivations: Default::default(),
         }))
     }
 }

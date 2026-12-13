@@ -2640,6 +2640,11 @@ impl<'a> MachineOperandView<'a> {
                 if let Some(input) = root.retained_machine_input() {
                     return Ok(std::borrow::Cow::Borrowed(input));
                 }
+                // A Click call root carries its application: its written
+                // spelling is that call's word, as its stored slot held it.
+                if let Some(application) = root.captured_machine_application() {
+                    return Ok(std::borrow::Cow::Borrowed(application.native_call()));
+                }
                 let word = match root.written_shallow_machine_arithmetic() {
                     Some(word) => word,
                     None => KernelTermExport::condition_machine_operand(root)?,

@@ -14240,7 +14240,9 @@ mod structural_read_connective_tests {
             assert!(shared_condition_mentions_a_memory_load(&guard));
         }
         assert!(!application.has_native_call_output());
-        assert!(!typed.has_cached_machine_leaf());
+        // `typed` is this call's root: it may retain its application, never
+        // an exported word.
+        assert!(!typed.has_exported_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), outputs);
     }
 
