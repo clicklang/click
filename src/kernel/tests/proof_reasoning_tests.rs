@@ -6254,8 +6254,9 @@ fn lower_bound_search_ignores_unrelated_facts() {
                     );
             }
             PureFactContext::reset_lower_bound_candidate_visits();
-            let found = assumptions.has_lower_bound_at_or_above(&bounded, &zero)
-                && assumptions.has_lower_bound_above(&bounded, &zero);
+            let views = [&bounded, &zero].map(crate::kernel::MachineOperandView::Old);
+            let found = assumptions.has_lower_bound_at_or_above_views(views[0], views[1])
+                && assumptions.has_lower_bound_above_views(views[0], views[1]);
             assert!(found, "size {size}: the recorded chain was not found");
             let facts = assumptions.condition_facts.len();
             (facts, PureFactContext::lower_bound_candidate_visits())

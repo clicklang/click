@@ -2357,7 +2357,10 @@ impl CreationEvents {
                     .map(|value| i64::from(value as i32))
                     .or_else(|| {
                         assumptions
-                            .indexed_constant_interval(entry)
+                            .indexed_constant_interval_view(
+                                crate::kernel::MachineOperandView::Old(entry),
+                                false,
+                            )
                             .map(|(_, high)| high)
                     });
                 let bounded = (zero_entry && delta + i64::from(amount) <= i64::from(i32::MAX))
@@ -2671,7 +2674,10 @@ impl CreationEvents {
             if assumptions.exact_signed_add_overflow(&current, &OldMachineTerm::constant(1))
                 != Some(false)
                 && !assumptions
-                    .indexed_constant_interval(entry)
+                    .indexed_constant_interval_view(
+                        crate::kernel::MachineOperandView::Old(entry),
+                        false,
+                    )
                     .is_some_and(|(_, high)| {
                         high + i64::from(aggregate.delta) < i64::from(i32::MAX)
                     })
@@ -2890,7 +2896,10 @@ impl CreationEvents {
                                 .signed_int32_interval(entry)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || facts
-                                .indexed_constant_interval(entry)
+                                .indexed_constant_interval_view(
+                                    crate::kernel::MachineOperandView::Old(entry),
+                                    false,
+                                )
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || entry
                                 .as_const()
@@ -2920,7 +2929,10 @@ impl CreationEvents {
                     if !assumptions.is_some_and(|facts| {
                         facts.exact_signed_add_overflow(&current, &amount_word) == Some(false)
                             || facts
-                                .indexed_constant_interval(&current)
+                                .indexed_constant_interval_view(
+                                    crate::kernel::MachineOperandView::Old(&current),
+                                    false,
+                                )
                                 .is_some_and(|(_, high)| {
                                     high + i64::from(amount) <= i64::from(i32::MAX)
                                 })

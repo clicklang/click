@@ -849,17 +849,11 @@ fn narrow_integer(
         // context-dependent choice of representation here.
         _ if !checked => finish(),
         _ => {
-            // The range identity still builds the original written bounds.
-            // A retained narrow value supplies its selected operand at that boundary.
-            let term = match operand {
-                MachineOperandView::Old(term) => std::borrow::Cow::Borrowed(term),
-                MachineOperandView::Shared(_) if source.format().bits() <= 32 => {
-                    operand.try_written_predicate_operand().ok()?
-                }
-                MachineOperandView::Shared(_) => return None,
-            };
+            if matches!(operand, MachineOperandView::Shared(_)) && source.format().bits() > 32 {
+                return None;
+            }
             let (bounds, _) =
-                crate::kernel::assumptions::narrowed_cast_identity(&term, source, destination)?;
+                crate::kernel::assumptions::narrowed_cast_identity(operand, source, destination)?;
             for bound in bounds {
                 let condition = bound.conditions.into_iter().next()?;
                 add_narrowing_bound_obligation(

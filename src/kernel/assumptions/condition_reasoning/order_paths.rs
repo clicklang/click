@@ -646,7 +646,10 @@ impl PureFactContext {
                     );
                 }
 
-                if let Some(equal) = self.exact_signed_intervals_equal(&left, &right) {
+                if let Some(equal) = self.exact_signed_intervals_equal_views(
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ) {
                     return Some(equal);
                 }
 
