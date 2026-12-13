@@ -1677,8 +1677,8 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Shared(&int32_var(Variable(START_LOAD))),
-                    crate::kernel::MachineOperandView::Shared(&int32_var(Variable(START_FIELD))),
+                    &int32_var(Variable(START_LOAD)),
+                    &int32_var(Variable(START_FIELD)),
                 ],
             ),
             true,
