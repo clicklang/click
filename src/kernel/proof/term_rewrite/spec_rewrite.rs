@@ -2263,7 +2263,7 @@ mod tests {
         };
         let program_replacements = BTreeMap::from([(
             source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
+            TypedProgramValueReplacement::Variable(binder),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
@@ -2328,7 +2328,7 @@ mod tests {
         };
         let program_replacements = BTreeMap::from([(
             source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(binder)),
+            TypedProgramValueReplacement::Variable(binder),
         )]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();

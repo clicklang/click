@@ -20,10 +20,7 @@ fn retained_boolean_connective_rewriting_keeps_growing_dags_shared() {
         for source in [from, Variable(994200)] {
             let program = BTreeMap::from([(
                 source,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::variable(Variable(994201)),
-                )),
+                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::bool_cast_root(&crate::kernel::StoredConditionTerm::variable(Variable(994201)))),
             )]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();

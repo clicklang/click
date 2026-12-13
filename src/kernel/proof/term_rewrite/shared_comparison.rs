@@ -294,11 +294,13 @@ impl TermRewrite<'_> {
                 KernelTermNode::Variable(variable)
                     if !self.scope.program_values.contains_key(variable)
                         && let Some(replacements) = &self.typed_variables
-                        && let Some(TypedProgramValueReplacement::Machine(value)) =
-                            replacements.program_values.get(variable) =>
+                        && let Some(root) = replacements
+                            .program_values
+                            .get(variable)
+                            .and_then(TypedProgramValueReplacement::machine_root) =>
                 {
                     self.changed = true;
-                    value.root()?.with_machine_observation_type(format)
+                    root.with_machine_observation_type(format)
                 }
                 KernelTermNode::Variable(variable) => {
                     // Transitional, a deletion blocker: the old-type leaf goes
@@ -1947,7 +1949,7 @@ mod tests {
         }
         let c = BTreeMap::from([(
             variable,
-            TypedProgramValueReplacement::Bitvector(9u32.into()),
+            TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, 9)),
         )]);
         let integer = BTreeMap::from([(variable, replacement)]);
         let algebraic = BTreeMap::new();
