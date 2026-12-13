@@ -10695,7 +10695,7 @@ impl ExecutionState {
             .creation
             .as_ref()
             .ok_or("batch import requires the creation ledger")?
-            .import_observable_contract_population_quantity(description, quantity.old_form())
+            .import_observable_contract_population_quantity(description, quantity.operand_view())
             .map_err(|refusal| format!("batch population import refused: {refusal}"))?;
         let mut next = self.clone();
         Arc::make_mut(&mut next.population_effects).creation = Some(events);
@@ -11094,7 +11094,7 @@ impl ExecutionState {
         selected: &ResourceFact,
         definition: &super::super::CompositeResourceDefinition,
         assumptions: &PureFactContext,
-    ) -> Result<Vec<(ResourceDescription, Option<OldMachineTerm>)>, String> {
+    ) -> Result<Vec<(ResourceDescription, Option<StoredMachineTerm>)>, String> {
         if !self.resources.contains_exact_representation(selected) {
             return Err("Requires the declared owned control resource".into());
         }
@@ -11189,10 +11189,11 @@ impl ExecutionState {
             }
             components.push((
                 description.clone(),
-                Some(
+                Some(StoredMachineTerm::from_written_read(
+                    MachineIntegerType::Int32,
                     self.program_point()
-                        .symbolic_scalar_read(&anchor, LoadKind::Int32),
-                ),
+                        .symbolic_scalar_read_descriptor(&anchor, LoadKind::Int32),
+                )),
             ));
         }
         Ok(components)
