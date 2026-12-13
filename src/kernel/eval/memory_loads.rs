@@ -3116,7 +3116,7 @@ fn finish_unresolved_load(
                 memory,
                 read_point,
                 pointer,
-                &OldMachineTerm::constant(value_type.byte_width()),
+                &value_type.byte_width().into(),
             ) && !assumptions.proves_exact(&proposition)
                 && !obligations
                     .iter()

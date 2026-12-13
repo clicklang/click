@@ -502,12 +502,8 @@ pub fn execution_state_justifies_loadability_obligation(
                         assumptions,
                     ),
                 }
-                || assumptions.proves_memory_loadable_for_memory_resolution(
-                    memory,
-                    point,
-                    base,
-                    bytes.old_form(),
-                )
+                || assumptions
+                    .proves_memory_loadable_for_memory_resolution(memory, point, base, bytes)
                 || symbolic_base_aliases_a_held_cell(memory, base, assumptions)
         }
         _ => true,

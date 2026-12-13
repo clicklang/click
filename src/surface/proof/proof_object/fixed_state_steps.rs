@@ -3376,12 +3376,10 @@ impl<'a> Proof<'a> {
                 bytes,
                 wide: true,
                 ..
-            } => self.facts().assumptions().proves_native_memory_loadable(
-                memory,
-                point,
-                base,
-                bytes.old_form(),
-            ),
+            } => self
+                .facts()
+                .assumptions()
+                .proves_native_memory_loadable(memory, point, base, bytes),
             _ => {
                 return Some(format!(
                     "no checked source proof was constructed for `{target}`"

@@ -46,8 +46,8 @@ mod ordered_range_access_tests {
             &base.offset_by_elements(index.clone(), 4),
             4,
             base,
-            crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::assumptions::RangeBound::Old(end),
+            crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+            crate::kernel::assumptions::RangeBound::View(end.into()),
             4,
         )
     }
@@ -342,16 +342,16 @@ fn typed_reads_can_use_a_differently_indexed_byte_footprint() {
         &byte_field,
         1,
         &base,
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(2)),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(2)).into()),
         4,
     ));
     assert!(!assumptions.pointer_access_in_range(
         &base.offset_by_elements(OldMachineTerm::constant(8), 1),
         1,
         &base,
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(2)),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(2)).into()),
         4,
     ));
 }
@@ -790,8 +790,8 @@ fn byte_pointer_access_is_contained_by_a_byte_range() {
         &pointer,
         1,
         &base,
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(&length),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+        crate::kernel::assumptions::RangeBound::View((&length).into()),
         1,
     ));
 }
@@ -813,8 +813,8 @@ fn structural_range_offset_precedes_proof_aware_pointer_resolution() {
     assert!(assumptions.range_covered_by_fact_range(
         &required,
         &base,
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(8)),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(8)).into()),
     ));
     assert_eq!(PureFactContext::proof_aware_pointer_index_queries(), 0);
 }
@@ -4669,16 +4669,16 @@ mod wrapped_assumed_span_is_refused {
         assert!(
             !assumptions.proves_loadable_region_from_range(
                 &range_base,
-                &range_bytes,
+                (&range_bytes).into(),
                 &wrapped_base,
-                &wrapped_bytes,
+                (&wrapped_bytes).into(),
             ),
             "a signed residue must not make an overflowing goal span fit"
         );
         assert!(
             !assumptions.proves_loadable_cell_from_region(
                 &range_base,
-                &range_bytes,
+                (&range_bytes).into(),
                 &wrapped_base,
                 0x6000_0000,
             ),
@@ -4707,9 +4707,9 @@ mod wrapped_assumed_span_is_refused {
         assert!(
             !symbolic_assumptions.proves_loadable_region_from_range(
                 &range_base,
-                &range_bytes,
+                (&range_bytes).into(),
                 &wrapped_base,
-                &symbolic_bytes,
+                (&symbolic_bytes).into(),
             ),
             "symbolic spans must carry evidence that their sum did not wrap"
         );
@@ -4717,9 +4717,9 @@ mod wrapped_assumed_span_is_refused {
         assert!(
             assumptions.proves_loadable_region_from_range(
                 &range_base,
-                &range_bytes,
+                (&range_bytes).into(),
                 &array_base(8),
-                &OldMachineTerm::constant(8),
+                (&OldMachineTerm::constant(8)).into(),
             ),
             "an exact in-bounds byte window remains covered"
         );
@@ -4758,7 +4758,7 @@ mod wrapped_assumed_span_is_refused {
                     &memory,
                     &Default::default(),
                     &array_base(4),
-                    &OldMachineTerm::constant(4),
+                    &4u32.into(),
                 ),
                 bounded,
                 "memory resolution reads the span at element granularity too \
@@ -4778,7 +4778,7 @@ mod wrapped_assumed_span_is_refused {
             assert_eq!(
                 assumptions.proves_loadable_cell_from_region(
                     &array_base(0),
-                    &span,
+                    (&span).into(),
                     &array_base(4),
                     4,
                 ),
@@ -5432,8 +5432,8 @@ mod membership_needs_an_unwrapped_difference {
             !PureFactContext::new().pointer_in_range_by_shallow_fact_graph_with_width(
                 &pointer,
                 &base,
-                crate::kernel::assumptions::RangeBound::Old(&start),
-                crate::kernel::assumptions::RangeBound::Old(&end),
+                crate::kernel::assumptions::RangeBound::View((&start).into()),
+                crate::kernel::assumptions::RangeBound::View((&end).into()),
                 4,
             )
         );
@@ -5441,8 +5441,8 @@ mod membership_needs_an_unwrapped_difference {
             index_is_nonnegative(&bumped).pointer_in_range_by_shallow_fact_graph_with_width(
                 &pointer,
                 &base,
-                crate::kernel::assumptions::RangeBound::Old(&start),
-                crate::kernel::assumptions::RangeBound::Old(&end),
+                crate::kernel::assumptions::RangeBound::View((&start).into()),
+                crate::kernel::assumptions::RangeBound::View((&end).into()),
                 4,
             )
         );
@@ -5468,16 +5468,16 @@ mod membership_needs_an_unwrapped_difference {
                 OldMachineTerm::subtract(index.clone(), OldMachineTerm::constant(1)),
                 0,
             ),
-            crate::kernel::assumptions::RangeBound::Old(&start),
-            crate::kernel::assumptions::RangeBound::Old(&end),
+            crate::kernel::assumptions::RangeBound::View((&start).into()),
+            crate::kernel::assumptions::RangeBound::View((&end).into()),
             &PureFactContext::new(),
         ));
         // The exact `i64` constant beside the index is not a residue and needs
         // no premise of its own.
         assert!(element_delta_in_range_by_affine_arithmetic(
             &delta(index, 3),
-            crate::kernel::assumptions::RangeBound::Old(&start),
-            crate::kernel::assumptions::RangeBound::Old(&end),
+            crate::kernel::assumptions::RangeBound::View((&start).into()),
+            crate::kernel::assumptions::RangeBound::View((&end).into()),
             &PureFactContext::new(),
         ));
     }
@@ -6040,8 +6040,8 @@ fn a_byte_range_narrows_by_its_endpoints() {
         StoredConditionTerm::signed_less_equal(k.clone(), n.clone()),
         true,
     );
-    assert!(bounded.proves_memory_loadable(&memory, &Default::default(), &base, &k));
-    assert!(!held.proves_memory_loadable(&memory, &Default::default(), &base, &k));
+    assert!(bounded.proves_memory_loadable(&memory, &Default::default(), &base, &k.clone().into()));
+    assert!(!held.proves_memory_loadable(&memory, &Default::default(), &base, &k.clone().into()));
 }
 
 mod loadable_span_graph_tests {
@@ -6078,23 +6078,33 @@ mod loadable_span_graph_tests {
             &memory,
             &Default::default(),
             &base,
-            &goal_bytes
+            &goal_bytes.clone().into()
         ));
-        assert!(branch.proves_loadable_region_from_range(&base, &range_bytes, &base, &goal_bytes));
+        assert!(branch.proves_loadable_region_from_range(
+            &base,
+            (&range_bytes).into(),
+            &base,
+            (&goal_bytes).into()
+        ));
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!parent.proves_memory_loadable_for_memory_resolution(
             &memory,
             &Default::default(),
             &base,
-            &goal_bytes
+            &goal_bytes.clone().into()
         ));
-        assert!(!parent.proves_loadable_region_from_range(&base, &range_bytes, &base, &goal_bytes));
+        assert!(!parent.proves_loadable_region_from_range(
+            &base,
+            (&range_bytes).into(),
+            &base,
+            (&goal_bytes).into()
+        ));
         let other = Address::symbolic(Variable(9_320_003));
         assert!(!branch.proves_memory_loadable_for_memory_resolution(
             &memory,
             &Default::default(),
             &other,
-            &goal_bytes
+            &goal_bytes.clone().into()
         ));
     }
 

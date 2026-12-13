@@ -45,12 +45,13 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
             StoredConditionTerm::signed_less_equal(bytes.clone(), 3u32.into()),
             true,
         );
-    assert!(facts.proves_memory_loadable(&memory, &Default::default(), &pointer, &bytes));
+    let stored_bytes = crate::kernel::StoredMachineTerm::from(bytes.clone());
+    assert!(facts.proves_memory_loadable(&memory, &Default::default(), &pointer, &stored_bytes));
     assert!(!facts.proves_memory_loadable(
         &SymbolicMemory::new(),
         &Default::default(),
         &pointer,
-        &bytes
+        &stored_bytes
     ));
     assert!(!facts.proves_memory_loadable(
         &memory,
@@ -63,13 +64,15 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
         StoredConditionTerm::address_equal(&alias.clone(), &pointer.clone()),
         true,
     );
-    assert!(facts.proves_memory_loadable(&memory, &Default::default(), &alias, &bytes));
+    assert!(facts.proves_memory_loadable(&memory, &Default::default(), &alias, &stored_bytes));
 
     let wide = OldMachineTerm::var(Variable(92_003));
     let facts = facts.assume_condition_field(
         StoredConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
         true,
     );
+    let wide =
+        crate::kernel::StoredMachineTerm::new(crate::kernel::MachineIntegerType::UInt64, wide);
     assert!(facts.proves_native_memory_loadable(&memory, &Default::default(), &pointer, &wide));
     assert!(!facts.proves_native_memory_loadable(
         &SymbolicMemory::new(),

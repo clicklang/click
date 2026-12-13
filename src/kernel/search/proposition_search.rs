@@ -306,7 +306,7 @@ impl super::ProofSearch<PureFactContext> {
                 bytes,
                 wide: true,
                 ..
-            } => context.proves_native_memory_loadable(memory, point, base, bytes.old_form()),
+            } => context.proves_native_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryLoadable {
                 memory,
                 point,
@@ -314,7 +314,7 @@ impl super::ProofSearch<PureFactContext> {
                 bytes,
                 wide: false,
                 ..
-            } => context.proves_memory_loadable(memory, point, base, bytes.old_form()),
+            } => context.proves_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryCanStore {
                 memory,
                 point,
@@ -900,7 +900,7 @@ impl super::ProofSearch<PureFactContext> {
             wide: false,
         } = proposition
             && let Some(premises) =
-                context.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                context.adjacent_loadable_region_facts(memory, point, base, bytes)
             && (!exclude_exact_goal || !premises.contains(&proposition.clone()))
             && let Some(found) = trial(&premises)
         {
@@ -930,7 +930,7 @@ impl super::ProofSearch<PureFactContext> {
             )?;
             let sources = atomic_context_from_facts(context, &conditions, &propositions);
             if let Some(premises) =
-                sources.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                sources.adjacent_loadable_region_facts(memory, point, base, bytes)
                 && let Some(found) = trial(&premises)
             {
                 return Some(found);

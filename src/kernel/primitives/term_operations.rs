@@ -4939,6 +4939,7 @@ impl Address {
             && !self.base.is_possibly_empty_heap()
             && !other.base.is_possibly_empty_heap()
     }
+    #[cfg(test)]
     pub(in crate::kernel) fn offset_by_int32_elements(&self, elements: OldMachineTerm) -> Self {
         self.offset_by_elements(elements, 4)
     }

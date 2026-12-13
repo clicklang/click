@@ -1774,7 +1774,7 @@ pub(super) fn evaluate_native_expression_paths(
                         state.memory(),
                         &state.memory_point(),
                         pointer.address(),
-                        &OldMachineTerm::constant(width),
+                        &width.into(),
                     ) && state.resources().permits_memory_read(
                         pointer.address(),
                         width,

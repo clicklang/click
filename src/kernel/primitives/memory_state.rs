@@ -11655,7 +11655,7 @@ impl ExecutionState {
                     &self.state_at().memory,
                     &self.memory_point(),
                     &base,
-                    &OldMachineTerm::constant(bytes),
+                    &bytes.into(),
                 )
             {
                 return Err("member private memory exceeds live storage".into());

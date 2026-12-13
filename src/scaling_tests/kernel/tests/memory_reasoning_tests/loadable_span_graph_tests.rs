@@ -33,13 +33,13 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &goal_bytes,
+                    &goal_bytes.clone().into(),
                 ));
                 assert!(context.proves_loadable_region_from_range(
                     &base,
-                    &range_bytes,
+                    (&range_bytes).into(),
                     &base,
-                    &goal_bytes,
+                    (&goal_bytes).into(),
                 ));
             }
         });
