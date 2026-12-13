@@ -1,3 +1,5 @@
+use crate::kernel::test_terms::int32_var;
+
 #[test]
 fn common_call_rewrite_visits_shared_arguments_once() {
     let mut samples = Vec::new();
@@ -14,8 +16,8 @@ fn common_call_rewrite_visits_shared_arguments_once() {
                 [child.clone(), child],
             );
         }
-        let from = OldMachineTerm::var(Variable(995870));
-        let to = OldMachineTerm::var(Variable(995871));
+        let from = int32_var(Variable(995870));
+        let to = int32_var(Variable(995871));
         let exports = KernelTermExport::machine_export_count();
         let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
         let (result, cold) = crate::instrumentation::measure_deterministic_work(|| {

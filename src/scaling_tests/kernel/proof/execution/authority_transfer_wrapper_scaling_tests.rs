@@ -4,6 +4,7 @@
 
 #[cfg(not(feature = "fast-gate"))]
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -68,8 +69,8 @@ fn ordinary_authority_wrapper_checks_only_its_delta() {
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(index as u64 + 100)),
-                        &OldMachineTerm::constant(index as u32),
+                        &int32_var(Variable(index as u64 + 100)),
+                        &int32_literal(index as u32),
                     ],
                 ),
                 true,

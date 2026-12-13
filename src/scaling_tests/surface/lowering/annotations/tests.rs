@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
 fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
@@ -293,7 +294,7 @@ fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() 
     let instance = |identity: u64, value: u32| {
         let pointer = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity + 50_000)), 4),
+            scale_int32_root(int32_var(Variable(identity + 50_000)), 4),
         );
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),

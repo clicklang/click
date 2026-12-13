@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, integer_observation};
 
 #[test]
 fn work_grows_linearly_with_independent_unused_premises() {
@@ -27,13 +28,8 @@ fn work_grows_linearly_with_independent_unused_premises() {
 #[test]
 fn type_range_rows_grow_linearly_with_machine_observations() {
     use crate::kernel::{MachineIntegerType, OldMachineTerm};
-    let observe = |id: u64| {
-        IntegerTerm::from_machine(
-            MachineIntegerType::UInt32,
-            OldMachineTerm::var(Variable(id)),
-        )
-        .unwrap()
-    };
+    let observe =
+        |id: u64| integer_observation(MachineIntegerType::UInt32, int32_var(Variable(id))).unwrap();
     let mut samples = Vec::new();
     for size in [8u64, 16, 32, 64] {
         // `0 <= y - 1` needs `1 <= y`; every other observation brings two

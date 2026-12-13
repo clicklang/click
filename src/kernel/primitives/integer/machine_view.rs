@@ -542,6 +542,12 @@ impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
     }
 }
 
+impl<'a> From<&'a KernelTerm> for MachineOperandView<'a> {
+    fn from(root: &'a KernelTerm) -> Self {
+        Self::Shared(root)
+    }
+}
+
 impl SharedMachineIntegerTerm {
     /// The existing machine-cast constructor used for a generated checking
     /// premise. Stored terms use the structural `cast_operand` constructor.

@@ -22,7 +22,7 @@ fn external_array_unknown_states_and_noop_maps_scale_with_representation() {
             let unchanged = crate::kernel::reasoning::substitute_bitvector_variable_in_memory(
                 &memory,
                 Variable(999_999),
-                &17u32.into(),
+                &crate::kernel::test_terms::int32_literal(17),
             );
             assert_eq!(unchanged, memory);
             memory

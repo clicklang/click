@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames() {
@@ -368,12 +369,10 @@ fn callback_fact_lookup_scales_with_calls_not_unrelated_supported_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn contract_refinement_work_is_flat_in_unrelated_facts() {
-    let variable = |index| OldMachineTerm::var(Variable(index));
-    let bound =
-        StoredConditionTerm::signed_less_than(variable(70_001), OldMachineTerm::constant(10));
-    let equality = StoredConditionTerm::int32_equal(variable(70_002), variable(70_003));
-    let refuted =
-        StoredConditionTerm::signed_less_than(variable(70_005), OldMachineTerm::constant(0));
+    let variable = |index| int32_var(Variable(index));
+    let bound = root_condition::signed_less_than(variable(70_001), int32_literal(10));
+    let equality = root_condition::int32_equal(variable(70_002), variable(70_003));
+    let refuted = root_condition::signed_less_than(variable(70_005), int32_literal(0));
     let integer = |index| IntegerTerm::Variable(Variable(index));
     let size_invariant =
         crate::kernel::IntegerComparisonOperator::Equal.condition(integer(70_010), integer(70_011));
@@ -421,9 +420,9 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
                     true,
                 );
                 assumptions = assumptions.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(Variable(71_000 + index as u64)),
-                        OldMachineTerm::constant(index as u32 + 1),
+                    root_condition::signed_less_than(
+                        int32_var(Variable(71_000 + index as u64)),
+                        int32_literal(index as u32 + 1),
                     ),
                     true,
                 );

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{binary, int32_literal, int32_var, root_condition};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -8,14 +9,14 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
         let mut costs = Vec::new();
         for size in [0, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = OldMachineTerm::var(Variable(970_001 + size * 4));
-            let right = OldMachineTerm::var(Variable(970_002 + size * 4));
+            let left = int32_var(Variable(970_001 + size * 4));
+            let right = int32_var(Variable(970_002 + size * 4));
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(971_000 + index)),
-                        OldMachineTerm::constant(index as u32),
+                    root_condition::int32_equal(
+                        int32_var(Variable(971_000 + index)),
+                        int32_literal(index as u32),
                     ),
                     true,
                 );
@@ -43,27 +44,24 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
 #[test]
 fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
     let format = MachineIntegerType::Int32;
-    let word = OldMachineTerm::var(Variable(972_001));
-    let divisor = OldMachineTerm::machine_binary(
+    let word = int32_var(Variable(972_001));
+    let divisor = binary(
         format,
         MachineBinaryOp::BitwiseOr,
         word.clone(),
-        OldMachineTerm::constant(1),
+        int32_literal(1),
     );
-    let zero = StoredConditionTerm::int32_equal(divisor.clone(), OldMachineTerm::constant(0));
+    let zero = root_condition::int32_equal(divisor.clone(), int32_literal(0));
     for related in [false, true] {
         let samples = [4u32, 16, 64, 256].map(|size| {
             let facts = (0..size).fold(PureFactContext::new(), |facts, index| {
                 let value = if related {
                     word.clone()
                 } else {
-                    OldMachineTerm::var(Variable(972_100 + u64::from(index)))
+                    int32_var(Variable(972_100 + u64::from(index)))
                 };
                 facts.assume_condition_field(
-                    StoredConditionTerm::signed_greater_equal(
-                        value,
-                        OldMachineTerm::constant(!index),
-                    ),
+                    root_condition::signed_greater_equal(value, int32_literal(!index)),
                     true,
                 )
             });
@@ -80,56 +78,47 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
 #[test]
 fn computed_divisor_queries_use_indexed_operand_facts() {
     let format = MachineIntegerType::Int32;
-    let word = OldMachineTerm::var(Variable(973_001));
-    let literal = OldMachineTerm::constant(1);
-    let positive = OldMachineTerm::var(Variable(973_002));
-    let xor = OldMachineTerm::machine_binary(
+    let word = int32_var(Variable(973_001));
+    let literal = int32_literal(1);
+    let positive = int32_var(Variable(973_002));
+    let xor = binary(
         format,
         MachineBinaryOp::BitwiseXor,
         word.clone(),
         literal.clone(),
     );
-    let or = OldMachineTerm::machine_binary(
+    let or = binary(
         format,
         MachineBinaryOp::BitwiseOr,
         word.clone(),
         positive.clone(),
     );
-    let zero = StoredConditionTerm::int32_equal(xor.clone(), OldMachineTerm::constant(0));
-    let or_zero = StoredConditionTerm::int32_equal(or.clone(), OldMachineTerm::constant(0));
+    let zero = root_condition::int32_equal(xor.clone(), int32_literal(0));
+    let or_zero = root_condition::int32_equal(or.clone(), int32_literal(0));
     let path = ExecutionFacts::new();
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::int32_equal(word.clone(), literal.clone()),
+                    root_condition::int32_equal(word.clone(), literal.clone()),
                     false,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_greater_than(
-                        positive.clone(),
-                        OldMachineTerm::constant(0),
-                    ),
+                    root_condition::signed_greater_than(positive.clone(), int32_literal(0)),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_greater_equal(
-                        word.clone(),
-                        OldMachineTerm::constant(0),
-                    ),
+                    root_condition::signed_greater_equal(word.clone(), int32_literal(0)),
                     true,
                 );
             for index in 0..size {
                 let value = if related {
                     word.clone()
                 } else {
-                    OldMachineTerm::var(Variable(973_100 + u64::from(index)))
+                    int32_var(Variable(973_100 + u64::from(index)))
                 };
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        value,
-                        OldMachineTerm::constant(100 + index),
-                    ),
+                    root_condition::signed_less_equal(value, int32_literal(100 + index)),
                     true,
                 );
             }
