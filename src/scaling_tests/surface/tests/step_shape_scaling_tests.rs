@@ -1562,6 +1562,46 @@ fn heap_object_stores_and_releases_cost_the_same_at_every_position() {
     assert_no_drift("heap_objects", heap_objects, 12);
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks sequential loops and both returning arms at four sizes"]
+fn returns_after_loops_reuse_the_checked_path() {
+    for fork in [false, true] {
+        let costs = [2, 4, 8, 16].map(|n| {
+            let (mut c, mut proof) = loops(n);
+            if fork {
+                c = c
+                    .replace("int32* p)", "int32* p, int32 x)")
+                    .replace("return 0;", "if (x == 0) { return 0; } else { return 0; }");
+                proof = proof.replace("int32* p)", "int32* p, int32 x)").replace(
+                    "step();\n    close();",
+                    "branch { true => { step(); close(); } false => { step(); close(); } }",
+                );
+            }
+            let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{}", error.report()));
+            // Skip the declaration and one initialization per loop. Both
+            // returning arms can share a tactic index, so keep each sample.
+            let returns = samples
+                .iter()
+                .filter(|s| s.tactic.tactic_name == "step")
+                .skip(n + 1)
+                .map(|s| s.work)
+                .collect::<Vec<_>>();
+            assert_eq!(returns.len(), if fork { 2 } else { 1 });
+            returns
+        });
+        for (arm, &first) in costs[0].iter().enumerate() {
+            assert!(
+                costs.iter().all(|row| row[arm] <= first + 8),
+                "fork={fork}: {costs:?}"
+            );
+        }
+    }
+}
+
 /// A `loop` clause's work does not depend on the loops before it: it reads
 /// the contexts and indexes the proof keeps rather than rebuilding them from
 /// every earlier loop's facts. Five loops, because the first clause's own

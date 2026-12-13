@@ -21,10 +21,10 @@ regression over several sizes shows the step flat.
 
 ## Remaining measurements
 
-The loop return grows by four units per loop despite a single local.
-Trace the accumulated effects at exit. Account for the operation's own
-effect when reading the other growth flags. The deep chain reads N links
-and the straight-line return ends N locals.
+Account for the operation's own effect when reading growth flags. The
+deep chain reads N links and the straight-line return ends N locals.
+In `order_chain`, compare exclusive step time under isolated load.
+The timing flag can still trip from 8 to 256 links despite flat step work.
 
 ```sh
 cargo build --profile profiling --bin click
@@ -50,6 +50,12 @@ The release test grows private pointer slots. The branch test grows
 previous interfaces while holding each new split and join fixed.
 See [Verification Efficiency](../docs/internals/verification-efficiency.md)
 for the scope of these checks.
+
+In `loops`, each transition between a verified loop and a prepared step
+used to restart the checked path context. The final return revisited four
+facts per loop. The kernel now carries the checked facts across these
+evaluation settings. `returns_after_loops_reuse_the_checked_path` measures
+the final return and both arms of a branching return separately.
 
 `order_chain` exposed repeated work in the implicit closer. The timing
 log includes that work in the elapsed time of the enclosing `step()`

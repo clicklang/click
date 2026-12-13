@@ -56,6 +56,40 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
 }
 
 use super::*;
+
+#[test]
+fn checked_path_extension_preserves_facts_and_uses_the_destination_policy() {
+    let base = PureFactContext::new();
+    let prepared = base.clone().retaining_required_obligations();
+    let exact = base
+        .clone()
+        .defer_non_exact_loadability_obligations()
+        .defer_non_exact_condition_reasoning()
+        .prefer_symbolic_external_loads();
+    let condition = |id| {
+        crate::kernel::StoredConditionTerm::signed_add_overflows(
+            OldMachineTerm::var(Variable(id)),
+            OldMachineTerm::constant(1),
+        )
+    };
+    for (previous, next) in [(&prepared, &exact), (&exact, &prepared)] {
+        let built = previous
+            .clone()
+            .assume_condition_field(condition(40), false);
+        let next = next.clone().assume_condition_field(condition(41), false);
+        let extended = path_context_extended_by(&built, previous, &next, 1).unwrap();
+        assert_eq!(extended.reasoning_policy, next.reasoning_policy);
+        for id in [40, 41] {
+            assert!(
+                extended.contains_assumed_exact(&Proposition::condition_is(condition(id), false))
+            );
+        }
+        assert!(path_context_extended_by(&extended, &next, previous, 1).is_none());
+    }
+    let written = prepared.clone().retaining_written_statement_domains();
+    assert!(path_context_extended_by(&prepared, &prepared, &written, 0).is_none());
+}
+
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 // These operation tests also exercise kernel proposition search explicitly.

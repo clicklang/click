@@ -514,11 +514,16 @@ charged to visible semantic output rather than hidden ambient state:
   kernel extends a `CheckedPathContext` at each recorded transition by its
   context's projection diff, admitted case facts, and retained effects, and
   records it when a statement completes; kernel facts name their states,
-  so earlier facts hold at the path's end. A dropped or changed fact, a
-  changed reasoning policy or resource composition (a join, `branch
-  ensuring`, a heap operation, a call), or a diff larger than the case facts
-  and effects a restart would fold restarts it, and the restart defers that
-  fold until as many transitions have recorded since or the path completes.
+  so earlier facts hold at the path's end. A verified loop can prefer
+  symbolic external loads and defer checks of conditions and memory reads
+  that need more than an exact fact. A prepared step can retain obligations
+  for the driver. The kernel keeps the checked prefix and installs the next
+  policy before admitting new facts
+  (`returns_after_loops_reuse_the_checked_path`).
+  A dropped or changed fact, another policy change, a changed resource
+  composition, or a diff larger than the case facts and effects to fold
+  restarts the context. The restart defers that fold until as many
+  transitions have recorded since or the path completes.
   The surface `EffectLeaf` holds each statement's facts with the path's
   effects, extended through `PureFactStore::introduced_since_within` up to the
   effects a rebuild refolds. Retained-trace walks visit each shared node once;
