@@ -3886,8 +3886,8 @@ pub(super) fn heap_allocation_proven_separate_from_pointer(
     // own `free`.
     let cell = Resource::Memory(MemoryRange::new(
         pointer.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
     ));
     // The allocation's memory in its own index kind, read through the
     // size's element count as the heap reads its blocks.
@@ -4677,7 +4677,7 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
                 || assumptions.ranges_directly_disjoint_from_access(
-                    &[MemoryRange::new(cell.clone(), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)))],
+                    &[MemoryRange::new(cell.clone(), crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(0)), crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(1)))],
                     pointer,
                     load_bytes,
                 )
