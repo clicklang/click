@@ -951,7 +951,7 @@ impl ScalarStorageKey {
             } => {
                 ScalarShape::WordUnary(*format, *operator, Self::written_arithmetic_child(operand))
             }
-            KernelTermNode::MachineIf {
+            KernelTermNode::If {
                 arguments: [guard, yes, no],
             } => ScalarShape::If(
                 guard.condition_storage_key(),
@@ -1482,7 +1482,7 @@ fn scalar_key_children(root: &KernelTerm) -> Vec<&KernelTerm> {
         | KernelTermNode::FloatConvert { operand, .. } => vec![operand],
         KernelTermNode::FloatBinary { arguments, .. }
         | KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
         KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
         KernelTermNode::FloatCall(call) => call

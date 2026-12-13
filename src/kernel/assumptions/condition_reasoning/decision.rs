@@ -325,6 +325,29 @@ impl PureFactContext {
         if let Some((format, op, operands)) = condition.overflow() {
             return self.memoized_overflow_decision(condition, format, op, operands);
         }
+        if matches!(
+            condition.root().node(),
+            crate::kernel::KernelTermNode::PointerTermEqual { .. }
+        ) {
+            let mut field = condition.stored_field();
+            while let crate::kernel::KernelTermNode::PointerTermEqual { arguments } =
+                field.operand_view().root().node()
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if solve_reasoning_interrupted() {
+                    return None;
+                }
+                if let Some(value) = self.condition_facts.stored_value(&field) {
+                    return Some(value);
+                }
+                if arguments[0].condition_storage_key() == arguments[1].condition_storage_key() {
+                    return Some(true);
+                }
+                let [guard, yes, no] = field.pointer_cases()?;
+                field = if self.decide(&guard)? { yes } else { no };
+            }
+            return self.decide(&field);
+        }
         if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = ConditionDecisionKey::SharedBoolean(condition.root().id());
@@ -742,15 +765,10 @@ impl PureFactContext {
         }
         // The remaining rules still need native operands. Read them only
         // after the retained rules have had a chance to decide the predicate.
-        let held = operands.map(held_predicate_operand);
-        if let Some(value) = self.known_machine_comparison_value(
-            view,
-            format,
-            relation,
-            predicate_operand_views(operands, &held),
-        ) {
+        if let Some(value) = self.known_machine_comparison_value(view, format, relation, operands) {
             return Some(value);
         }
+        let held = operands.map(held_predicate_operand);
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -1214,7 +1232,14 @@ impl PureFactContext {
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
             || {
-                if is_overflow || is_pointer || value_predicate {
+                if is_overflow
+                    || is_pointer
+                    || value_predicate
+                    || matches!(
+                        root.node(),
+                        crate::kernel::KernelTermNode::PointerTermEqual { .. }
+                    )
+                {
                     return self.decide_unrecorded(view);
                 }
                 if solve_reasoning_interrupted() {
@@ -1497,13 +1522,7 @@ impl PureFactContext {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
             }
-            let held = operands.map(held_predicate_operand);
-            return self.known_machine_comparison_value(
-                view,
-                format,
-                relation,
-                predicate_operand_views(operands, &held),
-            );
+            return self.known_machine_comparison_value(view, format, relation, operands);
         }
         // Float predicates have exact fact keys. Neither the machine observation
         // index nor the equality graph supplies additional float comparisons.
@@ -3091,7 +3110,7 @@ fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) ->
         KernelTermNode::Variable(_)
             | KernelTermNode::AlgebraicCall(_)
             | KernelTermNode::AlgebraicRead(_)
-            | KernelTermNode::AlgebraicIf { .. }
+            | KernelTermNode::If { .. }
             | KernelTermNode::Match(_)
     )
 }

@@ -1,8 +1,8 @@
 use super::*;
+use crate::kernel::OldMachineTerm;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
@@ -9816,7 +9816,7 @@ fn a_wide_written_choice_compound_raises_as_the_kernel_conditional() {
         .expect("a choice compound");
     assert!(matches!(
         choice.node(),
-        crate::kernel::KernelTermNode::MachineIf { .. }
+        crate::kernel::KernelTermNode::If { .. }
     ));
     assert_eq!(
         raise_kernel_term(&root, ParameterBinding::default(), &state, &names),

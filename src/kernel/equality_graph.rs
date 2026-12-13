@@ -1911,7 +1911,7 @@ impl EqualityGraph {
             while let Some(root) = roots.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 match (root.ty(), root.node()) {
-                    (T::Algebraic(_), N::Variable(_) | N::Match(_) | N::AlgebraicIf { .. }) => {}
+                    (T::Algebraic(_), N::Variable(_) | N::Match(_) | N::If { .. }) => {}
                     (T::Algebraic(_), N::AlgebraicRead(read)) => {
                         pointers.push(read.parts().1.written().ok()?.clone())
                     }
@@ -2155,7 +2155,7 @@ impl EqualityGraph {
                         // Native pointer discovery treats conditionals, Boolean
                         // casts and folds as opaque; do not inspect their children.
                         N::MachineWordCall { .. }
-                        | N::MachineIf { .. }
+                        | N::If { .. }
                         | N::BoolCast { .. }
                         | N::Fold(_)
                         | N::Match(_)

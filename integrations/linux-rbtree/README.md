@@ -151,8 +151,21 @@ function bodies.
   on either side, at arbitrary depth. The replacement is empty or a black
   leaf. The root pointer stays fixed. Propagation starts at the parent and
   restores valid sizes along the path to the root. These contracts require
-  the resulting size to fit in a signed 32-bit cache. None of the checked
-  writable erasures needs a color repair loop.
+  the resulting size to fit in a signed 32-bit cache.
+- The [internal leaf splice](rbtree_size_erase_splice_leaf.click.in) also
+  covers black leaves at arbitrary depth.
+  It returns the parent for repair on black and null on red. The public
+  red-leaf proof uses the null case.
+- [Color repair](rbtree_size_erase_repair.click.in) separately checks
+  `____rb_erase_color` and `__rb_erase_color` after a black leaf is
+  removed from a three-node all-black tree. On either side, the sibling
+  turns red and the root stays black. The caches remain two and one.
+  This case needs no rotation.
+- The [black-leaf wrapper](rbtree_size_erase_black.click.in) checks
+  `rb_erase_augmented` through both propagation and repair for this case.
+  The [intermediate tree proof](rbtree_size_erase_bridge.click.in) uses
+  shape and valid counts to identify the two cached nodes after propagation.
+  The wrapper returns ownership of those nodes and the removed leaf.
 
 The general structural proofs below still use non-writing callbacks.
 The [launch requirements](../../roadmap/rbtree-example.md#augmented) track

@@ -33,7 +33,7 @@ impl StoredConditionTerm {
         let root = &self.0;
         if matches!(
             root.node(),
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
         ) {
             return read(WrittenFactKey::Connective(BooleanOperandView::Shared(root)));
         }

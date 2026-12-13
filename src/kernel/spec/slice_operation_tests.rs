@@ -141,7 +141,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(built))).unwrap();
     let root = length.shared().expect("shared length");
     assert_eq!(root, &count);
-    let KernelTermNode::MachineIf { arguments } = root.node() else {
+    let KernelTermNode::If { arguments } = root.node() else {
         panic!("a machine conditional");
     };
     assert_eq!(arguments, &[guard, yes, no]);

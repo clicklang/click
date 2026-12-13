@@ -60,7 +60,8 @@ pub(crate) use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::{
-    InstantiatedCompositeResourceFacts, instantiate_composite_resource_facts_at,
+    ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
+    composite_resource_contained_value_domains, instantiate_composite_resource_facts_at,
     instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
     lower_composite_resource_condition, lower_composite_resource_contained,
     lower_composite_resource_required_facts,
@@ -135,6 +136,7 @@ pub(crate) use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
 pub(crate) mod reasoning;
+pub(crate) use reasoning::order_reasoning::automatic_enumeration_fits;
 #[cfg(test)]
 pub(crate) use reasoning::variable_collection::count_cells_collected;
 pub(crate) mod resource_tracker;

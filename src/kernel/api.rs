@@ -3531,7 +3531,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
             "a conditional's arms have one type: one is an integer and the other a `Bool`; write `b as int32`, or use `true` and `false` arms".to_string()
         }
         ExecutionLimit::SymbolicPointerConditional => {
-            "Click cannot yet represent a symbolic choice between distinct pointers. Put the comparison inside both cases, using `or`".to_string()
+            "This operation needs a single pointer. Compare the conditional with `==` or `!=`, or split on its guard first.".to_string()
         }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
             "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
@@ -5006,7 +5006,7 @@ pub fn substitute_int32_variable_in_proposition(
 /// Planning evidence for certificate lowering: the guided instantiation
 /// values the atomic prover would try for one universally quantified int32
 /// fact against a target condition fact, plus every value of a
-/// constant-bounded binder range. Simple check never calls this; the
+/// small constant-bounded binder range. Simple check never calls this; the
 /// selected value is recorded explicitly in the emitted certificate.
 pub fn forall_instantiation_candidate_values(
     quantified: &Proposition,
@@ -5028,10 +5028,10 @@ pub fn forall_instantiation_candidate_values(
     let variables = vec![**var];
     if let Some(ranges) = crate::kernel::reasoning::finite_forall_ranges(&variables, body)
         && let [range] = ranges.as_slice()
-        && let Ok(width) = usize::try_from(range.upper - range.lower + 1)
+        && let Some(width) = crate::kernel::reasoning::automatic_table_size(&ranges)
     {
         crate::instrumentation::record_deterministic_work(width);
-        for value in range.lower..=range.upper {
+        for value in range.values() {
             candidates.insert(range.constant(value).into());
         }
     }

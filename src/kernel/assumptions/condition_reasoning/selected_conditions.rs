@@ -53,6 +53,7 @@ impl PureFactContext {
         if view.constant().is_some()
             || view.is_bool_value_form()
             || view.is_value_predicate()
+            || view.pointer_term_operands().is_some()
             || view.is_integer_comparison()
             || view.overflow().is_some()
         {
@@ -625,7 +626,7 @@ impl SelectedFacts<'_> {
         {
             return result;
         }
-        if view.is_integer_comparison() {
+        if view.is_integer_comparison() || view.pointer_term_operands().is_some() {
             return self.decide_boolean_operand(view);
         }
         if let Some(literal) = view.constant() {
@@ -659,7 +660,7 @@ impl SelectedFacts<'_> {
         } else if view.is_bool_value_form() {
             self.known_boolean_field(field)
         } else {
-            return self.decide_selected_condition(field);
+            return self.known_stored_condition_value(field);
         };
         known
             .or_else(|| {
@@ -780,13 +781,6 @@ impl SelectedFacts<'_> {
                 }
             }
         }
-    }
-
-    pub(crate) fn decide_selected_condition(
-        &self,
-        condition: &StoredConditionTerm,
-    ) -> Option<bool> {
-        self.decide_selected_field(condition)
     }
 
     fn decide_selected_order_prefix(&self, view: BooleanOperandView<'_>) -> Option<bool> {
@@ -989,7 +983,7 @@ impl SelectedFacts<'_> {
         field: &StoredConditionTerm,
     ) -> Option<bool> {
         let view = field.producer_view();
-        if view.is_integer_comparison() {
+        if view.is_integer_comparison() || view.pointer_term_operands().is_some() {
             return self.decide_boolean_operand(view);
         }
         if let Some(literal) = view.constant() {

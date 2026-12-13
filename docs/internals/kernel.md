@@ -837,11 +837,30 @@ the widths a rule supports; it asks the module
 | Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`; no write of another kind and no byte view reaches a `bool` cell |
 | Rust `Bool` values (D5) | `IntegerCastMode::BoolValue`, `program_expression::bool_value`; `eval::expression::ConditionValueScope` | a Rust comparison, `!`, or connective of a local or a value is the `Bool` it tests, carried as its C1 cast, with no path split; a branch or loop condition stays the comparison it tests |
 
+The kernel represents a conditional with one `KernelTermNode::If`. Its
+children are the Boolean guard, the true arm and the false arm. The term's
+type identifies the result sort. A known guard selects an arm. Otherwise
+simplification uses the result sort's syntax equality. Raw imports preserve
+both arms. The evaluator guards each arm's definedness obligations separately.
+
+Pointer equality and disequality retain both typed operands in written
+order when either is conditional. For example, `p == (if c { q } else { r })`
+lowers to `PointerTermEqual(p, If(c, q, r))`. Raising and rewriting can
+therefore recover the whole conditional. During checking, a known guard
+selects an arm for comparison under the ordinary pointer rules. Each
+arm retains its own provenance, bounds and qualifiers.
+
+When a Boolean conditional or a comparison with a pointer conditional is
+assumed with truth value `b`, exact propagation watches two implications.
+The guard implies that the true case has value `b`, and its negation
+implies that the false case has value `b`. Either premise may arrive first.
+A symbolic choice alone supplies no permission to access memory.
+
 The last seven rows are the logic of Click `Bool` (Stage 5 of
 `design/machine-integers.md`, decision of 2026-10-26), which is the
-condition sort: a `Bool` term is a `OldConditionTerm`. Besides the literals
+condition sort: a `Bool` term is an `OldConditionTerm`. Besides the literals
 (`Constant`), binders (`Variable`) and comparisons it has three value forms
-(`src/kernel/primitives/bool_sort.rs`): `BoolApplication`, `BoolIf` and
+(`src/kernel/primitives/bool_sort.rs`): `BoolApplication`, `If` and
 `BoolEqual`. Soundness: L-If
 and L-Eq are the two-valued meaning of `if` and of logical equality, and
 L-Unfold is the defining equation of a total pure function, whose
@@ -854,7 +873,7 @@ constant work. A binder's facts are kept by binder (`bool_binder_truth`)
 until a `Bool` value interns it, so the answer does not depend on which
 fact was filed first. The specification lowers `-> Bool` applications to
 `BoolApplication`, `Bool` binders to `Variable`, `Bool` conditionals to
-`BoolIf` and `Bool` equalities to `BoolEqual`. A `bool` cell read uses
+`If` and `Bool` equalities to `BoolEqual`. A `bool` cell read uses
 `OldConditionTerm::boolean_cell_read` and shares the byte load's resolution
 rules. Surface spells an explicitly typed Boolean cell read as `load<Bool>(p)`.
 Every `Bool`

@@ -891,7 +891,7 @@ impl TermClasses {
                 K::IntegerLiteral(_)
                 | K::Variable(_)
                 | K::IntegerOperation { .. }
-                | K::IntegerIf { .. }
+                | K::If { .. }
                 | K::Match(_) => true,
                 K::MachineObservation { operand, .. } => {
                     matches!(

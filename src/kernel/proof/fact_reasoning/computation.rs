@@ -490,7 +490,7 @@ fn retained_int32_literal_comparison(
             return None;
         };
         match root.node() {
-            KernelTermNode::MachineIf { .. } if relation == CompareRelation::Equal => {
+            KernelTermNode::If { .. } if relation == CompareRelation::Equal => {
                 let (guard, arms) = operand.conditional_view()?;
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return None;
@@ -822,7 +822,7 @@ fn selected_int32_arm(mut operand: MachineOperandView<'_>) -> Option<MachineOper
 fn retained_int32_choice_equality(operands: [MachineOperandView<'_>; 2]) -> Option<bool> {
     if !operands.iter().any(|operand| {
         matches!(operand, MachineOperandView::Shared(root)
-            if matches!(root.node(), KernelTermNode::MachineIf { .. }))
+            if matches!(root.node(), KernelTermNode::If { .. }))
     }) {
         return None;
     }
@@ -914,7 +914,7 @@ fn int32_observations_equal(a: &IntegerTerm, b: &IntegerTerm) -> Option<bool> {
 // Read the selected branch before crossing the native compatibility
 // boundary. A dormant branch may refer to a large shared constructor.
 fn select_closed_algebraic_root(mut root: &KernelTerm) -> &KernelTerm {
-    while let KernelTermNode::AlgebraicIf {
+    while let KernelTermNode::If {
         arguments: [guard, then_term, else_term],
     } = root.node()
     {
@@ -963,7 +963,7 @@ pub(in crate::kernel) fn closed_algebraic_if_comparison(goal: &Proposition) -> O
 }
 
 fn selected_closed_integer_arm(term: &KernelTerm) -> Option<&KernelTerm> {
-    let KernelTermNode::IntegerIf {
+    let KernelTermNode::If {
         arguments: [guard, then_term, else_term],
     } = term.node()
     else {

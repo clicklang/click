@@ -1315,15 +1315,12 @@ expanded proof spells one `have` per non-vacuous instance (typically using
 `intro`, `instantiate(...)`, and `close()` with any needed frame proofs),
 and `enumerate()` checks exactly those instances against the goal's own
 guard-derived ranges. For a predicate goal, the closer opens a separate proof
-of the body that binds the instances. Proof search proves nearest pairs
-first so a wider span can cite its neighbours. Instances are lowered lazily: a missing instance stops `enumerate` before
-visiting the rest of the numeric range, and search also stops generating
-instances at its first failed proof. The finite-universal planner and its
-retained certificate checker use the same lazy range order and still require
-every in-range instance for success. This keeps refusal of a false frame over
-a large constant range from materializing every element. Click never
-instantiates by search: an in-range instance that is neither vacuous nor
-written fails.
+of the body that binds the instances. For a table of at most 256 tuples,
+`close()` can try enumeration automatically. Search visits nearest pairs
+first so wider spans can cite their neighbours. For larger tables it can
+still try a symbolic proof. Write `enumerate()` to request the full check.
+The checker visits tuples in range order and stops at the first missing
+instance. It never searches for a proof of an instance.
 
 Proof-level `if` and `cases` answer different questions. `if P` is an
 excluded-middle split: the else case assumes `not P`, so it cannot eliminate a
@@ -2469,6 +2466,10 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   written form, so substituting `x | 1` under `& ~1` leaves `x & ~1`, the
   term a stated `x & ~1` lowers to
   ([`rewriting_a_read_under_a_mask_folds_like_its_written_form.md`](https://github.com/clicklang/click/blob/master/mdtests/rewriting_a_read_under_a_mask_folds_like_its_written_form.md)).
+- A pointer equality keeps a conditional on either side intact. Given
+  `p == (if c { q } else { r })`, use `rewrite(p, if c { q } else { r })`
+  in a pointer comparison even before you know `c`. When the guard becomes
+  known, Click can check the comparison using the selected arm.
 - When the equality's left side contains a read, the occurrence in the
   goal must read the same version. If two versions are known to agree,
   state that equality first and use it to rewrite the occurrence.
@@ -2604,8 +2605,10 @@ with constant `lo` and `hi` is one), when:
   forms (`k >= 0`, `3 > k`, `not (k >= 3)`). A guard such as `k == 2` or
   `2 == k` supplies both bounds, so Click checks just the instance at 2. A
   `uint64` binder with no lower bound starts at zero. Explicit endpoints must
-  fit in a signed 64-bit integer. The range of each binder is the hull over
-  the implications that mention it.
+  fit in a signed 64-bit integer. For each binder Click merges the
+  intervals of the implications that mention it, skipping gaps and counting
+  overlapping values once. With several binders it checks the product of
+  these unions.
 - Click checks each instance in range order. It accepts an available fact as
   written and checks conjunctions conjunct by conjunct. If an implication's
   guard folds to false, the instance is vacuous. If it folds to true, Click
@@ -2635,10 +2638,11 @@ with constant `lo` and `hi` is one), when:
 
 "requires a universal goal with constant bounds" means no constant table was
 found. If an instance fails, the error names the first proposition still
-needed for that instance, such as `f(1) == 1`. Click checks the finite table
-with work proportional to it, one unit per instance, so a table beyond the
-simple-tactic work budget (about 750,000 instances) exhausts it; expansion is
-unchanged, and profiling reports that work.
+needed for that instance, such as `f(1) == 1`. The simple-tactic budget is 750,000
+work units. Each tuple costs one unit plus the work of substituting its
+values and checking the resulting proposition. The number of tuples that
+fit depends on the formula. Expansion retains `enumerate()` and profiling
+reports the work of the check.
 
 **Checked examples:** [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`loop_entry_guard_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_entry_guard_intro.md), [`enumerate_closes_instances_by_evaluation_or_exact_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_closes_instances_by_evaluation_or_exact_facts.md), [`enumerate_refuses_an_instance_requiring_transitivity.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_refuses_an_instance_requiring_transitivity.md)
 

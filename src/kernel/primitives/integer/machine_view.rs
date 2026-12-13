@@ -106,7 +106,7 @@ pub(crate) fn shared_machine_syntax_variables(
                     arguments: [left, right],
                     ..
                 }
-                | KernelTermNode::MachineIf {
+                | KernelTermNode::If {
                     arguments: [_, left, right],
                 } => {
                     if !finish {
@@ -164,7 +164,7 @@ pub(crate) fn shared_machine_conversion_leaves(
                     | KernelTermNode::WrittenMachine(_)
                     | KernelTermNode::IntegerAddress { .. }
                     | KernelTermNode::Call { .. }
-                    | KernelTermNode::MachineIf { .. }
+                    | KernelTermNode::If { .. }
                     | KernelTermNode::Fold(_)
                     | KernelTermNode::Match(_)
             )
@@ -209,7 +209,7 @@ fn shared_machine_selected_leaves(
                 continue;
             }
             let children: Vec<_> = match term.node() {
-                KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+                KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
                 KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineUnary { operand, .. }
@@ -225,7 +225,7 @@ fn shared_machine_selected_leaves(
             if is_leaf(term.node()) {
                 // The retained guard crosses the existing Boolean dependency
                 // boundary on its own; neither selected word arm is exported.
-                let leaf = if let KernelTermNode::MachineIf { arguments } = term.node() {
+                let leaf = if let KernelTermNode::If { arguments } = term.node() {
                     KernelTerm::bool_cast(MachineIntegerType::UInt8, arguments[0].clone())
                         .expect("conditional Bool guard")
                 } else {
@@ -284,7 +284,7 @@ pub(crate) fn shared_machine_read_uses(
                 continue;
             }
             let children: Vec<_> = match term.node() {
-                KernelTermNode::MachineIf { arguments } => {
+                KernelTermNode::If { arguments } => {
                     arguments[1..].iter().map(|child| (child, width)).collect()
                 }
                 KernelTermNode::MachineBinary {
@@ -1179,7 +1179,7 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn conditional_view(self) -> Option<(BooleanOperandView<'a>, [Self; 2])> {
         match self {
             Self::Shared(root) => match root.node() {
-                KernelTermNode::MachineIf { arguments } => Some((
+                KernelTermNode::If { arguments } => Some((
                     BooleanOperandView::Shared(&arguments[0]),
                     [Self::Shared(&arguments[1]), Self::Shared(&arguments[2])],
                 )),
@@ -1909,7 +1909,7 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Call { .. }
                 | KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
-                | KernelTermNode::MachineIf { .. }
+                | KernelTermNode::If { .. }
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),

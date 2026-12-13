@@ -394,7 +394,10 @@ fn memory_erased_proposition_key_one(proposition: &Proposition) -> MemoryErasedP
         // `Bool` values have no state-blind key yet: they are filed
         // exactly until their checked memory bridge has a structural view.
         Proposition::ConditionIs(condition, _)
-            if condition.operand_view().is_bool_value_form()
+            if matches!(
+                condition.operand_view().root().node(),
+                crate::kernel::KernelTermNode::PointerTermEqual { .. }
+            ) || condition.operand_view().is_bool_value_form()
                 && condition.operand_view().variable().is_none() =>
         {
             MemoryErasedPropositionKey::Exact(proposition.clone())
@@ -939,7 +942,7 @@ pub(crate) fn integer_condition_alpha_key(
         .any(|operand| matches!(operand.node(), KernelTermNode::Fold(_)));
     let conditional_equality = *operator == IntegerComparisonOperator::Equal
         && arguments.iter().any(|operand| match operand.node() {
-            KernelTermNode::IntegerIf { .. } | KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } => true,
             KernelTermNode::MachineObservation { operand, .. } => {
                 operand.has_machine_conditionals()
             }

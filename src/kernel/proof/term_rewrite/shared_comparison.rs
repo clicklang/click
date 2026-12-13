@@ -174,7 +174,7 @@ impl TermRewrite<'_> {
                     continue;
                 }
             }
-            if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
+            if !finish && let KernelTermNode::If { arguments } = term.node() {
                 let original = crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?;
                 let preserve = self.preserves_machine_conditional(&original);
                 let condition = self.rewrite_conditional_guard(&original, preserve);
@@ -225,7 +225,7 @@ impl TermRewrite<'_> {
                 guards.insert(term.id(), (truth, guard, preserve));
             }
             let children: Vec<_> = match term.node() {
-                KernelTermNode::MachineIf { arguments } => match guards.get(&term.id()) {
+                KernelTermNode::If { arguments } => match guards.get(&term.id()) {
                     Some((Some(value), _, false)) => {
                         vec![arguments[if *value { 1 } else { 2 }].clone()]
                     }
@@ -276,7 +276,7 @@ impl TermRewrite<'_> {
                     .ok()?
                     .into_term()
                     .with_machine_observation_type(format),
-                KernelTermNode::MachineIf { arguments } => {
+                KernelTermNode::If { arguments } => {
                     let (condition, guard, preserve) =
                         guards.remove(&term.id()).expect("visited guard");
                     if !preserve && let Some(value) = condition {

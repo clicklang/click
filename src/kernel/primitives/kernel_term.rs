@@ -91,7 +91,9 @@ pub enum KernelTermNode {
     Constructor(KernelConstructor),
     AlgebraicCall(KernelAlgebraicCall),
     FloatCall(KernelFloatCall),
-    AlgebraicIf {
+    /// A Bool guard and two values of the result type. Definedness
+    /// obligations for each arm remain guarded by the evaluator.
+    If {
         arguments: [KernelTerm; 3],
     },
     BoolLiteral(bool),
@@ -121,6 +123,11 @@ pub enum KernelTermNode {
         relation: CompareRelation,
         arguments: [KernelTerm; 2],
     },
+    /// Pointer equality before both operands have a single pointer payload.
+    /// Keep the operand order and guards for raising and substitution.
+    PointerTermEqual {
+        arguments: [KernelTerm; 2],
+    },
     PointerEqual(KernelPointerEquality),
     AddressEqual {
         arguments: [SharedAddress; 2],
@@ -140,19 +147,6 @@ pub enum KernelTermNode {
     },
     BoolEqual {
         arguments: [KernelTerm; 2],
-    },
-    BoolIf {
-        arguments: [KernelTerm; 3],
-    },
-    /// A mathematical conditional with its condition and both branches retained.
-    /// Construction is structural; definedness and branch assumptions stay outside.
-    IntegerIf {
-        arguments: [KernelTerm; 3],
-    },
-    /// A word selection with a retained Bool guard and two retained word arms.
-    /// Branch definedness remains in the evaluator's guarded obligations.
-    MachineIf {
-        arguments: [KernelTerm; 3],
     },
     IntegerLiteral(BigInt),
     MachineLiteral(KernelMachineLiteral),
@@ -978,6 +972,7 @@ impl NodeKey {
             | KernelTermNode::IntegerAddress { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
             | KernelTermNode::AddressEqual { .. }
+            | KernelTermNode::PointerTermEqual { .. }
             | KernelTermNode::PointerEqual(_)
             | KernelTermNode::AlgebraicRead(_)
             | KernelTermNode::FloatRead(_) => true,
@@ -1013,18 +1008,13 @@ impl NodeKey {
             | KernelTermNode::BoolEqual { arguments } => arguments
                 .iter()
                 .any(KernelTerm::has_opaque_observation_boundary),
-            KernelTermNode::BoolIf { arguments } | KernelTermNode::MachineIf { arguments } => {
-                arguments
-                    .iter()
-                    .any(KernelTerm::has_opaque_observation_boundary)
+            // Integer observations visit both branches with their source width.
+            KernelTermNode::If { arguments } => {
+                ty != KernelType::Integer
+                    && arguments
+                        .iter()
+                        .any(KernelTerm::has_opaque_observation_boundary)
             }
-            // Integer conditionals already had retained Integer identity before
-            // becoming common nodes. Conversion consumers visit their branches
-            // with the source width and current state; keep that boundary.
-            KernelTermNode::AlgebraicIf { arguments } => arguments
-                .iter()
-                .any(KernelTerm::has_opaque_observation_boundary),
-            KernelTermNode::IntegerIf { .. } => false,
             KernelTermNode::BoolCast { operand, .. }
             | KernelTermNode::ProgramParameter { operand }
             | KernelTermNode::FloatConvert { operand, .. }
@@ -1041,6 +1031,7 @@ impl NodeKey {
         // This migration fragment has exact structural identities all the way
         // to its leaves, including explicit conversion roots. Opaque payloads
         // keep their old storage; inspect immediate children only.
+        let machine_result = matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some());
         let shared_machine_operand = match &node {
             KernelTermNode::Match(matched) => {
                 matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
@@ -1076,7 +1067,7 @@ impl NodeKey {
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().all(KernelTerm::is_shared_machine_operand)
             }
-            KernelTermNode::MachineIf { arguments } => arguments[1..]
+            KernelTermNode::If { arguments } if machine_result => arguments[1..]
                 .iter()
                 .all(KernelTerm::is_shared_machine_operand),
             KernelTermNode::MachineUnary { operand, .. }
@@ -1106,7 +1097,7 @@ impl NodeKey {
             KernelTermNode::IntegerAddress { .. } => true,
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => shared_machine_operand,
             KernelTermNode::Call { .. } => shared_machine_operand,
-            KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } if machine_result => true,
             KernelTermNode::FloatConvert { .. } => shared_machine_operand,
             KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. } => true,
             KernelTermNode::ApplicationCount(_)
@@ -1122,7 +1113,7 @@ impl NodeKey {
         let machine_reads = match &node {
             // An opaque pure function can hide a read even with no arguments.
             KernelTermNode::MachineWordCall { .. } => true,
-            KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } if machine_result => true,
             KernelTermNode::MemoryLoad { .. } => true,
             node @ KernelTermNode::WrittenMachine(_) => {
                 matches!(node.written_word_slot(), Some(WrittenWordSlot::Read(..)))
@@ -1145,7 +1136,7 @@ impl NodeKey {
             KernelTermNode::Call { .. } | KernelTermNode::FloatConvert { .. } => {
                 shared_machine_operand
             }
-            KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } if machine_result => true,
             KernelTermNode::IntegerToMachine { .. }
             | KernelTermNode::MachineCast { .. }
             | KernelTermNode::BoolCast { .. } => true,
@@ -1174,7 +1165,7 @@ impl NodeKey {
             KernelTermNode::MachineWordCall { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_conditionals)
             }
-            KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } if machine_result => true,
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_conditionals)
             }
@@ -1193,7 +1184,7 @@ impl NodeKey {
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_folds)
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } if machine_result => {
                 arguments[1..].iter().any(KernelTerm::has_machine_folds)
             }
             KernelTermNode::MachineUnary { operand, .. }
@@ -1211,7 +1202,7 @@ impl NodeKey {
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_matches)
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } if machine_result => {
                 arguments[1..].iter().any(KernelTerm::has_machine_matches)
             }
             KernelTermNode::MachineUnary { operand, .. }
@@ -1703,7 +1694,7 @@ impl KernelTerm {
                 self.exact_shared_integer_observation()
                     .ok_or("Integer observation operand")?,
             ),
-            KernelTermNode::IntegerIf {
+            KernelTermNode::If {
                 arguments: [guard, yes, no],
             } => IntegerTerm::If {
                 condition: StoredConditionTerm::from_root(guard.clone())
@@ -1910,7 +1901,7 @@ impl KernelTerm {
             if !expanded {
                 let children = match root.node() {
                     KernelTermNode::IntegerOperation { arguments, .. } => arguments.as_slice(),
-                    KernelTermNode::IntegerIf { arguments } => &arguments[1..],
+                    KernelTermNode::If { arguments } => &arguments[1..],
                     KernelTermNode::Fold(fold) => fold.arguments.as_slice(),
                     KernelTermNode::Match(matched) => &matched.arguments[1..],
                     KernelTermNode::Call { arguments, .. } => arguments.as_slice(),
@@ -1945,7 +1936,7 @@ impl KernelTerm {
                     arguments.iter().map(child_fingerprint).collect(),
                     None,
                 ),
-                KernelTermNode::IntegerIf {
+                KernelTermNode::If {
                     arguments: [condition, yes, no],
                 } => {
                     let condition =
@@ -2159,7 +2150,7 @@ impl KernelTerm {
         let format = MachineIntegerType::from_program_type(*program)?;
         if matches!(
             self.node(),
-            KernelTermNode::MachineIf { .. }
+            KernelTermNode::If { .. }
                 | KernelTermNode::Match(_)
                 | KernelTermNode::IntegerAddress { .. }
         ) {
@@ -2210,12 +2201,10 @@ impl KernelTerm {
             | KernelTermNode::BoolOverflow { arguments, .. }
             | KernelTermNode::BoolCompare { arguments, .. }
             | KernelTermNode::IntegerCompare { arguments, .. }
+            | KernelTermNode::PointerTermEqual { arguments }
             | KernelTermNode::AlgebraicEqual { arguments }
             | KernelTermNode::BoolEqual { arguments } => arguments,
-            KernelTermNode::BoolIf { arguments }
-            | KernelTermNode::AlgebraicIf { arguments }
-            | KernelTermNode::IntegerIf { arguments }
-            | KernelTermNode::MachineIf { arguments } => arguments,
+            KernelTermNode::If { arguments } => arguments,
             KernelTermNode::BoolCast { operand, .. }
             | KernelTermNode::ProgramParameter { operand }
             | KernelTermNode::FloatConvert { operand, .. }
@@ -2267,8 +2256,49 @@ impl KernelTerm {
     pub fn variable(ty: KernelType, variable: Variable) -> Self {
         Self::intern(ty, KernelTermNode::Variable(variable))
     }
+    /// Select a decided branch and collapse redundant choices using the
+    /// result sort's own notion of syntax. Callers retaining an exact rewrite
+    /// can keep equal arms. A pointer choice may collapse only if the complete
+    /// producers agree, including their provenance and access metadata.
+    pub(in crate::kernel) fn conditional(
+        ty: KernelType,
+        [guard, yes, no]: [Self; 3],
+        preserve_equal_arms: bool,
+    ) -> Self {
+        if let KernelTermNode::BoolLiteral(value) = guard.node() {
+            return if *value { yes } else { no };
+        }
+        if !preserve_equal_arms {
+            let same = match &ty {
+                KernelType::Bool => {
+                    BooleanOperandView::Shared(&yes).syntax_equal(BooleanOperandView::Shared(&no))
+                }
+                KernelType::Integer => yes.integer_native_syntax_equal(&no),
+                KernelType::Algebraic(_) => yes.algebraic_syntax_equal(&no),
+                KernelType::Program(program)
+                    if MachineIntegerType::from_program_type(*program).is_some() =>
+                {
+                    crate::kernel::shared_machine_syntax_equal(&yes, &no)
+                }
+                _ => yes == no,
+            };
+            if same {
+                return yes;
+            }
+        }
+        if ty == KernelType::Bool {
+            return Self::boolean_choice([guard, yes, no]);
+        }
+        Self::conditional_raw(ty, [guard, yes, no])
+    }
+
+    /// Raw imports and exact rewrites preserve all three children.
+    pub(crate) fn conditional_raw(ty: KernelType, arguments: [Self; 3]) -> Self {
+        debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
+        Self::intern(ty, KernelTermNode::If { arguments })
+    }
     pub(crate) fn integer_if_raw(arguments: [Self; 3]) -> Self {
-        Self::intern(KernelType::Integer, KernelTermNode::IntegerIf { arguments })
+        Self::conditional_raw(KernelType::Integer, arguments)
     }
     pub fn integer_operation(
         operator: KernelIntegerOperator,
@@ -3068,7 +3098,7 @@ impl KernelTermImport {
                 condition,
                 then_term,
                 else_term,
-            } => KernelTerm::intern_native_integer(KernelTermNode::IntegerIf {
+            } => KernelTerm::intern_native_integer(KernelTermNode::If {
                 arguments: [
                     self.stored_condition(condition),
                     self.integer(then_term),
@@ -3662,7 +3692,7 @@ mod tests {
         .into();
         let weak = source.downgrade();
         let common = KernelTermImport::default().integer(&source);
-        assert!(matches!(common.node(), KernelTermNode::IntegerIf { .. }));
+        assert!(matches!(common.node(), KernelTermNode::If { .. }));
         assert_eq!(common.children().len(), 3);
         assert_eq!(common.children()[0].ty(), &KernelType::Bool);
         drop(source);
@@ -3977,7 +4007,7 @@ impl KernelTermExport {
                 term.node(),
                 KernelTermNode::Match(_)
                     | KernelTermNode::AlgebraicCall(_)
-                    | KernelTermNode::AlgebraicIf { .. }
+                    | KernelTermNode::If { .. }
                     | KernelTermNode::AlgebraicRead(_)
                     | KernelTermNode::Constructor(_)
                     | KernelTermNode::Variable(_)

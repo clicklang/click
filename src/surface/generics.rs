@@ -711,16 +711,15 @@ pub(super) fn instantiate_function(
     })
 }
 
-pub(super) fn instantiate_function_for_surface_call_with_variables(
-    definition: &ClickFunctionDefinition,
+fn infer_surface_call(
+    kind: &str,
+    name: &str,
+    type_parameters: &[String],
+    parameters: &[FunctionParameter],
     arguments: &[SyntaxTerm],
     variables: &BTreeMap<String, ClickType>,
-) -> Result<ClickFunctionDefinition, String> {
-    if definition.type_parameters().is_empty() {
-        return Ok(definition.clone());
-    }
-    let argument_types = definition
-        .parameters()
+) -> Result<TypeSubstitution, String> {
+    let argument_types = parameters
         .iter()
         .zip(arguments)
         .map(|(parameter, argument)| match parameter.click_type() {
@@ -737,17 +736,33 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
             | ClickType::Proposition
             | ClickType::Function { .. }
             | ClickType::Integer => syntactic_expression_type(argument, variables),
-        })
-        .collect::<Vec<_>>();
-    let substitution = infer_type_substitution(
-        "function",
-        definition.name(),
-        definition.type_parameters(),
-        definition
-            .parameters()
+        });
+    infer_type_substitution(
+        kind,
+        name,
+        type_parameters,
+        parameters
             .iter()
             .map(|parameter| parameter.click_type().clone()),
         argument_types,
+    )
+}
+
+pub(super) fn instantiate_function_for_surface_call_with_variables(
+    definition: &ClickFunctionDefinition,
+    arguments: &[SyntaxTerm],
+    variables: &BTreeMap<String, ClickType>,
+) -> Result<ClickFunctionDefinition, String> {
+    if definition.type_parameters().is_empty() {
+        return Ok(definition.clone());
+    }
+    let substitution = infer_surface_call(
+        "function",
+        definition.name(),
+        definition.type_parameters(),
+        definition.parameters(),
+        arguments,
+        variables,
     )?;
     instantiate_function(definition, &substitution)
 }
@@ -912,35 +927,13 @@ pub(super) fn instantiate_predicate_for_surface_call(
     if definition.type_parameters().is_empty() {
         return Ok(definition.clone());
     }
-    let argument_types = definition
-        .parameters()
-        .iter()
-        .zip(arguments)
-        .map(|(parameter, argument)| match parameter.click_type() {
-            ClickType::Resource
-            | ClickType::Program(
-                InterfaceType::ParameterPointer(_)
-                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(_)),
-            ) => syntactic_expression_type(argument, variables),
-            ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
-                Some(parameter.click_type().clone())
-            }
-            ClickType::Algebraic(_)
-            | ClickType::Parameter(_)
-            | ClickType::Proposition
-            | ClickType::Function { .. }
-            | ClickType::Integer => syntactic_expression_type(argument, variables),
-        })
-        .collect::<Vec<_>>();
-    let substitution = infer_type_substitution(
+    let substitution = infer_surface_call(
         "predicate",
         definition.name(),
         definition.type_parameters(),
-        definition
-            .parameters()
-            .iter()
-            .map(|parameter| parameter.click_type().clone()),
-        argument_types,
+        definition.parameters(),
+        arguments,
+        variables,
     )?;
     instantiate_predicate(definition, &substitution)
 }

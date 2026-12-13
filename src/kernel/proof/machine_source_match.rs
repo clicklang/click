@@ -118,7 +118,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
                 KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
                 KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-                KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+                KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![operand],
@@ -155,7 +155,7 @@ impl<'a> MachineSourceMatcher<'a> {
                         .each_ref()
                         .map(|child| self.nodes[&child.id()]),
                 ),
-                KernelTermNode::MachineIf { arguments } => Shape::If(
+                KernelTermNode::If { arguments } => Shape::If(
                     crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?,
                     [
                         self.nodes[&arguments[1].id()],

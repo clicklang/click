@@ -59,6 +59,8 @@ pub(in crate::kernel) fn order_condition(
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FiniteForAllRange {
+    /// Sorted, disjoint inclusive intervals inside the bounding box.
+    pub(in crate::kernel) intervals: Vec<(i64, i64)>,
     pub(crate) lower: i64,
     pub(crate) upper: i64,
     /// Whether the variable is an unsigned 64-bit one, bounded by 64-bit
@@ -66,7 +68,37 @@ pub(crate) struct FiniteForAllRange {
     pub(crate) unsigned64: bool,
 }
 
+/// Search may try a small table. Larger tables require explicit enumeration.
+pub(crate) fn automatic_table_size(ranges: &[FiniteForAllRange]) -> Option<usize> {
+    const LIMIT: usize = 256;
+    if ranges.iter().any(|r| r.intervals.is_empty()) {
+        return Some(0);
+    }
+    ranges.iter().try_fold(1usize, |size, range| {
+        let width = range
+            .intervals
+            .iter()
+            .try_fold(0usize, |width, &(lo, hi)| {
+                width.checked_add(usize::try_from(i128::from(hi) - i128::from(lo) + 1).ok()?)
+            })?;
+        size.checked_mul(width).filter(|&n| n <= LIMIT)
+    })
+}
+
+pub(crate) fn automatic_enumeration_fits(goal: &Proposition) -> bool {
+    let mut variables = Vec::new();
+    let body = collect_forall_chain(goal, &mut variables);
+    !variables.is_empty()
+        && finite_forall_ranges_allowing_empty(&variables, body, true)
+            .and_then(|ranges| automatic_table_size(&ranges))
+            .is_some()
+}
+
 impl FiniteForAllRange {
+    pub(in crate::kernel) fn values(&self) -> impl Iterator<Item = i64> + '_ {
+        self.intervals.iter().flat_map(|&(lo, hi)| lo..=hi)
+    }
+
     /// One value of the range as the constant its variable takes.
     pub(crate) fn constant(&self, value: i64) -> OldMachineTerm {
         if self.unsigned64 {
@@ -124,8 +156,9 @@ pub(crate) fn collect_or_cases(proposition: &Proposition, cases: &mut Vec<Propos
 /// variable the leaf mentions; a leaf that mentions a quantified variable
 /// without bounding it, or any other leaf shape, yields `None`. The result
 /// is, per variable, the hull of the ranges of the leaves mentioning it:
-/// outside that hull every such antecedent is false, so every leaf, and
-/// therefore the whole tree, is true without inspection. A bare conjunct
+/// outside the union of those intervals every such antecedent is false.
+/// Leaves independent of that variable keep their value. Since the tree
+/// uses only positive connectives, omitting these gaps is sound. A bare conjunct
 /// such as `... and (k < 3)` is never vacuous and so never qualifies.
 pub(crate) fn finite_forall_ranges(
     variables: &[Variable],
@@ -153,6 +186,7 @@ pub(in crate::kernel) fn finite_forall_ranges_allowing_empty(
         return None;
     }
     let mut hull = BTreeMap::<Variable, (i64, i64)>::new();
+    let mut intervals = BTreeMap::<Variable, Vec<(i64, i64)>>::new();
     let mut unsigned64 = BTreeSet::new();
     // The quantified variables each leaf mentions. A leaf that mentions none
     // is the same proposition at every point of the domain, so it is not
@@ -204,6 +238,9 @@ pub(in crate::kernel) fn finite_forall_ranges_allowing_empty(
             let (Some(lower), Some(upper)) = (range.lower, range.upper) else {
                 return None;
             };
+            if lower <= upper {
+                intervals.entry(variable).or_default().push((lower, upper));
+            }
             hull.entry(variable)
                 .and_modify(|(hull_lower, hull_upper)| {
                     *hull_lower = (*hull_lower).min(lower);
@@ -239,7 +276,25 @@ pub(in crate::kernel) fn finite_forall_ranges_allowing_empty(
         .iter()
         .map(|variable| {
             let (lower, upper) = *hull.get(variable)?;
+            let mut spans = intervals.remove(variable).unwrap_or_default();
+            spans.sort_unstable();
+            let mut merged: Vec<(i64, i64)> = Vec::new();
+            for (lo, hi) in spans {
+                if let Some((_, last)) = merged.last_mut()
+                    && lo <= last.saturating_add(1)
+                {
+                    *last = (*last).max(hi);
+                } else {
+                    merged.push((lo, hi));
+                }
+            }
+            // Individually empty guards can have a nonempty hull. Keep one
+            // representative for leaves independent of this binder.
+            if merged.is_empty() && lower <= upper {
+                merged.push((lower, lower));
+            }
             Some(FiniteForAllRange {
+                intervals: merged,
                 lower,
                 upper,
                 unsigned64: unsigned64.contains(variable),

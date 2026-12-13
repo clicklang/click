@@ -250,6 +250,7 @@ pub(crate) use contracts::{
 };
 pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
+    memory_range_element_count_view,
 };
 mod integer;
 pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
@@ -1691,6 +1692,7 @@ enum ConditionIdentity<'a> {
     Float64(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
     AddressOffsetEqual(&'a AddressOffset, &'a AddressOffset),
     AddressEqual(&'a Address, &'a Address),
+    PointerTermEqual([&'a crate::kernel::execution_value::storage_keys::ConditionStorageKey; 2]),
     PointerEqual(&'a Pointer, &'a Pointer),
     IntegerLessThan(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerLessEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
@@ -1707,6 +1709,7 @@ enum ConditionIdentity<'a> {
 pub(in crate::kernel) enum AtomicConditionKey {
     AddressEquality([Address; 2]),
     OffsetEquality([AddressOffset; 2]),
+    PointerTermEquality([crate::kernel::execution_value::storage_keys::ConditionStorageKey; 2]),
     PointerEquality([Pointer; 2]),
     MachinePredicate(BitvectorComparisonOp, Box<[KernelTerm; 2]>),
     FloatPredicate(
@@ -1725,6 +1728,9 @@ impl AtomicConditionKey {
         match self {
             Self::AddressEquality([a, b]) => ConditionIdentity::AddressEqual(a, b),
             Self::OffsetEquality([a, b]) => ConditionIdentity::AddressOffsetEqual(a, b),
+            Self::PointerTermEquality(terms) => {
+                ConditionIdentity::PointerTermEqual(terms.each_ref())
+            }
             Self::PointerEquality([a, b]) => ConditionIdentity::PointerEqual(a, b),
             Self::AlgebraicEquality([left, right]) => {
                 ConditionIdentity::AlgebraicEqual(left, right)
@@ -5329,7 +5335,7 @@ impl AlgebraicArgument {
                 root.node(),
                 Node::Match(_)
                     | Node::AlgebraicCall(_)
-                    | Node::AlgebraicIf { .. }
+                    | Node::If { .. }
                     | Node::AlgebraicRead(_)
                     | Node::Constructor(_)
                     | Node::Variable(_)

@@ -321,7 +321,7 @@ fn map_index_with_guard(
         let children: Vec<_> = match node.node() {
             KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
             KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
-            KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+            KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
             KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. } => vec![operand],
@@ -355,7 +355,7 @@ fn map_index_with_guard(
                 .iter()
                 .map(|child| results[&child.id()].clone())
                 .collect();
-            if let KernelTermNode::MachineIf { arguments } = node.node() {
+            if let KernelTermNode::If { arguments } = node.node() {
                 let condition = map_guard(&arguments[0])?;
                 let KernelType::Program(ty) = node.ty() else {
                     return None;

@@ -222,7 +222,7 @@ impl RetainedIntegerKey {
                 }
             }
             Node::Fold(fold) => self.fold(fold, bindings, next_binder)?,
-            Node::IntegerIf {
+            Node::If {
                 arguments: [condition, yes, no],
             } => AlphaIntegerNode::If {
                 condition: Box::new(self.condition(condition, bindings, next_binder)?),
@@ -386,7 +386,7 @@ impl RetainedIntegerKey {
                 Box::new(self.condition(left, bindings, next_binder)?),
                 Box::new(self.condition(right, bindings, next_binder)?),
             ),
-            Node::BoolIf {
+            Node::If {
                 arguments: [guard, yes, no],
             } => AlphaConditionKey::BoolIf(
                 Box::new(self.condition(guard, bindings, next_binder)?),

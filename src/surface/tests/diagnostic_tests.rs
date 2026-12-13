@@ -5251,3 +5251,58 @@ fn an_initialized_local_array_read_gets_no_may_have_changed_hint() {
         "verifying \"t.c\";\nint32 f(int32 x) {\n    ensures result == 1;\n}\n",
     );
 }
+
+/// A wide range's bound read is spelled from the read, not from how it is
+/// stored: the rootless written read and its typed descriptor root raise
+/// the same Surface. The rooted form used to reach the proof printer, whose
+/// labels lack the call's current state, and spell `old(len[0])`.
+#[test]
+fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = |variable: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+        )
+    };
+    let parameters = vec![
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Int32Pointer,
+            "data".to_string(),
+            None,
+        ),
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::UInt64Pointer(crate::languages::c::target::LongRank::Long),
+            "len".to_string(),
+            None,
+        ),
+    ];
+    let arguments = vec![
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            parameter(100_000),
+            ProgramType::Int32Pointer,
+        )),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            parameter(100_001),
+            ProgramType::UInt64Pointer,
+        )),
+    ];
+    let (written, rooted) =
+        crate::kernel::test_terms::uint64_entry_read_bound_forms(&parameter(100_001));
+    assert!(written.root().is_none() && rooted.root().is_some());
+    let start = crate::kernel::test_terms::stored(crate::kernel::test_terms::uint64_literal(0));
+    let describe = |end: crate::kernel::StoredMachineTerm| {
+        let range = crate::kernel::test_terms::uint64_stored_range(
+            parameter(100_000),
+            start.clone(),
+            end,
+            4,
+        );
+        super::diagnostics::describe_memory_range(
+            &range,
+            ParameterBinding::new(&parameters, &arguments),
+        )
+    };
+    assert_eq!(describe(written), "data[0u64..*len]");
+    assert_eq!(describe(rooted), "data[0u64..*len]");
+}

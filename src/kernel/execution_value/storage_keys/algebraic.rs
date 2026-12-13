@@ -278,7 +278,7 @@ impl AlgebraicStorageKey {
                         .collect(),
                 ),
             ]),
-            KernelTermNode::AlgebraicIf { arguments } => parts.extend([
+            KernelTermNode::If { arguments } => parts.extend([
                 Self::tag(4),
                 Self::atom(Atom::Condition(condition_for_root(&arguments[0]))),
                 for_root(&arguments[1]),
@@ -431,7 +431,7 @@ fn dependencies(root: &KernelTerm) -> Vec<&KernelTerm> {
     let children: Vec<&KernelTerm> = match root.node() {
         KernelTermNode::Constructor(c) => c.fields.iter().collect(),
         KernelTermNode::AlgebraicCall(c) => c.arguments.iter().collect(),
-        KernelTermNode::AlgebraicIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::Match(m) => m
             .arguments
             .iter()

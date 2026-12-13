@@ -1375,7 +1375,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(proof));
         }
-        attempt::try_steps(input, budget, candidates)
+        // Delay even reading the bounds until the cheap closers declined.
+        attempt::try_steps(
+            input,
+            budget,
+            candidates.filter(|step| {
+                !matches!(step, ProofStep::Enumerate)
+                    || input
+                        .goal()
+                        .is_none_or(crate::kernel::automatic_enumeration_fits)
+            }),
+        )
     }
 
     /// A small shared search combinator for structural proposition closure.

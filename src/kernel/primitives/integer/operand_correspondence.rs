@@ -316,10 +316,8 @@ fn shared_operand_leaf_pairs_with_policy(
             }
             let mut initial = Pairs::default();
             if matches!(policy, P::ConditionLoads)
-                && let (
-                    KernelTermNode::MachineIf { arguments: a },
-                    KernelTermNode::MachineIf { arguments: b },
-                ) = (left.node(), right.node())
+                && let (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) =
+                    (left.node(), right.node())
                 && a[0] != b[0]
             {
                 initial =

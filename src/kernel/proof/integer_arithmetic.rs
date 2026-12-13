@@ -776,7 +776,7 @@ fn collect_retained_affine_leaf(
             let observation = operand.exact_shared_integer_observation()?;
             collect_affine_observation(&observation, coefficient, terms, constant)
         }
-        KernelTermNode::IntegerIf { .. } => add_atom_weight(
+        KernelTermNode::If { .. } => add_atom_weight(
             terms,
             IntegerAffineAtom::nonlinear(&SharedIntegerTerm::from_root(operand.clone())),
             coefficient.clone(),

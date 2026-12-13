@@ -1012,6 +1012,16 @@ impl Printer<'_> {
                 }
             };
         }
+        if let Some([left, right]) = view.pointer_term_operands() {
+            let left = self.pointer_term(left, depth)?;
+            let right = self.pointer_term(right, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, SHIFT),
+                if polarity { "==" } else { "!=" },
+                operand(right, SHIFT)
+            )));
+        }
         view.pointer_equality()
             .expect("pointer equality")
             .with_written(|pair| match pair {
@@ -1778,6 +1788,29 @@ impl Printer<'_> {
     }
 
     /// A call argument, spelled as a value of its type.
+    fn pointer_term(&mut self, term: &crate::kernel::KernelTerm, depth: usize) -> Option<Spelled> {
+        if let Err(elided) = self.enter(depth) {
+            return elided;
+        }
+        if let crate::kernel::KernelTermNode::If {
+            arguments: [guard, yes, no],
+        } = term.node()
+        {
+            let guard = self.condition_operand(
+                crate::kernel::BooleanOperandView::Shared(guard),
+                true,
+                depth + 1,
+            )?;
+            let yes = self.pointer_term(yes, depth + 1)?;
+            let no = self.pointer_term(no, depth + 1)?;
+            return Some(atom(format!(
+                "(if {} {{ {} }} else {{ {} }})",
+                guard.text, yes.text, no.text
+            )));
+        }
+        self.cvalue(term.old_pointer_value()?, depth + 1)
+    }
+
     fn kernel_argument(
         &mut self,
         argument: &crate::kernel::KernelTerm,

@@ -126,7 +126,7 @@ impl PureFactContext {
                         };
                         retain(fold.simplify_machine().unwrap_or_else(|| fold.into_term()))
                     }
-                    KernelTermNode::MachineIf { arguments } => {
+                    KernelTermNode::If { arguments } => {
                         match facts
                             .decide_boolean_operand(BooleanOperandView::Shared(&arguments[0]))
                         {

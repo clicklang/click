@@ -4008,6 +4008,12 @@ pub(crate) fn memory_range_element_count(range: &MemoryRange) -> OldMachineTerm 
     canonical_subtract(range.end().clone(), range.start().clone())
 }
 
+/// [`memory_range_element_count`] built from the range's stored bounds, with
+/// the same cancellations.
+pub(in crate::kernel) fn memory_range_element_count_view(range: &MemoryRange) -> KernelTerm {
+    canonical_span_difference(range.end_operand(), range.start_operand())
+}
+
 /// Whether that limit constrains a nonnegative `int32` element count at all.
 /// For one- and two-byte elements it does not: `i32::MAX` elements of two
 /// bytes still fit a `u32` byte span, so nonnegativity is the whole

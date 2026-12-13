@@ -54,7 +54,7 @@ impl SharedIntegerTerm {
                     .exact_shared_integer_observation()
                     .expect("Integer observation operand"),
             ),
-            KernelTermNode::IntegerIf {
+            KernelTermNode::If {
                 arguments: [guard, yes, no],
             } => IntegerNode::If {
                 guard,

@@ -209,3 +209,35 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
         }
     }
 }
+
+/// Rewriting by an equality whose source no leaf mentions costs the same
+/// work per leaf whatever the term's size, and exports nothing.
+#[test]
+fn unrelated_leaf_rewrite_is_linear_in_the_leaves() {
+    let mut work = Vec::new();
+    for leaves in [8u64, 16, 32] {
+        let _session = VerificationSession::enter();
+        let root = variable_sum(997_000, leaves);
+        let from = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_000));
+        let to = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_001));
+        let leaf = super::super::super::written_leaf_rewrite(
+            MachineOperandView::Shared(&from),
+            MachineOperandView::Shared(&to),
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let (result, measured) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite(
+                &root,
+                MachineOperandView::Shared(&from),
+                MachineOperandView::Shared(&to),
+                &leaf,
+            )
+            .unwrap()
+        });
+        assert_eq!(result, root);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        work.push(measured);
+    }
+    // Equal increments per doubling of the leaves.
+    assert_eq!(work[2] - work[1], 2 * (work[1] - work[0]), "{work:?}");
+}
