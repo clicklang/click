@@ -120,8 +120,21 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
         let [(left, left_argument), (right, right_argument)] = pairs;
         let roots = [left, right];
         assert_ne!(roots[0], roots[1]);
+        // Carriers that differ only in declaration metadata are one Click
+        // call identity, as their native keys are equal.
+        let (
+            PureFunctionArgument::SharedMachine(left_carrier),
+            PureFunctionArgument::SharedMachine(right_carrier),
+        ) = (&left_argument, &right_argument)
+        else {
+            panic!("machine word carriers");
+        };
+        assert_eq!(left_carrier.id(), right_carrier.id());
         let (equal, first) = crate::instrumentation::measure_deterministic_work(|| {
-            roots[0].algebraic_syntax_equal(&roots[1])
+            use crate::kernel::execution_value::storage_keys::ArgumentKey;
+            let keyed = ArgumentKey::shared_machine(left_carrier)
+                == ArgumentKey::shared_machine(right_carrier);
+            keyed && roots[0].algebraic_syntax_equal(&roots[1])
         });
         assert!(equal);
         // Keying each carrier is linear in its depth, once per session.

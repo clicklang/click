@@ -1501,8 +1501,8 @@ mod tests {
     }
 
     /// A call in a read's index observed at another type than the written
-    /// call declares has no import to compare by identity. Its name routes
-    /// the read through the native rewrite, which matches it
+    /// call declares imports as its shared call root, and the read is
+    /// rewritten as the native rewrite rewrites it
     /// (`string_get_size.click`'s `rewrite(tmp_len(j), 2u64)`).
     #[test]
     fn a_read_indexed_by_the_source_call_is_rewritten() {
@@ -1531,7 +1531,7 @@ mod tests {
                 ProgramType::UInt64,
             )),
         };
-        assert!(imported_source(T::Int64, &call).is_none());
+        assert!(imported_source(T::Int64, &call).is_some());
         let native = KernelTermExport::machine(&root).unwrap();
         let replacement = OldMachineTerm::uint64_constant(2);
         let expected = super::super::rewrite_term(&native, &call, &replacement);
