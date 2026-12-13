@@ -373,10 +373,40 @@ enum BitvectorEqualityAtomKey {
     PureApplicationCount(crate::kernel::SharedPureApplication),
 }
 
+/// An algebraic call or variable side, by its structural storage key, which
+/// a written term and its shared root share (`StoredAlgebraicTerm::storage_key`).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum AlgebraicCallOperandKey {
-    Call(AlgebraicType, SharedPureApplication),
-    Variable(AlgebraicType, Variable),
+    Call(crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
+    Variable(crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
+}
+
+/// Whether an algebraic root is a pure function application.
+fn is_function_application_root(root: &KernelTerm) -> bool {
+    matches!(root.node(), KernelTermNode::AlgebraicCall(_))
+}
+
+impl AlgebraicCallOperandKey {
+    fn of_stored(term: &StoredAlgebraicTerm) -> Option<Self> {
+        if term.is_function_application() {
+            Some(Self::Call(term.storage_key()))
+        } else if term.is_variable() {
+            Some(Self::Variable(term.storage_key()))
+        } else {
+            None
+        }
+    }
+
+    fn of_root(root: &KernelTerm) -> Option<Self> {
+        use crate::kernel::execution_value::storage_keys::algebraic_for_root;
+        if is_function_application_root(root) {
+            Some(Self::Call(algebraic_for_root(root)))
+        } else if matches!(root.node(), KernelTermNode::Variable(_)) {
+            Some(Self::Variable(algebraic_for_root(root)))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -387,23 +417,6 @@ enum CallPayloadKey {
 }
 
 fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
-    fn algebraic(term: &AlgebraicTerm) -> Option<AlgebraicCallOperandKey> {
-        Some(match &term.node {
-            AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
-                AlgebraicCallOperandKey::Call(
-                    term.algebraic_type.clone(),
-                    SharedPureApplication::intern(name.clone(), arguments.clone()),
-                )
-            }
-            AlgebraicTermNode::Variable(variable) => {
-                AlgebraicCallOperandKey::Variable(term.algebraic_type.clone(), *variable)
-            }
-            _ => return None,
-        })
-    }
-    let algebraic_call = |term: &AlgebraicTerm| {
-        matches!(term.node, AlgebraicTermNode::PureFunctionApplication { .. })
-    };
     Some(match fact {
         Proposition::ConditionIs(condition, truth) => {
             let view = condition.producer_view();
@@ -424,19 +437,27 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
                     operands.map(|operand| ScalarOperandKey::for_format(format, operand)),
                 )
             } else {
-                let [left, right] = view.written_algebraic_equality()?;
-                if !algebraic_call(left) && !algebraic_call(right) {
+                let [left, right] = view.algebraic_equality_operands()?;
+                if !is_function_application_root(left)
+                    && !is_function_application_root(right)
+                {
                     return None;
                 }
-                CallPayloadKey::AlgebraicCondition(*truth, [algebraic(left)?, algebraic(right)?])
+                CallPayloadKey::AlgebraicCondition(
+                    *truth,
+                    [
+                        AlgebraicCallOperandKey::of_root(left)?,
+                        AlgebraicCallOperandKey::of_root(right)?,
+                    ],
+                )
             }
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))
-            if algebraic_call(left.old_form()) || algebraic_call(right.old_form()) =>
+            if left.is_function_application() || right.is_function_application() =>
         {
             CallPayloadKey::AlgebraicEquation([
-                algebraic(left.old_form())?,
-                algebraic(right.old_form())?,
+                AlgebraicCallOperandKey::of_stored(left)?,
+                AlgebraicCallOperandKey::of_stored(right)?,
             ])
         }
         _ => return None,
@@ -446,6 +467,60 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
 #[cfg(test)]
 mod call_payload_tests {
     use super::*;
+
+    #[test]
+    fn algebraic_call_payloads_key_written_and_shared_sides_alike() {
+        use crate::kernel::{KernelMatch, KernelTermExport, KernelTermImport, StoredAlgebraicTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let algebraic_type = KernelMatch::test_scrutinee(vec![]).algebraic_type;
+        let call = |argument: u32| AlgebraicTerm {
+            algebraic_type: algebraic_type.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "payload".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(argument.into()),
+                ))],
+            },
+        };
+        let variable = AlgebraicTerm {
+            algebraic_type: algebraic_type.clone(),
+            node: AlgebraicTermNode::Variable(Variable(1_006_690)),
+        };
+        let written = |term: &AlgebraicTerm| StoredAlgebraicTerm::from(term.clone());
+        let shared = |term: &AlgebraicTerm| {
+            StoredAlgebraicTerm::from_root(KernelTermImport::default().algebraic(term)).unwrap()
+        };
+        let equation = |left: StoredAlgebraicTerm, right: StoredAlgebraicTerm| {
+            Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))
+        };
+        let exports = KernelTermExport::algebraic_export_count();
+        let key = call_payload_identity_key(&equation(written(&call(1)), written(&variable)));
+        assert!(matches!(
+            key,
+            Some(CallPayloadKey::AlgebraicEquation([
+                AlgebraicCallOperandKey::Call(_),
+                AlgebraicCallOperandKey::Variable(_),
+            ]))
+        ));
+        for (left, right) in [
+            (shared(&call(1)), shared(&variable)),
+            (written(&call(1)), shared(&variable)),
+            (shared(&call(1)), written(&variable)),
+        ] {
+            assert_eq!(call_payload_identity_key(&equation(left, right)), key);
+        }
+        // A different argument is a different call.
+        assert_ne!(
+            call_payload_identity_key(&equation(shared(&call(2)), shared(&variable))),
+            key
+        );
+        // Two variables carry no call.
+        assert_eq!(
+            call_payload_identity_key(&equation(shared(&variable), written(&variable))),
+            None
+        );
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+    }
 
     mod scaling_tests {
         include!("../../scaling_tests/kernel/proof/facts/call_payload.rs");
