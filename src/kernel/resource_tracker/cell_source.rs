@@ -784,7 +784,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
     else {
         return false;
     };
-    retired_allocation_inside_call_havoc(base, allocation_base, bytes.bytes())
+    retired_allocation_inside_call_havoc(base, allocation_base, bytes.byte_operand())
 }
 
 /// Whether a retirement of `allocation_base[0..bytes]` taken from `base` may
@@ -810,7 +810,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
 pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     retired_allocation_inside_call_havoc(base, allocation_base, bytes)
 }
@@ -818,7 +818,7 @@ pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
 fn retired_allocation_inside_call_havoc(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     let mut current = base.clone();
     loop {
@@ -845,33 +845,39 @@ fn retired_allocation_inside_call_havoc(
 fn range_structurally_covers_allocation(
     range: &MemoryRange,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
+    // Structural identity of two byte counts: one interned root, or one
+    // written word.
+    let same = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| match (left, right) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
+        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
+        _ => false,
+    };
+    let (start, end) = range.retained_bounds();
     // A wide byte range `[0, n)` covers an allocation of exactly `n` bytes,
     // as an object of symbolic size is; other wide ranges are undecided by
     // this rule, which uses signed 32-bit indices.
-    if let Some((start, end)) = range.wide_bounds() {
+    if range.has_wide_bounds() {
         return range.base() == allocation_base
             && range.element_width() == 1
-            && start.uint64_as_const() == Some(0)
-            && end == bytes;
+            && start.operand_view().uint64_constant() == Some(0)
+            && same(end.operand_view(), bytes);
     }
-    if range.base() != allocation_base || range.start() != &OldMachineTerm::constant(0) {
+    if range.base() != allocation_base
+        || start.operand_view().written_literal_bits() != Some((MachineIntegerType::Int32, 0))
+    {
         return false;
     }
-    let covered = memory_range_byte_count(
-        range.start().clone(),
-        range.end().clone(),
-        range.element_width(),
-    );
-    if &covered == bytes {
+    let covered = range.loadable_byte_count();
+    if same(covered.operand_view(), bytes) {
         return true;
     }
     // Both sizes constant: the range covers the allocation when it spans at
     // least as many bytes. A count that does not fit a non-negative `i32` is
     // not read as a size.
     match (
-        signed_bitvector_constant(&covered),
+        signed_bitvector_constant(covered.operand_view()),
         signed_bitvector_constant(bytes),
     ) {
         (Some(covered), Some(bytes)) => bytes >= 0 && covered >= bytes,
@@ -966,7 +972,7 @@ mod wide_range_reader_tests {
         assert!(!range_structurally_covers_allocation(
             &wide,
             &base,
-            &OldMachineTerm::constant(4)
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(4))
         ));
     }
 }

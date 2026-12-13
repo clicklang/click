@@ -73,7 +73,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
             crate::kernel::prelude::substitute_bitvector_variable_in_pointer(
                 &input,
                 variable,
-                &replacement,
+                &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
             )
         });
         assert!(result == expected);

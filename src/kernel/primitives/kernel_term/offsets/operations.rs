@@ -408,11 +408,15 @@ mod tests {
             for from in [Variable(998002), Variable(998099)] {
                 let to = OldMachineTerm::constant(3);
                 let native = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
-                    &source, from, &to,
+                    &source,
+                    from,
+                    &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
                 );
                 let shared =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                        &root, from, &to,
+                        &root,
+                        from,
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(&to),
                     )
                     .unwrap();
                 assert_eq!(

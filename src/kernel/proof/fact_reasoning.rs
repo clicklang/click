@@ -1021,7 +1021,9 @@ pub(crate) fn instantiate_universal(
                 .ok_or(ForallInstantiationError::ArgumentSort)?;
             Ok(
                 crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-                    body, **var, word,
+                    body,
+                    **var,
+                    &crate::kernel::proof::term_rewrite::machine_replacement_root(word),
                 ),
             )
         }

@@ -496,9 +496,9 @@ mod tests {
                         crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                             &source,
                             Variable(999102),
-                            &bits,
+                            &crate::kernel::proof::term_rewrite::written_replacement_root(&bits),
                         );
-                    let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&bits).unwrap();
+                    let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&crate::kernel::proof::term_rewrite::written_replacement_root(&bits)).unwrap();
                     assert_eq!(
                         super::super::written_substitution_result(&actual),
                         super::super::written_substitution_result(&wrap(

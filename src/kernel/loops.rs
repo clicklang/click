@@ -2331,7 +2331,11 @@ impl LoopExitRestatement {
             self.renamings
                 .iter()
                 .fold(proposition.clone(), |proposition, (from, to)| {
-                    crate::kernel::reasoning::restate_loop_exit_scalar(&proposition, *from, to)
+                    // TODO(M5-delete): B — loop exit renamings hold written words.
+                    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(
+                        MachineOperandView::Old(to),
+                    );
+                    crate::kernel::reasoning::restate_loop_exit_scalar(&proposition, *from, &to)
                 })
         };
         let mut restated = Vec::new();

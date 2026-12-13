@@ -2951,12 +2951,12 @@ fn freshen_proposition_bodies(
             substitute_bitvector_variable_in_proposition(
                 left_body,
                 left_binder,
-                &OldMachineTerm::var(fresh),
+                &crate::kernel::proof::term_rewrite::machine_variable_root(fresh),
             ),
             substitute_bitvector_variable_in_proposition(
                 right_body,
                 right_binder,
-                &OldMachineTerm::var(fresh),
+                &crate::kernel::proof::term_rewrite::machine_variable_root(fresh),
             ),
         )
     }
@@ -3009,7 +3009,11 @@ pub(crate) fn substitute_quantified_body_capture_free(
             let body = crate::kernel::quantifiers::rename_slice_count(body, binder, target, sort);
             substitute_pointer_variable_in_proposition(&body, binder, &pointer)
         } else {
-            substitute_bitvector_variable_in_proposition(body, binder, &OldMachineTerm::var(target))
+            substitute_bitvector_variable_in_proposition(
+                body,
+                binder,
+                &crate::kernel::proof::term_rewrite::machine_variable_root(target),
+            )
         },
     )
 }
