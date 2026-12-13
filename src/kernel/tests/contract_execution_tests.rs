@@ -2,6 +2,7 @@
 use super::*;
 use crate::kernel::BorrowRefusalCategory;
 use crate::kernel::binary_node;
+use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
@@ -21,9 +22,9 @@ fn completed_candidate_forks_share_source_state_and_all_path_storage() {
                 let facts = (0..fact_count)
                     .map(|index| {
                         ExecutionPureFact::new(Proposition::condition_is(
-                            StoredConditionTerm::signed_less_than(
-                                OldMachineTerm::var(Variable(950_000 + index)),
-                                OldMachineTerm::constant(0),
+                            conditions::signed_less_than(
+                                int32_var(Variable(950_000 + index)),
+                                int32_literal(0),
                             ),
                             true,
                         ))
@@ -31,7 +32,7 @@ fn completed_candidate_forks_share_source_state_and_all_path_storage() {
                     .collect();
                 (
                     FunctionOutcome::Return {
-                        value: int32(0).into(),
+                        value: int32_value(0).into(),
                         state: Box::new(ExecutionState::new()),
                     },
                     facts,
@@ -83,10 +84,7 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
             program_return(crate::kernel::program_expression::int32_literal(0)),
         );
         let proposition = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(970_000)),
-                OldMachineTerm::constant(0),
-            ),
+            conditions::int32_equal(int32_var(Variable(970_000)), int32_literal(0)),
             true,
         );
         let obligations = vec![ProofObligation::new(proposition.clone()); payload_size];
@@ -98,7 +96,7 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
                 .map(|index| {
                     (
                         FunctionOutcome::Return {
-                            value: int32(index as u32).into(),
+                            value: int32_value(index as u32).into(),
                             state: Box::new(ExecutionState::new()),
                         },
                         vec![ExecutionPureFact::new(proposition.clone()); payload_size],
@@ -150,19 +148,19 @@ fn terminal_candidate_publications_retain_records_and_payloads() {
 fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     let state = ExecutionState::new();
     let public = ExecutionPureFact::certified(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(971_000)),
-            OldMachineTerm::constant(0),
-        ),
+        conditions::int32_equal(int32_var(Variable(971_000)), int32_literal(0)),
         true,
     ));
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let stored = state.memory().clone().store(pointer.clone(), int32(1));
+    let stored = state
+        .memory()
+        .clone()
+        .store(pointer.clone(), int32_value(1));
     let effect = ExecutionPureFact::certified_store(
         state.memory().clone(),
         crate::kernel::ProgramPoint::of_memory(&stored),
         pointer,
-        int32(1),
+        int32_value(1),
         None,
     );
     let original = program_function_execution_candidates_from_outcomes_with_borrow_evidence(
@@ -176,7 +174,7 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
         vec![],
         vec![(
             FunctionOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(state),
             },
             [public.clone(), effect.clone()].into(),
@@ -189,10 +187,7 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
     std::sync::Arc::make_mut(&mut retained.data).completion_delta = Some(delta);
     let source = &retained;
     let new_public = ExecutionPureFact::new(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(971_001)),
-            OldMachineTerm::constant(1),
-        ),
+        conditions::int32_equal(int32_var(Variable(971_001)), int32_literal(1)),
         false,
     ));
     let private = ExecutionPureFact::internal(new_public.proposition().clone());
@@ -293,9 +288,9 @@ fn early_return_paths_share_guard_fact_storage() {
         let execution = prove_symbolic_program_function_execution_paths(
             ExecutionState::new(),
             function,
-            vec![ProgramExpression::value(int32(OldMachineTerm::var(
-                Variable(960_000),
-            )))],
+            vec![ProgramExpression::value(int32_value(int32_var(Variable(
+                960_000,
+            ))))],
             PureFactContext::new(),
         );
         assert!(
@@ -719,7 +714,7 @@ fn owner_authorized_same_value_store_into_a_lent_range_is_refused() {
     // The cell already holds 9; the body stores 9 into it.
     let populated = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 8)
-        .store(pointer.clone(), int32(9));
+        .store(pointer.clone(), int32_value(9));
     let state = ExecutionState::new()
         .with_memory(populated.clone())
         .with_resource_context(resources)
@@ -779,20 +774,21 @@ fn local_declaration_allocates_stack_object_for_address_of() {
             )),
         ),
     );
-    let final_state = ExecutionState::new().with_local("x", int32(5)).with_memory(
-        SymbolicMemory::new()
-            .with_declared_scalar_block("local:x".into(), 4, ProgramType::Int32)
-            .store(local_pointer, int32(5)),
+    let final_state = ExecutionState::new()
+        .with_local("x", int32_value(5))
+        .with_memory(
+            SymbolicMemory::new()
+                .with_declared_scalar_block("local:x".into(), 4, ProgramType::Int32)
+                .store(local_pointer, int32_value(5)),
+        );
+    let final_state = final_state.with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(int32_width_range(
+            SymbolicMemory::local_pointer("x"),
+            int32_literal(0),
+            int32_literal(4),
+            1,
+        ))),
     );
-    let final_state =
-        final_state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                SymbolicMemory::local_pointer("x"),
-                0.into(),
-                4.into(),
-                1,
-            )),
-        ));
     let mut final_state = final_state;
     final_state.locals.set_uninitialized_with_all_qualifiers(
         "x",
@@ -805,7 +801,7 @@ fn local_declaration_allocates_stack_object_for_address_of() {
     );
     final_state
         .locals
-        .set_typed("x", int32(5), ProgramType::Int32);
+        .set_typed("x", int32_value(5), ProgramType::Int32);
     let theorem =
         prove_symbolic_program_execution(state.clone(), statement.clone(), PureFactContext::new())
             .expect("local declaration/address-of should execute");
@@ -816,7 +812,7 @@ fn local_declaration_allocates_stack_object_for_address_of() {
             state: Box::new(state),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(5).into(),
+                value: int32_value(5).into(),
                 state: Box::new(final_state),
             },
         }
@@ -851,7 +847,7 @@ fn addressable_parameter_gets_a_fresh_callee_stack_slot() {
     assert!(caller_slot.base.starts_with("local:frame:0:"));
     assert_eq!(
         caller_state.memory().cells.get(&caller_slot),
-        Some(int32(3))
+        Some(int32_value(3))
     );
 
     let nested_state = program_function_entry_state(
@@ -868,11 +864,11 @@ fn addressable_parameter_gets_a_fresh_callee_stack_slot() {
     assert_ne!(caller_slot, nested_slot);
     assert_eq!(
         nested_state.memory().cells.get(&caller_slot),
-        Some(int32(3))
+        Some(int32_value(3))
     );
     assert_eq!(
         nested_state.memory().cells.get(&nested_slot),
-        Some(int32(4))
+        Some(int32_value(4))
     );
 }
 
@@ -881,8 +877,8 @@ fn symbolic_execution_stops_without_needed_overflow_fact() {
     let left = Variable(20);
     let right = Variable(21);
     let state = ExecutionState::new()
-        .with_local("left", int32(OldMachineTerm::var(left)))
-        .with_local("right", int32(OldMachineTerm::var(right)));
+        .with_local("left", int32_value(int32_var(left)))
+        .with_local("right", int32_value(int32_var(right)));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -895,10 +891,10 @@ fn symbolic_execution_stops_without_needed_overflow_fact() {
 fn symbolic_execution_reports_branch_facts() {
     let a = Variable(24);
     let b = Variable(25);
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
+    let a_bits = int32_var(a);
+    let b_bits = int32_var(b);
     let condition = program_max_lt_condition(a, b);
-    let state = program_max_state(int32(a_bits), int32(b_bits));
+    let state = program_max_state(int32_value(a_bits), int32_value(b_bits));
     let execution = prove_symbolic_program_execution_paths(
         state.clone(),
         program_max_body(),
@@ -922,7 +918,7 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::var(b)).into(),
+                    value: int32_value(int32_var(b)).into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -945,7 +941,7 @@ fn symbolic_execution_reports_branch_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(program_max_body()),
                 outcome: StatementOutcome::Return {
-                    value: int32(OldMachineTerm::var(a)).into(),
+                    value: int32_value(int32_var(a)).into(),
                     state: Box::new(state),
                 },
             }),
@@ -957,11 +953,11 @@ fn symbolic_execution_reports_branch_facts() {
 fn symbolic_execution_reports_overflow_facts() {
     let left = Variable(26);
     let right = Variable(27);
-    let left_bits = OldMachineTerm::var(left);
-    let right_bits = OldMachineTerm::var(right);
+    let left_bits = int32_var(left);
+    let right_bits = int32_var(right);
     let state = ExecutionState::new()
-        .with_local("left", int32(left_bits.clone()))
-        .with_local("right", int32(right_bits.clone()));
+        .with_local("left", int32_value(left_bits.clone()))
+        .with_local("right", int32_value(right_bits.clone()));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
@@ -969,8 +965,8 @@ fn symbolic_execution_reports_overflow_facts() {
     let domain = Proposition::signed_arithmetic_domain(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &left_bits,
-        &right_bits,
+        &old_word(&left_bits),
+        &old_word(&right_bits),
     );
     let execution = prove_symbolic_program_execution_paths(
         state.clone(),
@@ -995,7 +991,12 @@ fn symbolic_execution_reports_overflow_facts() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement.clone()),
                 outcome: StatementOutcome::Return {
-                    value: int32(binary_node!(Int32, Add, left_bits, right_bits)).into(),
+                    value: int32_value(int32_binary(
+                        crate::kernel::MachineBinaryOp::Add,
+                        left_bits,
+                        right_bits
+                    ))
+                    .into(),
                     state: Box::new(state.clone()),
                 },
             }),
@@ -1029,17 +1030,16 @@ fn symbolic_execution_reports_overflow_facts() {
 fn symbolic_execution_uses_no_overflow_fact() {
     let left = Variable(22);
     let right = Variable(23);
-    let left_bits = OldMachineTerm::var(left);
-    let right_bits = OldMachineTerm::var(right);
+    let left_bits = int32_var(left);
+    let right_bits = int32_var(right);
     let state = ExecutionState::new()
-        .with_local("left", int32(left_bits.clone()))
-        .with_local("right", int32(right_bits.clone()));
+        .with_local("left", int32_value(left_bits.clone()))
+        .with_local("right", int32_value(right_bits.clone()));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
     ));
-    let no_overflow =
-        StoredConditionTerm::signed_add_overflows(left_bits.clone(), right_bits.clone());
+    let no_overflow = conditions::signed_add_overflows(left_bits.clone(), right_bits.clone());
     let assumptions = PureFactContext::new().assume_condition_field(no_overflow.clone(), false);
     let theorem = prove_symbolic_program_execution(state.clone(), statement.clone(), assumptions)
         .expect("no-overflow fact should let symbolic add execute");
@@ -1052,7 +1052,12 @@ fn symbolic_execution_uses_no_overflow_fact() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
                 outcome: StatementOutcome::Return {
-                    value: int32(binary_node!(Int32, Add, left_bits, right_bits)).into(),
+                    value: int32_value(int32_binary(
+                        crate::kernel::MachineBinaryOp::Add,
+                        left_bits,
+                        right_bits
+                    ))
+                    .into(),
                     state: Box::new(state),
                 },
             }),
@@ -1064,47 +1069,40 @@ fn symbolic_execution_uses_no_overflow_fact() {
 fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
     let left = Variable(24);
     let right = Variable(25);
-    let left_bits = OldMachineTerm::var(left);
-    let right_bits = OldMachineTerm::var(right);
+    let left_bits = int32_var(left);
+    let right_bits = int32_var(right);
     let state = ExecutionState::new()
-        .with_local("left", int32(left_bits.clone()))
-        .with_local("right", int32(right_bits.clone()));
+        .with_local("left", int32_value(left_bits.clone()))
+        .with_local("right", int32_value(right_bits.clone()));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
     ));
     let assumptions = PureFactContext::new()
+        .assume_condition_field(conditions::int32_equal(left_bits, int32_literal(1)), true)
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(left_bits, OldMachineTerm::constant(1)),
+            conditions::signed_greater_equal(right_bits.clone(), int32_literal(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                right_bits.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            conditions::signed_less_equal(right_bits.clone(), int32_literal(1)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(right_bits.clone(), OldMachineTerm::constant(1)),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(right_bits, OldMachineTerm::constant(1)),
+            conditions::signed_less_than(right_bits, int32_literal(1)),
             false,
         );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                binary_node!(
-                    Int32,
-                    Add,
-                    OldMachineTerm::var(left),
-                    OldMachineTerm::var(right),
+            conditions::int32_equal(
+                int32_binary(
+                    crate::kernel::MachineBinaryOp::Add,
+                    int32_var(left),
+                    int32_var(right),
                 ),
-                OldMachineTerm::constant(2),
+                int32_literal(2),
             ),
             true,
         )
@@ -1117,16 +1115,13 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
 #[test]
 fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
     let x = Variable(65);
-    let x_bits = OldMachineTerm::var(x);
-    let state = ExecutionState::new().with_local("x", int32(x_bits.clone()));
+    let x_bits = int32_var(x);
+    let state = ExecutionState::new().with_local("x", int32_value(x_bits.clone()));
     let statement = program_return(crate::kernel::program_expression::add(
         crate::kernel::program_expression::variable("x"),
         crate::kernel::program_expression::int32_literal(1),
     ));
-    let x_lt_int_max = StoredConditionTerm::signed_less_than(
-        x_bits.clone(),
-        OldMachineTerm::constant(i32::MAX as u32),
-    );
+    let x_lt_int_max = conditions::signed_less_than(x_bits.clone(), int32_literal(i32::MAX as u32));
     let assumptions = PureFactContext::new().assume_condition_field(x_lt_int_max.clone(), true);
     let theorem = prove_symbolic_program_execution(state.clone(), statement.clone(), assumptions)
         .expect("x < INT_MAX should prove x + 1 does not overflow");
@@ -1139,11 +1134,10 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
                 outcome: StatementOutcome::Return {
-                    value: int32(binary_node!(
-                        Int32,
-                        Add,
+                    value: int32_value(int32_binary(
+                        crate::kernel::MachineBinaryOp::Add,
                         x_bits,
-                        OldMachineTerm::constant(1),
+                        int32_literal(1),
                     ))
                     .into(),
                     state: Box::new(state),
@@ -1155,15 +1149,14 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
 
 #[test]
 fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
-    let x_bits = OldMachineTerm::var(Variable(651));
-    let upper_bits = OldMachineTerm::var(Variable(652));
-    let assumption = StoredConditionTerm::signed_less_than(x_bits.clone(), upper_bits);
+    let x_bits = int32_var(Variable(651));
+    let upper_bits = int32_var(Variable(652));
+    let assumption = conditions::signed_less_than(x_bits.clone(), upper_bits);
     let assumptions = PureFactContext::new().assume_condition_field(assumption, true);
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(x_bits, OldMachineTerm::constant(1),)
-                .producer_view()
+            conditions::signed_add_overflows(x_bits, int32_literal(1),).producer_view()
         ),
         Some(false)
     );
@@ -1171,100 +1164,88 @@ fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
 
 #[test]
 fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
-    let left = OldMachineTerm::var(Variable(653));
-    let right = OldMachineTerm::var(Variable(654));
-    let million = OldMachineTerm::constant(1_000_000);
+    let left = int32_var(Variable(653));
+    let right = int32_var(Variable(654));
+    let million = int32_literal(1_000_000);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left.clone()),
+            conditions::signed_less_equal(int32_literal(0), left.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(left.clone(), million.clone()),
+            conditions::signed_less_equal(left.clone(), million.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), right.clone()),
+            conditions::signed_less_equal(int32_literal(0), right.clone()),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(right.clone(), million),
-            true,
-        );
+        .assume_condition_field(conditions::signed_less_equal(right.clone(), million), true);
 
     assert_eq!(
-        assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(left, right).producer_view()
-        ),
+        assumptions
+            .decide_boolean_operand(conditions::signed_add_overflows(left, right).producer_view()),
         Some(false)
     );
 }
 
 #[test]
 fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
-    let left = OldMachineTerm::var(Variable(655));
-    let right = OldMachineTerm::var(Variable(656));
-    let negative_million = OldMachineTerm::constant((-1_000_000i32) as u32);
-    let zero = OldMachineTerm::constant(0);
+    let left = int32_var(Variable(655));
+    let right = int32_var(Variable(656));
+    let negative_million = int32_literal((-1_000_000i32) as u32);
+    let zero = int32_literal(0);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(negative_million.clone(), left.clone()),
+            conditions::signed_less_equal(negative_million.clone(), left.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(left.clone(), zero.clone()),
+            conditions::signed_less_equal(left.clone(), zero.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(negative_million, right.clone()),
+            conditions::signed_less_equal(negative_million, right.clone()),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(right.clone(), zero),
-            true,
-        );
+        .assume_condition_field(conditions::signed_less_equal(right.clone(), zero), true);
 
     assert_eq!(
-        assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(left, right).producer_view()
-        ),
+        assumptions
+            .decide_boolean_operand(conditions::signed_add_overflows(left, right).producer_view()),
         Some(false)
     );
 }
 
 #[test]
 fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
-    let left = OldMachineTerm::var(Variable(657));
-    let middle = OldMachineTerm::var(Variable(658));
-    let right = OldMachineTerm::var(Variable(659));
-    let upper = OldMachineTerm::constant(700_000_000);
+    let left = int32_var(Variable(657));
+    let middle = int32_var(Variable(658));
+    let right = int32_var(Variable(659));
+    let upper = int32_literal(700_000_000);
     let mut assumptions = PureFactContext::new();
     for term in [&left, &middle, &right] {
         assumptions = assumptions
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
+                conditions::signed_less_equal(int32_literal(0), term.clone()),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(term.clone(), upper.clone()),
+                conditions::signed_less_equal(term.clone(), upper.clone()),
                 true,
             );
     }
-    let partial = OldMachineTerm::add(left, middle);
+    let partial = int32_sum(left, middle);
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(partial.clone(), right).producer_view()
+            conditions::signed_add_overflows(partial.clone(), right).producer_view()
         ),
         Some(false)
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            StoredConditionTerm::signed_add_overflows(
-                partial,
-                OldMachineTerm::constant(800_000_000),
-            )
-            .producer_view()
+            conditions::signed_add_overflows(partial, int32_literal(800_000_000),).producer_view()
         ),
         None
     );
@@ -1283,20 +1264,21 @@ fn pointer_store_through_local_address_updates_named_lvalue() {
             program_return(crate::kernel::program_expression::variable("x")),
         ),
     );
-    let final_state = ExecutionState::new().with_local("x", int32(5)).with_memory(
-        SymbolicMemory::new()
-            .with_declared_scalar_block("local:x".into(), 4, ProgramType::Int32)
-            .store(local_pointer, int32(5)),
+    let final_state = ExecutionState::new()
+        .with_local("x", int32_value(5))
+        .with_memory(
+            SymbolicMemory::new()
+                .with_declared_scalar_block("local:x".into(), 4, ProgramType::Int32)
+                .store(local_pointer, int32_value(5)),
+        );
+    let final_state = final_state.with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(int32_width_range(
+            SymbolicMemory::local_pointer("x"),
+            int32_literal(0),
+            int32_literal(4),
+            1,
+        ))),
     );
-    let final_state =
-        final_state.with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                SymbolicMemory::local_pointer("x"),
-                0.into(),
-                4.into(),
-                1,
-            )),
-        ));
     let mut final_state = final_state;
     final_state.locals.set_uninitialized_with_all_qualifiers(
         "x",
@@ -1309,7 +1291,7 @@ fn pointer_store_through_local_address_updates_named_lvalue() {
     );
     final_state
         .locals
-        .set_typed("x", int32(5), ProgramType::Int32);
+        .set_typed("x", int32_value(5), ProgramType::Int32);
     let theorem = prove_symbolic_program_execution(
         ExecutionState::new(),
         statement.clone(),
@@ -1323,7 +1305,7 @@ fn pointer_store_through_local_address_updates_named_lvalue() {
             state: Box::new(ExecutionState::new()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(5).into(),
+                value: int32_value(5).into(),
                 state: Box::new(final_state),
             },
         }
@@ -1371,7 +1353,7 @@ fn symbolic_path_can_only_certify_its_exact_function_specification() {
         Vec::new(),
         Vec::new(),
         FunctionOutcome::Return {
-            value: int32(1).into(),
+            value: int32_value(1).into(),
             state: Box::new(ExecutionState::new()),
         },
     );
@@ -1432,7 +1414,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
     let execution = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new()
             .with_population_creation_tracking()
-            .with_local("result", int32(0)),
+            .with_local("result", int32_value(0)),
         statement.clone(),
         PureFactContext::new(),
         environment.clone(),
@@ -1453,7 +1435,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
     else {
         panic!("opaque call should produce an abstract return branch")
     };
-    assert!(*value.native() != int32(99));
+    assert!(*value.native() != int32_value(99));
     let propositions = path
         .facts()
         .iter()
@@ -1473,10 +1455,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    result.operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5))
-                ]
+                [result.operand_view(), view(&int32_literal(5))]
             ),
             true,
         )
@@ -1487,7 +1466,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
     let loop_verifying = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new()
             .with_population_creation_tracking()
-            .with_local("result", int32(0)),
+            .with_local("result", int32_value(0)),
         statement,
         PureFactContext::new(),
         environment,
@@ -1502,7 +1481,7 @@ fn verified_function_rule_applies_contract_without_executing_body() {
         Proposition::ProgramStatementVerifies {
             outcome: StatementOutcome::Return { value, .. },
             ..
-        } if *value.native() != int32(99)
+        } if *value.native() != int32_value(99)
     ));
 }
 
@@ -1628,7 +1607,7 @@ fn verified_function_rule_does_not_publish_one_spec_alias_path() {
             .with_memory(
                 SymbolicMemory::new()
                     .with_block("heap", 8)
-                    .store(stored, int32(0)),
+                    .store(stored, int32_value(0)),
             ),
         program_call_then_assign(
             2,
@@ -1793,8 +1772,8 @@ fn verified_immutable_calls_allocate_distinct_results() {
     let execution = prove_symbolic_program_execution_paths_with_environment(
         ExecutionState::new()
             .with_population_creation_tracking()
-            .with_local("first", int32(0))
-            .with_local("second", int32(0)),
+            .with_local("first", int32_value(0))
+            .with_local("second", int32_value(0)),
         statement,
         PureFactContext::new(),
         environment,
@@ -1859,7 +1838,7 @@ fn separate_statement_verification_calls_preserve_fresh_identity_progress() {
 
     let (first_execution, _) =
         prove_symbolic_execution_statement_verification_paths_with_environment_and_loop_rule_using_budget(
-            ExecutionState::new().with_population_creation_tracking().with_local("first", int32(0)).with_local("second", int32(0)),
+            ExecutionState::new().with_population_creation_tracking().with_local("first", int32_value(0)).with_local("second", int32_value(0)),
             program_call_then_assign(6, "first", "opaque_identity", vec![crate::kernel::program_expression::int32_literal(5)]),
             PureFactContext::new(),
             environment.clone(),
@@ -1918,14 +1897,14 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
             CONTRACT_RESULT,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(int32(5)),
+        right: SpecExpression::value(int32_value(5)),
     };
     let exceptional_ensure = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
             CONTRACT_EXCEPTION,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(int32(7)),
+        right: SpecExpression::value(int32_value(7)),
     };
     let function = program_function(
         ProgramType::Int32,
@@ -1965,8 +1944,8 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
     );
     let call_state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("call_result", int32(0))
-        .with_local("after", int32(0));
+        .with_local("call_result", int32_value(0))
+        .with_local("after", int32_value(0));
     let call_root = crate::kernel::proof::PureFactStore::from_ordered(&[]);
     let call_paths = prove_symbolic_program_execution_paths_with_environment(
         call_state.clone(),
@@ -2077,7 +2056,7 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 saw_return = true;
                 assert_eq!(
                     state.locals().get_native("after").as_deref(),
-                    Some(&int32(1))
+                    Some(&int32_value(1))
                 );
                 let ProgramValue::Int32(value) = value.clone().into_native() else {
                     panic!("normal result should be int32")
@@ -2088,12 +2067,7 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                         StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                value.operand_view(),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    5
-                                ))
-                            ]
+                            [value.operand_view(), view(&int32_literal(5))]
                         ),
                         true,
                     )
@@ -2104,12 +2078,7 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                         StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                value.operand_view(),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    7
-                                ))
-                            ]
+                            [value.operand_view(), view(&int32_literal(7))]
                         ),
                         true,
                     )
@@ -2122,11 +2091,11 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 saw_throw = true;
                 assert_eq!(
                     state.locals().get_native("after").as_deref(),
-                    Some(&int32(0))
+                    Some(&int32_value(0))
                 );
                 assert_eq!(
                     state.locals().get_native("call_result").as_deref(),
-                    Some(&int32(0))
+                    Some(&int32_value(0))
                 );
                 let ProgramValue::Int32(value) = value.clone().into_native() else {
                     panic!("exceptional payload should be int32")
@@ -2137,12 +2106,7 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                         StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                value.operand_view(),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    7
-                                ))
-                            ]
+                            [value.operand_view(), view(&int32_literal(7))]
                         ),
                         true,
                     )
@@ -2153,12 +2117,7 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                         StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [
-                                value.operand_view(),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    5
-                                ))
-                            ]
+                            [value.operand_view(), view(&int32_literal(5))]
                         ),
                         true,
                     )
@@ -2184,7 +2143,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
             CONTRACT_EXCEPTION,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(int32(7)),
+        right: SpecExpression::value(int32_value(7)),
     }])
     .with_contract(
         Vec::new(),
@@ -2193,7 +2152,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
                 CONTRACT_RESULT,
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(int32(99)),
+            right: SpecExpression::value(int32_value(99)),
         }],
         Vec::new(),
         vec![
@@ -2239,7 +2198,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
         };
         if state.locals().get("caught").is_none() {
             saw_normal = true;
-            assert_eq!(value.native().as_ref(), &int32(99));
+            assert_eq!(value.native().as_ref(), &int32_value(99));
             continue;
         }
         saw_caught = true;
@@ -2261,10 +2220,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
                 StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        value.operand_view(),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7))
-                    ]
+                    [value.operand_view(), view(&int32_literal(7))]
                 ),
                 true,
             )
@@ -2275,10 +2231,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
                 StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        value.operand_view(),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(99))
-                    ]
+                    [value.operand_view(), view(&int32_literal(99))]
                 ),
                 true,
             )
@@ -2348,7 +2301,10 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     let cast = OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, flag.clone());
     let equals = |constant| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(cast.clone(), OldMachineTerm::constant(constant)),
+            conditions::int32_equal(
+                old_root(MachineIntegerType::Int32, &cast),
+                int32_literal(constant),
+            ),
             true,
         )
     };
@@ -2361,14 +2317,14 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
     // An integer that is a cast states its own range; a constant, a bare
     // word and a value that is not a cast state nothing.
     assert_eq!(
-        program_bool_cast_range_facts(&int32(cast.clone())),
+        program_bool_cast_range_facts(&int32_value(cast.clone())),
         Some(facts.clone())
     );
     assert_eq!(program_bool_cast_range_facts(&bool_value(5)), None);
     assert_eq!(
-        program_bool_cast_range_facts(&ProgramValue::from_written_bool(OldMachineTerm::var(
+        program_bool_cast_range_facts(&ProgramValue::from_written_bool(old_word(&int32_var(
             Variable(2)
-        ))),
+        )))),
         None
     );
     assert_eq!(
@@ -2384,8 +2340,8 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
     // entry, no matter how the objects are allocated or reused, and asking
     // one right after the other (in both orders) must not leak either
     // answer to the other.
-    let x = OldMachineTerm::var(Variable(1));
-    let below = StoredConditionTerm::signed_less_than(x.clone(), OldMachineTerm::constant(10));
+    let x = int32_var(Variable(1));
+    let below = conditions::signed_less_than(x.clone(), int32_literal(10));
     let assumes_true = PureFactContext::new().assume_condition_field(below.clone(), true);
     let assumes_false = PureFactContext::new().assume_condition_field(below.clone(), false);
 
@@ -2407,10 +2363,7 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
 
 #[test]
 fn assumptions_clones_share_facts_and_cache_keys_are_content_stable() {
-    let condition = StoredConditionTerm::signed_less_than(
-        OldMachineTerm::var(Variable(9)),
-        OldMachineTerm::constant(10),
-    );
+    let condition = conditions::signed_less_than(int32_var(Variable(9)), int32_literal(10));
     let first = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let clone = first.clone();
     let idempotent = clone
@@ -2547,7 +2500,7 @@ fn completion_accepts_a_return_that_leaves_source_behind_it() {
     )
     .expect("entry state");
     let returning = StatementOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(entry_state),
     };
     let (candidates, function, trace) = early_return_inputs(returning);
@@ -2597,7 +2550,7 @@ fn completion_refuses_a_trace_that_stops_before_the_path_ends() {
 
     // A trace that continues past its returning statement is refused too.
     let returning = StatementOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(entry_state.clone()),
     };
     let (candidates, function, mut trace) = early_return_inputs(returning);
@@ -2608,7 +2561,7 @@ fn completion_refuses_a_trace_that_stops_before_the_path_ends() {
                 crate::kernel::program_expression::int32_literal(1),
             )),
             outcome: StatementOutcome::Return {
-                value: int32(1).into(),
+                value: int32_value(1).into(),
                 state: Box::new(entry_state),
             },
         }),
@@ -2639,7 +2592,7 @@ fn skip_inputs(
     );
     let caller_state = ExecutionState::new();
     let outcome = StatementOutcome::Return {
-        value: int32(1).into(),
+        value: int32_value(1).into(),
         state: Box::new(caller_state.clone()),
     };
     let (function_outcome, obligations) = program_function_outcome_from_statement_outcome(
@@ -2680,7 +2633,7 @@ fn return_one_theorem(state: ExecutionState) -> crate::kernel::proof::CheckedExe
                 crate::kernel::program_expression::int32_literal(1),
             )),
             outcome: StatementOutcome::Return {
-                value: int32(1).into(),
+                value: int32_value(1).into(),
                 state: Box::new(state),
             },
         },
@@ -2712,7 +2665,7 @@ fn recording_passes_over_skip_on_either_side() {
         .expect("a second `Skip` theorem is a no-op");
     // A `Skip` theorem must still start from the reached state. (The first
     // event names the trace's entry state, so the mismatch is placed second.)
-    let elsewhere = ExecutionState::new().with_local("x", int32(1));
+    let elsewhere = ExecutionState::new().with_local("x", int32_value(1));
     let (candidates, function, trace) = skip_inputs(vec![
         skip_theorem(entry.clone()),
         skip_theorem(elsewhere),
@@ -2740,16 +2693,13 @@ fn completion_accepts_a_case_arm_recorded_after_the_return() {
     )
     .expect("entry state");
     let returning = StatementOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(entry_state),
     };
     let (candidates, function, trace) = early_return_inputs(returning);
     let root = crate::kernel::proof::PureFactStore::default();
     let then_fact = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(1_000_050)),
-            OldMachineTerm::constant(5),
-        ),
+        conditions::int32_equal(int32_var(Variable(1_000_050)), int32_literal(5)),
         true,
     );
     let else_fact = Proposition::Not(Box::new(then_fact.clone()));
@@ -2843,7 +2793,7 @@ fn contract_exit_rule_is_the_plain_outcome_without_resources() {
     let caller_state = ExecutionState::new();
     let entry_state = program_function_entry_state(&caller_state, &function, &[]).expect("entry");
     let returning = StatementOutcome::Return {
-        value: int32(3).into(),
+        value: int32_value(3).into(),
         state: Box::new(entry_state),
     };
     let (plain, _) = program_function_outcome_from_statement_outcome(
@@ -2902,7 +2852,7 @@ fn recording_complete_sequence_requires_exact_remaining_source() {
             state: Box::new(entry.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(entry.clone()),
             },
         });
@@ -2949,7 +2899,7 @@ fn recording_statement_evidence_checks_it_advances_the_frontier() {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(0).into(),
+                value: int32_value(0).into(),
                 state: Box::new(state),
             },
         }
@@ -2985,7 +2935,7 @@ fn recording_statement_evidence_checks_it_advances_the_frontier() {
             crate::kernel::program_expression::int32_literal(1)
         ))
     );
-    let elsewhere = entry_state.clone().with_local("x", int32(1));
+    let elsewhere = entry_state.clone().with_local("x", int32_value(1));
     assert_eq!(
         record(
             Theorem::new(verifies(elsewhere, branch.clone())),
@@ -3056,7 +3006,7 @@ fn recording_condition_evidence_checks_it_decides_the_frontier() {
         ),
         Err("condition evidence does not decide the frontier's next source condition")
     );
-    let elsewhere = entry_state.clone().with_local("x", int32(1));
+    let elsewhere = entry_state.clone().with_local("x", int32_value(1));
     assert_eq!(
         record(
             Theorem::new(evaluates(elsewhere, condition.clone())),
@@ -3187,14 +3137,14 @@ fn recorded_evidence_reaches_the_theorem_outcome_not_the_driver_state() {
     core.frontier.position = crate::kernel::proof::FrontierPosition::StatementEntry {
         remaining: std::sync::Arc::new(tail.clone()),
     };
-    let drifted = entry_state.clone().with_local("x", int32(1));
+    let drifted = entry_state.clone().with_local("x", int32_value(1));
     core.state = drifted.clone().into();
     let returning = |state: ExecutionState| {
         Theorem::new(Proposition::ProgramStatementVerifies {
             state: Box::new(state.clone()),
             statement: Box::new(tail.clone()),
             outcome: StatementOutcome::Return {
-                value: int32(1).into(),
+                value: int32_value(1).into(),
                 state: Box::new(state),
             },
         })
@@ -3263,7 +3213,7 @@ fn recorded_evidence_consumes_the_source_not_the_driver_frontier() {
             state: Box::new(entry_state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(value).into(),
+                value: int32_value(value).into(),
                 state: Box::new(entry_state.clone()),
             },
         })
@@ -3411,7 +3361,7 @@ fn a_completed_proof_object_yields_its_checked_execution() {
     )
     .expect("entry state");
     let returning = StatementOutcome::Return {
-        value: int32(0).into(),
+        value: int32_value(0).into(),
         state: Box::new(entry_state.clone()),
     };
     let (candidates, function, trace) = early_return_inputs(returning);
@@ -3479,17 +3429,17 @@ fn a_completed_proof_object_yields_its_checked_execution() {
 #[test]
 fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     use crate::kernel::api::completion_key;
-    let x = OldMachineTerm::var(Variable(1));
-    let y = OldMachineTerm::var(Variable(2));
+    let x = int32_var(Variable(1));
+    let y = int32_var(Variable(2));
     let truth = |value: bool| {
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
     };
-    let equal = |left: &OldMachineTerm, right: &OldMachineTerm, value: bool| {
+    let equal = |left: &KernelTerm, right: &KernelTerm, value: bool| {
         Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [left, right],
+                [view(&left), view(&right)],
             ),
             value,
         )
@@ -3663,8 +3613,8 @@ fn call_requirement_obligations_carry_their_lowering_record() {
     let domain = Proposition::signed_arithmetic_domain(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &OldMachineTerm::var(Variable(31_000)),
-        &OldMachineTerm::constant(1),
+        &old_word(&int32_var(Variable(31_000))),
+        &old_word(&int32_literal(1)),
     );
     assert!(
         path.obligations()
@@ -3728,9 +3678,9 @@ fn symbolic_caller_state() -> ExecutionState {
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
 /// value the caller state holds, which is what makes M0 that value.
 fn symbolic_entry_arguments() -> Vec<ProgramExpression> {
-    vec![ProgramExpression::value(int32(OldMachineTerm::var(
-        Variable(31_000),
-    )))]
+    vec![ProgramExpression::value(int32_value(int32_var(Variable(
+        31_000,
+    ))))]
 }
 
 /// The contexts of the ranking members a call step emitted, in order.
@@ -3921,7 +3871,7 @@ fn a_called_frames_declaration_does_not_take_the_callers_block() {
         .with_memory(
             SymbolicMemory::new()
                 .with_block("local:x", 4)
-                .store(callers.clone(), int32(1)),
+                .store(callers.clone(), int32_value(1)),
         )
         .with_enclosing_frame_holds_locals(true);
     let statement = program_seq(
@@ -3943,7 +3893,7 @@ fn a_called_frames_declaration_does_not_take_the_callers_block() {
 
     let minted = after.locals().slot("x").expect("the callee's own slot");
     assert_ne!(minted, &callers);
-    assert_eq!(after.memory().cells.get(&callers), Some(int32(1)));
+    assert_eq!(after.memory().cells.get(&callers), Some(int32_value(1)));
 }
 
 /// An identity is not free again once its object's lifetime has ended: the
@@ -4279,26 +4229,29 @@ fn path_exists_at_program_point(
         Variable(binder),
         Sort::Algebraic(ty.clone()),
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "walk".into(),
-                    arguments: vec![
-                        PureFunctionArgument::ArrayRef {
-                            point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
-                            pointer: ProgramValue::pointer(Address::new(
-                                "graph".into(),
-                                AddressOffset::constant(0),
-                            )),
-                            element_type: ProgramType::Int32,
-                        },
-                        PureFunctionArgument::algebraic(AlgebraicTerm {
-                            algebraic_type: ty.clone(),
-                            node: AlgebraicTermNode::Variable(Variable(argument)),
-                        }),
-                    ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-                target.into(),
+            conditions::int32_equal(
+                old_root(
+                    MachineIntegerType::Int32,
+                    &OldMachineTerm::ClickFunctionApplication {
+                        name: "walk".into(),
+                        arguments: vec![
+                            PureFunctionArgument::ArrayRef {
+                                point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
+                                pointer: ProgramValue::pointer(Address::new(
+                                    "graph".into(),
+                                    AddressOffset::constant(0),
+                                )),
+                                element_type: ProgramType::Int32,
+                            },
+                            PureFunctionArgument::algebraic(AlgebraicTerm {
+                                algebraic_type: ty.clone(),
+                                node: AlgebraicTermNode::Variable(Variable(argument)),
+                            }),
+                        ],
+                        declared: crate::kernel::DeclaredResultType::int32(),
+                    },
+                ),
+                int32_literal(target),
             ),
             true,
         ),
@@ -4312,7 +4265,7 @@ fn certification_recognizes_only_the_same_algebraic_existential() {
     let before = SymbolicMemory::new().with_block("graph", 4);
     let after = before.clone().store(
         Address::new("graph".into(), AddressOffset::constant(0)),
-        int32(1),
+        int32_value(1),
     );
     let fact = path_exists_at_program_point(&ty, 100, 100, before.clone(), 0);
     let facts = PureFactContext::new().assume_proposition(fact);
@@ -4377,13 +4330,10 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
     // makes its first identity absent from an arbitrary kernel fact context.
     let would_be_witness = Variable(1 << 44);
     let assumed = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(would_be_witness),
-                &OldMachineTerm::constant(0),
-            ],
+            [view(&int32_var(would_be_witness)), view(&int32_literal(0))],
         ),
         true,
     );
@@ -4392,10 +4342,10 @@ fn certification_generalization_cannot_borrow_a_preexisting_witness_id() {
         binder,
         Sort::ProgramInt32,
         Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(binder), &OldMachineTerm::constant(0)],
+                [view(&int32_var(binder)), view(&int32_literal(0))],
             ),
             true,
         ),
@@ -4435,10 +4385,7 @@ fn conditional_path_universal(
             Variable(binder + 1),
             Sort::ProgramInt32,
             Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(binder + 1)),
-                    0.into(),
-                ),
+                conditions::int32_equal(int32_var(Variable(binder + 1)), int32_literal(0)),
                 true,
             ),
         )),
@@ -4488,7 +4435,7 @@ fn certification_keeps_conditional_universal_guards_states_and_sorts() {
     )));
     let after = memory.store(
         Address::new("graph".into(), AddressOffset::constant(0)),
-        int32(1),
+        int32_value(1),
     );
     assert!(!proves(&conditional_path_universal(&ty, 200, after, 0)));
 }
@@ -4577,19 +4524,19 @@ fn automatic_scalar_ownership_is_exact_and_required_for_all_accesses() {
     };
     let state = state.as_ref().clone();
     let pointer = SymbolicMemory::local_pointer("word");
-    let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let owner = ResourceFact::own_memory(int32_width_range(
         pointer.clone(),
-        0.into(),
-        4.into(),
+        int32_literal(0),
+        int32_literal(4),
         1,
     ));
     assert!(state.resources().satisfies_fact(&owner, &assumptions));
     assert!(!state.memory().has_initialized_bytes_at(&pointer, 4));
     assert!(!state.resources().satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        &ResourceFact::own_memory(int32_width_range(
             pointer.clone(),
-            0.into(),
-            5.into(),
+            int32_literal(0),
+            int32_literal(5),
             1
         )),
         &assumptions
@@ -4672,14 +4619,14 @@ fn cloned_functions_and_specifications_share_their_contracts() {
     let specification = program_function_specification(
         ExecutionState::new(),
         (0..8)
-            .map(|index| ProgramExpression::value(int32(index)))
+            .map(|index| ProgramExpression::value(int32_value(index)))
             .collect(),
         vec![
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
             8
         ],
         FunctionOutcome::Return {
-            value: int32(0).into(),
+            value: int32_value(0).into(),
             state: Box::new(ExecutionState::new()),
         },
     );
