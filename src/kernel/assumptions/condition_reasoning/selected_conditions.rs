@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::MachineOperandView as V;
-use crate::kernel::cast_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -220,10 +219,14 @@ impl PureFactContext {
 
     pub(in crate::kernel) fn has_anchored_bitvector_equality_fact_for_memory_resolution(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: V<'_>,
+        right: V<'_>,
     ) -> bool {
-        let target = StoredConditionTerm::int32_equal(left.clone(), right.clone());
+        let target = StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [left, right],
+        );
         if self.exact_written_condition_value(&target) == Some(true) {
             return true;
         }
@@ -635,10 +638,8 @@ impl SelectedFacts<'_> {
         {
             return self.decide_selected_machine_order(field, format, relation, operands, true);
         }
-        if let Some((format, CompareRelation::Equal, [left, right])) =
-            field.written_comparison_operands()
-        {
-            return self.decide_selected_machine_equality(field, format, left, right);
+        if let Some((format, CompareRelation::Equal, operands)) = view.comparison() {
+            return self.decide_selected_machine_equality(field, format, operands);
         }
         if let Some([left, right]) = view.written_algebraic_equality() {
             return self
@@ -670,8 +671,7 @@ impl SelectedFacts<'_> {
         &self,
         field: &StoredConditionTerm,
         format: MachineIntegerType,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [V<'_>; 2],
     ) -> Option<bool> {
         let view = field.producer_view();
         if let Some(value) = self
@@ -683,40 +683,32 @@ impl SelectedFacts<'_> {
         match format {
             MachineIntegerType::Int64 => {
                 if let Some(pointer_equality) =
-                    super::order_paths::address_equality_as_pointer_equality(
-                        [left, right].map(V::Old),
-                    )
+                    super::order_paths::address_equality_as_pointer_equality([left, right])
                 {
                     return self.decide_selected_field(&pointer_equality);
                 }
                 if let Some((pointer, alignment)) = field.as_pointer_alignment() {
                     return self.decide_pointer_alignment(pointer, alignment);
                 }
-                if self.uint64_values_known_equal(left, right) {
+                if self.equality_graph.are_uint64_equal(left, right) {
                     return Some(true);
                 }
                 match (
-                    self.wide_constant_from_equalities_view(
-                        crate::kernel::MachineOperandView::Old(left),
-                    ),
-                    self.wide_constant_from_equalities_view(
-                        crate::kernel::MachineOperandView::Old(right),
-                    ),
+                    self.wide_constant_from_equalities_view(left),
+                    self.wide_constant_from_equalities_view(right),
                 ) {
                     (Some(left), Some(right)) => Some(left == right),
                     _ => self.decide_uint64_equality_extras_views(
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
+                        left,
+                        right,
                         &mut crate::kernel::eval::pointer_tags::UsedFacts::new(),
                     ),
                 }
             }
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                let narrowed_constant = |term: &OldMachineTerm| match term {
-                    cast_term!(UInt32From64, wide) => self
-                        .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
-                            wide,
-                        ))
+                let narrowed_constant = |term: V<'_>| match term.cast() {
+                    Some((crate::kernel::MachineCastSpelling::UInt32From64, _, _, wide)) => self
+                        .wide_constant_from_equalities_view(wide)
                         .map(|bits| bits as u32),
                     _ => term.written_word32_bits().map(constant_u32),
                 };
@@ -725,15 +717,11 @@ impl SelectedFacts<'_> {
                 {
                     return Some(left == right);
                 }
-                // TODO(M5-delete): this decision reads written words throughout.
-                if bitvector_operands_proven_equal_for_memory_resolution(
-                    V::Old(left),
-                    V::Old(right),
-                    self,
-                ) || self.proves_condition_from_selected_facts(view, true)
+                if bitvector_operands_proven_equal_for_memory_resolution(left, right, self)
+                    || self.proves_condition_from_selected_facts(view, true)
                 {
                     Some(true)
-                } else if bitvector_same_base_nonzero_const_offset(V::Old(left), V::Old(right)) {
+                } else if bitvector_same_base_nonzero_const_offset(left, right) {
                     Some(false)
                 } else {
                     None
@@ -825,15 +813,16 @@ impl SelectedFacts<'_> {
                         CompareRelation::LessEqual | CompareRelation::GreaterEqual
                     )))
         {
-            let [left, right] = operands.map(V::written_predicate_operand);
+            let [left, right] = operands;
             match relation {
                 CompareRelation::LessEqual => {
-                    if self.selected_increment_preserves_order(&left, &right)
-                        || left.add_const_base(1).is_some_and(|base| {
+                    if self.selected_increment_preserves_order(left, right)
+                        || left.int32_add_const_base(1).is_some_and(|base| {
                             self.exact_written_condition_value(
-                                &StoredConditionTerm::signed_less_than(
-                                    base,
-                                    right.as_ref().clone(),
+                                &StoredConditionTerm::word32_compare_views(
+                                    MachineIntegerType::Int32,
+                                    CompareRelation::LessThan,
+                                    [base, right],
                                 ),
                             ) == Some(true)
                         })
@@ -848,7 +837,7 @@ impl SelectedFacts<'_> {
                         [
                             crate::kernel::KernelTerm::retained_machine_operand(
                                 MachineIntegerType::Int32,
-                                V::Old(&right),
+                                right,
                             ),
                             int32_word(1),
                         ],
@@ -857,16 +846,15 @@ impl SelectedFacts<'_> {
                         &StoredConditionTerm::word32_compare_views(
                             MachineIntegerType::Int32,
                             CompareRelation::LessThan,
-                            [V::Old(&left), V::Shared(&successor)],
+                            [left, V::Shared(&successor)],
                         ),
                     ) == Some(true)
-                        && self.has_exact_bitvector_inequality_after_cancellation(&left, &right)
+                        && self.has_exact_bitvector_inequality_after_cancellation(left, right)
                     {
                         return Some(true);
                     }
                     if scan_propositions
-                        && self
-                            .selected_positive_offset_is_proven_above(V::Old(&left), V::Old(&right))
+                        && self.selected_positive_offset_is_proven_above(left, right)
                     {
                         return Some(true);
                     }
@@ -877,8 +865,7 @@ impl SelectedFacts<'_> {
                 condition_for_operand_views, positive_decrement_base_of_operands,
             };
             if scan_propositions
-                && let Some(base) =
-                    positive_decrement_base_of_operands(relation, [V::Old(&left), V::Old(&right)])
+                && let Some(base) = positive_decrement_base_of_operands(relation, [left, right])
             {
                 let zero = int32_word(0);
                 let premise = condition_for_operand_views(
@@ -926,8 +913,8 @@ impl SelectedFacts<'_> {
 
     fn selected_increment_preserves_order(
         &self,
-        incremented_lower: &OldMachineTerm,
-        incremented_value: &OldMachineTerm,
+        incremented_lower: V<'_>,
+        incremented_value: V<'_>,
     ) -> bool {
         let order_facts = self.condition_order_facts();
         order_facts.iter().any(|(lower, value, strict)| {
@@ -943,33 +930,30 @@ impl SelectedFacts<'_> {
         })
     }
 
-    fn selected_successor_matches(&self, lower: V<'_>, incremented: &OldMachineTerm) -> bool {
-        if let V::Old(lower) = lower {
-            return OldMachineTerm::add(lower.clone(), OldMachineTerm::constant(1)) == *incremented;
-        }
-        let V::Shared(lower) = lower else {
-            unreachable!()
-        };
+    fn selected_successor_matches(&self, lower: V<'_>, incremented: V<'_>) -> bool {
         let one = int32_word(1);
         let sum = crate::kernel::KernelTerm::machine_binary_shared(
             MachineIntegerType::Int32,
             crate::kernel::MachineBinaryOp::Add,
-            [lower.clone(), one],
+            [
+                crate::kernel::KernelTerm::retained_machine_operand(
+                    MachineIntegerType::Int32,
+                    lower,
+                ),
+                one,
+            ],
         );
         let sum = self.equality_graph.checking_word32_root(&sum, |_| None);
         use super::super::checked_scalar_facts::ScalarOperandKey as Key;
         Key::for_format(MachineIntegerType::Int32, V::Shared(&sum))
-            == Key::for_format(MachineIntegerType::Int32, V::Old(incremented))
+            == Key::for_format(MachineIntegerType::Int32, incremented)
     }
 
-    fn has_exact_bitvector_inequality_after_cancellation(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
-            left.clone(),
-            right.clone(),
+    fn has_exact_bitvector_inequality_after_cancellation(&self, left: V<'_>, right: V<'_>) -> bool {
+        self.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [left, right],
         )) == Some(false)
             || self
                 .condition_facts
@@ -997,7 +981,7 @@ impl SelectedFacts<'_> {
                     let key = |view| Key::for_format(MachineIntegerType::Int32, view);
                     let [fact_left, fact_right] =
                         [fact_left.operand_view(), fact_right.operand_view()].map(key);
-                    let [left, right] = [V::Old(left), V::Old(right)].map(key);
+                    let [left, right] = [left, right].map(key);
                     (fact_left == left && fact_right == right)
                         || (fact_left == right && fact_right == left)
                 })

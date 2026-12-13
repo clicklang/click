@@ -3310,7 +3310,8 @@ pub(crate) fn condition_holds_by_memory_resolution(
                             assumptions,
                         )
                         || assumptions.has_anchored_bitvector_equality_fact_for_memory_resolution(
-                            left, right,
+                            left.into(),
+                            right.into(),
                         )
                         || assumptions.proves_stored_order_condition_for_memory_resolution(
                             &StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),

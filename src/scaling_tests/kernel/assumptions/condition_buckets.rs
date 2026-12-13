@@ -180,8 +180,8 @@ fn equality_queries_do_not_scan_shared_endpoint_buckets() {
                         ),
                         _ => assert!(
                             !facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
-                                &var(0),
-                                &var(size + 1)
+                                crate::kernel::MachineOperandView::Old(&var(0)),
+                                crate::kernel::MachineOperandView::Old(&var(size + 1))
                             )
                         ),
                     }
@@ -264,14 +264,14 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
                 );
                 assert!(
                     facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
-                        &var(0),
-                        &var(1)
+                        crate::kernel::MachineOperandView::Old(&var(0)),
+                        crate::kernel::MachineOperandView::Old(&var(1))
                     )
                 );
                 assert!(
                     !facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
-                        &var(0),
-                        &var(size + 1)
+                        crate::kernel::MachineOperandView::Old(&var(0)),
+                        crate::kernel::MachineOperandView::Old(&var(size + 1))
                     )
                 );
             }
