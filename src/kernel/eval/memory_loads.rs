@@ -4766,7 +4766,7 @@ fn read_over_write_replacement(
                 16 => MachineIntegerType::UInt128,
                 _ => return None,
             };
-            Some(StoredMachineTerm::new(format, word.clone()))
+            Some(StoredMachineTerm::from_written_word(format, word.clone()))
         }
     }
 }

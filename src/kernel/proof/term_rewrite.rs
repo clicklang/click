@@ -17048,7 +17048,7 @@ mod comparison_read_batch_tests {
             [
                 (
                     source(&first),
-                    StoredMachineTerm::new(MachineIntegerType::Int32, second.clone()),
+                    StoredMachineTerm::from_written_word(MachineIntegerType::Int32, second.clone()),
                 ),
                 (source(&second), stored(int32_literal(7))),
             ],
