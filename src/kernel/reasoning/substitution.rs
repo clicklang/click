@@ -239,7 +239,7 @@ impl<'a> BitvectorSubstitution<'a> {
         let Some(source) = pointer.counted_application() else {
             return pointer.map_pointers(
                 |address| self.pointer(address),
-                |count| self.bitvector(count),
+                |count| self.stored_integer_root(count.clone()),
             );
         };
         let count = self.counted_application(source);
@@ -2399,7 +2399,13 @@ mod resource_frame_substitution_tests {
                             (Some(name), Some(ty))
                         );
                         assert_eq!(&pointer.address().offset, expected);
-                        assert_eq!(pointer.written_element_count(), Some(count));
+                        assert_eq!(
+                            pointer
+                                .element_count()
+                                .map(crate::kernel::test_terms::old_word)
+                                .as_ref(),
+                            Some(count)
+                        );
                         assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
                         let bounds = pointer.array_object().bounds().unwrap();
                         assert_eq!(bounds.start(), &Address::symbolic(provenance));

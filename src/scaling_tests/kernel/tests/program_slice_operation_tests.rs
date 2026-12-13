@@ -17,7 +17,8 @@ fn component_reads_beside_unrelated_slices(size: u64) -> usize {
         assumptions = assumptions.assume_condition_field(
             StoredConditionTerm::uint64_equal(
                 slice
-                    .written_element_count()
+                    .element_count()
+                    .map(crate::kernel::test_terms::old_word)
                     .expect("a wide pointer")
                     .clone(),
                 OldMachineTerm::uint64_constant(index),
@@ -32,7 +33,8 @@ fn component_reads_beside_unrelated_slices(size: u64) -> usize {
     };
     let expected_length = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
         slice
-            .written_element_count()
+            .element_count()
+            .map(crate::kernel::test_terms::old_word)
             .expect("a wide pointer")
             .clone(),
     ));

@@ -896,6 +896,13 @@ mod tests {
     fn count(id: u64) -> OldMachineTerm {
         OldMachineTerm::var(Variable(id))
     }
+    /// The root a pointer holds for the count [`count`] writes.
+    fn count_root(id: u64) -> KernelTerm {
+        KernelTerm::retained_machine_operand(
+            MachineIntegerType::UInt64,
+            MachineOperandView::Old(&count(id)),
+        )
+    }
     fn hash_of(value: &impl Hash) -> u64 {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         value.hash(&mut state);
@@ -949,7 +956,12 @@ mod tests {
         assert_ne!(hash_of(&a), hash_of(&thin));
         assert_ne!(hash_of(&a), hash_of(&b));
         assert_eq!(thin.cmp(&a), std::cmp::Ordering::Less);
-        assert_eq!(a.cmp(&b), count(1000102).cmp(&count(1000103)));
+        assert_eq!(
+            a.cmp(&b),
+            count_root(1000102)
+                .scalar_storage_key()
+                .cmp(&count_root(1000103).scalar_storage_key())
+        );
         // The provenance is unchanged; only the metadata tells them apart.
         assert!(a.same_provenance_as(&b) && !a.same_metadata_as(&b));
         assert!(format!("{a:?}").contains("metadata"));
@@ -1015,7 +1027,7 @@ mod tests {
         );
         assert_eq!(
             wide.metadata(),
-            Some(PointerMetadata::ElementCount(&count(1000104)))
+            Some(PointerMetadata::ElementCount(&count_root(1000104)))
         );
         assert_eq!(wide.as_ptr(), thin);
         assert_eq!(wide.address(), thin.address());
@@ -1082,12 +1094,15 @@ mod tests {
         let wide = element_source()
             .with_element_count(crate::kernel::MachineOperandView::Old(&count(from.0)));
         let substituted = wide.map_pointers(Address::clone, |term| {
-            crate::kernel::reasoning::substitute_bitvector_variable(
-                term,
-                from,
-                &crate::kernel::proof::term_rewrite::written_replacement_root(
-                    &OldMachineTerm::var(to),
-                ),
+            KernelTerm::retained_machine_operand(
+                MachineIntegerType::UInt64,
+                MachineOperandView::Old(&crate::kernel::reasoning::substitute_bitvector_variable(
+                    &crate::kernel::test_terms::old_word(term),
+                    from,
+                    &crate::kernel::proof::term_rewrite::written_replacement_root(
+                        &OldMachineTerm::var(to),
+                    ),
+                )),
             )
         });
         assert_eq!(
@@ -1115,11 +1130,8 @@ mod tests {
         // respelled by the caller's machine-term map, as the scalars beside
         // the value are (canonical reads, an address-equality rewrite), and
         // a thin pointer never calls it.
-        assert_eq!(
-            wide.map_addresses(Address::clone, OldMachineTerm::clone),
-            wide
-        );
-        let respelled = wide.map_addresses(Address::clone, |_| count(to.0));
+        assert_eq!(wide.map_addresses(Address::clone, KernelTerm::clone), wide);
+        let respelled = wide.map_addresses(Address::clone, |_| count_root(to.0));
         assert_eq!(
             respelled
                 .shared()

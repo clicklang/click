@@ -10445,10 +10445,13 @@ impl<'a> TermRewrite<'a> {
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
                     replacements.program_values.get(&slice)
-                && let Some(count) = replacement.written_element_count()
+                && let Some(count) = replacement.element_count()
             {
+                // TODO(M5-delete): A. A written-term rewrite still spells a
+                // slice's count variable as a written word; it goes with the
+                // written term walker.
                 self.changed = true;
-                return Some(count.clone());
+                return crate::kernel::KernelTermExport::machine(count).ok();
             }
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {

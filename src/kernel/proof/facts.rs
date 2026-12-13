@@ -3410,7 +3410,11 @@ fn collect_written_predicate_atoms(
             }
             for count in left.metadata().into_iter().chain(right.metadata()) {
                 match count {
-                    PointerMetadata::ElementCount(word) => collect_bitvector_atoms(word, atoms),
+                    PointerMetadata::ElementCount(count) => collect_predicate_word_atoms(
+                        MachineOperandView::Shared(count),
+                        atoms,
+                        &mut BTreeSet::new(),
+                    ),
                     PointerMetadata::ApplicationCount(call) => {
                         atoms.insert(BitvectorEqualityAtomKey::PureApplicationCount(call.clone()));
                     }

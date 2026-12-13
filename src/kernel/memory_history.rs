@@ -1403,7 +1403,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             pointer: Box::new(
                 record
                     .pointer
-                    .map_addresses(canonicalize_pointer_loads, scalar),
+                    .map_addresses(canonicalize_pointer_loads, |count| {
+                        count_through_written(count, scalar)
+                    }),
             ),
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
@@ -1436,7 +1438,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             crate::kernel::KernelFloatType::Float64.value(scalar(term.old_form()))
         }
         ProgramValue::Pointer(pointer) => {
-            ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
+            ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, |count| {
+                count_through_written(count, scalar)
+            }))
         }
     };
     let cells = canonical.cells.map_cells_preserving_runs(
@@ -1511,7 +1515,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                     pointer: Box::new(
                         record
                             .pointer
-                            .map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
+                            .map_addresses(canonicalize_pointer_loads, |count| {
+                                count_through_written(count, canonicalize_atomic_loads)
+                            }),
                     ),
                 })
             }
@@ -1552,9 +1558,11 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 .value(canonicalize_atomic_loads(term.old_form())),
             ProgramValue::Float64(term) => crate::kernel::KernelFloatType::Float64
                 .value(canonicalize_atomic_loads(term.old_form())),
-            ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
-                pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
-            ),
+            ProgramValue::Pointer(pointer) => {
+                ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, |count| {
+                    count_through_written(count, canonicalize_atomic_loads)
+                }))
+            }
         };
         std::sync::Arc::make_mut(&mut canonical.union_cells)
             .insert((key, *program_type), value.with_native_value(mapped));
@@ -8052,7 +8060,36 @@ fn transport_framed_atomic_pointer_value(
         // loads in an offset are: a count read across the same checked frame
         // (`design/rust-slice-values.md`, step 2b-ii-b). A slice read's data
         // pointer keeps its load, as a pointer read's base does.
-        |count| transport_framed_atomic_bitvector(count, after, assumptions),
+        |count| {
+            let Some(index) =
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, count.clone())
+            else {
+                return Some(count.clone());
+            };
+            transport_framed_index(&index, after, assumptions)?
+                .shared_operand()
+                .cloned()
+        },
+    )
+}
+
+/// A wide pointer's count root mapped by a written-word canonicalization,
+/// imported back once; an unchanged word keeps the root.
+/// TODO(M5-delete): Y. Goes with the root canonicalization of counts.
+fn count_through_written(
+    count: &KernelTerm,
+    map: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
+) -> KernelTerm {
+    let Ok(word) = KernelTermExport::machine(count) else {
+        return count.clone();
+    };
+    let mapped = map(&word);
+    if mapped == word {
+        return count.clone();
+    }
+    KernelTerm::retained_machine_operand(
+        MachineIntegerType::UInt64,
+        MachineOperandView::Old(&mapped),
     )
 }
 
@@ -10850,10 +10887,13 @@ mod common_boolean_transport_tests {
             exports
         );
         // The native-word transport entry point accepts an explicitly written count.
-        let count = slice.written_element_count().expect("a slice has a count");
+        let count = slice
+            .element_count()
+            .map(crate::kernel::test_terms::old_word)
+            .expect("a slice has a count");
         assert_eq!(
-            transport_framed_atomic_bitvector(count, &after, None).as_ref(),
-            Some(count)
+            transport_framed_atomic_bitvector(&count, &after, None).as_ref(),
+            Some(&count)
         );
     }
 

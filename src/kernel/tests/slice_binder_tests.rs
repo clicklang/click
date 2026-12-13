@@ -35,7 +35,10 @@ fn body_over(slice: &Pointer, other: Variable) -> Proposition {
             root_condition::uint64_equal(
                 old_root(
                     MachineIntegerType::UInt64,
-                    slice.written_element_count().expect("a slice has a count"),
+                    &slice
+                        .element_count()
+                        .map(crate::kernel::test_terms::old_word)
+                        .expect("a slice has a count"),
                 ),
                 uint64_literal(7),
             ),

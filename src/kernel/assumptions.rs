@@ -3063,8 +3063,8 @@ fn collect_condition_atom_load_keys(
                     collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
                 }
                 for pointer in [left, right] {
-                    if let Some(PointerMetadata::ElementCount(word)) = pointer.metadata() {
-                        collect_bitvector_memory_load_keys(word, keys);
+                    if let Some(PointerMetadata::ElementCount(count)) = pointer.metadata() {
+                        float_conversions::collect_predicate_operand_load_keys(count, keys);
                     }
                 }
             }
@@ -3420,10 +3420,10 @@ fn collect_condition_atom_memory_loads(
                 }
                 for count in left.metadata().into_iter().chain(right.metadata()) {
                     match count {
-                        PointerMetadata::ElementCount(word) => {
+                        PointerMetadata::ElementCount(count) => {
                             let width = Some(MachineIntegerType::UInt64.carrier_bytes());
-                            collect_bitvector_memory_loads(
-                                word,
+                            collect_shared_machine_root_memory_loads(
+                                count,
                                 current_memory,
                                 loads,
                                 width,

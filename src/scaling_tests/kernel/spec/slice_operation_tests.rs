@@ -15,7 +15,8 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
         assumptions = assumptions.assume_condition_field(
             StoredConditionTerm::uint64_equal(
                 unrelated
-                    .written_element_count()
+                    .element_count()
+                    .map(crate::kernel::test_terms::old_word)
                     .expect("a wide pointer")
                     .clone(),
                 OldMachineTerm::uint64_constant(index),

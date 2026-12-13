@@ -75,6 +75,24 @@ fn rewrite_retained_word64<const SIGNED: bool>(
     RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
 }
 
+/// A wide pointer's `uint64` count root rewritten as a shared operand: a
+/// count that is no shared machine operand, such as an application's
+/// count, has nothing to rewrite.
+fn rewrite_count(
+    count: &KernelTerm,
+    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
+) -> KernelTerm {
+    let Some(operand) =
+        SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, count.clone())
+    else {
+        return count.clone();
+    };
+    rewrite(&operand)
+        .shared_operand()
+        .cloned()
+        .unwrap_or_else(|| count.clone())
+}
+
 fn rewrite_retained_integer<const SIGNED: bool, const BITS: u8>(
     word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
     rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
@@ -2163,7 +2181,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         rewrite_pointer,
                         rewrite_shared,
                     )),
-                    pointer: Box::new(record.pointer.map_addresses(rewrite_pointer, rewrite_term)),
+                    pointer: Box::new(record.pointer.map_addresses(rewrite_pointer, |count| {
+                        rewrite_count(count, rewrite_shared)
+                    })),
                 })
             }
             ProgramValue::Parameter(term) => ProgramValue::Parameter(Box::new(rewrite_algebraic(
@@ -2213,7 +2233,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 crate::kernel::KernelFloatType::Float64.value(rewrite_term(term.old_form()))
             }
             ProgramValue::Pointer(pointer) => {
-                ProgramValue::Pointer(pointer.map_addresses(rewrite_pointer, rewrite_term))
+                ProgramValue::Pointer(pointer.map_addresses(rewrite_pointer, |count| {
+                    rewrite_count(count, rewrite_shared)
+                }))
             }
         }
     }
@@ -2912,7 +2934,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                             }
                             replacement
                         },
-                        |term| rewrite_load_pointers(term, &rewrite_pointer),
+                        |count| {
+                            rewrite_count(count, |count| {
+                                rewrite_shared_pointer_reads(count, &rewrite_pointer, |word| {
+                                    rewrite_load_pointers(word, &rewrite_pointer)
+                                })
+                                .unwrap_or_else(|| count.clone())
+                            })
+                        },
                     );
                     match moved_domain {
                         Some(domain) => mapped
@@ -4674,7 +4703,9 @@ mod tests {
             assert_eq!(left.bounds_owner(), Some(&from));
             assert_eq!(left.bounds().unwrap().start(), &to);
             assert_eq!(
-                left.written_element_count(),
+                left.element_count()
+                    .map(crate::kernel::test_terms::old_word)
+                    .as_ref(),
                 Some(&OldMachineTerm::read_named(
                     point.clone(),
                     to.clone(),

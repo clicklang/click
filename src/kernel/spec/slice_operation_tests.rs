@@ -76,7 +76,13 @@ fn a_constructed_slice_has_its_parts_as_components() {
     };
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
-    assert_eq!(slice.written_element_count(), Some(&count(968_001)));
+    assert_eq!(
+        slice
+            .element_count()
+            .map(crate::kernel::test_terms::old_word)
+            .as_ref(),
+        Some(&count(968_001))
+    );
     assert_eq!(ProgramValue::Pointer(slice.as_ptr()), thin(968_000));
 
     assert_eq!(
@@ -171,7 +177,8 @@ fn a_named_slice_rebuilds_from_its_components() {
         length,
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
             slice
-                .written_element_count()
+                .element_count()
+                .map(crate::kernel::test_terms::old_word)
                 .expect("a wide pointer")
                 .clone()
         ))

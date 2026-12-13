@@ -16,108 +16,56 @@
 //! kernel payload only.
 use super::*;
 use std::cmp::Ordering;
-use std::sync::OnceLock;
 
 /// A machine-integer component of a pointer, such as a bounds width or a
-/// wide pointer's element count: the kernel term the kernel reads and the
-/// written machine term the written view reads. At least one is set; the
-/// other is built from it when first read, by the import or export that used
-/// to run when the pointer crossed between the two representations.
+/// wide pointer's element count: its root at the component's format. A
+/// written word is imported once, where the component is built.
 #[derive(Clone)]
 pub(crate) struct MachineComponent {
-    format: MachineIntegerType,
-    retained_input: bool,
-    kernel: OnceLock<KernelTerm>,
-    written: OnceLock<Result<OldMachineTerm, &'static str>>,
+    term: KernelTerm,
 }
 
 impl MachineComponent {
-    /// A `uint64` element count as given: a root is kept as the kernel
-    /// term, a pure application's written count as that application's
-    /// count root, and any other written word as written.
+    /// A `uint64` element count at `uint64` by the component's importer, as
+    /// a bounds width is at `int32`; a pure application's written count is
+    /// that application's count root.
     fn element_count(count: MachineOperandView<'_>) -> Self {
-        match count {
-            MachineOperandView::Shared(root) => {
-                Self::kernel(MachineIntegerType::UInt64, root.clone())
-            }
-            MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
-                Self::kernel(
-                    MachineIntegerType::UInt64,
-                    KernelTerm::application_count(application),
-                )
-            }
-            MachineOperandView::Old(word) => {
-                Self::written(MachineIntegerType::UInt64, word.clone())
-            }
-        }
+        let format = MachineIntegerType::UInt64;
+        Self::kernel(
+            format,
+            match count {
+                MachineOperandView::Shared(_) => {
+                    KernelTerm::retained_machine_operand(format, count)
+                }
+                // TODO(M5-delete): A. The written arms go once every caller
+                // passes its count's root.
+                MachineOperandView::Old(OldMachineTerm::PureApplicationCount(application)) => {
+                    KernelTerm::application_count(application)
+                }
+                MachineOperandView::Old(_) => KernelTerm::retained_machine_operand(format, count),
+            },
+        )
     }
 
     pub(in crate::kernel::primitives::kernel_term) fn kernel(
-        format: MachineIntegerType,
+        _format: MachineIntegerType,
         term: KernelTerm,
     ) -> Self {
-        Self {
-            format,
-            retained_input: true,
-            kernel: OnceLock::from(term),
-            written: OnceLock::new(),
-        }
-    }
-
-    fn written(format: MachineIntegerType, term: OldMachineTerm) -> Self {
-        Self {
-            format,
-            retained_input: false,
-            kernel: OnceLock::new(),
-            written: OnceLock::from(Ok(term)),
-        }
+        Self { term }
     }
 
     pub(super) fn written_operand(&self) -> MachineOperandView<'_> {
-        match self.written.get() {
-            Some(Ok(term)) => MachineOperandView::Old(term),
-            _ => MachineOperandView::Shared(self.kernel_term()),
-        }
+        MachineOperandView::Shared(&self.term)
     }
 
     pub(in crate::kernel::primitives::kernel_term) fn kernel_term(&self) -> &KernelTerm {
-        self.kernel.get_or_init(|| {
-            let Some(Ok(written)) = self.written.get() else {
-                unreachable!("a pointer component has a kernel or a written term")
-            };
-            KernelTerm::retained_machine_operand(self.format, MachineOperandView::Old(written))
-        })
-    }
-
-    pub(in crate::kernel::primitives::kernel_term) fn try_written(
-        &self,
-    ) -> Result<&OldMachineTerm, &'static str> {
-        self.written
-            .get_or_init(|| {
-                KernelTermExport::machine(
-                    self.kernel.get().expect("a pointer component has a term"),
-                )
-            })
-            .as_ref()
-            .map_err(|error| *error)
-    }
-
-    /// The written term of a written handle's component.
-    fn written_term(&self) -> &OldMachineTerm {
-        match self.written.get() {
-            Some(Ok(term)) => term,
-            _ => unreachable!("a written pointer's components are written"),
-        }
+        &self.term
     }
 }
 
 impl std::fmt::Debug for MachineComponent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match (self.written.get(), self.kernel.get()) {
-            (Some(Ok(width)), _) => width.fmt(f),
-            (_, Some(width)) => width.fmt(f),
-            _ => f.write_str("<component>"),
-        }
+        self.term.fmt(f)
     }
 }
 
@@ -212,14 +160,9 @@ impl Ord for SubobjectBounds {
     /// distinct widths of one key.
     fn cmp(&self, other: &Self) -> Ordering {
         let (left, right) = (self.width(), other.width());
-        self.start().cmp(other.start()).then_with(|| {
-            if left == right {
-                return Ordering::Equal;
-            }
-            left.scalar_storage_key()
-                .cmp(&right.scalar_storage_key())
-                .then_with(|| left.id().cmp(&right.id()))
-        })
+        self.start()
+            .cmp(other.start())
+            .then_with(|| storage_key_order(left, right))
     }
 }
 impl Hash for SubobjectBounds {
@@ -411,10 +354,52 @@ impl Hash for ArrayObject {
 
 /// The count used by logical pointer keys. A pure application's count follows
 /// all other written words in the native ordering.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointerMetadata<'a> {
-    ElementCount(&'a OldMachineTerm),
+    ElementCount(&'a KernelTerm),
     ApplicationCount(&'a SharedPureApplication),
+}
+
+impl PartialOrd for PointerMetadata<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PointerMetadata<'_> {
+    /// A count root in its storage key's order, as a stored pointer's key
+    /// orders it, the interned id deciding only between roots of one key;
+    /// an application's count follows every other count.
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::ElementCount(left), Self::ElementCount(right)) => storage_key_order(left, right),
+            (Self::ElementCount(_), Self::ApplicationCount(_)) => Ordering::Less,
+            (Self::ApplicationCount(_), Self::ElementCount(_)) => Ordering::Greater,
+            (Self::ApplicationCount(left), Self::ApplicationCount(right)) => left.cmp(right),
+        }
+    }
+}
+
+/// Two machine roots in their storage keys' order, the interned id
+/// deciding only between distinct roots of one key. Two literals of one
+/// format, or two variables, are the key's own leaf atoms and compare
+/// directly, as the key compares them.
+fn storage_key_order(left: &KernelTerm, right: &KernelTerm) -> Ordering {
+    if left == right {
+        return Ordering::Equal;
+    }
+    let (l, r) = (
+        MachineOperandView::Shared(left),
+        MachineOperandView::Shared(right),
+    );
+    let leaf = match (l.written_literal_bits(), r.written_literal_bits()) {
+        (Some((lf, lb)), Some((rf, rb))) if lf == rf => Some(lb.cmp(&rb)),
+        _ => match (l.variable(), r.variable()) {
+            (Some(a), Some(b)) => Some(a.cmp(b)),
+            _ => None,
+        },
+    };
+    leaf.unwrap_or_else(|| left.scalar_storage_key().cmp(&right.scalar_storage_key()))
+        .then_with(|| left.id().cmp(&right.id()))
 }
 
 impl Hash for PointerMetadata<'_> {
@@ -675,8 +660,7 @@ impl Pointer {
         if let Some(call) = self.counted_application() {
             return Some(PointerMetadata::ApplicationCount(call));
         }
-        self.written_element_count()
-            .map(PointerMetadata::ElementCount)
+        self.element_count().map(PointerMetadata::ElementCount)
     }
 
     #[cfg(test)]
@@ -685,14 +669,10 @@ impl Pointer {
         self.shared().len()
     }
 
-    /// The written count for callers that return a native machine word.
-    pub(crate) fn written_element_count(&self) -> Option<&OldMachineTerm> {
+    /// A wide pointer's `uint64` element count root.
+    pub(crate) fn element_count(&self) -> Option<&KernelTerm> {
         let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        Some(
-            count
-                .try_written()
-                .expect("a written pointer has a machine element count"),
-        )
+        Some(count.kernel_term())
     }
 
     /// A whole pure-call slice has the same written producer for its data and count.
@@ -932,14 +912,6 @@ impl std::ops::Deref for Pointer {
     }
 }
 
-fn borrowed_application_count(root: &KernelTerm) -> bool {
-    matches!(root.node(), KernelTermNode::ApplicationCount(_))
-        || matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Count(..))
-        )
-}
-
 impl SharedPointer {
     /// The count's `uint64` root: a written count is imported once, when
     /// first read, by the component's importer.
@@ -948,15 +920,9 @@ impl SharedPointer {
         Some(count.kernel_term())
     }
 
-    /// Borrow the count in the representation selected when it was stored.
-    /// Filling either compatibility cache leaves the selected input intact.
+    /// The count's root, as it was stored.
     pub(crate) fn selected_element_count_operand(&self) -> Option<MachineOperandView<'_>> {
-        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
-        Some(if count.retained_input {
-            MachineOperandView::Shared(count.kernel_term())
-        } else {
-            MachineOperandView::Old(count.written_term())
-        })
+        self.element_count_root().map(MachineOperandView::Shared)
     }
 
     /// Whether [`Self::export`] returns this handle itself, or why one of
@@ -981,15 +947,6 @@ impl SharedPointer {
                 }
                 if let Some(within) = &member.within {
                     address(within)?;
-                }
-            }
-        }
-        if let Some(metadata) = &value.metadata {
-            match metadata.as_ref() {
-                KernelPointerMetadata::ElementCount(count) => {
-                    if !count.kernel.get().is_some_and(borrowed_application_count) {
-                        count.try_written()?;
-                    }
                 }
             }
         }
@@ -1043,17 +1000,6 @@ impl SharedPointer {
                 KernelArrayObject::Member(Arc::new(KernelMemberArray { bounds, within }))
             }
         };
-        if let Some(metadata) = &value.metadata {
-            match metadata.as_ref() {
-                KernelPointerMetadata::ElementCount(count) => {
-                    // The application owns every field of its native count. A written
-                    // pointer can defer that projection until a native caller borrows it.
-                    if !count.kernel.get().is_some_and(borrowed_application_count) {
-                        count.try_written()?;
-                    }
-                }
-            }
-        }
         Ok(Pointer(SharedPointer::numbered(Arc::new(KernelPointer {
             address: pointer,
             provenance,

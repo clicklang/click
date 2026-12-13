@@ -13944,7 +13944,10 @@ fn a_string_slice_raises_with_its_own_operations() {
     assert_eq!(
         raise_old_word(
             None,
-            text.written_element_count().unwrap(),
+            &text
+                .element_count()
+                .map(crate::kernel::test_terms::old_word)
+                .unwrap(),
             ParameterBinding::default(),
             &ExecutionState::new(),
             &BTreeMap::new(),
