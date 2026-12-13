@@ -383,10 +383,7 @@ pub(in crate::kernel) fn containing_integer_cell(
 /// `unsigned char` it is: the conversion to `uint8` of `v >> 8k`, a native
 /// 8-bit term. A 16-bit value is read through its 32-bit widening, whose
 /// low sixteen bits are its representation whatever its signedness.
-pub(in crate::kernel) fn integer_cell_byte(
-    value: &ProgramValue,
-    byte: u32,
-) -> Option<KernelTerm> {
+pub(in crate::kernel) fn integer_cell_byte(value: &ProgramValue, byte: u32) -> Option<KernelTerm> {
     use crate::kernel::MachineIntegerType as Ty;
     let value = value.numeric_value();
     let width = integer_cell_width(value.program_type())?;
@@ -563,7 +560,12 @@ pub(in crate::kernel) fn integer_cell_with_byte(
     let byte = byte_word(stored)?;
     let update32 = |term: &KernelTerm| {
         let int32 = Ty::Int32;
-        let kept = word_op(int32, MachineBinaryOp::BitwiseAnd, term, &literal(int32, mask32));
+        let kept = word_op(
+            int32,
+            MachineBinaryOp::BitwiseAnd,
+            term,
+            &literal(int32, mask32),
+        );
         place_byte(&kept, &byte, cell.byte)
     };
     Some(match cell.value.numeric_value() {
@@ -577,9 +579,9 @@ pub(in crate::kernel) fn integer_cell_with_byte(
             crate::kernel::execution_value::ExecutionValue::Shared(update32(term.operand_root()))
                 .into_native()
         }
-        ProgramValue::UInt32(term) => ProgramValue::UInt32(uint32_word(&update32(
-            term.operand_root(),
-        ))?),
+        ProgramValue::UInt32(term) => {
+            ProgramValue::UInt32(uint32_word(&update32(term.operand_root()))?)
+        }
         ProgramValue::Int16(term) => {
             let value = MachineOperandView::Shared(term.operand_root())
                 .written_literal()?

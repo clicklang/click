@@ -1,8 +1,10 @@
 //! Execution arithmetic retains produced operands across expression paths.
 //! Native operators remain explicit boundaries for unmigrated operations and
 //! value families; they retain their original metadata and definedness.
+use super::operators::{
+    folded_word, int32_literal, int64_literal, overflow_condition, uint64_literal,
+};
 use super::*;
-use super::operators::{folded_word, int32_literal, int64_literal, overflow_condition, uint64_literal};
 use crate::kernel::execution_value::ExecutionValue;
 type ExecutionValuePath = ExpressionPath<ExecutionValue>;
 use crate::kernel::MachineBinaryOp as Op;
@@ -1724,9 +1726,12 @@ pub(super) fn written_int32_element_index(
             require_sum([&left, &right])?;
             Some(int32_sum(&left, &right))
         }
-        OffsetView::Int32Scaled { index, byte_width } if byte_width == stride => Some(
-            KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, index.operand_view()),
-        ),
+        OffsetView::Int32Scaled { index, byte_width } if byte_width == stride => {
+            Some(KernelTerm::written_machine_operand_view(
+                MachineIntegerType::Int32,
+                index.operand_view(),
+            ))
+        }
         OffsetView::Constant(bytes) if bytes.checked_rem(stride)? == 0 => {
             let index = i32::try_from(bytes.checked_div(stride)?).ok()?;
             Some(int32_literal(index as u32))
@@ -2071,7 +2076,10 @@ pub(super) fn written_wide_pointer_index_bounds(
 fn int32_sum(left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
     KernelTerm::machine_add_folded32(
         MachineIntegerType::Int32,
-        [MachineOperandView::Shared(left), MachineOperandView::Shared(right)],
+        [
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ],
     )
 }
 
