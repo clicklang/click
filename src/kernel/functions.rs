@@ -11731,18 +11731,12 @@ fn evaluate_resource_population_body_resources(
             ))));
         }
         let mut population_state = callee_state.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let Some(argument) = argument.as_program_value() else {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            };
-            if parameter.program_type() != argument.program_type() {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            }
-            population_state.locals.set_typed(
-                parameter.binding_name().clone(),
-                argument.clone(),
-                parameter.program_type(),
-            );
+        if population_state
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .is_err()
+        {
+            return Ok(Err(RuntimeError::TypeMismatch));
         }
         let Some(body_active) = evaluate_composite_resource_body_condition(
             definition,
@@ -17889,19 +17883,15 @@ fn construct_composite_resource_body_with_source(
     let mut state = at
         .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
         .with_resource_context(expansion_base.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument
-            .as_program_value()
-            .ok_or_else(|| internal("an argument is not a program value"))?;
-        if parameter.program_type() != argument.program_type() {
-            return Err(internal("an argument has the wrong type"));
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .map_err(|refusal| match refusal {
+            ResourceParameterRefusal::NotProgramValue => {
+                internal("an argument is not a program value")
+            }
+            ResourceParameterRefusal::WrongType(_) => internal("an argument has the wrong type"),
+        })?;
     let held = selected.is_none().then(|| state.resources.clone());
     let mut anonymous_witnesses = Vec::new();
     let witnesses = bind_composite_witness_values(
@@ -18908,18 +18898,12 @@ pub(super) fn assembled_composite_body_facts_hold(
         return false;
     }
     let mut state = ExecutionState::at_point(at).with_resource_context(resources.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let Some(argument) = argument.as_program_value() else {
-            return false;
-        };
-        if parameter.program_type() != argument.program_type() {
-            return false;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
+    if state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .is_err()
+    {
+        return false;
     }
     if bind_composite_witnesses(
         definition,
