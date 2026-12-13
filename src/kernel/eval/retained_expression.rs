@@ -1385,14 +1385,20 @@ fn apply_retained_machine_operator(
                 if index.is_pointer_integer() || !root.has_machine_reads() {
                     return None;
                 }
-                Some((pointer.pointer()?.clone(), root.clone()))
+                Some((
+                    pointer.pointer()?.clone(),
+                    MachineOperandView::Shared(root)
+                        .try_written_predicate_operand()
+                        .ok()?
+                        .into_owned(),
+                ))
             })
     {
         paths.extend(
             super::operators::pointer_add_unsigned_word_paths(
                 state,
                 pointer,
-                &offset,
+                offset,
                 *width,
                 facts,
                 obligations,
