@@ -44,12 +44,12 @@ fn zero_ownership_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                crate::kernel::test_terms::conditions::int32_equal(var(index), var(index + 1)),
+                crate::kernel::test_terms::root_condition::int32_equal(var(index), var(index + 1)),
                 true,
             );
         }
         context = context.assume_condition_field(
-            crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::root_condition::int32_equal(
                 var(size),
                 crate::kernel::test_terms::int32_literal(0),
             ),

@@ -488,7 +488,9 @@ impl ResourceContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::test_terms::conditions::{int32_equal, signed_less_equal, signed_less_than};
+    use crate::kernel::test_terms::root_condition::{
+        int32_equal, signed_less_equal, signed_less_than,
+    };
     use crate::kernel::test_terms::{folded_add, int32_literal, int32_var, int32_width_range};
 
     fn range(base: &Address, start: KernelTerm, end: KernelTerm) -> MemoryRange {

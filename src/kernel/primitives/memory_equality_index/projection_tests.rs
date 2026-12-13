@@ -127,7 +127,7 @@ fn fixture() -> (
         .store(slot.clone(), int32(2u32));
     let sibling = PureFactContext::new()
         .assume_condition_field(
-            crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::root_condition::int32_equal(
                 crate::kernel::test_terms::int32_var(Variable(882_000)),
                 crate::kernel::test_terms::int32_var(Variable(882_001)),
             ),

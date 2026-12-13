@@ -15188,7 +15188,7 @@ mod support_removal_tests {
         let left = int32_range(base.clone(), int32_literal(0), endpoint(a));
         let right = int32_range(base.clone(), endpoint(b), int32_literal(16));
         let premise =
-            crate::kernel::test_terms::conditions::int32_equal(int32_var(a), int32_var(b));
+            crate::kernel::test_terms::root_condition::int32_equal(int32_var(a), int32_var(b));
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -15406,7 +15406,7 @@ mod support_removal_tests {
 #[test]
 fn symbolic_struct_coverage_uses_exact_element_indices() {
     let base = Address::symbolic(Variable(99_300));
-    use crate::kernel::test_terms::conditions::{signed_less_equal, signed_less_than};
+    use crate::kernel::test_terms::root_condition::{signed_less_equal, signed_less_than};
     use crate::kernel::test_terms::{int32_literal, int32_var, int32_width_range};
     let i = int32_var(Variable(99_301));
     let n = int32_var(Variable(99_302));
@@ -15719,7 +15719,7 @@ mod shared_wide_bound_tests {
     fn mixed_endpoint_coverage_needs_the_complete_bound_without_export() {
         let _session = VerificationSession::enter();
         let base = Address::new("shared_wide_bound".into(), AddressOffset::constant(0));
-        use crate::kernel::test_terms::conditions::{uint64_less_equal, unsigned_less_equal};
+        use crate::kernel::test_terms::root_condition::{uint64_less_equal, unsigned_less_equal};
         use crate::kernel::test_terms::{
             binary_root, folded_add, int32_literal, int32_width_range, legacy_cast, uint64_range,
             uint64_var,

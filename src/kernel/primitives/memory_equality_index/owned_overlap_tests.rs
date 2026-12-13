@@ -231,14 +231,14 @@ fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
         empty
             .clone()
             .assume_condition_field(
-                crate::kernel::test_terms::conditions::signed_less_equal(
+                crate::kernel::test_terms::root_condition::signed_less_equal(
                     crate::kernel::test_terms::int32_literal(lo),
                     x.clone(),
                 ),
                 true,
             )
             .assume_condition_field(
-                crate::kernel::test_terms::conditions::signed_less_equal(
+                crate::kernel::test_terms::root_condition::signed_less_equal(
                     x.clone(),
                     crate::kernel::test_terms::int32_literal(hi),
                 ),

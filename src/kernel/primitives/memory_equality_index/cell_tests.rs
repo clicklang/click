@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::test_terms::conditions as root_conditions;
+use crate::kernel::test_terms::root_condition as root_conditions;
 use crate::kernel::test_terms::{
     int32_literal, int32_var, int32_width_range, uint64_literal, uint64_range, uint64_var,
 };
