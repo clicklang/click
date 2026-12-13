@@ -443,9 +443,11 @@ Choose the operation by what happens to membership.
 | `with(R(p)) { ... }` | Open the member for the block and restore it on exit. |
 
 Creating or destroying a member requires the matching exposed authority.
-Opening the member needs only the member itself. The authority must be
-established and retired before function exit. While proving a normal return,
-you can still change membership if you hold the required resources.
+Opening the member needs only the member itself. Establish the authority
+before function exit. While proving a normal return, you can still change
+membership if you hold the required resources. You can also retire the
+authority when the population is empty and no member custody remains
+outstanding.
 For example, [this helper](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md)
 packages its result's memory with `create(slot(pool, result))`. Its inverse
 uses `destroy(slot(pool, p))` to return the memory and its invariant.

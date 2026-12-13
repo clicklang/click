@@ -84,6 +84,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 state,
                 None,
                 assumptions,
+                context.spec_definitions,
             )
         };
         let mut opening = None;

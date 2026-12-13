@@ -8601,6 +8601,9 @@ fn describe_contract_expression_grouping_casts(
             format!("{}.parameter({name})", describe_code_region_ref(region))
         }
         SyntaxTerm::Lambda {
+            parameters, body, ..
+        } if let Some(name) = lambdas::forwarded_callback(parameters, body) => name.to_owned(),
+        SyntaxTerm::Lambda {
             parameters,
             result,
             body,
@@ -9094,6 +9097,7 @@ fn describe_contract_expression_grouping_casts(
                 .iter()
                 .map(describe_contract_expression)
                 .collect::<Vec<_>>();
+            let name = lambdas::callback_source_name(name).unwrap_or(name);
             slice_call_spelling(name, &arguments)
                 .unwrap_or_else(|| format!("{name}({})", arguments.join(", ")))
         }

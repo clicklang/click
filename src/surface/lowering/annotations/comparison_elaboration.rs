@@ -188,6 +188,22 @@ impl Elaborator<'_> {
                 .elaborate_proposition_value(expression, typing)
                 .unwrap_or_else(|| unelaborated("proposition value")),
             SyntaxProposition::Defined { expression } => {
+                // An abstract callback specifies a value, not the operation
+                // producing it. Its opaque symbol cannot certify the domain
+                // of an arbitrary operation supplied at an application.
+                let callbacks = &self.definitions.functions.theorem_callbacks;
+                if !callbacks.is_empty() {
+                    let mut calls = std::collections::BTreeSet::new();
+                    crate::surface::validation::collect_click_function_calls(
+                        expression, &mut calls,
+                    );
+                    if calls.iter().any(|name| callbacks.contains_key(name)) {
+                        return SurfaceProposition::Refused {
+                            message: "`defined` cannot inspect an abstract theorem callback"
+                                .to_owned(),
+                        };
+                    }
+                }
                 // `defined(e)` claims `e`'s root operation reaches a value.
                 // An Integer operation always does, so the claim says
                 // nothing.

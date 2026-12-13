@@ -45,6 +45,7 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// libraries stay in the gate so it checks both sides of their imports. Run
 /// one with `MDTEST_FILTER=<name>`.
 const NIGHTLY: &[&str] = &[
+    "stable_view_first_borrow_on_loop_exit.md", // 0.8s focused: the first loan is on one break path
     "c_function_type_typedef.md", // 0.86s focused: verify callback dispatch through an alias parameter and a field
     "pointer_offset_explicit_bridge.md", // 0.81s focused: explicit scalar-pointer law applications
     "nested_conditional_explicit_arm_equations.md", // 0.89s focused: arithmetic, observations and casts
@@ -800,6 +801,7 @@ const NIGHTLY: &[&str] = &[
     "fold_join_needs_the_endpoint_equality.md",              // 0.6s
     "fold_joins_ranges_abutting_by_proved_equality.md",      // 0.5s
     "fold_pointer_argument_body_fact_rejects_other_owner.md", // 5.2s
+    "fold_pure_function_argument.md",                        // 0.6s
     "fold_read_solve_extends_endpoint_with_zero_contribution.md", // 7.6s
     "fold_read_transport_across_a_call_with_a_checked_write_set.md", // 3.5s
     "fold_read_transport_below_a_nonzero_start.md",          // 1.0s

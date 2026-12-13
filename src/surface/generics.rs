@@ -1016,6 +1016,42 @@ fn instantiate_theorem_with_proof(
             ))
         })
         .collect::<BTreeMap<_, _>>();
+    instantiate_theorem_body(
+        definition,
+        substitution,
+        include_proof,
+        parameters,
+        algebraic_parameters,
+        instance_name(
+            definition.name(),
+            definition.type_parameters(),
+            substitution,
+        )?,
+    )
+}
+
+pub(super) fn bind_theorem_callbacks(
+    definition: &TheoremDefinition,
+    bindings: BTreeMap<String, SyntaxTerm>,
+) -> Result<TheoremDefinition, String> {
+    instantiate_theorem_body(
+        definition,
+        &TypeSubstitution::default(),
+        true,
+        definition.parameters().to_vec(),
+        bindings,
+        definition.name().to_owned(),
+    )
+}
+
+fn instantiate_theorem_body(
+    definition: &TheoremDefinition,
+    substitution: &TypeSubstitution,
+    include_proof: bool,
+    parameters: Vec<FunctionParameter>,
+    algebraic_parameters: BTreeMap<String, SyntaxTerm>,
+    name: String,
+) -> Result<TheoremDefinition, String> {
     Ok(TheoremDefinition {
         kind: definition.kind,
         generic_pointer_parameters: definition.generic_pointer_parameters.clone(),
@@ -1025,11 +1061,7 @@ fn instantiate_theorem_with_proof(
             parser::DeclarationBody::default()
         },
         executes: definition.executes.clone(),
-        name: instance_name(
-            definition.name(),
-            definition.type_parameters(),
-            substitution,
-        )?,
+        name,
         type_parameters: Vec::new(),
         parameters,
         requires: definition

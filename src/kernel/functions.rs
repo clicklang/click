@@ -1262,10 +1262,22 @@ fn recover_candidate_stable_view_resources(
         (recovered_resources, recovered_bindings) =
             install_returned_view_hold(recovered_resources, recovered_bindings, escaped)?;
     }
+    // Planning the first loan creates a temporary caller ledger and participant.
+    // When recovery returns that exact predecessor, keep the checked call
+    // evidence but restore the caller's original (possibly absent) authority.
+    // Escapes and hold changes produce a different ledger identity.
+    let (ledger, participant) = if &recovered_ledger == plan.caller_ledger() {
+        (
+            caller_state.borrow_ledger().cloned(),
+            caller_state.borrow_participant(),
+        )
+    } else {
+        (Some(recovered_ledger), Some(plan.caller_participant()))
+    };
     Ok((
         recovered_resources,
-        Some(recovered_ledger),
-        Some(plan.caller_participant()),
+        ledger,
+        participant,
         recovered_bindings,
         Some(borrow_evidence),
     ))
@@ -23691,33 +23703,40 @@ fn matches_member_exchange(
         .is_some_and(|(before, after)| {
             if final_release {
                 expected_description.as_ref().is_some_and(|description| {
-                    let consumed =
-                        if expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1) {
-                            after.spent_imported_member_since(before, description)
-                        } else {
-                            expected_quantity.as_ref().is_some_and(|expected| {
-                                after
-                                    .imported_member_delta_since_entry(description)
-                                    .is_some_and(|(produce, actual)| {
-                                        (!produce
-                                            || crate::kernel::quantity_comparison_holds(
-                                                assumptions,
-                                                MachineIntegerType::Int32,
-                                                CompareRelation::Equal,
-                                                &actual,
-                                                &OldMachineTerm::constant(0),
-                                            ))
-                                            && crate::kernel::quantity_comparison_holds(
-                                                assumptions,
-                                                MachineIntegerType::Int32,
-                                                CompareRelation::Equal,
-                                                &actual,
-                                                expected,
-                                            )
-                                    })
-                            })
-                        };
-                    consumed && after.retired_imported_authority_since(before, description)
+                    // The spend identifies the exact member, while retirement
+                    // identifies the population that governed it. A wildcard
+                    // population's total alone cannot prove which key was spent.
+                    let Some(scope) = after.governing_authority(description) else {
+                        return false;
+                    };
+                    let consumed = if scope == *description
+                        && expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1)
+                    {
+                        after.spent_imported_member_since(before, description)
+                    } else {
+                        expected_quantity.as_ref().is_some_and(|expected| {
+                            after
+                                .imported_member_delta_since_entry(description)
+                                .is_some_and(|(produce, actual)| {
+                                    (!produce
+                                        || crate::kernel::quantity_comparison_holds(
+                                            assumptions,
+                                            MachineIntegerType::Int32,
+                                            CompareRelation::Equal,
+                                            &actual,
+                                            &OldMachineTerm::constant(0),
+                                        ))
+                                        && crate::kernel::quantity_comparison_holds(
+                                            assumptions,
+                                            MachineIntegerType::Int32,
+                                            CompareRelation::Equal,
+                                            &actual,
+                                            expected,
+                                        )
+                                })
+                        })
+                    };
+                    consumed && after.retired_imported_authority_since(before, &scope)
                 })
             } else if let (Some(description), Some(expected_quantity)) =
                 (expected_description.as_ref(), expected_quantity.as_ref())

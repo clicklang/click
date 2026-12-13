@@ -5015,7 +5015,8 @@ impl Parser {
             type_parameters.iter().cloned().collect(),
         );
         self.expect(Token::LParen)?;
-        let parsed_parameters = self.parse_click_parameters()?;
+        let (parsed_parameters, _) =
+            self.parse_parameters_with_resources_and_functions(false, true)?;
         self.expect(Token::RParen)?;
         let previous_resource_parameters = std::mem::replace(
             &mut self.resource_parameters,
@@ -5141,6 +5142,16 @@ impl Parser {
             &mut self.names.slice_value_params,
             slice_value_parameters(&parsed_parameters.parameters),
         );
+        for parameter in &parsed_parameters.parameters {
+            if matches!(parameter.click_type(), ClickType::Function { .. }) {
+                if executes.is_some() {
+                    return Err(ClickError::new(
+                        "function parameters require a pure theorem",
+                    ));
+                }
+                self.bind_let_operand(parameter.name(), Some(parameter.click_type()), None);
+            }
+        }
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();

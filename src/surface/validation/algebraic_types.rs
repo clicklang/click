@@ -1376,80 +1376,83 @@ pub(super) fn validate_algebraic_type_uses(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_else(|| vec![None]);
-        for index in formats {
-            let mut variables = AlgebraicVariables::parameters(theorem.parameters());
-            let mut click_variables = ScopedTypes::new(
-                theorem
-                    .parameters()
+        with_function_parameter_types(theorem.parameters(), click_functions, |click_functions| {
+            for index in formats {
+                let mut variables = AlgebraicVariables::parameters(theorem.parameters());
+                let mut click_variables = ScopedTypes::new(
+                    theorem
+                        .parameters()
+                        .iter()
+                        .map(|parameter| {
+                            (
+                                parameter.name().to_string(),
+                                match (index.as_ref(), parameter.click_type_with_object_class()) {
+                                    (Some((name, format)), ClickType::Parameter(parameter))
+                                        if parameter == *name =>
+                                    {
+                                        ClickType::Program(*format)
+                                    }
+                                    (Some((name, format)), ClickType::Algebraic(application))
+                                        if application.name == *name
+                                            && application.arguments.is_empty() =>
+                                    {
+                                        ClickType::Program(*format)
+                                    }
+                                    (_, click_type) => click_type,
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+                for requirement in theorem
+                    .requires()
                     .iter()
-                    .map(|parameter| {
-                        (
-                            parameter.name().to_string(),
-                            match (index.as_ref(), parameter.click_type_with_object_class()) {
-                                (Some((name, format)), ClickType::Parameter(parameter))
-                                    if parameter == *name =>
-                                {
-                                    ClickType::Program(*format)
-                                }
-                                (Some((name, format)), ClickType::Algebraic(application))
-                                    if application.name == *name
-                                        && application.arguments.is_empty() =>
-                                {
-                                    ClickType::Program(*format)
-                                }
-                                (_, click_type) => click_type,
-                            },
-                        )
-                    })
-                    .collect(),
-            );
-            for requirement in theorem
-                .requires()
-                .iter()
-                .filter_map(Requirement::proposition)
-            {
-                validate_algebraic_proposition(
-                    requirement,
-                    &mut variables,
-                    click_functions,
-                    &predicate_types,
-                    &definitions,
-                    &format!("theorem `{}` requirement", theorem.name()),
-                )?;
-                if !theorem.type_parameters().is_empty() {
-                    validate_generic_proposition_types(
+                    .filter_map(Requirement::proposition)
+                {
+                    validate_algebraic_proposition(
                         requirement,
-                        &mut click_variables,
+                        &mut variables,
                         click_functions,
                         &predicate_types,
                         &definitions,
                         &format!("theorem `{}` requirement", theorem.name()),
                     )?;
-                }
-            }
-            for ensure in theorem.ensures() {
-                if let Ensure::Proposition(proposition) = ensure.ensure() {
-                    validate_algebraic_proposition(
-                        proposition,
-                        &mut variables,
-                        click_functions,
-                        &predicate_types,
-                        &definitions,
-                        &format!("theorem `{}` ensure", theorem.name()),
-                    )?;
                     if !theorem.type_parameters().is_empty() {
                         validate_generic_proposition_types(
-                            proposition,
+                            requirement,
                             &mut click_variables,
+                            click_functions,
+                            &predicate_types,
+                            &definitions,
+                            &format!("theorem `{}` requirement", theorem.name()),
+                        )?;
+                    }
+                }
+                for ensure in theorem.ensures() {
+                    if let Ensure::Proposition(proposition) = ensure.ensure() {
+                        validate_algebraic_proposition(
+                            proposition,
+                            &mut variables,
                             click_functions,
                             &predicate_types,
                             &definitions,
                             &format!("theorem `{}` ensure", theorem.name()),
                         )?;
+                        if !theorem.type_parameters().is_empty() {
+                            validate_generic_proposition_types(
+                                proposition,
+                                &mut click_variables,
+                                click_functions,
+                                &predicate_types,
+                                &definitions,
+                                &format!("theorem `{}` ensure", theorem.name()),
+                            )?;
+                        }
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
     }
     let resource_definitions = combined_resource_definitions(file)?;
     let resource_definition_map: BTreeMap<_, _> = resource_definitions
