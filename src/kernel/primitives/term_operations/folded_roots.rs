@@ -463,9 +463,12 @@ impl KernelTerm {
         let (source, destination) = encoding.legacy_formats().unwrap_or((source, destination));
         // A typed 32-to-64-bit extension of `operand`'s word.
         let extend = |encoding: E, extend: fn(u32) -> u64, already: Ty| {
-            let root = operand32(Ty::Int32, operand);
+            // The child type participates in the index root's identity. Read
+            // it at the cast source, just as checking and import do, so the
+            // same heap cell keeps its effective type across producers.
+            let root = operand32(source, operand);
             match MachineOperandView::Shared(&root).written_literal_bits() {
-                Some((Ty::Int32, bits)) => {
+                Some((found, bits)) if found == source => {
                     return Self::machine_word(destination, u128::from(extend(bits as u32)));
                 }
                 Some((found, _)) if found == already => return root,
@@ -511,9 +514,7 @@ impl KernelTerm {
         destination: MachineIntegerType,
         operand: MachineOperandView<'_>,
     ) -> Self {
-        use crate::kernel::machine_integer::conversion::{
-            ConversionLowering as L, ConversionPolicy, extension_encoding, lower,
-        };
+        use crate::kernel::machine_integer::conversion::extension_encoding;
         crate::instrumentation::record_deterministic_work(1);
         if source == destination {
             return Self::written_machine_operand_view(destination, operand);
@@ -527,19 +528,7 @@ impl KernelTerm {
                 constant.convert_modulo(destination.format()).bits(),
             );
         }
-        if extension_encoding(source, destination).is_some() {
-            let L::Extend64 = lower(source, destination, ConversionPolicy::Modular).lowering else {
-                unreachable!("a 32-to-64-bit extension");
-            };
-            let encoding = match (
-                destination.format().is_signed(),
-                source.format().is_signed(),
-            ) {
-                (true, true) => MachineCastSpelling::Int64From32,
-                (true, false) => MachineCastSpelling::Int64FromUInt32,
-                (false, true) => MachineCastSpelling::UInt64FromInt32,
-                (false, false) => MachineCastSpelling::UInt64From32,
-            };
+        if let Some(encoding) = extension_encoding(source, destination) {
             return Self::machine_cast_folded(encoding, source, destination, operand);
         }
         let root = Self::written_machine_operand_view(source, operand);

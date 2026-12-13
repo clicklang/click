@@ -229,6 +229,43 @@ mod tests {
     }
 
     #[test]
+    fn widened_indices_preserve_the_stored_class_across_cast_producers() {
+        use crate::kernel::test_terms::{machine_variable, scaled_int64_root};
+        use crate::kernel::{
+            KernelTerm, MachineCastSpelling, MachineIntegerType::*, MachineOperandView, Variable,
+            VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let input = machine_variable(UInt32, Variable(1_018_045));
+        let address = |index, unsigned| {
+            Address::new(AddressBase::Heap(7), scaled_int64_root(index, 4, unsigned))
+        };
+        for destination in [Int64, UInt64] {
+            let unsigned = destination == UInt64;
+            let widen = |source| {
+                KernelTerm::machine_cast_folded(
+                    MachineCastSpelling::Generic,
+                    source,
+                    destination,
+                    MachineOperandView::Shared(&input),
+                )
+            };
+            let folded = widen(UInt32);
+            let checked = input.checking_legacy_machine_conversion(UInt32, destination);
+            assert_eq!(folded, checked);
+            let stored = address(folded, unsigned);
+            let loaded = address(checked, unsigned);
+            let signed = address(widen(Int32), unsigned);
+            let mut record = HeapEffectiveTypes::default();
+            let value = int(7);
+            record.record(&stored, 4, Some(INT), &value);
+            assert_eq!(record.class_at(&loaded, Some(&value)), Some(INT));
+            assert_eq!(record.class_at(&signed, Some(&value)), None);
+        }
+    }
+
+    #[test]
     fn a_symbolic_store_replaces_its_block_only() {
         let mut record = HeapEffectiveTypes::default();
         record.record(&cell(0), 4, Some(INT), &int(1));
