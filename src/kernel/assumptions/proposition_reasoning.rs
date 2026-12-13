@@ -702,9 +702,22 @@ impl PureFactContext {
                     // Symbolic byte counts often fold to a constant width,
                     // unlocking the element-index coverage rules.
                     || {
-                        let simplified = self.simplify_bitvector_under_assumptions(bytes.old_form());
-                        simplified != *bytes.old_form()
-                            && self.proves_memory_loadable(memory, point, base, &simplified.into())
+                        let simplified = self.simplify_machine_operand_under_assumptions(
+                            bytes.operand_view(),
+                            bytes.format(),
+                        );
+                        let simplified = match simplified.operand_view() {
+                            MachineOperandView::Shared(root) => {
+                                StoredMachineTerm::from_root(root.clone())
+                            }
+                            MachineOperandView::Old(word) => {
+                                Some(StoredMachineTerm::new(bytes.format(), word.clone()))
+                            }
+                        };
+                        simplified.is_some_and(|simplified| {
+                            simplified != *bytes
+                                && self.proves_memory_loadable(memory, point, base, &simplified)
+                        })
                     }
             }
             Proposition::MemoryCanStore {
