@@ -244,10 +244,10 @@ pub(in crate::kernel) use contracts::memory_range_byte_count_guard_views;
 pub(crate) use contracts::memory_range_byte_count_guards;
 pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
-    memory_range_byte_count, memory_range_byte_count_span, memory_range_element_count,
-    memory_range_element_count_limit, memory_range_span_guard_spellings, memory_range_span_guards,
-    range_element_address, scaled_span_element_width, stated_loadable_span_guard_spellings,
-    stated_loadable_span_guards, wide_loadable_element_count,
+    memory_range_byte_count_span, memory_range_element_count, memory_range_element_count_limit,
+    memory_range_span_guard_spellings, memory_range_span_guards, range_element_address,
+    scaled_span_element_width, stated_loadable_span_guard_spellings, stated_loadable_span_guards,
+    wide_loadable_element_count,
 };
 pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
@@ -10430,22 +10430,43 @@ impl AllocationSize {
         Some(Self { bytes, kind })
     }
 
-    pub fn new(bytes: OldMachineTerm, kind: AllocationSizeKind) -> Self {
+    /// A 32-bit byte count in `0..=INT32_MAX`.
+    pub fn int32(bytes: impl crate::kernel::MachineWordInput) -> Self {
+        let bytes = bytes.into_stored_word();
+        assert_eq!(
+            bytes.format(),
+            MachineIntegerType::Int32,
+            "an int32 byte count"
+        );
         Self {
-            bytes: StoredMachineTerm::from_written_word(
-                match kind {
-                    AllocationSizeKind::Int32 => MachineIntegerType::Int32,
-                    AllocationSizeKind::UInt64 => MachineIntegerType::UInt64,
-                },
-                bytes,
-            ),
-            kind,
+            bytes,
+            kind: AllocationSizeKind::Int32,
         }
     }
 
-    /// A 32-bit byte count in `0..=INT32_MAX`.
-    pub fn int32(bytes: impl Into<OldMachineTerm>) -> Self {
-        Self::new(bytes.into(), AllocationSizeKind::Int32)
+    /// An unsigned 64-bit byte count.
+    pub fn uint64(bytes: StoredMachineTerm) -> Self {
+        assert_eq!(
+            bytes.format(),
+            MachineIntegerType::UInt64,
+            "a uint64 byte count"
+        );
+        Self {
+            bytes,
+            kind: AllocationSizeKind::UInt64,
+        }
+    }
+
+    /// The byte count of an object of `layout`: `sizeof(layout)` as a
+    /// `uint64` for a symbolic layout.
+    pub(crate) fn of_layout(size: crate::kernel::LayoutSize) -> Self {
+        match size {
+            crate::kernel::LayoutSize::Bytes(bytes) => Self::int32(bytes),
+            crate::kernel::LayoutSize::Of(layout) => Self::uint64(
+                StoredMachineTerm::from_value(layout.size_value())
+                    .expect("a layout size is a uint64 producer"),
+            ),
+        }
     }
 
     pub fn bytes(&self) -> &OldMachineTerm {
@@ -10553,14 +10574,14 @@ impl AllocationSize {
         match self.kind {
             AllocationSizeKind::Int32 => MemoryRange::new_with_element_width(
                 base,
-                OldMachineTerm::constant(0),
-                count,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&count),
                 element_width,
             ),
             AllocationSizeKind::UInt64 => MemoryRange::new_wide(
                 base,
-                OldMachineTerm::uint64_constant(0),
-                count,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&count),
                 element_width,
             ),
         }

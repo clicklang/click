@@ -34,8 +34,11 @@ pub(super) fn symbolic_state() -> (ExecutionState, PureFactContext, ResourceFact
             StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
             true,
         );
-    let owner =
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0u32.into(), end.clone()));
+    let owner = ResourceFact::own_memory(MemoryRange::new(
+        pointer.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&end),
+    ));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))

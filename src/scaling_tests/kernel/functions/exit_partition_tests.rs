@@ -21,8 +21,8 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                 resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                     MemoryRange::new_with_element_width(
                         pointer.clone(),
-                        0u32.into(),
-                        4u32.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&4u32.into()),
                         1,
                     ),
                 ));
@@ -54,8 +54,8 @@ fn constructed_exit_and_observation_do_not_revisit_the_ambient_partition() {
                     };
                     ResourceFact::own_memory(MemoryRange::new_with_element_width(
                         base,
-                        start.into(),
-                        (start + 4).into(),
+                        crate::kernel::MachineOperandView::Old(&start.into()),
+                        crate::kernel::MachineOperandView::Old(&(start + 4).into()),
                         1,
                     ))
                 };

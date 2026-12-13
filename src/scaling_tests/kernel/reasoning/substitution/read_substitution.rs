@@ -30,8 +30,7 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         let stored = term.into();
         let replacement = KernelTerm::int32_literal(3);
         let from = if replace { binder } else { Variable(45) };
-        let substitution =
-            BitvectorSubstitution::from_operand(from, MachineOperandView::Shared(&replacement));
+        let substitution = BitvectorSubstitution::from_operand(from, &replacement);
         let (node, work) = measure_deterministic_work(|| {
             if legacy {
                 let carrier = AlgebraicTermNode::memory_load_carrier(&point, &source, &ty);

@@ -3792,8 +3792,10 @@ impl Renderer<'_> {
                 });
                 self.bitvector_operand(iterated.guard().value_operand());
                 self.push(", element=");
+                let index =
+                    crate::kernel::StoredMachineTerm::variable(MachineIntegerType::Int32, index);
                 self.resource(&Resource::Memory(
-                    iterated.element_range(&OldMachineTerm::var(index)),
+                    iterated.element_range(index.operand_view()),
                 ));
                 self.bound_names.pop();
                 self.push(", holes=[");
@@ -5047,8 +5049,8 @@ mod wide_range_reader_tests {
     fn wide_resource_diagnostics_keep_the_high_bits_of_bounds() {
         let wide = MemoryRange::new_wide(
             Address::symbolic(Variable(985_500)),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let fact = Proposition::ResourceContains {
@@ -5103,20 +5105,20 @@ mod resource_detail_tests {
             2,
             0,
             1,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(8),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_literal(8),
             IteratedGuard::new(
                 guard,
                 ProgramType::Int32,
                 4,
                 true,
-                OldMachineTerm::constant(1),
+                crate::kernel::test_terms::int32_literal(1),
             ),
         )
         .unwrap();
-        let render = |hole| {
+        let render = |hole: u32| {
             let fact = ResourceFact::own(Resource::Iterated(std::sync::Arc::new(
-                iterated.with_hole(OldMachineTerm::constant(hole)),
+                iterated.with_hole(hole.into()),
             )));
             let mut labels = MemoryStateLabels::default();
             let mut text = render_resource_fact_labeled(&fact, &mut labels);

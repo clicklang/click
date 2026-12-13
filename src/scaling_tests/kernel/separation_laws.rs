@@ -121,8 +121,10 @@ fn conjunction_lowering_visits_written_operands_not_ambient_facts() {
             let leaf = SpecResource::Value(if memory {
                 Resource::Memory(MemoryRange::new_with_element_width(
                     Address::symbolic(Variable(8_391_000)),
-                    0u32.into(),
-                    OldMachineTerm::var(Variable(8_392_000 + i as u64)),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        8_392_000 + i as u64,
+                    ))),
                     4,
                 ))
             } else {
@@ -182,8 +184,8 @@ fn viewable_restrict_does_not_walk_compositions_or_enumerate_memory() {
         let memory = SymbolicMemory::new();
         let range = Resource::Memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(8_390_100)),
-            0u32.into(),
-            size.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&size.into()),
             4,
         ));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -122,8 +122,8 @@ fn explicit_frame_in_view(
     ));
     let kept = Resource::Memory(MemoryRange::new_with_element_width(
         address.clone(),
-        0u32.into(),
-        1u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
         ty.byte_width(),
     ));
     // Establish each explicitly selected member's separation, then apply the

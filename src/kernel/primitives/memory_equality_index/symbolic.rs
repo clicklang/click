@@ -464,8 +464,8 @@ impl ResourceContext {
         .map(|end| {
             MemoryRange::new_with_element_width(
                 required.base().clone(),
-                0u32.into(),
-                end,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&end),
                 available.element_width(),
             )
         });

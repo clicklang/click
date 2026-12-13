@@ -841,7 +841,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                         to_events,
                         &description,
                         false,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         assumptions,
                     )
                     .map_err(|refusal| {
@@ -883,7 +883,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                 to_events,
                 &description,
                 authority_fact,
-                quantity.old_form(),
+                quantity.operand_view(),
                 assumptions,
             )
             .map_err(|refusal| {
@@ -4055,8 +4055,10 @@ fn execute_verified_function_applications_with_suspension(
                 };
                 MemoryRange::new_with_element_width(
                     mutex.clone(),
-                    0u32.into(),
-                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                    ),
                     1,
                 )
             })
@@ -4069,8 +4071,10 @@ fn execute_verified_function_applications_with_suspension(
             };
             let range = MemoryRange::new_with_element_width(
                 usage.mutex.clone(),
-                0u32.into(),
-                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(
+                    &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                ),
                 1,
             );
             if !mutex_storage_effects.contains(&range) {
@@ -4909,6 +4913,7 @@ fn execute_verified_function_applications_with_suspension(
             };
             // Entry field expressions can denote an empty batch even though
             // the resource planner has already omitted its zero member rights.
+            let zero = KernelTerm::int32_literal(0);
             let exchange_quantity = if !events.owns_imported_population_member(&description)
                 && crate::kernel::quantity_comparison_holds_views(
                     &effective_assumptions,
@@ -4919,15 +4924,15 @@ fn execute_verified_function_applications_with_suspension(
                         MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
                     ],
                 ) {
-                OldMachineTerm::constant(0)
+                MachineOperandView::Shared(&zero)
             } else {
-                quantity.old_form().clone()
+                quantity.operand_view()
             };
             let (spent, _) = match events.checked_member_exchange_quantity(
                 &pointer.address().base,
                 &description,
                 false,
-                &exchange_quantity,
+                exchange_quantity,
                 &effective_assumptions,
             ) {
                 Ok(exchange) => exchange,
@@ -5200,7 +5205,7 @@ fn execute_verified_function_applications_with_suspension(
                         &anchor.base,
                         &description,
                         produce,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         &effective_assumptions,
                     )
                 } else {
@@ -5208,7 +5213,7 @@ fn execute_verified_function_applications_with_suspension(
                         &anchor.base,
                         &description,
                         produce,
-                        quantity.old_form(),
+                        quantity.operand_view(),
                         &effective_assumptions,
                     )
                 };
@@ -7011,7 +7016,7 @@ fn prepare_verified_function_call<'a>(
                             caller_events,
                             description,
                             false,
-                            &OldMachineTerm::constant(owned),
+                            &KernelTerm::int32_literal(owned),
                             &path_assumptions,
                         )
                     }
@@ -9875,8 +9880,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -9886,8 +9891,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -9896,8 +9901,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -24387,8 +24392,8 @@ pub(super) fn function_outcome_from_body(
                     &mut caller_state,
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
+                        crate::kernel::MachineOperandView::Old(&0.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes),
                         1,
                     ),
                 );
@@ -24477,8 +24482,8 @@ pub(super) fn function_outcome_from_body(
                     &mut caller_state,
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
+                        crate::kernel::MachineOperandView::Old(&0.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes),
                         1,
                     ),
                 );

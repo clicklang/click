@@ -2370,13 +2370,16 @@ pub(in crate::surface) fn describe_iterated_memory(
     iterated: &crate::kernel::IteratedMemory,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    let index = OldMachineTerm::var(crate::kernel::Variable(u64::MAX - 7));
+    let index = crate::kernel::StoredMachineTerm::variable(
+        MachineIntegerType::Int32,
+        crate::kernel::Variable(u64::MAX - 7),
+    );
     // Iterated ownership's element_range constructs signed int32 bounds.
     let word = |term| describe_machine_word(term, MachineIntegerType::Int32, parameter_binding);
     let (lower, upper) = iterated.retained_bounds();
-    let element = iterated.element_range(&index);
+    let element = iterated.element_range(index.operand_view());
     let (start, end) = element.retained_bounds();
-    let spelled_index = describe_bitvector_with_context(&index, parameter_binding);
+    let spelled_index = word(index.operand_view());
     let element = format!(
         "{}[{}..{}]",
         describe_pointer(element.base(), parameter_binding),
@@ -10575,8 +10578,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(985_400));
         let wide = MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             1,
         );
         assert!(describe_source_range(&wide, ParameterBinding::default()).is_none());

@@ -955,8 +955,8 @@ fn fixed_range_transfers_preserve_typed_widths_and_partial_frames() {
         let owner = |from, to| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(from),
-                OldMachineTerm::constant(to),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(from)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(to)),
                 width,
             ))
         };
@@ -1037,14 +1037,14 @@ fn fixed_range_matching_retains_bound_types_width_and_single_use() {
             ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer.clone(),
-                    2u32.into(),
-                    5u32.into(),
+                    crate::kernel::MachineOperandView::Old(&2u32.into()),
+                    crate::kernel::MachineOperandView::Old(&5u32.into()),
                     8,
                 )),
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer,
-                    6u32.into(),
-                    8u32.into(),
+                    crate::kernel::MachineOperandView::Old(&6u32.into()),
+                    crate::kernel::MachineOperandView::Old(&8u32.into()),
                     8,
                 )),
             ]),
@@ -1122,8 +1122,8 @@ fn fixed_wide_range_returns_keep_their_original_index_kind() {
     let range = |start, end| {
         ResourceFact::own_memory(MemoryRange::new_wide(
             pointer.clone(),
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
             8,
         ))
     };
@@ -2552,8 +2552,8 @@ fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let owned = |start, end| {
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            start,
-            end,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
             1,
         ))
     };

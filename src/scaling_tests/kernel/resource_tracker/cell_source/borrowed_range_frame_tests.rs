@@ -11,7 +11,12 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         let field = Address::symbolic(Variable(9_897_001));
         let data = Address::symbolic(Variable(9_897_002));
         let count = OldMachineTerm::var(Variable(9_897_003));
-        let backing = MemoryRange::new_with_element_width(data, 0u32.into(), count.clone(), 4);
+        let backing = MemoryRange::new_with_element_width(
+            data,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&count),
+            4,
+        );
         let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
         let mut partition = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(backing.clone()))
@@ -95,8 +100,11 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         assert!(work < 200, "size={size}, work={work}");
         let wider_range = MemoryRange::new_with_element_width(
             backing.base().clone(),
-            0u32.into(),
-            OldMachineTerm::add(count.clone(), 1u32.into()),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                count.clone(),
+                1u32.into(),
+            )),
             4,
         );
         assert!(

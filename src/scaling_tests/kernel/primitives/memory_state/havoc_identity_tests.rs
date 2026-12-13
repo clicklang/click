@@ -98,7 +98,12 @@ fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
     let cell = at(16);
     let inside = at(23);
     let beyond = at(24);
-    let range = MemoryRange::new_with_element_width(inside.clone(), 0u32.into(), 1u32.into(), 1);
+    let range = MemoryRange::new_with_element_width(
+        inside.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        1,
+    );
     let ranges = std::slice::from_ref(&range);
     let mut samples = Vec::new();
     let _session = crate::kernel::VerificationSession::enter();
@@ -191,8 +196,8 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
             residual = residual.unchecked_with_fact(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     pointer(900_000 + index),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                     1,
                 ),
             ));
@@ -217,9 +222,9 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
         assert!(
             recorded.contains_range(&MemoryRange::new_with_element_width(
                 target.clone(),
-                0u32.into(),
-                4u32.into(),
-                1,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                1
             ))
         );
         samples.push(work);

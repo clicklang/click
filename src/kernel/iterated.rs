@@ -13,7 +13,7 @@
 //! [`plan_iterated_guard_store`] or drops the fact.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, StoredMachineTerm};
 
 /// The element-level proof steps and the whole-range conversions.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,11 +21,11 @@ pub(crate) enum IteratedStep {
     /// The named clause supplies the range at the written index.
     UnfoldSlot {
         template: IteratedMemory,
-        index: OldMachineTerm,
+        index: StoredMachineTerm,
     },
     FoldSlot {
         template: IteratedMemory,
-        index: OldMachineTerm,
+        index: StoredMachineTerm,
     },
     /// `fold(resource[..])`: form `template` (a hole-free fact) from the
     /// covering owned range when every guard is known true, or from nothing
@@ -46,36 +46,49 @@ fn proves(assumptions: &PureFactContext, condition: StoredConditionTerm) -> bool
     decide(assumptions, condition) == Some(true)
 }
 
+/// The signed `int32` comparison `left relation right`.
+fn int32_compare(
+    relation: CompareRelation,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> StoredConditionTerm {
+    StoredConditionTerm::word32_compare_views(MachineIntegerType::Int32, relation, [left, right])
+}
+
 fn terms_equal(
     assumptions: &PureFactContext,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
 ) -> bool {
     left == right
         // `2 * index` and `index * 2` are one element offset: their affine
         // forms agree, with no fact consulted.
-        || crate::kernel::assumptions::affine_bitvector_difference_constant(left, right) == Some(0)
+        || crate::kernel::assumptions::affine_bitvector_difference_constant_views(
+            left.operand_view(),
+            right.operand_view(),
+        ) == Some(0)
         || proves(
             assumptions,
-            StoredConditionTerm::from_written_machine_comparison(MachineIntegerType::Int32, CompareRelation::Equal, [crate::kernel::MachineOperandView::Old(left), crate::kernel::MachineOperandView::Old(right)]),
+            int32_compare(
+                CompareRelation::Equal,
+                left.operand_view(),
+                right.operand_view(),
+            ),
         )
 }
 
 fn terms_distinct(
     assumptions: &PureFactContext,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
 ) -> bool {
     left != right
         && decide(
             assumptions,
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
+            int32_compare(
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(left),
-                    crate::kernel::MachineOperandView::Old(right),
-                ],
+                left.operand_view(),
+                right.operand_view(),
             ),
         ) == Some(false)
 }
@@ -84,20 +97,22 @@ fn terms_distinct(
 fn index_in_range(
     assumptions: &PureFactContext,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
 ) -> bool {
+    let index = index.operand_view();
     proves(
         assumptions,
-        StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+        int32_compare(
+            CompareRelation::LessEqual,
+            iterated.lower().operand_view(),
+            index,
+        ),
     ) && proves(
         assumptions,
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
+        int32_compare(
             CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(index),
-                crate::kernel::MachineOperandView::Old(iterated.upper()),
-            ],
+            index,
+            iterated.upper().operand_view(),
         ),
     )
 }
@@ -106,21 +121,23 @@ fn index_in_range(
 fn index_out_of_range(
     assumptions: &PureFactContext,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
 ) -> bool {
+    let index = index.operand_view();
     proves(
         assumptions,
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
+        int32_compare(
             CompareRelation::LessThan,
-            [
-                crate::kernel::MachineOperandView::Old(index),
-                crate::kernel::MachineOperandView::Old(iterated.lower()),
-            ],
+            index,
+            iterated.lower().operand_view(),
         ),
     ) || proves(
         assumptions,
-        StoredConditionTerm::signed_less_equal(iterated.upper().clone(), index.clone()),
+        int32_compare(
+            CompareRelation::LessEqual,
+            iterated.upper().operand_view(),
+            index,
+        ),
     )
 }
 
@@ -128,17 +145,14 @@ fn index_out_of_range(
 fn guard_holds_for(
     assumptions: &PureFactContext,
     iterated: &IteratedMemory,
-    cell: &OldMachineTerm,
+    cell: MachineOperandView<'_>,
 ) -> Option<bool> {
     let equal = decide(
         assumptions,
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
+        int32_compare(
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(cell),
-                crate::kernel::MachineOperandView::Old(iterated.guard().value()),
-            ],
+            cell,
+            iterated.guard().value_operand(),
         ),
     )?;
     Some(equal == iterated.guard().holds_when_equal())
@@ -151,20 +165,18 @@ fn guard_holds_for(
 fn guard_cell_value(
     state: &ExecutionState,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
     assumptions: &PureFactContext,
-) -> Result<OldMachineTerm, String> {
+) -> Result<StoredMachineTerm, String> {
     // A guard cell holding a value is that value (the read-over-write
     // authority); only an unknown cell is read as a named load.
-    let cell = iterated.guard_cell(index);
+    let cell = iterated.guard_cell(index.operand_view());
     if let Some(ProgramValue::Int32(value)) = state
         .memory()
         .known_value(&cell)
         .and_then(|stored| iterated.guard().cell_type.read_cell(&stored))
     {
-        return value
-            .export_written_word()
-            .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into());
+        return Ok(value.into_stored());
     }
     let point = state.program_point();
     let value_type = iterated.guard().cell_type;
@@ -199,9 +211,7 @@ fn guard_cell_value(
             .all(|fact| assumptions.proves_exact(fact.proposition()))
             && obligations.is_empty() =>
         {
-            value
-                .export_written_word()
-                .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into())
+            Ok(value.clone().into_stored())
         }
         _ => Err("the iterated guard does not denote one logical int32 value".into()),
     }
@@ -213,11 +223,11 @@ fn guard_cell_value(
 pub(crate) fn iterated_guard_at(
     state: &ExecutionState,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> Result<Option<bool>, String> {
     let cell = guard_cell_value(state, iterated, index, assumptions)?;
-    Ok(guard_holds_for(assumptions, iterated, &cell))
+    Ok(guard_holds_for(assumptions, iterated, cell.operand_view()))
 }
 
 /// Whether the fact holds the element at `index`: `Some(true)` when the index
@@ -228,14 +238,14 @@ pub(crate) fn iterated_guard_at(
 pub(crate) fn iterated_holds_element(
     state: &ExecutionState,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> Option<bool> {
     if index_out_of_range(assumptions, iterated, index)
         || iterated
             .holes()
             .iter()
-            .any(|hole| terms_equal(assumptions, hole.old_form(), index))
+            .any(|hole| terms_equal(assumptions, hole, index))
     {
         return Some(false);
     }
@@ -247,7 +257,7 @@ pub(crate) fn iterated_holds_element(
                 && iterated
                     .holes()
                     .iter()
-                    .all(|hole| terms_distinct(assumptions, hole.old_form(), index)) =>
+                    .all(|hole| terms_distinct(assumptions, hole, index)) =>
         {
             Some(true)
         }
@@ -266,26 +276,10 @@ pub(crate) fn iterated_separate_from_range(
     if range.base().blocks_proven_distinct(iterated.element_base()) {
         return true;
     }
-    let Some(covering) = iterated.covering_range().or_else(|| {
-        // Gapped elements are covered by the range from the first element's
-        // start to the last element's end.
-        // IteratedMemory::element_range always constructs signed int32 bounds.
-        let first = iterated.element_range(iterated.lower());
-        let last = iterated.element_range(&OldMachineTerm::subtract(
-            iterated.upper().clone(),
-            OldMachineTerm::constant(1),
-        ));
-        Some(MemoryRange::new_with_element_width(
-            iterated.element_base().clone(),
-            first.start().clone(),
-            last.end().clone(),
-            iterated.element_width(),
-        ))
-    }) else {
-        return false;
-    };
+    // Gapped elements are covered by the range from the first element's
+    // start to the last element's end.
     assumptions.proves_resource_separate(
-        &Resource::Memory(covering),
+        &Resource::Memory(iterated.spanning_range()),
         &Resource::Memory(range.clone()),
     )
 }
@@ -305,7 +299,7 @@ fn unfold_slot(
     state: &ExecutionState,
     current: &ResourceFact,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, String> {
     if !index_in_range(assumptions, iterated, index) {
@@ -317,7 +311,7 @@ fn unfold_slot(
     if let Some(hole) = iterated
         .holes()
         .iter()
-        .find(|hole| !terms_distinct(assumptions, hole.old_form(), index))
+        .find(|hole| !terms_distinct(assumptions, hole, index))
     {
         let _ = hole;
         return Err(
@@ -346,8 +340,9 @@ fn unfold_slot(
     // Guard stores preserve that partition; exposing the element is
     // construction in this same frame, not new ownership admission.
     // Keep unrelated occurrences and support metadata untouched.
-    let resources =
-        resources.unchecked_with_fact(ResourceFact::own_memory(iterated.element_range(index)));
+    let resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+        iterated.element_range(index.operand_view()),
+    ));
     Ok(state.clone().with_resource_context(resources))
 }
 
@@ -355,7 +350,7 @@ fn fold_slot(
     state: &ExecutionState,
     current: &ResourceFact,
     iterated: &IteratedMemory,
-    index: &OldMachineTerm,
+    index: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, String> {
     match iterated_guard_at(state, iterated, index, assumptions)? {
@@ -376,7 +371,7 @@ fn fold_slot(
     let Some(position) = iterated
         .holes()
         .iter()
-        .position(|hole| terms_equal(assumptions, hole.old_form(), index))
+        .position(|hole| terms_equal(assumptions, hole, index))
     else {
         return Err(
             "this element was not taken out of the iterated ownership fact; only an element taken out, or whose guard a store just made true, can be given back"
@@ -387,7 +382,7 @@ fn fold_slot(
     // Selection checked the base and exact element shape. Consume in
     // that clause's coordinates instead of rediscovering its held
     // supplier through a later pointer-read spelling.
-    let owned_element = iterated.element_range(index);
+    let owned_element = iterated.element_range(index.operand_view());
     let resources = state
         .resources()
         .clone()
@@ -553,52 +548,51 @@ fn every_guard(
     iterated: &IteratedMemory,
     assumptions: &PureFactContext,
 ) -> Result<Option<bool>, String> {
-    let index = OldMachineTerm::var(ITERATED_GUARD_INDEX);
+    let index = StoredMachineTerm::variable(MachineIntegerType::Int32, ITERATED_GUARD_INDEX);
+    let in_range = || {
+        [
+            int32_compare(
+                CompareRelation::LessEqual,
+                iterated.lower().operand_view(),
+                index.operand_view(),
+            ),
+            int32_compare(
+                CompareRelation::LessThan,
+                index.operand_view(),
+                iterated.upper().operand_view(),
+            ),
+        ]
+        .map(|condition| Proposition::condition_is(condition, true))
+    };
+    let [lower, upper] = in_range();
     let hypotheses = assumptions
         .clone()
-        .assume_proposition(Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
-            true,
-        ))
-        .assume_proposition(Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&index),
-                    crate::kernel::MachineOperandView::Old(iterated.upper()),
-                ],
-            ),
-            true,
-        ));
+        .assume_proposition(lower)
+        .assume_proposition(upper);
     let cell = guard_cell_value(state, iterated, &index, &hypotheses)?;
-    if let Some(value) = guard_holds_for(&hypotheses, iterated, &cell) {
+    if let Some(value) = guard_holds_for(&hypotheses, iterated, cell.operand_view()) {
         return Ok(Some(value));
     }
-    let antecedent = Proposition::And(
-        Box::new(Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
-            true,
-        )),
-        Box::new(Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(index, iterated.upper().clone()),
-            true,
-        )),
-    );
+    let [lower, upper] = in_range();
+    let antecedent = Proposition::And(Box::new(lower), Box::new(upper));
     let Some((value, equal)) = hypotheses.selected_universal_equality_value(
         ITERATED_GUARD_INDEX,
         antecedent,
-        &cell,
-        iterated.guard().value(),
+        cell.operand_view(),
+        iterated.guard().value_operand(),
     ) else {
         return Ok(None);
     };
     if equal {
-        Ok(guard_holds_for(&hypotheses, iterated, &value))
+        Ok(guard_holds_for(&hypotheses, iterated, value.operand_view()))
     } else {
         Ok((hypotheses.decide_boolean_operand(
-            StoredConditionTerm::int32_equal(value, iterated.guard().value().clone())
-                .producer_view(),
+            int32_compare(
+                CompareRelation::Equal,
+                value.operand_view(),
+                iterated.guard().value_operand(),
+            )
+            .producer_view(),
         ) == Some(true))
         .then_some(!iterated.guard().holds_when_equal()))
     }
@@ -721,11 +715,12 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
         }
         // Owned memory is a partition: a cell one owned range authorizes
         // cannot be a guard cell another owned range holds.
-        let written = Resource::Memory(MemoryRange::new_with_element_width(
+        let written = Resource::Memory(MemoryRange::from_bound_operands(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0u32.into(),
+            1u32.into(),
             value.byte_width().max(1),
+            RangeIndexKind::Int32,
         ));
         if resources.proves_owned_resources_separate(
             &written,
@@ -740,10 +735,16 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
                 iterated.owner()
             )
         };
-        let Some(index) = pointer.element_index_from_base_with_width(
-            iterated.guard().base(),
-            iterated.guard().cell_width,
-        ) else {
+        // TODO(M5-delete): `Address::element_index_from_base_with_width`
+        // still returns a written word; its 75 callers move with the
+        // address lane.
+        let Some(index) = pointer
+            .element_index_from_base_with_width(
+                iterated.guard().base(),
+                iterated.guard().cell_width,
+            )
+            .map(|index| StoredMachineTerm::from_written_word(MachineIntegerType::Int32, index))
+        else {
             return Err(refusal(
                 "the stored address is not a guard cell Click can index",
             ));
@@ -758,7 +759,7 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
         let hole = iterated
             .holes()
             .iter()
-            .position(|hole| terms_equal(assumptions, hole.old_form(), &index));
+            .position(|hole| terms_equal(assumptions, hole, &index));
         let during = match hole {
             // Respell the hole as the stored index so the write's own
             // derivation names it structurally.
@@ -768,7 +769,7 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
             // a partition, so the fact cannot hold it: at this index it
             // claims nothing, whatever the guard cell says.
             None if resources.satisfies_fact(
-                &ResourceFact::own_memory(iterated.element_range(&index)),
+                &ResourceFact::own_memory(iterated.element_range(index.operand_view())),
                 assumptions,
             ) =>
             {
@@ -788,9 +789,7 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
                 }
             },
         };
-        let stored_guard = stored
-            .export_written_word()
-            .and_then(|word| guard_holds_for(assumptions, iterated, &word));
+        let stored_guard = guard_holds_for(assumptions, iterated, stored.operand_view());
         let after = if out_of_range || stored_guard == Some(false) {
             let position = during.holes().len() - 1;
             during.without_hole_at(position)
@@ -817,8 +816,8 @@ mod tests {
             1,
             0,
             1,
-            0u32.into(),
-            2u32.into(),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_literal(2),
             IteratedGuard {
                 base: guard.clone(),
                 cell_type: ProgramType::Int32,
@@ -835,16 +834,13 @@ mod tests {
             guard.offset_by_bytes(4),
             crate::kernel::test_terms::int32_literal_value(7),
         ));
-        let read = guard_cell_value(
-            &written,
-            &iterated,
-            &OldMachineTerm::constant(0),
-            &PureFactContext::new(),
-        )
-        .expect("ordinary guard load");
-        let OldMachineTerm::MemoryLoad(point, address, LoadKind::Int32) = read else {
-            panic!("expected a symbolic integer guard read");
-        };
+        let read = guard_cell_value(&written, &iterated, &0u32.into(), &PureFactContext::new())
+            .expect("ordinary guard load");
+        let (point, address, kind) = read
+            .operand_view()
+            .written_read_parts()
+            .expect("expected a symbolic integer guard read");
+        assert_eq!(kind, LoadKind::Int32);
         assert_eq!(*address, guard);
         assert_eq!(point.read_version_id(), entry.program_point_id());
         assert_ne!(point.read_version_id(), written.program_point_id());

@@ -37,8 +37,8 @@ fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     let base = Address::symbolic(Variable(984_500));
     let wide = MemoryRange::new_wide(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
         4,
     );
     let segment = wide.clone();
@@ -49,8 +49,8 @@ fn wide_loop_frames_cover_native_accesses_and_refuse_cross_width_ranges() {
     ));
     let bytes = MemoryRange::new_wide(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
         1,
     );
     assert!(!loop_effect_segment_contains_range(

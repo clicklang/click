@@ -656,12 +656,12 @@ mod tests {
         let bound = Variable(998_800 + index);
         let range = MemoryRange::new_with_element_width(
             Address::new("frame-target".into(), AddressOffset::constant(0)),
-            0u32.into(),
-            OldMachineTerm::add_at(
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::add_at(
                 MachineIntegerType::Int32,
                 read.clone(),
                 OldMachineTerm::var(bound),
-            ),
+            )),
             4,
         );
         let origin = intern_memory(memory.memory().clone().with_call_memory_havoc(

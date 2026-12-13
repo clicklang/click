@@ -707,8 +707,11 @@ mod tests {
                     ],
                 );
                 let root = KernelTermImport::default().stored_condition(&source);
-                let mapped =
-                    crate::kernel::reasoning::substitute_bitvector_variable(&term, variable, &one);
+                let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
+                    &term,
+                    variable,
+                    &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
+                );
                 let expected = if relation == CompareRelation::Equal
                     && format == MachineIntegerType::Int64
                 {
@@ -738,7 +741,9 @@ mod tests {
                 };
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                        &root, variable, &one,
+                        &root,
+                        variable,
+                        &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
                     )
                     .unwrap();
                 let actual = KernelTermExport::stored_condition(&actual).unwrap();

@@ -1194,10 +1194,17 @@ mod tests {
         );
         let root = source.kernel_operand();
         let replacement = OldMachineTerm::var(accumulator);
-        let expected =
-            crate::kernel::reasoning::substitute_bitvector_variable(&fold, free, &replacement);
-        let actual =
-            substitute_bitvector_variable_in_common_condition(&root, free, &replacement).unwrap();
+        let expected = crate::kernel::reasoning::substitute_bitvector_variable(
+            &fold,
+            free,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+        );
+        let actual = substitute_bitvector_variable_in_common_condition(
+            &root,
+            free,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
+        )
+        .unwrap();
         let [_, then_branch, _] = BooleanOperandView::Shared(&actual).conditional().unwrap();
         let (_, _, operands) = then_branch.comparison().unwrap();
         let MachineOperandView::Shared(left) = operands[0] else {

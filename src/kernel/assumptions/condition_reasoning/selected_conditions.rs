@@ -1243,8 +1243,8 @@ fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
     let _session = crate::kernel::VerificationSession::enter();
     let left = OldMachineTerm::var(Variable(997214));
     let right = OldMachineTerm::var(Variable(997215));
-    let guard = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
-    let goal = StoredConditionTerm::signed_subtract_overflows(left, right);
+    let guard = StoredConditionTerm::signed_add_overflows(&left, &right);
+    let goal = StoredConditionTerm::signed_subtract_overflows(&left, &right);
     let source = Proposition::condition_is(guard.clone(), false);
     let implication = Proposition::Implies(
         Box::new(source.clone()),

@@ -2398,7 +2398,6 @@ fn decide_overflow_with_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
-    use crate::kernel::MachineOperandView as V;
     let view = condition.producer_view();
     let (format, operation, operands) = view.overflow()?;
     [true, false]
@@ -2407,15 +2406,7 @@ fn decide_overflow_with_facts(
             assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
         })
         .or_else(|| PureFactContext::decide_intrinsic_operand(view))
-        .or_else(|| {
-            let written = operands.map(V::written_predicate_operand);
-            assumptions.known_overflow_as_written(
-                condition,
-                format,
-                operation,
-                written.each_ref().map(|operand| operand.as_ref()),
-            )
-        })
+        .or_else(|| assumptions.known_overflow_as_written(condition, format, operation, operands))
         .or_else(|| {
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, value)
@@ -3038,8 +3029,8 @@ mod native_observation_guard_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let left = OldMachineTerm::var(Variable(912_836));
         let right = OldMachineTerm::var(Variable(912_837));
-        let written = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
-        let reversed = StoredConditionTerm::signed_subtract_overflows(right, left.clone());
+        let written = StoredConditionTerm::signed_subtract_overflows(&left, &right);
+        let reversed = StoredConditionTerm::signed_subtract_overflows(&right, &left);
         let context = PureFactContext::new();
         let facts = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
             written.clone(),
@@ -3051,10 +3042,8 @@ mod native_observation_guard_tests {
         );
         assert_eq!(decide_stored_with_facts(&context, &facts, &reversed), None);
 
-        let guard = StoredConditionTerm::signed_subtract_overflows(
-            left.clone(),
-            OldMachineTerm::constant(1),
-        );
+        let guard =
+            StoredConditionTerm::signed_subtract_overflows(&left, &OldMachineTerm::constant(1));
         let nonnegative = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left);
         let bounded = ExecutionFacts::from(vec![ExecutionPureFact::new(
             Proposition::condition_is(nonnegative, true),
@@ -3089,7 +3078,7 @@ mod native_observation_guard_tests {
             Box::new(first),
             Box::new(second),
         ))]);
-        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let guard = StoredConditionTerm::signed_divide_overflows(&left, &right);
         let context = PureFactContext::new();
         assert_eq!(
             decide_stored_with_facts(&context, &ExecutionFacts::new(), &guard),
@@ -3123,7 +3112,7 @@ mod native_observation_guard_tests {
         };
         let dividend = differs(&left, i32::MIN as u32);
         let divisor = differs(&right, u32::MAX);
-        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let guard = StoredConditionTerm::signed_divide_overflows(&left, &right);
         let empty = PureFactContext::new();
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
         for (a, b) in [(dividend.clone(), divisor.clone()), (divisor, dividend)] {
@@ -3178,10 +3167,8 @@ mod native_observation_guard_tests {
             StoredConditionTerm::written_offset_equal(&left.offset.clone(), &right.offset.clone());
         let empty = PureFactContext::new();
         let context = empty.clone().assume_condition(alias.clone(), true);
-        let guard =
-            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), right_named.clone());
-        let changed =
-            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), later_named);
+        let guard = StoredConditionTerm::signed_subtract_overflows(&left_named, &right_named);
+        let changed = StoredConditionTerm::signed_subtract_overflows(&left_named, &later_named);
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
         assert_eq!(
             context.condition_difference_graph().decide_stored(&guard),

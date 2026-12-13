@@ -784,7 +784,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
     else {
         return false;
     };
-    retired_allocation_inside_call_havoc(base, allocation_base, bytes.bytes())
+    retired_allocation_inside_call_havoc(base, allocation_base, bytes.byte_operand())
 }
 
 /// Whether a retirement of `allocation_base[0..bytes]` taken from `base` may
@@ -810,7 +810,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
 pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     retired_allocation_inside_call_havoc(base, allocation_base, bytes)
 }
@@ -818,7 +818,7 @@ pub(in crate::kernel) fn retirement_keeps_its_call_havocs_forget_mark(
 fn retired_allocation_inside_call_havoc(
     base: &SharedMemory,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
     let mut current = base.clone();
     loop {
@@ -845,33 +845,39 @@ fn retired_allocation_inside_call_havoc(
 fn range_structurally_covers_allocation(
     range: &MemoryRange,
     allocation_base: &Address,
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
 ) -> bool {
+    // Structural identity of two byte counts: one interned root, or one
+    // written word.
+    let same = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| match (left, right) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
+        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
+        _ => false,
+    };
+    let (start, end) = range.retained_bounds();
     // A wide byte range `[0, n)` covers an allocation of exactly `n` bytes,
     // as an object of symbolic size is; other wide ranges are undecided by
     // this rule, which uses signed 32-bit indices.
-    if let Some((start, end)) = range.wide_bounds() {
+    if range.has_wide_bounds() {
         return range.base() == allocation_base
             && range.element_width() == 1
-            && start.uint64_as_const() == Some(0)
-            && end == bytes;
+            && start.operand_view().uint64_constant() == Some(0)
+            && same(end.operand_view(), bytes);
     }
-    if range.base() != allocation_base || range.start() != &OldMachineTerm::constant(0) {
+    if range.base() != allocation_base
+        || start.operand_view().written_literal_bits() != Some((MachineIntegerType::Int32, 0))
+    {
         return false;
     }
-    let covered = memory_range_byte_count(
-        range.start().clone(),
-        range.end().clone(),
-        range.element_width(),
-    );
-    if &covered == bytes {
+    let covered = range.loadable_byte_count();
+    if same(covered.operand_view(), bytes) {
         return true;
     }
     // Both sizes constant: the range covers the allocation when it spans at
     // least as many bytes. A count that does not fit a non-negative `i32` is
     // not read as a size.
     match (
-        signed_bitvector_constant(&covered),
+        signed_bitvector_constant(covered.operand_view()),
         signed_bitvector_constant(bytes),
     ) {
         (Some(covered), Some(bytes)) => bytes >= 0 && covered >= bytes,
@@ -949,8 +955,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_300));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let facts = PureFactContext::new();
@@ -966,7 +972,7 @@ mod wide_range_reader_tests {
         assert!(!range_structurally_covers_allocation(
             &wide,
             &base,
-            &OldMachineTerm::constant(4)
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(4))
         ));
     }
 }
@@ -1010,8 +1016,16 @@ mod separated_range_frame_tests {
             AddressBase::ExternalArgument,
             AddressOffset::scaled_int32_node(word(9_941_005), 4),
         );
-        let backing = MemoryRange::new(data.clone(), start.clone(), end.clone());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 4u32.into());
+        let backing = MemoryRange::new(
+            data.clone(),
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+        );
+        let descriptor = MemoryRange::new(
+            field.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        );
         let facts = vec![
             Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(backing)),
@@ -1093,8 +1107,16 @@ mod separated_range_frame_tests {
     #[test]
     fn separated_read_start_does_not_frame_an_overlapping_wide_read() {
         let field = Address::new("separated-frame".into(), AddressOffset::constant(0));
-        let backing = MemoryRange::new(field.offset_by_bytes(8), 0u32.into(), 1u32.into());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 2u32.into());
+        let backing = MemoryRange::new(
+            field.offset_by_bytes(8),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        );
+        let descriptor = MemoryRange::new(
+            field.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&2u32.into()),
+        );
         let context = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(backing.clone())),
             right: Box::new(Resource::Memory(descriptor)),
@@ -1145,7 +1167,12 @@ mod unsigned_index_membership_tests {
     }
 
     fn bytes(base: &Address, end: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(base.clone(), 0u32.into(), end.into(), 1)
+        MemoryRange::new_with_element_width(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&end.into()),
+            1,
+        )
     }
 
     #[test]
@@ -1269,15 +1296,28 @@ mod empty_range_frame_tests {
         let bound = OldMachineTerm::var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
-            MemoryRange::new(base.clone(), bound.clone(), bound.clone()),
-            MemoryRange::new_wide(base.clone(), bound.clone(), bound, 4),
-        ];
-        let nonempty = [
-            MemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Old(&bound),
+            ),
             MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(1),
+                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Old(&bound),
+                4,
+            ),
+        ];
+        let nonempty = [
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+            ),
+            MemoryRange::new_wide(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
                 4,
             ),
         ];

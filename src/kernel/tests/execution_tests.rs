@@ -246,9 +246,9 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
         written,
         &Resource::Memory(MemoryRange::from_pointer_value(
             &Pointer::new(pointer, ProgramType::Int32Pointer),
-            0u32.into(),
-            1u32.into(),
-            4,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4
         )),
     );
     assert!(!PureFactContext::new().proves_resource_separate(written, protected));

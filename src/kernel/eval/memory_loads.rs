@@ -6621,9 +6621,11 @@ pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
 /// Keep an index's read structure at the producer boundary: the index as
 /// an `int32` word (a sign cast between the 32-bit formats peeled, a `uint32`
 /// literal named at `int32`), its reads selected by the root walk's selection
-/// pass when it mentions one.
+/// pass when it mentions one. A 64-bit index (`int64`, `uint64`, or a
+/// `uint32` widened to `uint64`) stays at its own format, as the written word
+/// does: it is never narrowed to `int32`.
 ///
-/// `None` for a retained root that is not a 32-bit machine operand.
+/// `None` for a retained root that is not a 32- or 64-bit machine operand.
 pub(crate) fn canonicalized_offset_index(
     index: MachineOperandView<'_>,
 ) -> Option<SharedMachineIntegerTerm> {
@@ -6657,8 +6659,14 @@ pub(crate) fn canonicalized_offset_index(
     } else {
         root
     };
-    // A `uint32` index root is its word read at `int32`.
-    if selected.ty() == &KernelType::Program(format.program_type()) {
+    // A 64-bit index keeps its own width, as the written word does; a
+    // `uint32` index root is its word read at `int32`.
+    if let Some(wide) = [MachineIntegerType::Int64, MachineIntegerType::UInt64]
+        .into_iter()
+        .find(|wide| selected.ty() == &KernelType::Program(wide.program_type()))
+    {
+        SharedMachineIntegerTerm::from_shared(wide, selected)
+    } else if selected.ty() == &KernelType::Program(format.program_type()) {
         SharedMachineIntegerTerm::from_shared(format, selected)
     } else {
         SharedMachineIntegerTerm::from_shared_same_width(format, &selected)
@@ -9073,6 +9081,30 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 mod tests {
 
     #[test]
+    fn a_wide_offset_index_root_keeps_its_own_width() {
+        // A 64-bit index word is kept at its width, as the written form keeps
+        // it; only a 32-bit index is read at `int32`.
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, id) in [
+            (MachineIntegerType::Int64, 95_300),
+            (MachineIntegerType::UInt64, 95_301),
+        ] {
+            let root = crate::kernel::test_terms::machine_variable(format, Variable(id));
+            let index = super::canonicalized_offset_index(MachineOperandView::Shared(&root))
+                .expect("a 64-bit index root");
+            assert_eq!(index.ty(), format);
+            assert_eq!(index.shared_operand(), Some(&root));
+        }
+        let narrow = crate::kernel::test_terms::machine_variable(
+            MachineIntegerType::Int32,
+            Variable(95_302),
+        );
+        let index = super::canonicalized_offset_index(MachineOperandView::Shared(&narrow))
+            .expect("a 32-bit index root");
+        assert_eq!(index.ty(), MachineIntegerType::Int32);
+    }
+
+    #[test]
     fn a_pointer_read_reaching_a_run_slot_through_an_alias_keeps_its_written_address() {
         // A run of seeded pointer cells sits at the owner's spelling. A fact
         // equating another spelling with the owner lets the read reach a
@@ -9294,8 +9326,8 @@ mod tests {
         let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 owner.clone(),
-                0u32.into(),
-                3u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&3u32.into()),
                 4,
             )),
         );
@@ -10768,8 +10800,8 @@ mod tests {
         let state = state.with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::view_memory(MemoryRange::new_with_element_width(
                 address.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )),
         ));
@@ -10957,8 +10989,12 @@ mod tests {
                     cell.clone(),
                     ProgramValue::typed_pointer(target.clone(), value_type),
                 );
-            let range =
-                MemoryRange::new_with_element_width(cell.clone(), 0u32.into(), 8u32.into(), 1);
+            let range = MemoryRange::new_with_element_width(
+                cell.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
+                1,
+            );
             let assumptions = PureFactContext::new();
             let memory = if call_havoc {
                 before.with_call_memory_havoc(Variable(944_014), &[range], &assumptions, None)
@@ -11848,8 +11884,8 @@ mod tests {
         let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 owner.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )),
         );
@@ -12210,7 +12246,12 @@ mod tests {
             kind: PointerIntegerKind::Exact,
         });
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 1u32.into(), 8),
+            MemoryRange::new_with_element_width(
+                field.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                8,
+            ),
         ));
         let state = ExecutionState::new()
             .with_memory(SymbolicMemory::new().store(field.clone(), stored))
@@ -12717,8 +12758,8 @@ mod tests {
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             ))
         };
@@ -12964,16 +13005,16 @@ mod tests {
                     .unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             slot.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&1u32.into()),
                             owned_bytes,
                         ),
                     ))
                     .unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             write.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&1u32.into()),
                             8,
                         ),
                     ));
@@ -13013,14 +13054,14 @@ mod tests {
             if owned_bytes == 8 && !overlap {
                 let left = Resource::Memory(MemoryRange::new_with_element_width(
                     write.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     8,
                 ));
                 let right = Resource::Memory(MemoryRange::new_with_element_width(
                     slot.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     8,
                 ));
                 assert!(context.proves_held_resources_separate(&resources, &left, &right));
@@ -13038,14 +13079,14 @@ mod tests {
                         explicit = explicit.assume_proposition(Proposition::ResourceSeparate {
                             left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                                 write.clone(),
-                                0u32.into(),
-                                8u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&8u32.into()),
                                 1,
                             ))),
                             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                                 slot.clone(),
-                                0u32.into(),
-                                8u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&8u32.into()),
                                 1,
                             ))),
                         });
@@ -13309,8 +13350,8 @@ mod tests {
         let owner = ResourceContext::new_with_equalities(&available).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 x.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             )),
         );

@@ -45,8 +45,8 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
                 .with_resource_context(ResourceContext::new().unchecked_with_facts([
                     ResourceFact::view_memory(MemoryRange::new_with_element_width(
                         at(count - 1),
-                        0u32.into(),
-                        1u32.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
                         16,
                     )),
                 ]));

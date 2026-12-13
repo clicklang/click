@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition, stored};
 
 #[test]
 fn iterated_projection_does_not_walk_the_range_or_unrelated_resources() {
@@ -58,7 +59,10 @@ fn iterated_projection_does_not_walk_the_range_or_unrelated_resources() {
         let Some(Resource::Iterated(clause)) = result.unwrap() else {
             panic!("expected the complete iterated clause");
         };
-        assert_eq!(clause.upper(), &OldMachineTerm::constant(width));
+        assert_eq!(
+            clause.upper(),
+            &crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(width))
+        );
         assert!(clause.holes().is_empty());
         samples.push(work);
     }
@@ -87,9 +91,15 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     1,
                     0,
                     1,
-                    0u32.into(),
-                    4u32.into(),
-                    IteratedGuard::new(guards.clone(), ProgramType::Int32, 4, true, 0u32.into()),
+                    int32_literal(0),
+                    int32_literal(4),
+                    IteratedGuard::new(
+                        guards.clone(),
+                        ProgramType::Int32,
+                        4,
+                        true,
+                        int32_literal(0),
+                    ),
                 )
                 .unwrap();
                 let mut facts = PureFactContext::new();
@@ -98,8 +108,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     if axis == "owners" {
                         owners.push(ResourceFact::own_memory(MemoryRange::new(
                             base.clone(),
-                            (32 + index as u32 * 2).into(),
-                            (33 + index as u32 * 2).into(),
+                            crate::kernel::MachineOperandView::Old(&(32 + index as u32 * 2).into()),
+                            crate::kernel::MachineOperandView::Old(&(33 + index as u32 * 2).into()),
                         )));
                     } else if axis != "range premises" {
                         let alias = if axis == "aliases" {
@@ -117,8 +127,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 // block. Neither its identity nor its dependency may be rebuilt.
                 let retained = ResourceFact::own_memory(MemoryRange::new(
                     base.clone(),
-                    200u32.into(),
-                    201u32.into(),
+                    crate::kernel::MachineOperandView::Old(&200u32.into()),
+                    crate::kernel::MachineOperandView::Old(&201u32.into()),
                 ));
                 owners.push(retained.clone());
                 let (resources, inserted) = ResourceContext::new_with_equalities(&facts)
@@ -140,8 +150,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                         &retained,
                         [ResourceFact::view_memory(MemoryRange::new(
                             base.clone(),
-                            200u32.into(),
-                            201u32.into(),
+                            crate::kernel::MachineOperandView::Old(&200u32.into()),
+                            crate::kernel::MachineOperandView::Old(&201u32.into()),
                         ))],
                         &memory,
                     );
@@ -157,14 +167,15 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 if unfold_clause && axis == "range premises" {
                     for premise in 0..count {
                         let var = Variable(9_990_000);
-                        let index = OldMachineTerm::var(var);
+                        let index = int32_var(var);
                         let lower =
-                            StoredConditionTerm::signed_less_equal(1u32.into(), index.clone());
-                        let upper = StoredConditionTerm::signed_less_than(
+                            root_condition::signed_less_equal(int32_literal(1), index.clone());
+                        let upper = root_condition::signed_less_than(
                             index.clone(),
-                            (32 + premise as u32).into(),
+                            int32_literal(32 + premise as u32),
                         );
-                        let cell = guard_cell_value(&state, &template, &index, &facts).unwrap();
+                        let cell =
+                            guard_cell_value(&state, &template, &stored(index), &facts).unwrap();
                         facts = facts.assume_proposition(crate::kernel::quantifiers::test_forall(
                             Default::default(),
                             var,
@@ -175,7 +186,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                                     Box::new(Proposition::condition_is(upper, true)),
                                 )),
                                 Box::new(Proposition::condition_is(
-                                    StoredConditionTerm::int32_equal(cell, 0u32.into()),
+                                    cell.compare(CompareRelation::Equal, &0u32.into()).unwrap(),
                                     true,
                                 )),
                             ),
@@ -190,14 +201,15 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     // Whole-clause unfolding's explicit whole-range premise: a selected
                     // element's known value alone does not prove every guard.
                     let var = Variable(9_990_000);
-                    let index = OldMachineTerm::var(var);
-                    let lower = StoredConditionTerm::signed_less_equal(0u32.into(), index.clone());
-                    let upper = StoredConditionTerm::signed_less_than(index.clone(), 4u32.into());
+                    let index = int32_var(var);
+                    let lower = root_condition::signed_less_equal(int32_literal(0), index.clone());
+                    let upper = root_condition::signed_less_than(index.clone(), int32_literal(4));
                     let hypotheses = facts
                         .clone()
                         .assume_condition_field(lower.clone(), true)
                         .assume_condition_field(upper.clone(), true);
-                    let value = guard_cell_value(&state, &template, &index, &hypotheses).unwrap();
+                    let value =
+                        guard_cell_value(&state, &template, &stored(index), &hypotheses).unwrap();
                     facts = facts.assume_proposition(crate::kernel::quantifiers::test_forall(
                         Default::default(),
                         var,
@@ -208,14 +220,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                                 Box::new(Proposition::condition_is(upper, true)),
                             )),
                             Box::new(Proposition::condition_is(
-                                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                                    MachineIntegerType::Int32,
-                                    CompareRelation::Equal,
-                                    [
-                                        crate::kernel::MachineOperandView::Old(&value),
-                                        crate::kernel::MachineOperandView::Old(&0u32.into()),
-                                    ],
-                                ),
+                                value.compare(CompareRelation::Equal, &0u32.into()).unwrap(),
                                 true,
                             )),
                         ),
@@ -224,7 +229,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                 let range = if unfold_clause {
                     template.covering_range().unwrap()
                 } else {
-                    template.element_range(&1u32.into())
+                    template.element_range(MachineOperandView::Shared(&int32_literal(1)))
                 };
                 let step = if unfold_clause {
                     IteratedStep::UnfoldClause {
@@ -306,14 +311,14 @@ fn indexed_slot_selection_ignores_other_clauses_at_the_same_base() {
             2,
             0,
             2,
-            lower.into(),
-            (lower + 2).into(),
+            int32_literal(lower),
+            int32_literal(lower + 2),
             IteratedGuard::new(
                 Address::symbolic(Variable(8_001)),
                 ProgramType::Int32,
                 4,
                 true,
-                0u32.into(),
+                int32_literal(0),
             ),
         )
         .unwrap()

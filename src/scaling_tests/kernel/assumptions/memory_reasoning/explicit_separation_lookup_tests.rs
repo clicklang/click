@@ -10,9 +10,22 @@
 #[test]
 fn explicit_separation_lookup_reads_only_related_blocks() {
     let pointer = |id| Address::symbolic(Variable(id));
-    let narrow =
-        |base: Address| MemoryRange::new_with_element_width(base, 0u32.into(), 8u32.into(), 1);
-    let wide = |base: Address| MemoryRange::new_wide(base, 0u32.into(), 8u32.into(), 1);
+    let narrow = |base: Address| {
+        MemoryRange::new_with_element_width(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&8u32.into()),
+            1,
+        )
+    };
+    let wide = |base: Address| {
+        MemoryRange::new_wide(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&8u32.into()),
+            1,
+        )
+    };
     let separation = |left: MemoryRange, right: MemoryRange| Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(left)),
         right: Box::new(Resource::Memory(right)),
@@ -75,8 +88,8 @@ fn wide_separation_lookup_ignores_unrelated_wide_facts() {
     let wide = |base| {
         MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(8),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
             4,
         )
     };
@@ -141,8 +154,8 @@ fn wide_separation_lookup_scales_with_its_related_alias_chain() {
     let wide = |base| {
         MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(8),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
             4,
         )
     };

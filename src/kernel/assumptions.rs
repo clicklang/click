@@ -11150,13 +11150,13 @@ mod contained_range_endpoint_graph_tests {
         let base = Address::symbolic(Variable(9_330_003));
         let parent = MemoryRange::new(
             base.clone(),
-            OldMachineTerm::constant(0),
-            endpoint(9_330_001),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&endpoint(9_330_001)),
         );
         let child = MemoryRange::new(
             base.clone(),
-            OldMachineTerm::constant(0),
-            endpoint(9_330_002),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&endpoint(9_330_002)),
         );
         let premise = StoredConditionTerm::int32_equal(variable(9_330_001), variable(9_330_002));
         let bare = PureFactContext::new();
@@ -11193,15 +11193,15 @@ mod contained_range_endpoint_graph_tests {
         let block = Address::symbolic(Variable(9_330_020));
         let parent = MemoryRange::new_with_element_width(
             block.offset_by_bytes(4),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             1,
         );
         let byte = |index: u32| {
             MemoryRange::new_with_element_width(
                 block.clone(),
-                OldMachineTerm::constant(index),
-                OldMachineTerm::constant(index + 1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index + 1)),
                 1,
             )
         };
@@ -14057,7 +14057,7 @@ mod integer_observation_tests {
             Some((-2147483647, 2147483647))
         );
         let overflow =
-            StoredConditionTerm::signed_subtract_overflows(OldMachineTerm::constant(0), x);
+            StoredConditionTerm::signed_subtract_overflows(&OldMachineTerm::constant(0), &x);
         assert_eq!(
             facts.decide_boolean_operand(overflow.producer_view()),
             Some(false)
@@ -14626,7 +14626,7 @@ mod integer_observation_tests {
 
     #[test]
     fn both_integer_bounds_of_a_signed_difference_file_its_definedness() {
-        let overflow = StoredConditionTerm::signed_subtract_overflows(word(1), word(2));
+        let overflow = StoredConditionTerm::signed_subtract_overflows(&word(1), &word(2));
         let upper = crate::kernel::IntegerComparisonOperator::LessEqual
             .written(difference(1, 2), constant(2_147_483_647));
         let lowers = [
@@ -15300,8 +15300,8 @@ mod execution_variable_ceiling_tests {
         let owned = |index: u64| {
             ResourceFact::own_memory(MemoryRange::new(
                 Address::symbolic(execution_variable(index)),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
             ))
         };
         use crate::kernel::reasoning::variable_collection::{
@@ -16019,8 +16019,8 @@ mod shared_load_atom_comparison_tests {
         let range = |address: &Address| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 address.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )))
         };

@@ -409,6 +409,9 @@ impl ExecutionValue {
 
     /// Whether this execution result has the exact integer spelling named by
     /// the frontend, including the numeric part of a pointer-sized integer.
+    // TODO(M5-delete): the comparison for callers holding an old word
+    // (`value_holds_operand`'s Old view, the call-output read in
+    // `eval::expression`, and tests); dies with them.
     pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
         match self {
             Self::Native(value) => match value.numeric_value() {
@@ -1501,16 +1504,16 @@ mod tests {
             point.for_indexed_cell_read(),
         ] {
             let value = ExecutionValue::Native(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: MachineIntegerType::Int32,
-                    to: MachineIntegerType::UInt64,
-                    value: Box::new(OldMachineTerm::read_named(
+                crate::kernel::test_terms::retained_int64(crate::kernel::test_terms::machine_cast(
+                    MachineIntegerType::Int32,
+                    MachineIntegerType::UInt64,
+                    crate::kernel::test_terms::read_root(
+                        MachineIntegerType::Int32,
                         selected.clone(),
                         cell.clone(),
                         LoadKind::Int32,
-                    )),
-                }),
+                    ),
+                )),
             ));
             let (outer, operand) = value.machine().unwrap();
             assert_eq!(outer, MachineIntegerType::Int64);
@@ -1569,28 +1572,25 @@ mod tests {
     #[test]
     fn local_machine_leaf_keys_leave_written_output_cold() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{machine_literal, machine_value, machine_variable};
         let inputs = [
             (
                 MachineIntegerType::Int32,
-                OldMachineTerm::var(Variable(997562)),
+                machine_variable(MachineIntegerType::Int32, Variable(997562)),
             ),
             (
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(0x8000_0000_0000_0001),
+                machine_literal(MachineIntegerType::UInt64, 0x8000_0000_0000_0001),
             ),
             (
                 MachineIntegerType::UInt64,
-                KernelTerm::thread_handle(ThreadHandleId(997563))
-                    .retained_machine_leaf()
-                    .unwrap(),
+                KernelTerm::thread_handle(ThreadHandleId(997563)),
             ),
         ];
-        for (format, word) in inputs {
-            let root = KernelTermImport::default()
-                .machine_arithmetic(format, &word)
-                .unwrap();
-            let fingerprint = crate::kernel::held_term_fingerprint(&word);
-            let input = wrap_exact_machine_value(format, word).expect("written test value");
+        for (format, root) in inputs {
+            let root = root.with_machine_observation_type(format);
+            let fingerprint = crate::kernel::held_kernel_term_fingerprint(&root);
+            let input = machine_value(format, root.clone());
             let mut locals = crate::kernel::LocalEnvironment::new();
             locals.set("selected_word", input.clone());
             let first = locals.get("selected_word").expect("stored machine local");
@@ -1598,7 +1598,8 @@ mod tests {
             assert_eq!(first, &shared);
             assert_eq!(first.cmp(&shared), std::cmp::Ordering::Equal);
             assert_eq!(first.program_type(), format.program_type());
-            assert_eq!(first.held_word_fingerprint(), Some(fingerprint));
+            assert_eq!(first.held_word_fingerprint(), fingerprint);
+            assert!(fingerprint.is_some());
             match (&first.0.value, format) {
                 (
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))),
@@ -1701,9 +1702,8 @@ mod tests {
             assert_eq!(hash(&cell), hash(&StoredMemoryValue::from(native.clone())));
             for other in [
                 ProgramValue::Void,
-                ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-                    MachineIntegerType::UInt8,
-                    2,
+                ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(
+                    crate::kernel::test_terms::machine_literal(MachineIntegerType::UInt8, 2),
                 )),
                 native.clone(),
             ] {
@@ -1727,9 +1727,8 @@ mod tests {
             );
             assert_eq!(memory.known_value(&address), Some(native));
         }
-        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
-            MachineIntegerType::UInt8,
-            2,
+        let raw = ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(
+            crate::kernel::test_terms::machine_literal(MachineIntegerType::UInt8, 2),
         ));
         let cell = StoredMemoryValue::from(raw.clone());
         assert_eq!(cell.native(), &raw);
@@ -1741,22 +1740,22 @@ mod tests {
     #[test]
     fn calls_over_the_two_word_argument_forms_are_one_native_value() {
         let _session = crate::kernel::VerificationSession::enter();
-        let argument = OldMachineTerm::var(Variable(998319));
+        use crate::kernel::test_terms::{click_call, retained_uint32, shared_machine};
+        let argument = crate::kernel::test_terms::uint32_var(Variable(998319));
         let call = |argument| {
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "payload_identity".into(),
-                    arguments: vec![argument],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
-            ))
+            ProgramValue::UInt32(retained_uint32(click_call(
+                "payload_identity",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
+            )))
         };
         let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
+            retained_uint32(argument.clone()),
         )));
-        let shared_argument = call(PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, argument),
-        ));
+        let shared_argument = call(PureFunctionArgument::SharedMachine(shared_machine(
+            MachineIntegerType::UInt32,
+            argument,
+        )));
         assert_eq!(native_argument, shared_argument);
         let native = StoredExecutionValue::from(native_argument.clone());
         let retained = StoredExecutionValue::from(shared_argument.clone());
@@ -1773,10 +1772,7 @@ mod tests {
         let ProgramValue::UInt32(term) = &native_argument else {
             unreachable!()
         };
-        let root = KernelTermImport::default().machine(
-            MachineIntegerType::UInt32,
-            &term.export_written_word().unwrap(),
-        );
+        let root = term.operand_root().clone();
         let shared = StoredExecutionValue::from(ExecutionValue::Shared(root));
         let exported = shared.clone().into_native();
         for (stored, native) in [(native, native_argument), (retained, shared_argument)] {
@@ -1788,16 +1784,14 @@ mod tests {
     #[test]
     fn local_storage_identity_matches_native_without_changing_producer_equality() {
         let _session = crate::kernel::VerificationSession::enter();
-        let term = OldMachineTerm::machine_binary(
+        use crate::kernel::test_terms::{binary, retained_uint32, uint32_literal, uint32_var};
+        let root = binary(
             MachineIntegerType::UInt32,
             MachineBinaryOp::Multiply,
-            OldMachineTerm::var(Variable(998320)),
-            OldMachineTerm::uint32_constant(3),
+            uint32_var(Variable(998320)),
+            uint32_literal(3),
         );
-        let native = ExecutionValue::from(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(term.clone()),
-        ));
-        let root = KernelTermImport::default().machine(MachineIntegerType::UInt32, &term);
+        let native = ExecutionValue::from(ProgramValue::UInt32(retained_uint32(root.clone())));
         let shared = ExecutionValue::from(root.clone());
         assert_ne!(native, shared, "producer equality stays exact");
         let exports = KernelTermExport::machine_export_count();
@@ -1948,15 +1942,15 @@ mod float_handoff_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let roots = [
                 KernelTerm::float_call(format, "stored_float".into(), vec![]),
-                KernelTermImport::default().float(
-                    format,
-                    &match format {
-                        KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x7fc00123),
-                        KernelFloatType::Float64 => {
-                            OldMachineTerm::uint64_constant(0x8000000000000000)
-                        }
-                    },
-                ),
+                match format {
+                    KernelFloatType::Float32 => {
+                        format.literal_at(MachineIntegerType::UInt32, 0x7fc00123)
+                    }
+                    KernelFloatType::Float64 => {
+                        format.literal_at(MachineIntegerType::UInt64, 0x8000000000000000)
+                    }
+                }
+                .expect("a float literal carrier"),
             ];
             for root in roots {
                 let source = ExecutionValue::Shared(root.clone());
@@ -1995,15 +1989,15 @@ mod float_cell_key_tests {
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let roots = [
                 KernelTerm::float_call(format, "float_cell_key".into(), vec![]),
-                KernelTermImport::default().float(
-                    format,
-                    &match format {
-                        KernelFloatType::Float32 => OldMachineTerm::uint32_constant(0x7fc00123),
-                        KernelFloatType::Float64 => {
-                            OldMachineTerm::uint64_constant(0x8000000000000000)
-                        }
-                    },
-                ),
+                match format {
+                    KernelFloatType::Float32 => {
+                        format.literal_at(MachineIntegerType::UInt32, 0x7fc00123)
+                    }
+                    KernelFloatType::Float64 => {
+                        format.literal_at(MachineIntegerType::UInt64, 0x8000000000000000)
+                    }
+                }
+                .expect("a float literal carrier"),
             ];
             for root in roots {
                 let value = ExecutionValue::Shared(root.clone());
@@ -2172,6 +2166,8 @@ pub(crate) enum WrittenOperandLeaf {
 }
 
 impl WrittenOperandLeaf {
+    // TODO(M5-delete): import of a written leaf word for the still-old
+    // ingress paths (descriptor admission, exact keys, written slots).
     pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
         Some(match word {
             OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable.clone()),
@@ -2198,6 +2194,8 @@ impl WrittenOperandLeaf {
         }
     }
 
+    // TODO(M5-delete): the export behind `WrittenWordSlot::written` and the
+    // written compound's word output; dies with those old-word outputs.
     pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
         match self {
             Self::Variable(variable) => OldMachineTerm::RetainedVariable(variable.clone()),
@@ -2233,6 +2231,7 @@ impl WrittenLeafBinary {
         (self.op, self.format, &self.operands)
     }
 
+    // TODO(M5-delete): import for `WrittenWordSlot`'s written binary ingress.
     pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
         let OldMachineTerm::RetainedBinary {
             op,
@@ -2275,6 +2274,7 @@ impl WrittenLeafBinary {
         )
     }
 
+    // TODO(M5-delete): the export behind `WrittenWordSlot::written`; dies with it.
     pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
         let [left, right] = self.operands.each_ref().map(WrittenOperandLeaf::word);
         OldMachineTerm::written_binary(self.format, self.op, left, right)
@@ -2787,15 +2787,6 @@ impl RetainedProgramValue {
         }
     }
 
-    /// The root a rewrite of a rootless machine payload starts from. Only
-    /// integer conversions have one yet: a mixed call's root would carry a
-    /// different storage key from its payload until the two forms key their
-    /// arguments alike, so its rewrite stays on the written path.
-    // TODO(M5-delete): remove with its callers; every payload has a root.
-    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
-        None
-    }
-
     pub(in crate::kernel) fn written_machine_atom(&self) -> Option<storage_keys::ScalarAtom> {
         use storage_keys::ScalarAtom;
         if let Some((_, read)) = self.written_machine_read() {
@@ -2872,6 +2863,8 @@ impl RetainedProgramValue {
 
     /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
+    // TODO(M5-delete): the export behind `StoredMachineTerm::old_form` and
+    // `SharedPureApplication::integer_address_bits`; dies with them.
     pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
         matches!(
             self.program_type(),
@@ -2891,36 +2884,10 @@ impl RetainedProgramValue {
             .legacy_word64_output
             .get_or_init(|| {
                 let word = match &self.0.value {
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int8(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt8(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int16(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt16(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int32(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt32(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int64(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int128(
-                        word,
-                    ))) => word.export_written_word(),
-                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt128(
-                        word,
-                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(native)) => {
+                        KernelTermExport::condition_machine_operand(retained_operand_root(native)?)
+                            .ok()
+                    }
                     StoredProgramPayload::Value(ExecutionValue::Shared(root))
                         if !self.value().is_pointer_integer() =>
                     {
@@ -3124,8 +3091,10 @@ mod owned_integer_tests {
             Format::Int64,
             Format::UInt64,
         ] {
-            let word = OldMachineTerm::var(Variable(1_047_042));
-            let raw = wrap_exact_machine_value(format, word.clone()).expect("written test value");
+            let raw = crate::kernel::test_terms::machine_value(
+                format,
+                crate::kernel::test_terms::machine_variable(format, Variable(1_047_042)),
+            );
             let producer = raw.into_written_integer().unwrap();
             assert_eq!(producer.format(), format);
             assert!(!producer.has_written_output());
@@ -3197,10 +3166,9 @@ fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> Kerne
             carrier,
             &SharedPureApplication::intern_carried(name, arguments, declared),
         ),
-        read @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
-            carrier,
-            WrittenMachineRead::from_word(read).expect("matched read"),
-        ),
+        ref read @ OldMachineTerm::MemoryLoad(..) => {
+            KernelTermImport::default().machine(carrier, read)
+        }
         OldMachineTerm::IntegerToMachine { value, destination } => {
             KernelTerm::integer_to_machine(destination, value.root().clone())
                 .expect("Integer conversion operand")

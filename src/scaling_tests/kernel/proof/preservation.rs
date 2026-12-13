@@ -8,8 +8,8 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
             let pointer = Address::symbolic(Variable(8_530_000));
             let range = MemoryRange::new_wide(
                 pointer.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::var(Variable(8_530_001)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_530_001))),
                 1,
             );
             let mut memory = SymbolicMemory::new();
@@ -19,8 +19,12 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
                 ambient.push(range.loadable_fact(&memory, Default::default()));
                 let other = Address::symbolic(Variable(8_531_000 + i));
                 ambient.push(
-                    MemoryRange::new(other, 0u32.into(), 1u32.into())
-                        .loadable_fact(&memory, Default::default()),
+                    MemoryRange::new(
+                        other,
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
+                    )
+                    .loadable_fact(&memory, Default::default()),
                 );
                 memory = memory.store(pointer.clone(), crate::kernel::int32(i as u32));
             }
@@ -130,8 +134,8 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
             let (address, _) = range.byte_footprint();
             **right = Resource::Memory(MemoryRange::new_with_element_width(
                 address.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 value_type.byte_width(),
             ));
             // A byte read is compared through its `int32` widening, as C
@@ -234,8 +238,8 @@ fn interior_preservation_work_ignores_range_size_and_memory_history() {
             };
             **right = Resource::Memory(MemoryRange::new_with_element_width(
                 base,
-                0u32.into(),
-                (size as u32).into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&(size as u32).into()),
                 4,
             ));
             preservation.result = goal.clone();
@@ -402,8 +406,8 @@ fn simple_footprint_separation_does_not_walk_a_region_sequence() {
         ));
         let kept = Resource::Memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(8_390_100)),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             4,
         ));
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
@@ -429,8 +433,8 @@ fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
                     AddressBase::ExternalArgument,
                     AddressOffset::variable(Variable(8_391_000 + index)),
                 ),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
                 1,
             )
         };
@@ -614,8 +618,8 @@ fn preservation_separation_orientations_use_exact_indexes() {
                 for index in 0..size {
                     let other = Resource::Memory(MemoryRange::new_with_element_width(
                         Address::symbolic(Variable(8_900_000 + index)),
-                        0u32.into(),
-                        1u32.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
                         4,
                     ));
                     // Grow both separations of this same footprint and
@@ -708,8 +712,8 @@ fn separated_access_index_keeps_the_widest_span_and_does_not_search_for_interior
     let span = |n: u32| {
         Resource::Memory(MemoryRange::new_with_element_width(
             base.clone(),
-            0u32.into(),
-            n.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&n.into()),
             4,
         ))
     };

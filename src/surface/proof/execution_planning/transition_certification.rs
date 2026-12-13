@@ -1355,8 +1355,8 @@ mod condition_transition_tests {
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new(
                     pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 )),
             ));
         let mut next_opaque_call = 0;
@@ -1438,8 +1438,8 @@ mod condition_transition_tests {
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new(
                     pointer.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 )),
             ));
         let mut next_opaque_call = 0;

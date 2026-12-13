@@ -30,22 +30,27 @@ fn resolves_to(
     load: &KernelTerm,
     expected: Option<&KernelTerm>,
 ) -> bool {
-    let word = |root: &KernelTerm| {
-        crate::kernel::StoredMachineTerm::from_root(root.clone())
-            .expect("a machine producer")
-            .old_form()
-            .clone()
-    };
-    // TODO(M5-delete): needs root API `resolve_memory_load_operand` (its
-    // result's operand is private to the assumptions module).
-    context.resolve_memory_load_term(&word(load)) == expected.map(word)
+    use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+    let resolved = context.resolve_memory_load_operand(V::Shared(load));
+    match (resolved, expected) {
+        (None, None) => true,
+        (Some(resolved), Some(expected)) => {
+            let crate::kernel::KernelType::Program(ty) = expected.ty() else {
+                panic!("a machine-integer expectation")
+            };
+            let format = MachineIntegerType::from_program_type(*ty).expect("a machine integer");
+            ScalarOperandKey::for_format(format, resolved.operand())
+                == ScalarOperandKey::for_format(format, V::Shared(expected))
+        }
+        _ => false,
+    }
 }
 
 /// Whether a load resolves to some value.
 fn resolves(context: &PureFactContext, load: &KernelTerm) -> bool {
-    let load = crate::kernel::StoredMachineTerm::from_root(load.clone()).expect("a load");
-    // TODO(M5-delete): needs root API `resolve_memory_load_operand`.
-    context.resolve_memory_load_term(load.old_form()).is_some()
+    context
+        .resolve_memory_load_operand(V::Shared(load))
+        .is_some()
 }
 
 /// Whether two sums are proven equal addend by addend.

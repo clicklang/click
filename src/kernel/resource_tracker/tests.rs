@@ -66,21 +66,16 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
         .clone()
         .store(at(AddressBase::Symbolic(Variable(80)), 0), one());
     let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
+        crate::kernel::test_terms::int32_read(
             ProgramPoint::at(&(intern_memory(memory.clone()))),
-            Box::new(cell.clone()),
-            crate::kernel::LoadKind::Int32,
+            cell.clone(),
         )
     };
     let fact = |memory: &SymbolicMemory| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&load(memory)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
-                ],
+            crate::kernel::test_terms::root_condition::int32_equal(
+                load(memory),
+                crate::kernel::test_terms::int32_literal(5),
             ),
             true,
         )
@@ -103,12 +98,12 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     assert_eq!(version_mismatch(&fact(&entry), &fact(&entry)), None);
 
     let other = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(5)),
+                crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_literal(5)),
             ],
         ),
         true,
@@ -296,11 +291,12 @@ mod footprints {
     };
 
     fn bytes(base: Address, count: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(
+        MemoryRange::from_bound_operands(
             base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(count),
+            crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(0)),
+            crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(count)),
             1,
+            crate::kernel::RangeIndexKind::Int32,
         )
     }
 
@@ -528,12 +524,11 @@ fn a_store_after_a_forgotten_observation_refuses_load_equality() {
             &assumptions,
         ));
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
-        let load =
-            |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
+        let load = |memory| crate::kernel::test_terms::int32_read(memory, pointer.clone());
         assert!(
-            !crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &load(ProgramPoint::at(&source)),
-                &load(ProgramPoint::at(&changed)),
+            !crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
+                crate::kernel::test_terms::view(&load(ProgramPoint::at(&source))),
+                crate::kernel::test_terms::view(&load(ProgramPoint::at(&changed))),
                 &assumptions,
             )
         );
@@ -717,11 +712,10 @@ fn boolean_reads_report_only_the_one_byte_cell() {
     let memory = intern_memory(entry_memory());
     let pointer = Address::new(
         AddressBase::Symbolic(Variable(999350)),
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_read(
                 ProgramPoint::at(&memory),
-                Box::new(at(block("global:g"), 0)),
-                LoadKind::Int32,
+                at(block("global:g"), 0),
             ),
             4,
         ),
@@ -865,8 +859,8 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
         crate::kernel::eval::record_read_access_width(read_point, &pointer, LoadKind::Int32, 4);
     }
     let scaled = |point| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Int32),
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::int32_read(point, pointer.clone()),
             4,
         )
     };

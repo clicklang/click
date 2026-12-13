@@ -134,8 +134,8 @@ mod tests {
         );
         let field = Resource::Memory(MemoryRange::new_with_element_width(
             p.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             8,
         ));
         let composite = Resource::Composite {

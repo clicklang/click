@@ -946,8 +946,10 @@ mod tests {
                 ResourceFact::own(Resource::Memory(
                     crate::kernel::MemoryRange::new_with_element_width(
                         pointer.clone(),
-                        OldMachineTerm::constant(index),
-                        OldMachineTerm::constant(index + 1),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                            index + 1,
+                        )),
                         8,
                     ),
                 ))

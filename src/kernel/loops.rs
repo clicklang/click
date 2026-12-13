@@ -100,8 +100,8 @@ pub(super) fn assign_call_result(
     if let Some(pointer) = state.locals.slot(target) {
         let range = MemoryRange::new_with_element_width(
             pointer.clone(),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             value.byte_width(),
         );
         if let Some(error) = super::mutexes::storage_write_refusal(state, &range, assumptions) {
@@ -2197,7 +2197,7 @@ mod contract_exit_join_tests;
 #[derive(Clone, Debug, Default)]
 struct LoopExitRestatement {
     equations: Vec<Proposition>,
-    renamings: Vec<(Variable, OldMachineTerm)>,
+    renamings: Vec<(Variable, KernelTerm)>,
     /// For each binder argument or field of algebraic sort that the join
     /// renamed: the term this exit held there, and the successor's name.
     /// The held value is a term, not only a symbol: one exit may hold the
@@ -2237,8 +2237,10 @@ impl LoopExitRestatement {
             _ => None,
         };
         if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
-            self.renamings
-                .push((from, to.written_predicate_operand().into_owned()));
+            self.renamings.push((
+                from,
+                crate::kernel::proof::term_rewrite::machine_replacement_root(to).into_owned(),
+            ));
         }
     }
 
@@ -3222,8 +3224,8 @@ fn abstract_loop_exit_memory(
             }
             let range = MemoryRange::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(byte_width),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
                 1,
             );
             join_requirements.extend(loop_borrow_separation(
@@ -8738,8 +8740,8 @@ fn loop_written_automatic_objects(
             };
             Some(MemoryRange::new_with_element_width(
                 slot.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
                 1,
             ))
         })

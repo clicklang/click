@@ -49,6 +49,12 @@ mod shared_source_tests;
 mod shared_wide_syntax;
 mod spec_rewrite;
 
+/// A program variable as a machine replacement root. Each use reads it at
+/// its own format.
+pub(crate) fn machine_variable_root(variable: Variable) -> KernelTerm {
+    KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable)
+}
+
 /// The root a machine replacement names, as the checked walker substitutes
 /// it. A shared replacement is its own root.
 // TODO(M5-delete): every replacement is a root (T's `substitute_*` `to` list).
@@ -1094,9 +1100,11 @@ fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut Ca
     } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
     } else {
-        // Other stored roots retain their producer's reading. In particular a
-        // top-level machine call keeps its shared machine argument carriers.
-        collect_bitvector_carriers(value.old_form(), variables);
+        // Other stored roots (calls, Integer and written conversions) are
+        // walked as machine roots, so a top-level machine call keeps its
+        // shared machine argument carriers.
+        let root = value.root().expect("a stored machine word is root-backed");
+        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
     }
 }
 
@@ -5642,20 +5650,18 @@ impl<'a> TermRewrite<'a> {
         word: &StoredMachineTerm,
         format: MachineIntegerType,
     ) -> StoredMachineTerm {
-        // A rootless mixed call still rewrites its written form below: its
-        // root would key the call's arguments differently from its payload.
-        if let Some(root) = word.root().cloned().or_else(|| word.rewrite_root()) {
-            if let Some(rewritten) = self.shared_machine_operand(&root) {
-                return StoredMachineTerm::from_value(
-                    rewritten.with_machine_observation_type(format).into(),
-                )
-                .expect("rewritten machine operand");
-            }
-            if self.refusal().is_some() {
-                return word.clone();
+        let root = word.root().expect("a stored machine word is root-backed");
+        match self.shared_machine_operand(root) {
+            Some(rewritten) => StoredMachineTerm::from_value(
+                rewritten.with_machine_observation_type(format).into(),
+            )
+            .expect("rewritten machine operand"),
+            // The walker declines only with a refusal, which the caller reads.
+            None => {
+                debug_assert!(self.refusal().is_some(), "an unrefused stored word walk");
+                word.clone()
             }
         }
-        StoredMachineTerm::from_written_word(format, self.bits(word.old_form()))
     }
 
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
@@ -7291,6 +7297,7 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
+        // TODO(M5-delete): X (KernelMatch) — an Old match arm body.
         self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
             Some(rewrite.bits(&arm.body))
         })
@@ -7366,10 +7373,11 @@ impl<'a> TermRewrite<'a> {
             .collect()
     }
 
+    // TODO(M5-delete): X (KernelMatch) — substitutes an Old match.
     pub(in crate::kernel) fn substitute_written_machine_match(
         term: &OldMachineTerm,
         from: Variable,
-        to: MachineOperandView<'_>,
+        to: &KernelTerm,
     ) -> OldMachineTerm {
         use crate::kernel::reasoning::substitute_bitvector_variable;
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
@@ -7377,8 +7385,7 @@ impl<'a> TermRewrite<'a> {
         };
         let source =
             KernelTerm::variable(KernelType::Program(crate::kernel::ProgramType::Int32), from);
-        let replacement = machine_replacement_root(to);
-        let mut rewrite = TermRewrite::for_bits(&source, &replacement);
+        let mut rewrite = TermRewrite::for_bits(&source, to);
         rewrite.ensure_replacement_carriers();
         if arms
             .iter()
@@ -8059,11 +8066,12 @@ impl<'a> TermRewrite<'a> {
                         } else {
                             AddressBase::PureFunctionApplication(rewritten)
                         }
-                    } else if let Some(bits) =
-                        word.and_then(RetainedProgramValue::legacy_retained_word)
+                    } else if let Some(bits) = word
+                        .filter(|word| !word.value().is_pointer_integer())
+                        .and_then(RetainedProgramValue::written_operand_root)
                     {
                         let Some(address) = Address::from_integer_address(
-                            crate::kernel::MachineOperandView::Old(&bits),
+                            crate::kernel::MachineOperandView::Shared(bits),
                         ) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
@@ -8748,8 +8756,9 @@ impl<'a> TermRewrite<'a> {
         if let Some(roots) = self.retained_comparison_rewrite_roots(format, operands) {
             return self.rewrite_retained_machine_comparison(format, relation, roots);
         }
-        // A stored old-tree operand enters the shared walker through its
-        // written import, which keeps a registered load variable as written.
+        // A stored old-tree operand enters the shared walker as its
+        // structural root.
+        // TODO(M5-delete): X — comparison operands are always roots.
         if operands
             .iter()
             .any(|operand| matches!(operand, MachineOperandView::Old(_)))
@@ -8757,7 +8766,7 @@ impl<'a> TermRewrite<'a> {
             let imported = operands.map(|operand| match operand {
                 MachineOperandView::Shared(root) => root.clone(),
                 MachineOperandView::Old(written) => {
-                    KernelTerm::written_machine_operand(format, written)
+                    KernelTermImport::default().machine(format, written)
                 }
             });
             if let Some(roots) = self.retained_comparison_rewrite_roots(
@@ -9375,8 +9384,8 @@ impl<'a> TermRewrite<'a> {
                 // Planner output: the public guard carrier still owns native
                 // operands. Checking below never constructs this output.
                 conditions.push(StoredConditionTerm::signed_add_overflows(
-                    left.structural_value().clone(),
-                    right.structural_value().clone(),
+                    left.structural_value(),
+                    right.structural_value(),
                 ));
             }
             let leaf = |value: &SharedMachineIntegerTerm| {
@@ -9388,7 +9397,7 @@ impl<'a> TermRewrite<'a> {
                 })
             };
             let known_false = if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-                let guard = StoredConditionTerm::signed_add_overflows(a, b);
+                let guard = StoredConditionTerm::signed_add_overflows(&a, &b);
                 guard.producer_view().constant() == Some(false)
                     || self.exact_guard_value(&guard) == Some(false)
             } else {
@@ -10122,13 +10131,21 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         read: &crate::kernel::WrittenMachineRead,
     ) -> Option<crate::kernel::WrittenMachineRead> {
-        // The existing replay engine owns read selection and its refusal
-        // rules. Its single native read leaf carries the same point and load.
-        let rewritten = self.bits(&read.clone().into_word());
+        // The read's address is rewritten and its cell reselected, as for a
+        // machine read. Only a selected cell names an algebraic read.
+        let (point, address, kind) = read.written_read_parts();
+        let observation = crate::kernel::eval::written_read_observation(read);
+        let rewritten = self.rewrite_read_parts(point, address, kind, Some(observation), None);
         if self.refusal_status().is_some() {
             return None;
         }
-        crate::kernel::WrittenMachineRead::from_word(rewritten).ok()
+        match rewritten {
+            None => Some(read.clone()),
+            Some(crate::kernel::eval::RewrittenScalarRead::Cell(cell, kind)) => {
+                Some(cell.written_read(kind))
+            }
+            Some(_) => None,
+        }
     }
 
     /// Rewrites a shared float literal or variable as `bits()` rewrites its
@@ -10293,8 +10310,23 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         operand: MachineOperandView<'_>,
     ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
-        use crate::kernel::eval::RewrittenScalarRead;
         let (memory, pointer, kind) = operand.written_read_parts()?;
+        let observation = crate::kernel::eval::scalar_read_observation(operand);
+        self.rewrite_read_parts(memory, pointer, kind, observation, Some(operand))
+    }
+
+    /// Rewrite the read of `kind` at `memory` and `pointer`. A stored value
+    /// replaces the read only for a machine `source` operand, whose decoding
+    /// it then takes.
+    fn rewrite_read_parts(
+        &mut self,
+        memory: &ProgramPoint,
+        pointer: &Address,
+        kind: LoadKind,
+        observation: Option<crate::kernel::eval::ScalarReadObservation>,
+        source: Option<MachineOperandView<'_>>,
+    ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
+        use crate::kernel::eval::RewrittenScalarRead;
         let exact = |point: &ProgramPoint, address: &Address, kind, bytes| {
             RewrittenScalarRead::Cell(
                 crate::kernel::eval::select_exact_scalar_cell(point, address, kind, bytes),
@@ -10318,7 +10350,6 @@ impl<'a> TermRewrite<'a> {
         // its new cell in the producer state. A projected version
         // only describes the original address.
         let use_origin = self.resolve_registered_loads;
-        let observation = crate::kernel::eval::scalar_read_observation(operand);
         let bytes = observation
             .as_ref()
             .map(|read| read.bytes)
@@ -10352,7 +10383,7 @@ impl<'a> TermRewrite<'a> {
                     .seen_memory()
                     .memory()
                     .known_retained_value(&rewritten)
-                    .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, operand))
+                    .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, source?))
             {
                 self.changed = true;
                 return Some(value);
@@ -10392,7 +10423,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(value) = memory
                 .memory()
                 .known_retained_value(&rewritten)
-                .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, operand))
+                .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, source?))
         {
             self.changed = true;
             return Some(value);
@@ -14378,8 +14409,8 @@ mod tests {
             ),
             MemoryRange::new(
                 base.address().clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(end),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
             ),
         ];
         for (index, range) in ranges.iter().enumerate() {
@@ -17386,7 +17417,7 @@ mod pointer_association_boundary_tests {
             &AddressOffset::raw_add(scaled(left), scaled(right)),
             &scaled(sum),
         );
-        let guard = StoredConditionTerm::signed_add_overflows(native, z);
+        let guard = StoredConditionTerm::signed_add_overflows(&native, &z);
         let present = HashMap::from([(guard.clone(), false)]);
         let opposite = HashMap::from([(guard, true)]);
         let absent = HashMap::new();

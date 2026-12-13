@@ -216,8 +216,8 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
             .clone()
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                 at(size),
-                0u32.into(),
-                limit.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&limit),
             )));
         let concrete = resources.unchecked_with_fact(ResourceFact::own_memory(
             crate::kernel::test_terms::int32_literal_range(at(size), 0, 4),
@@ -267,8 +267,8 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     owner.clone(),
-                    (i as u32 * 8).into(),
-                    (i as u32 * 8 + 4).into(),
+                    crate::kernel::MachineOperandView::Old(&(i as u32 * 8).into()),
+                    crate::kernel::MachineOperandView::Old(&(i as u32 * 8 + 4).into()),
                     1,
                 ),
             ));
@@ -325,8 +325,8 @@ fn owned_fragment_reservation_scales_with_fragments_not_ambient_memory() {
         let fact = |start: u32, end: u32| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
-                start.into(),
-                end.into(),
+                crate::kernel::MachineOperandView::Old(&start.into()),
+                crate::kernel::MachineOperandView::Old(&end.into()),
                 1,
             ))
         };
@@ -1397,8 +1397,8 @@ fn native_large_coordinate_insertion_uses_interval_neighbors() {
             let owned = |start, end| {
                 ResourceFact::own_memory(MemoryRange::new_wide(
                     base.clone(),
-                    OldMachineTerm::uint64_constant(start),
-                    OldMachineTerm::uint64_constant(end),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
                     width,
                 ))
             };
@@ -1472,8 +1472,12 @@ fn translated_owner_insertion_uses_interval_neighbors() {
                     ResourceFact::own_memory(if native {
                         MemoryRange::new_wide(
                             base,
-                            OldMachineTerm::uint64_constant(0),
-                            OldMachineTerm::uint64_constant(1),
+                            crate::kernel::MachineOperandView::Old(
+                                &OldMachineTerm::uint64_constant(0),
+                            ),
+                            crate::kernel::MachineOperandView::Old(
+                                &OldMachineTerm::uint64_constant(1),
+                            ),
                             4,
                         )
                     } else {
@@ -1540,8 +1544,12 @@ fn constant_neighbor_overlap_checks_do_not_walk_pointer_alias_pairs() {
                 ResourceFact::own_memory(if native {
                     MemoryRange::new_wide(
                         p.clone(),
-                        OldMachineTerm::uint64_constant(u64::from(start)),
-                        OldMachineTerm::uint64_constant(u64::from(start + 1)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(start),
+                        )),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(start + 1),
+                        )),
                         4,
                     )
                 } else {
@@ -1658,7 +1666,14 @@ fn ownership_alias_checks_do_not_filter_read_only_views() {
                     StoredConditionTerm::signed_less_than(index.clone(), 5u32.into()),
                     true,
                 );
-            let range = |base, start, end| MemoryRange::new_with_element_width(base, start, end, 4);
+            let range = |base, start, end| {
+                MemoryRange::new_with_element_width(
+                    base,
+                    crate::kernel::MachineOperandView::Old(&start),
+                    crate::kernel::MachineOperandView::Old(&end),
+                    4,
+                )
+            };
             let mut context = ResourceContext::new_with_equalities(&assumptions)
                 .unchecked_with_facts((0..size).map(|i| {
                     ResourceFact::view_memory(range(
@@ -1720,8 +1735,12 @@ fn exact_pointer_alias_ownership_checks_select_interval_neighbors() {
                 ResourceFact::own_memory(if native {
                     MemoryRange::new_wide(
                         base,
-                        OldMachineTerm::uint64_constant(u64::from(start)),
-                        OldMachineTerm::uint64_constant(u64::from(start + 1)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(start),
+                        )),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(start + 1),
+                        )),
                         4,
                     )
                 } else {
@@ -1780,8 +1799,8 @@ fn unrelated_origin_does_not_disable_owned_interval_neighbors() {
                 ResourceFact::own_memory(if native {
                     MemoryRange::new_wide(
                         base,
-                        OldMachineTerm::uint64_constant(0),
-                        OldMachineTerm::uint64_constant(1),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
                         4,
                     )
                 } else {
@@ -2079,8 +2098,8 @@ fn symbolic_same_block_ranges_emit_no_pairs_with_near_linear_work() {
             let context = ResourceContext::new().unchecked_with_facts((0..size).map(|index| {
                 ResourceFact::own_memory(MemoryRange::new(
                     base.clone(),
-                    endpoints[index].clone(),
-                    endpoints[index + 1].clone(),
+                    crate::kernel::MachineOperandView::Old(&endpoints[index].clone()),
+                    crate::kernel::MachineOperandView::Old(&endpoints[index + 1].clone()),
                 ))
             }));
             let (facts, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2750,8 +2769,8 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
             pieces.push(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
-                    OldMachineTerm::constant(12),
-                    OldMachineTerm::constant(16),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(12)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(16)),
                     1,
                 ),
             ));
@@ -2979,8 +2998,8 @@ fn returned_resource_prefix_consumes_only_selected_padded_field_fragments() {
             let owned = |base, start, end, width| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base,
-                    OldMachineTerm::constant(start),
-                    OldMachineTerm::constant(end),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
                     width,
                 ))
             };
@@ -3847,8 +3866,13 @@ fn memory_split_origin_ignores_incident_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(996_000));
         let i = OldMachineTerm::var(Variable(996_001));
-        let range =
-            |start: OldMachineTerm, end: OldMachineTerm| MemoryRange::new(base.clone(), start, end);
+        let range = |start: OldMachineTerm, end: OldMachineTerm| {
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+            )
+        };
         let slice = |start: u32, end: u32| {
             crate::kernel::test_terms::int32_literal_range(
                 base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
@@ -3940,15 +3964,19 @@ fn explicit_constant_fold_stops_at_a_gap_and_joins_mixed_width_pieces() {
                 let range = if native && width == 4 {
                     MemoryRange::new_wide(
                         value.address().clone(),
-                        OldMachineTerm::uint64_constant(u64::from(start)),
-                        OldMachineTerm::uint64_constant(u64::from(end)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(start),
+                        )),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                            u64::from(end),
+                        )),
                         width,
                     )
                 } else {
                     MemoryRange::new_with_element_width(
                         value.address().clone(),
-                        start.into(),
-                        end.into(),
+                        crate::kernel::MachineOperandView::Old(&start.into()),
+                        crate::kernel::MachineOperandView::Old(&end.into()),
                         width,
                     )
                 };
@@ -4052,8 +4080,8 @@ fn native_fold_rejection_ignores_fragments_beyond_a_gap() {
             let piece = |start, end| {
                 ResourceFact::own_memory(MemoryRange::new_wide(
                     value.address().clone(),
-                    OldMachineTerm::uint64_constant(start),
-                    OldMachineTerm::uint64_constant(end),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
                     4,
                 ))
             };
@@ -4252,8 +4280,8 @@ fn constant_query_range(p: Address, start: u64, end: u64, native: bool) -> Memor
     if native {
         MemoryRange::new_wide(
             p,
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
             4,
         )
     } else {
@@ -4276,7 +4304,14 @@ fn native_symbolic_partition_ignores_unrelated_fragments() {
                 StoredConditionTerm::uint64_less_than(n.clone(), c(32)),
                 true,
             );
-            let range = |lo, hi| MemoryRange::new_wide(p.clone(), lo, hi, 1);
+            let range = |lo, hi| {
+                MemoryRange::new_wide(
+                    p.clone(),
+                    crate::kernel::MachineOperandView::Old(&lo),
+                    crate::kernel::MachineOperandView::Old(&hi),
+                    1,
+                )
+            };
             let first = ResourceFact::own_memory(range(c(0), n.clone()));
             let start = if case == "gap" {
                 OldMachineTerm::uint64_add(n.clone(), c(1))
@@ -4387,8 +4422,8 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
             let piece = |start: u64, end: OldMachineTerm| {
                 ResourceFact::own_memory(MemoryRange::new_wide(
                     value.address().clone(),
-                    OldMachineTerm::uint64_constant(start),
-                    end,
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                    crate::kernel::MachineOperandView::Old(&end),
                     4,
                 ))
             };
@@ -4499,8 +4534,8 @@ fn symbolic_offset_fold_stops_at_first_gap() {
             let piece = |start: u64, end: u64| {
                 ResourceFact::own_memory(MemoryRange::new_wide(
                     value.address().clone(),
-                    shifted(start),
-                    shifted(end),
+                    crate::kernel::MachineOperandView::Old(&shifted(start)),
+                    crate::kernel::MachineOperandView::Old(&shifted(end)),
                     4,
                 ))
             };
@@ -4605,8 +4640,8 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
             let piece = |start: u32, end: u32| {
                 ResourceFact::own_memory(MemoryRange::new(
                     value.address().clone(),
-                    shifted(start),
-                    shifted(end),
+                    crate::kernel::MachineOperandView::Old(&shifted(start)),
+                    crate::kernel::MachineOperandView::Old(&shifted(end)),
                 ))
             };
             let mut facts = PureFactContext::new()
@@ -4713,8 +4748,14 @@ fn symbolic_consumption_scales_with_selected_pieces() {
         let own = |start: u32, end: u32| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 p.clone(),
-                OldMachineTerm::add(index.clone(), start.into()),
-                OldMachineTerm::add(index.clone(), end.into()),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    index.clone(),
+                    start.into(),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    index.clone(),
+                    end.into(),
+                )),
                 4,
             ))
         };
@@ -4769,8 +4810,8 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
             let piece = |start: u32, end: u32| {
                 ResourceFact::own_memory(MemoryRange::new(
                     base.clone(),
-                    shifted(start),
-                    shifted(end),
+                    crate::kernel::MachineOperandView::Old(&shifted(start)),
+                    crate::kernel::MachineOperandView::Old(&shifted(end)),
                 ))
             };
             let mut facts = PureFactContext::new()
@@ -4877,8 +4918,14 @@ fn symbolic_ownership_query_scales_with_selected_pieces() {
         let own = |start: u32, end: u32| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 p.clone(),
-                OldMachineTerm::add(index.clone(), start.into()),
-                OldMachineTerm::add(index.clone(), end.into()),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    index.clone(),
+                    start.into(),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    index.clone(),
+                    end.into(),
+                )),
                 4,
             ))
         };

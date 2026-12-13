@@ -1008,8 +1008,8 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
                 .assume_condition_field(equality.clone(), true);
             let query = MemoryRange::new_with_element_width(
                 q.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 width,
             );
             let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1134,8 +1134,8 @@ fn mixed_width_view_backing_joins_only_its_own_pieces() {
     let piece = |start: u32, end: u32, width: u32| {
         ResourceFact::own_memory(crate::kernel::MemoryRange::new_with_element_width(
             Address::new("buffer".into(), AddressOffset::constant(0)),
-            crate::kernel::OldMachineTerm::constant(start),
-            crate::kernel::OldMachineTerm::constant(end),
+            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::constant(start)),
+            crate::kernel::MachineOperandView::Old(&crate::kernel::OldMachineTerm::constant(end)),
             width,
         ))
     };
@@ -1440,7 +1440,12 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                 } else {
                     OldMachineTerm::constant(1)
                 };
-                let range = MemoryRange::new_with_element_width(base, 0u32.into(), end, 4);
+                let range = MemoryRange::new_with_element_width(
+                    base,
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&end),
+                    4,
+                );
                 for repeat in 0..3 {
                     let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                         ledger.permits_memory_access_with_assumptions(&range, &facts)

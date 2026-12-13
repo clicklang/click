@@ -1021,7 +1021,9 @@ pub(crate) fn instantiate_universal(
                 .ok_or(ForallInstantiationError::ArgumentSort)?;
             Ok(
                 crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-                    body, **var, word,
+                    body,
+                    **var,
+                    &crate::kernel::proof::term_rewrite::machine_replacement_root(word),
                 ),
             )
         }
@@ -2247,18 +2249,20 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
             let left = substitute_int32_variable_in_proposition(
                 left_body,
                 *left_var,
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    OldMachineTerm::var(fresh),
-                ),
+                crate::kernel::StoredMachineTerm::from_root(KernelTerm::variable(
+                    KernelType::Program(ProgramType::Int32),
+                    fresh,
+                ))
+                .expect("an int32 variable"),
             );
             let right = substitute_int32_variable_in_proposition(
                 right_body,
                 *right_var,
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    OldMachineTerm::var(fresh),
-                ),
+                crate::kernel::StoredMachineTerm::from_root(KernelTerm::variable(
+                    KernelType::Program(ProgramType::Int32),
+                    fresh,
+                ))
+                .expect("an int32 variable"),
             );
             substituted_body_retained_order_equivalent(&left, &right)
         }
@@ -2993,8 +2997,8 @@ mod tests {
         let range = |pointer, bytes: u32| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 pointer,
-                0u32.into(),
-                bytes.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
                 1,
             ))
         };
@@ -3032,8 +3036,8 @@ mod tests {
         };
         **right = Resource::Memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(96_142)),
-            0u32.into(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
             1,
         ));
         let branch = branch.with_fact(short.clone());
@@ -4793,12 +4797,17 @@ mod range_width_state_tests {
     fn separation_state_transport_keeps_element_widths() {
         let base = Address::symbolic(Variable(985_800));
         let range = |width| {
-            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), width)
+            MemoryRange::new_with_element_width(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                width,
+            )
         };
         let right = MemoryRange::new_with_element_width(
             base.offset_by_bytes(2),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             1,
         );
         let separation = |width| Proposition::ResourceSeparate {

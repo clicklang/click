@@ -34,6 +34,29 @@ impl RetainedBool {
         Self::from_root(root)
     }
 
+    /// The Boolean word whose root is `root` exactly as given: a byte-sized
+    /// machine root (an unselected read refused), a Boolean cast, or a
+    /// Boolean match. Unlike [`Self::from_rewritten_root`], a literal keeps
+    /// its bits, so two distinct canonical roots stay distinct.
+    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+        let admitted = match root.node() {
+            KernelTermNode::BoolCast { .. } => true,
+            KernelTermNode::Match(_) if root.ty() == &KernelType::Program(ProgramType::Bool) => {
+                true
+            }
+            KernelTermNode::MemoryLoad { .. } => {
+                root.ty() == &KernelType::Program(MachineIntegerType::UInt8.program_type())
+                    && root.selected_read_load().is_some()
+            }
+            _ => root.ty() == &KernelType::Program(MachineIntegerType::UInt8.program_type()),
+        };
+        admitted.then(|| Self::from_root(root.clone()))
+    }
+
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
+        &self.root
+    }
+
     /// A Boolean carrier of `root` exactly as given, malformed or not, for
     /// tests of how evaluation treats carriers it did not build.
     #[cfg(test)]

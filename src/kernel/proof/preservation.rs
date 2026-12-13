@@ -50,8 +50,8 @@ pub(crate) fn observation_resource(
     };
     Some(Resource::Memory(MemoryRange::new_with_element_width(
         address,
-        0u32.into(),
-        1u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
         width,
     )))
 }
@@ -288,8 +288,12 @@ fn contains_observation(
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let cell =
-        MemoryRange::new_with_element_width(address.clone(), 0u32.into(), 1u32.into(), bytes);
+    let cell = MemoryRange::new_with_element_width(
+        address.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
+        bytes,
+    );
     let containment = Proposition::ResourceContains {
         parent: Box::new(Resource::Memory(range.clone())),
         child: Box::new(Resource::Memory(cell)),
@@ -716,7 +720,11 @@ mod tests {
             .with_local("selected", int32(5))
             .with_memory(SymbolicMemory::new().with_block("local:selected", 4));
         let local = state.locals().slot("selected").unwrap().clone();
-        let range = MemoryRange::new(local.clone(), 0u32.into(), 4u32.into());
+        let range = MemoryRange::new(
+            local.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        );
         let footprint = crate::kernel::RegionFootprint::statement_transition(
             "return".into(),
             &crate::kernel::program_return(ProgramExpression::value(int32(0))),
@@ -793,8 +801,8 @@ mod tests {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 pointer.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 ty.byte_width(),
             ))),
         };
@@ -838,8 +846,8 @@ mod tests {
         ] {
             let range = MemoryRange::new_with_element_width(
                 Address::symbolic(Variable(8_499_100)),
-                OldMachineTerm::constant(start as u32),
-                OldMachineTerm::constant(end as u32),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start as u32)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end as u32)),
                 width,
             );
             assert_eq!(
@@ -1174,8 +1182,8 @@ mod tests {
         let resource = |p, bytes| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 p,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 bytes,
             )))
         };
@@ -1538,8 +1546,8 @@ mod tests {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 slot,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 bytes,
             ))),
         };
@@ -1586,8 +1594,8 @@ mod tests {
             let (address, _) = range.byte_footprint();
             **right = Resource::Memory(MemoryRange::new_with_element_width(
                 address,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 1,
             ));
             assert!(partial.apply(|fact| fact == &partial.separation).is_err());
@@ -1599,8 +1607,8 @@ mod tests {
                 if corruption == 0 {
                     **right = Resource::Memory(MemoryRange::new_with_element_width(
                         Address::symbolic(Variable(8_310_099)),
-                        0u32.into(),
-                        1u32.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
                         C_POINTER_BYTE_WIDTH,
                     ));
                 } else {

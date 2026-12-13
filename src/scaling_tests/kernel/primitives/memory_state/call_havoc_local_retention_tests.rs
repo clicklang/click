@@ -7,7 +7,12 @@ use super::*;
 #[test]
 fn local_initialization_havoc_checks_scale_with_changed_cells() {
     let target = Address::new("local:target".into(), AddressOffset::constant(0));
-    let range = MemoryRange::new_with_element_width(target.clone(), 0u32.into(), 4u32.into(), 1);
+    let range = MemoryRange::new_with_element_width(
+        target.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        1,
+    );
     let facts = PureFactContext::new();
     let mut samples = Vec::new();
     for count in [16, 64, 256, 1024] {
@@ -63,7 +68,12 @@ fn one_byte_call_havoc_ignores_disjoint_cells_in_its_block() {
         let at = |offset| Address::new("local:byte-havoc".into(), AddressOffset::constant(offset));
         // The call writes byte 33. The cached word at byte 32 overlaps even
         // though its starting address lies before the write range.
-        let range = MemoryRange::new_with_element_width(at(4), 29u32.into(), 30u32.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            at(4),
+            crate::kernel::MachineOperandView::Old(&29u32.into()),
+            crate::kernel::MachineOperandView::Old(&30u32.into()),
+            1,
+        );
         let ranges = std::slice::from_ref(&range);
         let value = crate::kernel::test_terms::int32_literal_value(7);
         let mut samples = Vec::new();
@@ -130,8 +140,8 @@ fn exact_call_havoc_ignores_disjoint_run_slots_and_holes() {
         // the word starting at byte 8.
         let ranges = [MemoryRange::new_with_element_width(
             at(4),
-            1u32.into(),
-            (1 + bytes).into(),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            crate::kernel::MachineOperandView::Old(&(1 + bytes).into()),
             1,
         )];
         let samples = [16, 64, 256, 1024].map(|count| {
