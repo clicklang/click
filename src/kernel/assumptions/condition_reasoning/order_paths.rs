@@ -607,9 +607,7 @@ impl PureFactContext {
                 if self.uint64_values_known_equal(left, right) {
                     return Some(true);
                 }
-                if let Some(pointer_condition) =
-                    StoredConditionTerm::address_equality_as_pointer_equality(left, right)
-                {
+                if let Some(pointer_condition) = address_equality_as_pointer_equality(operands) {
                     return self.decide_boolean_operand(pointer_condition.producer_view());
                 }
                 if let Some((pointer, alignment)) =
@@ -2085,8 +2083,8 @@ impl PureFactContext {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let decided = if let (Some(left), Some(right)) = (left.read_source(), right.read_source()) {
-            self.decide_pointer_word_equality_citing(&left, &right, used)
+        let decided = if left.read_source().is_some() && right.read_source().is_some() {
+            self.decide_pointer_word_equality_citing(left, right, used)
         } else {
             self.decide_uint64_equality_extras_views(left, right, used)
         }?;
@@ -2096,21 +2094,17 @@ impl PureFactContext {
     /// The complete pointer-word decision for a 64-bit equality, citing the
     /// exact facts used: the address rule, the alignment rule, and the tag
     /// extras, in that order.
-    // TODO(M5-delete): callers in eval::pointer_tags and assumptions.rs pass
-    // native read sources.
     pub(in crate::kernel) fn decide_pointer_word_equality_citing(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         used: &mut crate::kernel::eval::pointer_tags::UsedFacts,
     ) -> Option<bool> {
-        if let Some(pointer_condition) =
-            StoredConditionTerm::address_equality_as_pointer_equality(left, right)
-        {
+        if let Some(pointer_condition) = address_equality_as_pointer_equality([left, right]) {
             return self.decide_citing(&pointer_condition, used);
         }
         if let Some((pointer, alignment)) =
-            crate::kernel::primitives::word64_alignment([left, right].map(MachineOperandView::Old))
+            crate::kernel::primitives::word64_alignment([left, right])
         {
             let (aligned, premise) =
                 self.pointer_alignment_certificate_decision(pointer, alignment)?;
@@ -2119,11 +2113,7 @@ impl PureFactContext {
             }
             return Some(aligned);
         }
-        self.decide_uint64_equality_extras_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-            used,
-        )
+        self.decide_uint64_equality_extras_views(left, right, used)
     }
 
     pub(in crate::kernel) fn decide_uint64_equality_extras_views(
@@ -2392,6 +2382,32 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
     }
 }
 
+/// Numeric address words compare as their pointers; a numeric address
+/// compares with the literal zero as its pointer with null.
+pub(super) fn address_equality_as_pointer_equality(
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> Option<StoredConditionTerm> {
+    match (left.integer_address(), right.integer_address()) {
+        (Some(left), Some(right)) => Some(StoredConditionTerm::shared_address_equal([
+            left.clone(),
+            right.clone(),
+        ])),
+        (Some(pointer), None) if right.uint64_constant() == Some(0) => {
+            Some(StoredConditionTerm::shared_address_equal([
+                pointer.clone(),
+                Address::null().shared().clone(),
+            ]))
+        }
+        (None, Some(pointer)) if left.uint64_constant() == Some(0) => {
+            Some(StoredConditionTerm::shared_address_equal([
+                pointer.clone(),
+                Address::null().shared().clone(),
+            ]))
+        }
+        _ => None,
+    }
+}
+
 /// Native admission retains native terms; shared decision queries below use
 /// the same root-selection rule without exporting their operand DAG.
 // TODO(M5-delete): native order admission in assumptions.rs.
@@ -2405,6 +2421,52 @@ pub(in crate::kernel) fn signed_uint32_term(term: OldMachineTerm) -> OldMachineT
             unreachable!("a native cast has a native operand")
         }
     }
+}
+
+/// The typed signed reading of a `uint32` operand: the source of an existing
+/// `int32 -> uint32` conversion, or an explicit conversion of the operand.
+pub(in crate::kernel) fn signed_uint32_operand(
+    term: MachineOperandView<'_>,
+) -> crate::kernel::SharedMachineIntegerTerm {
+    match signed_uint32_reading(term) {
+        SignedUint32Reading::Existing(source) => source.retain(MachineIntegerType::Int32),
+        SignedUint32Reading::Convert(source) => source
+            .retain(MachineIntegerType::UInt32)
+            .checking_cast_operand(MachineIntegerType::Int32),
+    }
+}
+
+/// [`unsigned_upper_bound_below_sign_bit`] over operand views.
+pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit_views<'a>(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'a>; 2],
+    value: bool,
+) -> Option<(MachineOperandView<'a>, u32, bool)> {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    let constant = |operand: MachineOperandView<'_>| match format {
+        MachineIntegerType::UInt32 => operand.word32_constant().map(u64::from),
+        MachineIntegerType::UInt64 => operand.uint64_constant(),
+        _ => None,
+    };
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
+        return None;
+    }
+    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        _ => return None,
+    };
+    if constant(left).is_some() {
+        return None;
+    }
+    let bound = constant(right)?;
+    let bound = if strict { bound.checked_sub(1)? } else { bound };
+    (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
 }
 
 /// The operand, inclusive bound, and source strictness of a `uint32` upper
@@ -2492,12 +2554,7 @@ impl PureFactContext {
         if bound > i32::MAX as u32 {
             return None;
         }
-        let signed = match signed_uint32_reading(term) {
-            SignedUint32Reading::Existing(source) => source.retain(MachineIntegerType::Int32),
-            SignedUint32Reading::Convert(source) => source
-                .retain(MachineIntegerType::UInt32)
-                .checking_cast_operand(MachineIntegerType::Int32),
-        };
+        let signed = signed_uint32_operand(term);
         let term = signed.operand_view();
         let (zero, maximum) = (int32_word(0), int32_word(bound as i32));
         let nonnegative = self.decide_written_operand_comparison(
@@ -3355,48 +3412,63 @@ impl PureFactContext {
 mod slice_index_tests {
     use super::*;
 
+    /// The low word `(uint32 from 64)(wide)`, plus `offset` when it is nonzero, at
+    /// int32 with the low-word cast spelling.
+    fn low_word_index(format: MachineIntegerType, wide: KernelTerm, offset: i32) -> KernelTerm {
+        use crate::kernel::test_terms::{int32_add, int32_literal, machine_cast_spelled};
+        let low = machine_cast_spelled(
+            MachineCastSpelling::UInt32From64,
+            format,
+            MachineIntegerType::Int32,
+            wide,
+        );
+        if offset == 0 {
+            low
+        } else {
+            int32_add(low, int32_literal(offset as u32))
+        }
+    }
+
+    fn int32_less_than_literal(operand: KernelTerm, limit: i32) -> StoredConditionTerm {
+        crate::kernel::IntegerComparisonOperator::LessThan.condition(
+            IntegerTerm::Machine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    operand,
+                )
+                .unwrap(),
+            ),
+            IntegerTerm::constant(limit.into()),
+        )
+    }
+
     #[test]
     fn low_word_index_transport_keeps_the_literal_addend_restriction() {
-        use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
+        use crate::kernel::KernelTermExport;
+        use crate::kernel::test_terms::{
+            conditions, int32_add, int32_literal, machine_binary, uint64_literal, uint64_var,
+        };
         let _session = crate::kernel::VerificationSession::enter();
-        let n = OldMachineTerm::var(Variable(998191));
-        let wide = OldMachineTerm::uint64_add(n.clone(), OldMachineTerm::uint64_constant(2));
+        let n = uint64_var(Variable(998191));
+        let wide = machine_binary(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Add,
+            n.clone(),
+            uint64_literal(2),
+        );
         let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::uint64_less_equal(wide, OldMachineTerm::uint64_constant(20)),
+            conditions::uint64_less_equal(wide, uint64_literal(20)),
             true,
         );
-        let add = |a, b| {
-            OldMachineTerm::written_binary(
-                MachineIntegerType::Int32,
-                crate::kernel::MachineBinaryOp::Add,
-                a,
-                b,
-            )
-        };
-        let low = add(
-            OldMachineTerm::legacy_cast(MachineCastSpelling::UInt32From64, Box::new(n)),
-            add(OldMachineTerm::constant(1), OldMachineTerm::constant(1)),
+        // `low(n) + (1 + 1)` is not the literal-addend shape `low(n + 2)`.
+        let low = int32_add(
+            low_word_index(MachineIntegerType::UInt64, n, 0),
+            int32_add(int32_literal(1), int32_literal(1)),
         );
-        let native =
-            StoredConditionTerm::signed_less_than(low.clone(), OldMachineTerm::constant(22));
-        assert_eq!(
-            context.decide_small_uint64_index_order(native.producer_view()),
-            None
-        );
-        let operand = SharedMachineIntegerTerm::from_shared(
-            MachineIntegerType::Int32,
-            crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(MachineIntegerType::Int32, &low)
-                .unwrap(),
-        )
-        .unwrap();
-        let shared = crate::kernel::IntegerComparisonOperator::LessThan.condition(
-            IntegerTerm::Machine(operand),
-            IntegerTerm::constant(22.into()),
-        );
+        let query = int32_less_than_literal(low, 22);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            context.decide_small_uint64_index_order(shared.producer_view()),
+            context.decide_small_uint64_index_order(query.producer_view()),
             None
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -3404,29 +3476,22 @@ mod slice_index_tests {
 
     #[test]
     fn shared_low_word_index_order_keeps_range_guards_without_export() {
-        use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
+        use crate::kernel::KernelTermExport;
+        use crate::kernel::test_terms::{
+            conditions, machine_binary, machine_literal, machine_variable,
+        };
         for format in [MachineIntegerType::UInt64, MachineIntegerType::Int64] {
             for bounded in [false, true] {
                 for offset in [0, 1] {
                     for limit in [19, 22] {
                         let _session = crate::kernel::VerificationSession::enter();
-                        let constant = |value| {
-                            if format == MachineIntegerType::UInt64 {
-                                OldMachineTerm::uint64_constant(value as u64)
-                            } else {
-                                OldMachineTerm::int64_constant(value)
-                            }
-                        };
+                        let constant = |value: i64| machine_literal(format, value as u64 as u128);
                         let add = |a, b| {
-                            if format == MachineIntegerType::UInt64 {
-                                OldMachineTerm::uint64_add(a, b)
-                            } else {
-                                OldMachineTerm::int64_add(a, b)
-                            }
+                            machine_binary(format, crate::kernel::MachineBinaryOp::Add, a, b)
                         };
                         let n = add(
-                            OldMachineTerm::var(Variable(998181)),
-                            OldMachineTerm::var(Variable(998182)),
+                            machine_variable(format, Variable(998181)),
+                            machine_variable(format, Variable(998182)),
                         );
                         let wide = if offset == 0 {
                             n.clone()
@@ -3434,72 +3499,38 @@ mod slice_index_tests {
                             add(n.clone(), constant(offset as i64))
                         };
                         let context = if bounded {
+                            // `wide == 20`, as the two orders.
                             PureFactContext::new()
                                 .assume_condition_field(
-                                    StoredConditionTerm::machine_compare(
+                                    conditions::compare(
                                         format,
                                         CompareRelation::LessEqual,
-                                        [
-                                            crate::kernel::MachineOperandView::Old(&wide),
-                                            crate::kernel::MachineOperandView::Old(&constant(20)),
-                                        ],
+                                        &wide,
+                                        &constant(20),
                                     ),
                                     true,
                                 )
                                 .assume_condition_field(
-                                    StoredConditionTerm::machine_compare(
+                                    conditions::compare(
                                         format,
                                         CompareRelation::LessEqual,
-                                        [
-                                            crate::kernel::MachineOperandView::Old(&constant(20)),
-                                            crate::kernel::MachineOperandView::Old(&wide),
-                                        ],
+                                        &constant(20),
+                                        &wide,
                                     ),
                                     true,
                                 )
                         } else {
                             PureFactContext::new()
                         };
-                        let low = OldMachineTerm::legacy_cast(
-                            MachineCastSpelling::UInt32From64,
-                            Box::new(n),
-                        );
-                        let low = if offset == 0 {
-                            low
-                        } else {
-                            OldMachineTerm::add(low, OldMachineTerm::constant(offset))
-                        };
-                        let native = StoredConditionTerm::signed_less_than(
-                            low.clone(),
-                            OldMachineTerm::constant(limit),
-                        );
-                        let expected =
-                            context.decide_small_uint64_index_order(native.producer_view());
+                        let query =
+                            int32_less_than_literal(low_word_index(format, n, offset), limit);
+                        let exports = KernelTermExport::machine_export_count();
                         assert_eq!(
-                            expected,
+                            context.decide_small_uint64_index_order(query.producer_view()),
                             bounded.then_some(limit == 22),
                             "{format:?}, offset={offset}, limit={limit}"
                         );
-                        let operand = SharedMachineIntegerTerm::from_shared(
-                            MachineIntegerType::Int32,
-                            crate::kernel::KernelTermImport::default()
-                                .machine_arithmetic(MachineIntegerType::Int32, &low)
-                                .unwrap(),
-                        )
-                        .unwrap();
-                        let shared = crate::kernel::IntegerComparisonOperator::LessThan.condition(
-                            IntegerTerm::Machine(operand.clone()),
-                            IntegerTerm::constant(limit.into()),
-                        );
-                        let exports = KernelTermExport::machine_export_count();
-                        // Native source admission may already retain this exact written operand.
-                        let boxed_before = operand.has_boxed_operand();
-                        assert_eq!(
-                            context.decide_small_uint64_index_order(shared.producer_view()),
-                            expected
-                        );
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
-                        assert_eq!(operand.has_boxed_operand(), boxed_before);
                     }
                 }
             }
@@ -4730,6 +4761,75 @@ mod shared_byte_rebuild_tests {
 #[cfg(test)]
 mod unsigned_signed_range_tests {
     use super::*;
+
+    #[test]
+    fn unsigned_upper_bound_views_read_typed_roots() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable, uint64_literal, view};
+        use CompareRelation::{GreaterThan, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt32, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let x32 = machine_variable(UInt32, Variable(730_100));
+        let x64 = machine_variable(UInt64, Variable(730_101));
+        let c32 = |bits| machine_literal(UInt32, bits);
+        // (format, relation, bounded term, literal bound, value) -> expected.
+        let cases = [
+            (UInt32, LessThan, &x32, c32(256), true, Some((255, true))),
+            (UInt32, LessEqual, &x32, c32(256), true, Some((256, false))),
+            (
+                UInt32,
+                GreaterThan,
+                &x32,
+                c32(256),
+                false,
+                Some((256, false)),
+            ),
+            (UInt32, LessEqual, &x32, c32(1 << 31), true, None),
+            (
+                UInt32,
+                LessThan,
+                &x32,
+                c32(1 << 31),
+                true,
+                Some((i32::MAX as u32, true)),
+            ),
+            (UInt32, LessThan, &x32, c32(0), true, None),
+            (
+                UInt64,
+                LessThan,
+                &x64,
+                uint64_literal(16),
+                true,
+                Some((15, true)),
+            ),
+            (Int32, LessThan, &x32, c32(16), true, None),
+        ];
+        for (format, relation, term, bound, value, expected) in cases {
+            let found = unsigned_upper_bound_below_sign_bit_views(
+                format,
+                relation,
+                [view(term), view(&bound)],
+                value,
+            );
+            assert_eq!(
+                found.map(|(_, bound, strict)| (bound, strict)),
+                expected,
+                "{format:?} {relation:?} {value}"
+            );
+            if let Some((MachineOperandView::Shared(operand), ..)) = found {
+                assert!(std::ptr::eq(operand, term));
+            }
+        }
+        // A literal on the bounded side is not a range on a term.
+        assert!(
+            unsigned_upper_bound_below_sign_bit_views(
+                UInt32,
+                LessThan,
+                [view(&c32(3)), view(&c32(16))],
+                true,
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn unsigned_small_bound_decision_uses_the_typed_signed_reading() {

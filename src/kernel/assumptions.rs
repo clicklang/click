@@ -8181,7 +8181,11 @@ impl PureFactContext {
             return None;
         }
         let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
-        self.decide_pointer_word_equality_citing(left, right, &mut used)
+        self.decide_pointer_word_equality_citing(
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+            &mut used,
+        )
     }
 
     pub(in crate::kernel) fn fast_overflow_decision(
