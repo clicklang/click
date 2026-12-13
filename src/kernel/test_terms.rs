@@ -628,3 +628,9 @@ pub(crate) fn old_root(
 ) -> KernelTerm {
     KernelTerm::retained_machine_operand(format, crate::kernel::MachineOperandView::Old(word))
 }
+
+impl Int32Operand for StoredMachineTerm {
+    fn into_int32_root(self) -> KernelTerm {
+        self.producer_root().expect("a rooted int32 operand")
+    }
+}
