@@ -3,6 +3,7 @@
 //! 8-bit sign cast when they read the same byte (R-mem).
 
 use super::*;
+use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 fn byte(offset: i64) -> Address {
@@ -12,27 +13,29 @@ fn byte(offset: i64) -> Address {
     )
 }
 
-fn read(offset: i64, kind: LoadKind) -> OldMachineTerm {
+fn read(offset: i64, kind: LoadKind) -> KernelTerm {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    OldMachineTerm::memory_read(memory, byte(offset), kind)
+    let format = kind.written_integer_format().expect("an integer load kind");
+    old_root(
+        format,
+        &OldMachineTerm::memory_read(memory, byte(offset), kind),
+    )
 }
 
-fn constant(format: MachineIntegerType, value: i64) -> OldMachineTerm {
-    OldMachineTerm::narrow_constant(format, value as u128)
+fn constant(format: MachineIntegerType, value: i64) -> KernelTerm {
+    let bits = format.format().bits();
+    machine_literal(format, value as u128 & ((1u128 << bits) - 1))
 }
 
 fn equal(
     format: MachineIntegerType,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
 ) -> crate::kernel::StoredConditionTerm {
     crate::kernel::StoredConditionTerm::machine_compare(
         format,
         CompareRelation::Equal,
-        [
-            crate::kernel::MachineOperandView::Old(&left),
-            crate::kernel::MachineOperandView::Old(&right),
-        ],
+        [view(&left), view(&right)],
     )
 }
 
@@ -66,8 +69,8 @@ fn a_signed_byte_read_is_its_own_load() {
     assert!(crate::kernel::eval::load_variable_for_term(&signed).is_some());
     // The native sign cast still folds a constant: the byte 0xC8 is -56.
     assert_eq!(
-        OldMachineTerm::signed_byte(constant(MachineIntegerType::UInt8, 0xC8)),
-        constant(MachineIntegerType::Int8, -56)
+        OldMachineTerm::signed_byte(old_word(&constant(MachineIntegerType::UInt8, 0xC8))),
+        old_word(&constant(MachineIntegerType::Int8, -56))
     );
 }
 
@@ -179,8 +182,11 @@ fn reads_of_different_bytes_are_not_related() {
 fn a_native_sign_cast_constant_decides_its_operand() {
     use MachineIntegerType::{Int8, UInt8};
     let _session = crate::kernel::VerificationSession::enter();
-    let operand = OldMachineTerm::var(Variable(612_201));
-    let signed = OldMachineTerm::signed_byte(operand.clone());
+    let operand = int32_var(Variable(612_201));
+    let signed = old_root(
+        Int8,
+        &OldMachineTerm::signed_byte(old_word(&operand.clone())),
+    );
     for (signed_value, unsigned_value) in BYTE_PAIRS {
         let context = PureFactContext::new().assume_condition_field(
             equal(Int8, signed.clone(), constant(Int8, signed_value)),
