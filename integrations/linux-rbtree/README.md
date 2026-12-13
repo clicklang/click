@@ -160,7 +160,9 @@ function bodies.
   `____rb_erase_color` and `__rb_erase_color` after a black leaf is
   removed from a three-node all-black tree. On either side, the sibling
   turns red and the root stays black. The caches remain two and one.
-  This case needs no rotation.
+  With a red parent and a black leaf sibling, the same repair functions
+  turn the parent black and the sibling red, preserving both counts and
+  the root link. Neither case needs a rotation.
 - The [black-leaf wrapper](rbtree_size_erase_black.click.in) checks
   `rb_erase_augmented` through both propagation and repair for this case.
   The [intermediate tree proof](rbtree_size_erase_bridge.click.in) uses
