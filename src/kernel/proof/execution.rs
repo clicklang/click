@@ -4963,44 +4963,8 @@ impl CheckedExecutionBranch {
         ) {
             return Err("the branch arms do not exhaust the checked condition split");
         }
-        let parent_trace = &parent.execution_evidence[0];
-        let full_source = prepend_checked_evidence_statement(
-            split.branch_statement.clone(),
-            split.continuation.clone(),
-        );
-        let mut checked_arms = Vec::with_capacity(2);
-        for (index, arm) in arms.iter().enumerate() {
-            let events = arm.execution_evidence[0]
-                .suffix_since(parent_trace)
-                .ok_or("a branch arm trace does not descend from the parent trace")?;
-            // Even an empty source arm has this condition event. Its exact
-            // theorem also fixes the arm's polarity through the checked split.
-            if !matches!(
-                events.first(),
-                Some(CheckedExecutionEvent::Condition(theorem)) if theorem == arm_theorems[index]
-            ) {
-                return Err("a branch arm does not begin with its checked condition theorem");
-            }
-            let progress =
-                check_evidence_events(&events, split.state.clone(), Some(full_source.clone()))
-                    .ok_or("a branch arm theorem trace does not follow its exact C source")?;
-            if progress.completed.is_some() || progress.remaining != split.continuation {
-                return Err("a branch arm theorem trace does not reach the shared continuation");
-            }
-            if !progress
-                .state
-                .eq_with_memories_from(arm.reached_state(), split.state.memory())
-            {
-                return Err("a branch arm theorem trace does not reach its recorded state");
-            }
-            checked_arms.push(CheckedExecutionBranchArm {
-                facts: arm_facts[index].clone(),
-                events,
-            });
-        }
-        let [then_arm, else_arm] = checked_arms
-            .try_into()
-            .map_err(|_| "the checked branch does not have exactly two arms")?;
+        let [then_arm, else_arm] =
+            parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
         // A structural join retains the same checked statement-effect records
         // as an interface join, including a call's complete-pointer refinements.
         let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
@@ -5085,44 +5049,8 @@ impl CheckedExecutionBranch {
             old_reference,
         )?;
         let joined_state = &constructed_state;
-        let parent_trace = &parent.execution_evidence[0];
-        let full_source = prepend_checked_evidence_statement(
-            split.branch_statement.clone(),
-            split.continuation.clone(),
-        );
-        let mut checked_arms = Vec::with_capacity(2);
-        for (index, arm) in arms.iter().enumerate() {
-            let events = arm.execution_evidence[0]
-                .suffix_since(parent_trace)
-                .ok_or("an interface arm trace does not descend from the parent trace")?;
-            if !matches!(
-                events.first(),
-                Some(CheckedExecutionEvent::Condition(theorem)) if theorem == arm_theorems[index]
-            ) {
-                return Err("an interface arm does not begin with its checked condition theorem");
-            }
-            let progress =
-                check_evidence_events(&events, split.state.clone(), Some(full_source.clone()))
-                    .ok_or("an interface arm trace does not follow its exact C source")?;
-            if progress.completed.is_some() || progress.remaining != split.continuation {
-                return Err("an interface arm trace does not reach the shared continuation");
-            }
-            if !crate::kernel::api::execution_evidence_states_match(
-                function,
-                &progress.state,
-                arm.reached_state(),
-                arm_facts[index].assumptions(),
-            ) {
-                return Err("an interface arm trace does not reach its recorded state");
-            }
-            checked_arms.push(CheckedExecutionBranchArm {
-                facts: arm_facts[index].clone(),
-                events,
-            });
-        }
-        let [then_arm, else_arm] = checked_arms
-            .try_into()
-            .map_err(|_| "the checked interface branch does not have exactly two arms")?;
+        let [then_arm, else_arm] =
+            parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
         let conditional_heap_frees = conditional_heap_frees(
             &split.state,
             [arms[0].reached_state(), arms[1].reached_state()],
@@ -5180,14 +5108,6 @@ impl CheckedExecutionBranch {
 
     pub(crate) fn joined_state(&self) -> &ExecutionState {
         &self.joined_state
-    }
-
-    pub(crate) fn start_statement(&self) -> &ProgramStatement {
-        &self.split.branch_statement
-    }
-
-    pub(crate) fn continuation(&self) -> &Option<ProgramStatement> {
-        &self.split.continuation
     }
 
     pub(crate) fn start_state(&self) -> &ExecutionState {
@@ -6320,17 +6240,17 @@ pub(crate) struct ExecutionProofCore {
     /// from the function entry bound from `state`. Once set, the checks
     /// read this and never `state`: the chain is validated from the
     /// theorems alone.
-    pub(crate) evidence_state: Option<ExecutionState>,
+    pub(in crate::kernel) evidence_state: Option<ExecutionState>,
     /// The open trace has completed with a returning or diverging theorem
     /// or an outcome fork; only post-execution case arms may follow.
-    pub(crate) evidence_completed: bool,
+    pub(in crate::kernel) evidence_completed: bool,
     /// The source the retained evidence has yet to consume, advanced with
     /// each recorded theorem or join: a statement's tail, a condition's
     /// selected arm (or loop body followed by the loop head) before the
     /// tail. Meaningful once `evidence_state` is set; `None` then means
     /// the source is exhausted. Checks read this and never the driver's
     /// frontier once it is set.
-    pub(crate) evidence_source: Option<Arc<ProgramStatement>>,
+    pub(in crate::kernel) evidence_source: Option<Arc<ProgramStatement>>,
     /// Entered `try` bodies the evidence chain is descending into, innermost
     /// last. Pushed when an interior theorem is accepted against a `Try`
     /// head, popped when the body completes normally (offered matches the
@@ -6338,14 +6258,14 @@ pub(crate) struct ExecutionProofCore {
     /// produces `TryCatchInt32`, so C evidence never carries one of these.
     /// Each entry is derived solely from validated theorems and expected
     /// source, never from driver-provided pushes.
-    pub(crate) evidence_try_stack: Vec<EvidenceTryFrame>,
+    pub(in crate::kernel) evidence_try_stack: Vec<EvidenceTryFrame>,
     pub(crate) frontier: ExecutionFrontier,
     pub(crate) effect_facts: ExecutionFacts,
     /// One append-only evidence trace per operational outcome represented by
     /// this frontier. Ordinary in-flight execution has one trace; a single C
     /// operation with several return outcomes can complete several traces at
     /// once. Forked proofs share every unchanged trace prefix.
-    pub(crate) execution_evidence: super::PersistentVector<ExecutionEvidence>,
+    pub(in crate::kernel) execution_evidence: super::PersistentVector<ExecutionEvidence>,
     prepared_tactic_application: Option<Arc<PreparedTacticApplication>>,
     prepared_instance_fold: Option<Arc<PreparedResourceFold>>,
     prepared_return_fold: Option<Arc<PreparedReturnFold>>,
@@ -9282,24 +9202,71 @@ impl ExecutionProofCore {
         Some((head, tail))
     }
 
-    /// The source left after a branch join consumes the parent's next `if`:
-    /// the branch must split that `if`, and its shared continuation must
-    /// be a prefix of the parent's tail, which the joined core continues.
-    fn source_after_branch(
+    /// Recording each transition advances the evidence state and source
+    /// together. A join only relates those endpoints to the split. Compare
+    /// against the parent's full tail, including any enclosing continuation
+    /// outside the bounded arm. A loop transfer also reaches a region
+    /// boundary, but has no open successor here.
+    fn continuing_branch_arms(
         &self,
         function: &ProgramFunction,
-        branch: &CheckedExecutionBranch,
-    ) -> Result<Option<Arc<ProgramStatement>>, &'static str> {
+        split: &CheckedBranchSplit,
+        arms: [&Self; 2],
+        theorems: [&Theorem; 2],
+        facts: [&PureFactStore; 2],
+    ) -> Result<[CheckedExecutionBranchArm; 2], &'static str> {
         let Some((statement, tail)) = self.next_source_statement_and_tail(function) else {
             return Err("a branch join was recorded with no source statement remaining");
         };
-        if !statements_have_same_source(&statement, branch.start_statement()) {
+        if !statements_have_same_source(&statement, &split.branch_statement) {
             return Err("the branch split is not the parent's next source statement");
         }
-        if !statement_sequence_has_same_source_prefix(branch.continuation(), tail.as_deref()) {
+        if !statement_sequence_has_same_source_prefix(&split.continuation, tail.as_deref()) {
             return Err("the branch continuation does not begin the parent's remaining source");
         }
-        Ok(tail)
+        let retain = |index: usize| {
+            let arm = arms[index];
+            if arm.evidence_completed
+                || arm.evidence_state.is_none()
+                || arm.evidence_try_stack != self.evidence_try_stack
+                || arm.evidence_source != tail
+            {
+                return Err("a branch arm does not reach the shared continuation");
+            }
+            let events = arm.execution_evidence[0]
+                .suffix_since(&self.execution_evidence[0])
+                .ok_or("a branch arm trace does not descend from the parent trace")?;
+            if !matches!(events.first(), Some(CheckedExecutionEvent::Condition(theorem))
+                if theorem == theorems[index])
+            {
+                return Err("a branch arm does not begin with its checked condition theorem");
+            }
+            Ok(CheckedExecutionBranchArm {
+                facts: facts[index].clone(),
+                events,
+            })
+        };
+        Ok([retain(0)?, retain(1)?])
+    }
+
+    pub(crate) fn evidence_completed(&self) -> bool {
+        self.evidence_completed
+    }
+
+    pub(crate) fn execution_evidence(&self) -> &super::PersistentVector<ExecutionEvidence> {
+        &self.execution_evidence
+    }
+
+    /// Terminal paths have no open cursor. Install the paths and close
+    /// the cursor together so they cannot replace a continuing arm's trace.
+    pub(crate) fn finish_terminal_join(
+        &mut self,
+        evidence: super::PersistentVector<ExecutionEvidence>,
+    ) {
+        self.execution_evidence = evidence;
+        self.evidence_completed = true;
+        self.evidence_state = None;
+        self.evidence_source = None;
     }
 
     /// Called only after the kernel admitted this logical frontier case.
@@ -12303,7 +12270,7 @@ impl ExecutionProofCore {
         )?;
         let interface_effect_facts = branch.interface_effect_facts().clone();
         let joined_state = branch.joined_state().clone();
-        let source = parent.source_after_branch(function, &branch)?;
+        let source = arms[0].evidence_source.clone();
         let mut trace = parent_trace.clone();
         trace.push(CheckedExecutionEvent::Branch(Box::new(branch)));
         self.execution_evidence = vec![trace].into();
@@ -12315,7 +12282,7 @@ impl ExecutionProofCore {
     }
 
     /// Records a two-arm `branch ensuring` only after the kernel has checked
-    /// both source traces, the deterministic abstraction, every retained
+    /// both arm endpoints, the deterministic abstraction, every retained
     /// interface fact, and whole-context resource availability in both arms.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_interface_branch_join(
@@ -12372,7 +12339,7 @@ impl ExecutionProofCore {
             .interface_next_kernel_variable()
             .ok_or("the checked interface join did not report its fresh-variable counter")?;
         self.advance_kernel_variable_mark(join_mark)?;
-        let source = parent.source_after_branch(function, &branch)?;
+        let source = arms[0].evidence_source.clone();
         self.last_footprint = crate::kernel::RegionFootprint::shared_branch_write(
             format!("region({}).footprint", parent.frontier.next_statement_index),
             parent.reached_state(),
