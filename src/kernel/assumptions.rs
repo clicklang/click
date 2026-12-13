@@ -9245,6 +9245,25 @@ impl PureFactContext {
         );
     }
 
+    /// The carrier a generic narrowing conversion, widened to a 32-bit
+    /// word, equals when this context decides every range condition of
+    /// [`narrowed_cast_identity`].
+    fn decided_narrowed_cast_carrier(&self, term: MachineOperandView<'_>) -> Option<KernelTerm> {
+        let (_, narrowed) = term.narrow_widening32_operand()?;
+        let (MachineCastSpelling::Generic, source, destination, value) = narrowed.cast()? else {
+            return None;
+        };
+        let (bounds, carrier) = narrowed_cast_identity(value, source, destination)?;
+        bounds
+            .iter()
+            .all(|bound| {
+                bound.conditions.iter().any(|condition| {
+                    self.decide_boolean_operand(condition.producer_view()) == Some(true)
+                })
+            })
+            .then_some(carrier)
+    }
+
     fn assume_condition_once_shared(
         mut self,
         condition: BooleanOperandView<'_>,
@@ -9315,17 +9334,14 @@ impl PureFactContext {
             }
             // A narrowing already bounded inside its range also files the
             // conversion's identity with its carrier.
-            if value {
-                for side in [left, right] {
-                    if matches!(
-                        side,
-                        OldMachineTerm::Cast {
-                            spelling: MachineCastSpelling::Generic,
-                            ..
-                        }
-                    ) && let Some(carrier) = self.narrowed_cast_carrier(side)
-                    {
-                        let identity = StoredConditionTerm::int32_equal(side.clone(), carrier);
+            if value && let Some((_, CompareRelation::Equal, sides)) = condition.comparison() {
+                for side in sides {
+                    if let Some(carrier) = self.decided_narrowed_cast_carrier(side) {
+                        let identity = StoredConditionTerm::word32_compare_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            [side, MachineOperandView::Shared(&carrier)],
+                        );
                         if !matches_written(&identity) {
                             self = self.assume_stored_condition(identity, true, None);
                         }
