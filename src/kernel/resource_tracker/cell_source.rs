@@ -949,8 +949,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_300));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let facts = PureFactContext::new();
@@ -1010,8 +1010,16 @@ mod separated_range_frame_tests {
             AddressBase::ExternalArgument,
             AddressOffset::scaled_int32_node(word(9_941_005), 4),
         );
-        let backing = MemoryRange::new(data.clone(), start.clone(), end.clone());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 4u32.into());
+        let backing = MemoryRange::new(
+            data.clone(),
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+        );
+        let descriptor = MemoryRange::new(
+            field.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        );
         let facts = vec![
             Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(backing)),
@@ -1093,8 +1101,16 @@ mod separated_range_frame_tests {
     #[test]
     fn separated_read_start_does_not_frame_an_overlapping_wide_read() {
         let field = Address::new("separated-frame".into(), AddressOffset::constant(0));
-        let backing = MemoryRange::new(field.offset_by_bytes(8), 0u32.into(), 1u32.into());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 2u32.into());
+        let backing = MemoryRange::new(
+            field.offset_by_bytes(8),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        );
+        let descriptor = MemoryRange::new(
+            field.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&2u32.into()),
+        );
         let context = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(backing.clone())),
             right: Box::new(Resource::Memory(descriptor)),
@@ -1145,7 +1161,12 @@ mod unsigned_index_membership_tests {
     }
 
     fn bytes(base: &Address, end: u32) -> MemoryRange {
-        MemoryRange::new_with_element_width(base.clone(), 0u32.into(), end.into(), 1)
+        MemoryRange::new_with_element_width(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&end.into()),
+            1,
+        )
     }
 
     #[test]
@@ -1266,15 +1287,28 @@ mod empty_range_frame_tests {
         let bound = OldMachineTerm::var(Variable(9_951_001));
         let context = PureFactContext::new();
         let ranges = [
-            MemoryRange::new(base.clone(), bound.clone(), bound.clone()),
-            MemoryRange::new_wide(base.clone(), bound.clone(), bound, 4),
-        ];
-        let nonempty = [
-            MemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Old(&bound),
+            ),
             MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(1),
+                crate::kernel::MachineOperandView::Old(&bound),
+                crate::kernel::MachineOperandView::Old(&bound),
+                4,
+            ),
+        ];
+        let nonempty = [
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+            ),
+            MemoryRange::new_wide(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
                 4,
             ),
         ];

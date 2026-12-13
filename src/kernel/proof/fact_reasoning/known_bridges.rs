@@ -1135,8 +1135,8 @@ mod tests {
         let cell = |n| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 Address::symbolic(Variable(n)),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             ))
         };
@@ -1190,8 +1190,8 @@ mod tests {
         let memory = |base, end| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 base,
-                0u32.into(),
-                end,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&end),
                 4,
             ))
         };

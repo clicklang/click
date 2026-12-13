@@ -2949,8 +2949,8 @@ mod resource_frame_substitution_tests {
         );
         let range = MemoryRange::new(
             Address::new(AddressBase::Symbolic(from), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
         );
         let statement = ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(

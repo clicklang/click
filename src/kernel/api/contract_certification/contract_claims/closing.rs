@@ -1014,7 +1014,12 @@ mod tests {
             .assume_condition_field(StoredConditionTerm::address_equal(&previous, &anchor), true);
         let writes = crate::kernel::RecordedWrites {
             ranges: vec![(
-                MemoryRange::new_with_element_width(alias, 0u32.into(), 4u32.into(), 1),
+                MemoryRange::new_with_element_width(
+                    alias,
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
+                    1,
+                ),
                 crate::kernel::intern_memory(memory.clone()),
             )],
             ..Default::default()

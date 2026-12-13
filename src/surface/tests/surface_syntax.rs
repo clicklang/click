@@ -4518,8 +4518,8 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
     ] {
         let range = MemoryRange::new_with_element_width(
             base.clone(),
-            OldMachineTerm::constant(low),
-            OldMachineTerm::constant(high),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(low)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(high)),
             width,
         );
         assert_eq!(

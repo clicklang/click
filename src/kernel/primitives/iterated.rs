@@ -198,8 +198,8 @@ impl IteratedMemory {
     pub(crate) fn element_range(&self, index: &OldMachineTerm) -> MemoryRange {
         MemoryRange::new_with_element_width(
             self.element_base.clone(),
-            self.scaled(index, self.start_offset),
-            self.scaled(index, self.end_offset),
+            crate::kernel::MachineOperandView::Old(&self.scaled(index, self.start_offset)),
+            crate::kernel::MachineOperandView::Old(&self.scaled(index, self.end_offset)),
             self.element_width,
         )
     }
@@ -212,8 +212,12 @@ impl IteratedMemory {
             || {
                 MemoryRange::new_with_element_width(
                     self.element_base.clone(),
-                    self.scaled(self.lower.old_form(), self.start_offset),
-                    self.scaled(self.upper.old_form(), self.start_offset),
+                    crate::kernel::MachineOperandView::Old(
+                        &self.scaled(self.lower.old_form(), self.start_offset),
+                    ),
+                    crate::kernel::MachineOperandView::Old(
+                        &self.scaled(self.upper.old_form(), self.start_offset),
+                    ),
                     self.element_width,
                 )
             },
@@ -232,8 +236,10 @@ impl IteratedMemory {
             );
             MemoryRange::new_with_element_width(
                 self.element_base.clone(),
-                self.scaled(self.lower.old_form(), self.start_offset),
-                self.scaled(&last, self.end_offset),
+                crate::kernel::MachineOperandView::Old(
+                    &self.scaled(self.lower.old_form(), self.start_offset),
+                ),
+                crate::kernel::MachineOperandView::Old(&self.scaled(&last, self.end_offset)),
                 self.element_width,
             )
         })
@@ -251,8 +257,8 @@ impl IteratedMemory {
     pub(crate) fn guard_range(&self) -> MemoryRange {
         MemoryRange::new_with_element_width(
             self.guard.base.clone(),
-            self.lower.old_form().clone(),
-            self.upper.old_form().clone(),
+            crate::kernel::MachineOperandView::Old(&self.lower.old_form().clone()),
+            crate::kernel::MachineOperandView::Old(&self.upper.old_form().clone()),
             self.guard.cell_width,
         )
     }

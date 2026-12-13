@@ -5,8 +5,8 @@ fn symbolic_byte_initialization_publication_ignores_unrelated_locals() {
     let (mut state, _, _, original) = fixture();
     let range = MemoryRange::new_wide(
         original.base().clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::var(Variable(918_001)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(918_001))),
         1,
     );
     let mut expected_work = None;
@@ -31,7 +31,11 @@ fn input_initialization_publication_ignores_range_length_and_unrelated_locals() 
             state = state.with_local(format!("unrelated_{i}"), int32(i));
         }
         for length in [1u32, 1024, 1_000_000_000] {
-            let range = MemoryRange::new(original.base().clone(), 0u32.into(), length.into());
+            let range = MemoryRange::new(
+                original.base().clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&length.into()),
+            );
             let (fact, work) = crate::instrumentation::measure_deterministic_work(|| {
                 initialized_input_range_fact(
                     &state,

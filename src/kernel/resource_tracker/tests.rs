@@ -292,8 +292,8 @@ mod footprints {
     fn bytes(base: Address, count: u32) -> MemoryRange {
         MemoryRange::new_with_element_width(
             base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(count),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(count)),
             1,
         )
     }

@@ -14946,8 +14946,8 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::view_memory(MemoryRange::new_with_element_width(
                 argument.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 8,
             )),
         ));

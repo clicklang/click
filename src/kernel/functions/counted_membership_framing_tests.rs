@@ -67,8 +67,14 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     };
     let cell = object(783_901);
     let other = object(783_902);
-    let range =
-        |base: Address, start, end| MemoryRange::new_with_element_width(base, start, end, 4);
+    let range = |base: Address, start, end| {
+        MemoryRange::new_with_element_width(
+            base,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+            4,
+        )
+    };
     let flat = range(cell.clone(), 0u32.into(), 3u32.into());
     let boxed = |base: Address| {
         ResourceFact::own_composite("boxed".into(), vec![ProgramValue::pointer(base)])

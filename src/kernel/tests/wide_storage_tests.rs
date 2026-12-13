@@ -268,8 +268,12 @@ fn wide_storage_overlapping_store_invalidates_high_bytes_and_gap_skip() {
         );
     }
     for offset in [8, 15, 16, 32] {
-        let write =
-            MemoryRange::new_with_element_width(address(offset), 0u32.into(), 1u32.into(), 1);
+        let write = MemoryRange::new_with_element_width(
+            address(offset),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            1,
+        );
         let after = before.clone().with_call_memory_havoc(
             Variable(152_004),
             &[write],
@@ -292,8 +296,12 @@ fn wide_storage_overlapping_store_invalidates_high_bytes_and_gap_skip() {
 fn wide_storage_external_access_needs_sixteen_bytes_of_authority() {
     let pointer = Address::new("wide-external".into(), AddressOffset::constant(0));
     for bytes in [8, 16] {
-        let range =
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1);
+        let range = MemoryRange::new_with_element_width(
+            pointer.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&bytes.into()),
+            1,
+        );
         let memory = SymbolicMemory::new().with_block("wide-external", 16);
         let read_state = ExecutionState::new()
             .with_memory(memory.clone())

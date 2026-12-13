@@ -4144,8 +4144,8 @@ mod integer_equality_fact_index_tests {
         let range = |block: &str| {
             crate::kernel::Resource::Memory(crate::kernel::MemoryRange::new(
                 Address::new(block.into(), AddressOffset::constant(0)),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(210_000)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(210_000))),
             ))
         };
         let separation = Proposition::ResourceSeparate {
@@ -5058,8 +5058,8 @@ mod held_separation_tests {
                 };
                 let wide = Resource::Memory(MemoryRange::new_wide(
                     narrow.base().clone(),
-                    narrow.start().clone(),
-                    narrow.end().clone(),
+                    crate::kernel::MachineOperandView::Old(&narrow.start().clone()),
+                    crate::kernel::MachineOperandView::Old(&narrow.end().clone()),
                     4,
                 ));
                 assert!(!facts.contains(&separation(wide, right.clone())));
@@ -5080,8 +5080,8 @@ mod held_separation_tests {
                 "shared".into(),
                 AddressOffset::variable(Variable(980_000 + index)),
             ),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
         ))
     }
 
@@ -5098,8 +5098,8 @@ mod held_separation_tests {
         };
         Resource::Memory(MemoryRange::new_with_element_width(
             cell.base().clone(),
-            OldMachineTerm::constant(start),
-            OldMachineTerm::constant(end),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
             width,
         ))
     }

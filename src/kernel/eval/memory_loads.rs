@@ -9291,8 +9291,8 @@ mod tests {
         let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 owner.clone(),
-                0u32.into(),
-                3u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&3u32.into()),
                 4,
             )),
         );
@@ -10765,8 +10765,8 @@ mod tests {
         let state = state.with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::view_memory(MemoryRange::new_with_element_width(
                 address.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )),
         ));
@@ -10954,8 +10954,12 @@ mod tests {
                     cell.clone(),
                     ProgramValue::typed_pointer(target.clone(), value_type),
                 );
-            let range =
-                MemoryRange::new_with_element_width(cell.clone(), 0u32.into(), 8u32.into(), 1);
+            let range = MemoryRange::new_with_element_width(
+                cell.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
+                1,
+            );
             let assumptions = PureFactContext::new();
             let memory = if call_havoc {
                 before.with_call_memory_havoc(Variable(944_014), &[range], &assumptions, None)
@@ -11839,8 +11843,8 @@ mod tests {
         let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 owner.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )),
         );
@@ -12201,7 +12205,12 @@ mod tests {
             kind: PointerIntegerKind::Exact,
         });
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 1u32.into(), 8),
+            MemoryRange::new_with_element_width(
+                field.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                8,
+            ),
         ));
         let state = ExecutionState::new()
             .with_memory(SymbolicMemory::new().store(field.clone(), stored))
@@ -12708,8 +12717,8 @@ mod tests {
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             ))
         };
@@ -12955,16 +12964,16 @@ mod tests {
                     .unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             slot.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&1u32.into()),
                             owned_bytes,
                         ),
                     ))
                     .unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             write.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&1u32.into()),
                             8,
                         ),
                     ));
@@ -13004,14 +13013,14 @@ mod tests {
             if owned_bytes == 8 && !overlap {
                 let left = Resource::Memory(MemoryRange::new_with_element_width(
                     write.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     8,
                 ));
                 let right = Resource::Memory(MemoryRange::new_with_element_width(
                     slot.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     8,
                 ));
                 assert!(context.proves_held_resources_separate(&resources, &left, &right));
@@ -13029,14 +13038,14 @@ mod tests {
                         explicit = explicit.assume_proposition(Proposition::ResourceSeparate {
                             left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                                 write.clone(),
-                                0u32.into(),
-                                8u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&8u32.into()),
                                 1,
                             ))),
                             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                                 slot.clone(),
-                                0u32.into(),
-                                8u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&8u32.into()),
                                 1,
                             ))),
                         });
@@ -13300,8 +13309,8 @@ mod tests {
         let owner = ResourceContext::new_with_equalities(&available).unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 x.clone(),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             )),
         );

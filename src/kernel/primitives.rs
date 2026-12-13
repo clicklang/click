@@ -10553,14 +10553,14 @@ impl AllocationSize {
         match self.kind {
             AllocationSizeKind::Int32 => MemoryRange::new_with_element_width(
                 base,
-                OldMachineTerm::constant(0),
-                count,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&count),
                 element_width,
             ),
             AllocationSizeKind::UInt64 => MemoryRange::new_wide(
                 base,
-                OldMachineTerm::uint64_constant(0),
-                count,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&count),
                 element_width,
             ),
         }

@@ -291,8 +291,8 @@ fn dynamic_body_fact_dependency(
             .unwrap_or_else(|| {
                 MemoryRange::new_with_element_width(
                     pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     width,
                 )
             });
@@ -5692,8 +5692,8 @@ void child_release(struct child* obj) {
         };
         let range = MemoryRange::new(
             base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
         );
         let own = ResourceFact::own_memory(range.clone());
         let view = ResourceFact::view_memory(range);
@@ -5794,7 +5794,11 @@ void child_release(struct child* obj) {
             ),
             true,
         ));
-        let range = MemoryRange::new(pointer, OldMachineTerm::constant(0), span);
+        let range = MemoryRange::new(
+            pointer,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&span),
+        );
         let own = ResourceFact::own_memory(range.clone());
         let view = ResourceFact::view_memory(range.clone());
         let support_resources = ResourceContext::new().unchecked_with_fact(own.clone());
@@ -5979,8 +5983,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(985_600));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let literal = || SyntaxTerm::IntegerLiteral("0".into());
@@ -6009,7 +6013,12 @@ mod wide_range_reader_tests {
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
         // The range kind also matters when the shared term representation has
         // legacy constant nodes: they must not trigger signed enumeration.
-        let tagged = MemoryRange::new_wide(base, 0u32.into(), 8u32.into(), 4);
+        let tagged = MemoryRange::new_wide(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&8u32.into()),
+            4,
+        );
         let clause = ResourceClause::OwnMemory(ContractSegment {
             element_type: Some(ProgramType::Int32),
             uninitialized: false,
@@ -6697,7 +6706,11 @@ mod declared_scalar_field_observation_tests {
                     ProgramExpression::value(ProgramValue::pointer(base.clone())),
                     ProgramType::Int32,
                 );
-                let range = MemoryRange::new(base.clone(), 0.into(), (1 + padding).into());
+                let range = MemoryRange::new(
+                    base.clone(),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&(1 + padding).into()),
+                );
                 let (clause, fact) = if viewed {
                     (
                         ResourceClause::ViewMemory(segment),
@@ -6753,7 +6766,11 @@ mod declared_scalar_field_observation_tests {
             memory.clone(),
             &crate::kernel::ProgramPoint::of_memory(&memory),
             &ResourceClause::OwnMemory(segment),
-            &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
+            &ResourceFact::own_memory(MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0.into()),
+                crate::kernel::MachineOperandView::Old(&2.into()),
+            )),
             false,
         )
         .expect("cells are named");
@@ -6799,7 +6816,11 @@ mod declared_scalar_field_observation_tests {
             SymbolicMemory::new(),
             &source,
             &ResourceClause::OwnMemory(segment),
-            &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
+            &ResourceFact::own_memory(MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0.into()),
+                crate::kernel::MachineOperandView::Old(&2.into()),
+            )),
             false,
         )
         .expect("cells are named");
@@ -6832,7 +6853,11 @@ mod declared_scalar_field_observation_tests {
                 SymbolicMemory::new(),
                 &source,
                 &ResourceClause::OwnMemory(segment),
-                &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
+                &ResourceFact::own_memory(MemoryRange::new(
+                    base.clone(),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&2.into()),
+                )),
                 false,
             )
             .expect("cells are named");
@@ -6862,7 +6887,11 @@ mod declared_scalar_field_observation_tests {
                 ),
                 ProgramType::Int32,
             );
-            let range = MemoryRange::new(base.clone(), 0.into(), (count + 4).into());
+            let range = MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0.into()),
+                crate::kernel::MachineOperandView::Old(&(count + 4).into()),
+            );
             let memory = SymbolicMemory::new();
             let named = materialize_composite_resource_cells_from_state(
                 memory.clone(),

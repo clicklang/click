@@ -49,8 +49,8 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
         let cell = |pointer| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 pointer,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             )))
         };

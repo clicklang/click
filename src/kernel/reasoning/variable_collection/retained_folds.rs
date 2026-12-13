@@ -783,13 +783,13 @@ mod tests {
         );
         let writes = crate::kernel::MemoryRange::new(
             Address::symbolic(frame_base),
-            OldMachineTerm::var(frame_index),
-            OldMachineTerm::written_binary(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(frame_index)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                 crate::kernel::MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
                 OldMachineTerm::var(frame_index),
                 1.into(),
-            ),
+            )),
         );
         let observed =
             defining

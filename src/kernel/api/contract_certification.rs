@@ -1626,8 +1626,8 @@ fn program_function_contract_entry_facts(
                 };
                 if let Some(coverage) = pointer.opaque_coverage_fact(&MemoryRange::new_wide(
                     pointer.address().clone(),
-                    OldMachineTerm::uint64_constant(0),
-                    bytes.term(),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::MachineOperandView::Old(&bytes.term()),
                     1,
                 )) {
                     assumptions =

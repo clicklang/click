@@ -314,7 +314,12 @@ struct MutexStorageIndex {
 }
 
 fn storage_range(mutex: &Address, bytes: u32) -> super::MemoryRange {
-    super::MemoryRange::new_with_element_width(mutex.clone(), 0u32.into(), bytes.into(), 1)
+    super::MemoryRange::new_with_element_width(
+        mutex.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&bytes.into()),
+        1,
+    )
 }
 
 impl MutexStorageIndex {
@@ -864,8 +869,8 @@ pub(super) fn acquisition_availability_refusal(
 pub(super) fn storage_write_range(pointer: &super::Pointer, bytes: u32) -> super::MemoryRange {
     super::MemoryRange::from_pointer_value(
         &pointer.clone().with_root_bounds(),
-        0u32.into(),
-        bytes.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&bytes.into()),
         1,
     )
 }
@@ -882,8 +887,12 @@ pub(super) fn initialization_storage_refusal(
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     let resolved = assumptions.equality_graph.storage_address(mutex);
-    let range =
-        super::MemoryRange::new_with_element_width(mutex.clone(), 0u32.into(), bytes.into(), 1);
+    let range = super::MemoryRange::new_with_element_width(
+        mutex.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&bytes.into()),
+        1,
+    );
     let automatic = storage_is_automatic(state, mutex, bytes, assumptions);
     if bytes == 0
         || state.memory().is_read_only_block(&resolved.base)
@@ -2124,8 +2133,8 @@ impl MutexLedger {
             crate::instrumentation::record_deterministic_work(1);
             let storage = Resource::Memory(super::MemoryRange::new_with_element_width(
                 mutex.clone(),
-                0u32.into(),
-                (*bytes).into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&(*bytes).into()),
                 1,
             ));
             // Heap byte lengths are unsigned. Do not compare them using
@@ -2168,8 +2177,8 @@ impl MutexLedger {
                         allocation: Box::new(allocation.clone()),
                         storage: Box::new(super::MemoryRange::new_with_element_width(
                             mutex.clone(),
-                            0u32.into(),
-                            (*bytes).into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&(*bytes).into()),
                             1,
                         )),
                     }
@@ -3568,8 +3577,12 @@ mod tests {
             }
             // Element indices are not byte offsets: this eight-byte write
             // covers byte 47 even though its index is outside 0..40.
-            let mixed =
-                MemoryRange::new_with_element_width(base.clone(), 5u32.into(), 6u32.into(), 8);
+            let mixed = MemoryRange::new_with_element_width(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&5u32.into()),
+                crate::kernel::MachineOperandView::Old(&6u32.into()),
+                8,
+            );
             assert!(storage_write_refusal(state, &mixed, &assumptions).is_some());
         }
         let destroyed = unlocked.destroy(&address, &assumptions).unwrap();
@@ -4074,7 +4087,12 @@ mod tests {
     }
 
     fn allocation_range(base: Address, bytes: u32) -> super::super::MemoryRange {
-        super::super::MemoryRange::new_with_element_width(base, 0u32.into(), bytes.into(), 1)
+        super::super::MemoryRange::new_with_element_width(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&bytes.into()),
+            1,
+        )
     }
 
     #[test]
@@ -5474,8 +5492,8 @@ mod wide_range_reader_tests {
         );
         let wide = MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             1,
         );
         assert!(

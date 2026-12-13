@@ -9890,8 +9890,8 @@ pub(super) fn synthesize_surface_resource_subject(
                 == Some(width)
                 && crate::kernel::MemoryRange::from_pointer_value(
                     result,
-                    start.clone(),
-                    end.clone(),
+                    crate::kernel::MachineOperandView::Old(&start),
+                    crate::kernel::MachineOperandView::Old(&end),
                     width,
                 ) == *range
         }) {
@@ -10107,8 +10107,8 @@ pub(super) fn synthesize_surface_resource_subject(
                 let (start, end) = range.bound_terms();
                 let named_range = crate::kernel::MemoryRange::from_pointer_value(
                     &owner.pointer,
-                    start.clone(),
-                    end.clone(),
+                    crate::kernel::MachineOperandView::Old(&start),
+                    crate::kernel::MachineOperandView::Old(&end),
                     width,
                 );
                 (named_range == *range).then_some(())?;
@@ -10192,8 +10192,8 @@ fn synthesize_record_field_slot(
                     || name.local_id().is_some_and(|id| id.is_temporary())
                     || crate::kernel::MemoryRange::from_pointer_value(
                         pointer,
-                        start.clone(),
-                        end.clone(),
+                        crate::kernel::MachineOperandView::Old(&start),
+                        crate::kernel::MachineOperandView::Old(&end),
                         width,
                     ) != *range
                 {
@@ -10275,8 +10275,8 @@ fn synthesize_named_member_range_base(
             }
             let named = crate::kernel::MemoryRange::from_pointer_value(
                 pointer,
-                start.clone(),
-                end.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
                 range.element_width(),
             );
             (&named == range).then_some(())?;

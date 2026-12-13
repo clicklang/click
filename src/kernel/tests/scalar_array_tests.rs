@@ -433,8 +433,8 @@ fn scalar_array_region_writes_require_separation_for_the_entire_destination() {
             };
             let expected = MemoryRange::from_pointer_value(
                 &Pointer::new(pointer("local:array-target", 0), ProgramType::UInt32Pointer),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
                 4,
             );
             assert_eq!(left.as_ref(), &Resource::Memory(expected));

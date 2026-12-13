@@ -4353,8 +4353,8 @@ mod tests {
                     domain
                         .opaque_coverage_fact(&crate::kernel::MemoryRange::new(
                             at(symbolic(985_100), 0),
-                            OldMachineTerm::constant(0),
-                            OldMachineTerm::constant(end),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end)),
                         ))
                         .expect("coverage names the opaque domain"),
                 ))

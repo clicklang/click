@@ -10575,8 +10575,8 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(985_400));
         let wide = MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             1,
         );
         assert!(describe_source_range(&wide, ParameterBinding::default()).is_none());

@@ -4055,8 +4055,10 @@ fn execute_verified_function_applications_with_suspension(
                 };
                 MemoryRange::new_with_element_width(
                     mutex.clone(),
-                    0u32.into(),
-                    crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                    ),
                     1,
                 )
             })
@@ -4069,8 +4071,10 @@ fn execute_verified_function_applications_with_suspension(
             };
             let range = MemoryRange::new_with_element_width(
                 usage.mutex.clone(),
-                0u32.into(),
-                crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(
+                    &crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES.into(),
+                ),
                 1,
             );
             if !mutex_storage_effects.contains(&range) {
@@ -8976,8 +8980,8 @@ fn storage_write_within_owned_footprint(
 ) -> bool {
     let write = MemoryRange::new_with_element_width(
         pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(write_bytes),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(write_bytes)),
         1,
     );
     owned.iter().any(|range| {
@@ -9865,8 +9869,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -9876,8 +9880,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -9886,8 +9890,8 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 if let Some(bytes) = self.mutex_storage_bytes {
                     self.ranges.push(MemoryRange::new_with_element_width(
                         identity.mutex.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
                         1,
                     ));
                 }
@@ -11677,8 +11681,10 @@ fn initial_static_resources(
             }
             let range = MemoryRange::new_with_element_width(
                 Address::new(identity.clone(), AddressOffset::constant(i64::from(start))),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant((end - start) / width),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                    (end - start) / width,
+                )),
                 width,
             );
             resources = resources.unchecked_with_fact(if block.is_read_only() {
@@ -24373,8 +24379,8 @@ pub(super) fn function_outcome_from_body(
                     &mut caller_state,
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
+                        crate::kernel::MachineOperandView::Old(&0.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes),
                         1,
                     ),
                 );
@@ -24463,8 +24469,8 @@ pub(super) fn function_outcome_from_body(
                     &mut caller_state,
                     &MemoryRange::new_with_element_width(
                         Address::new(block.clone(), AddressOffset::constant(0)),
-                        0.into(),
-                        bytes,
+                        crate::kernel::MachineOperandView::Old(&0.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes),
                         1,
                     ),
                 );
