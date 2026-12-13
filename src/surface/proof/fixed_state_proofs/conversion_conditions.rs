@@ -243,7 +243,7 @@ fn spell_condition(
                 site.state.memory(),
                 site.state.memory_point(),
                 pointer.clone(),
-                OldMachineTerm::constant(4).into(),
+                crate::kernel::StoredMachineTerm::from(4),
                 false,
             ))
             .as_ref(),

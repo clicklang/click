@@ -496,7 +496,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
         state.memory(),
         state.memory_point(),
         address,
-        OldMachineTerm::constant(4).into(),
+        crate::kernel::StoredMachineTerm::from(4),
         false,
     );
     let before = PureFactContext::new().retaining_written_statement_domains();

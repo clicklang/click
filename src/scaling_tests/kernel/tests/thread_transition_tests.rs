@@ -21,7 +21,10 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut pending = PendingThreadCreate::new(
-            status.clone(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                status.clone(),
+            ),
             Address::null(),
             ThreadHandle(890_001).machine_root(),
             &base,

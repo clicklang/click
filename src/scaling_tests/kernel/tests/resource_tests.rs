@@ -1943,8 +1943,10 @@ fn incremental_quantity_consumption_normalizes_only_the_exact_resource_bucket() 
                 crate::kernel::test_terms::int32_literal(1),
             )),
         );
-        let required =
-            ResourceFact::own_quantity(target_resource.clone(), OldMachineTerm::constant(2));
+        let required = ResourceFact::own_quantity(
+            target_resource.clone(),
+            crate::kernel::StoredMachineTerm::from(2),
+        );
         let context = ResourceContext::new()
             .unchecked_with_facts((0..size).map(|index| {
                 ResourceFact::own_token("shared_name".to_string(), vec![int32(index)])
@@ -2010,7 +2012,7 @@ fn incremental_quantity_consumption_normalizes_only_the_exact_resource_bucket() 
             name: "target".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(3),
+        crate::kernel::StoredMachineTerm::from(3),
     );
     assert!(
         context
@@ -2249,10 +2251,28 @@ fn symbolic_quantity_consumption_ignores_unrelated_facts() {
         name: "counted".to_string(),
         arguments: vec![int32(7).into()].into(),
     };
-    let available = ResourceFact::own_quantity(resource.clone(), available_quantity.clone());
-    let required = ResourceFact::own_quantity(resource.clone(), required_quantity.clone());
+    let available = ResourceFact::own_quantity(
+        resource.clone(),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            available_quantity.clone(),
+        ),
+    );
+    let required = ResourceFact::own_quantity(
+        resource.clone(),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            required_quantity.clone(),
+        ),
+    );
     let empty_quantity = OldMachineTerm::var(Variable(960_014));
-    let empty_core = ResourceFact::own_quantity(resource, empty_quantity.clone());
+    let empty_core = ResourceFact::own_quantity(
+        resource,
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            empty_quantity.clone(),
+        ),
+    );
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {

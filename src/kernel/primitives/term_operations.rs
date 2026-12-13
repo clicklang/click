@@ -6894,10 +6894,12 @@ mod folded_arithmetic_tests {
         use MachineIntegerType::{Int32, UInt32};
         for format in [Int32, UInt32] {
             for (left, right) in operands {
-                let expected =
-                    StoredMachineTerm::new(format, written(format, left.clone(), right.clone()));
+                let expected = StoredMachineTerm::from_written_word(
+                    format,
+                    written(format, left.clone(), right.clone()),
+                );
                 let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::new(
+                    StoredMachineTerm::from_written_word(
                         format,
                         OldMachineTerm::operand32(format, operand.clone()),
                     )
@@ -6999,12 +7001,12 @@ mod folded_arithmetic_tests {
         ];
         for format in [Int32, UInt32] {
             for (left, right) in &operands {
-                let written = StoredMachineTerm::new(
+                let written = StoredMachineTerm::from_written_word(
                     format,
                     OldMachineTerm::multiply_at(format, left.clone(), right.clone()),
                 );
                 let [left, right] = [left, right].map(|operand| {
-                    StoredMachineTerm::new(
+                    StoredMachineTerm::from_written_word(
                         format,
                         OldMachineTerm::operand32(format, operand.clone()),
                     )

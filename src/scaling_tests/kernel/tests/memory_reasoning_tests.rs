@@ -213,14 +213,14 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
         point: Default::default(),
         memory: memory.clone(),
         base: storage.clone(),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
         base: result.clone(),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     assert!(!crate::kernel::search::ProofSearch::proves(
@@ -243,7 +243,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
                     format!("unrelated-view-{index}").into(),
                     AddressOffset::constant(0),
                 ),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             });
         }
@@ -257,7 +257,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: result.offset_by_bytes(4),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             }
         ));
@@ -280,7 +280,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
             point: Default::default(),
             memory: before,
             base: local,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         });
     assert!(!crate::kernel::search::ProofSearch::proves(
@@ -289,7 +289,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
             point: Default::default(),
             memory: after,
             base: result,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -310,7 +310,7 @@ fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: target.clone(),
-                    bytes: (OldMachineTerm::constant(8)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(8),
                     wide: false,
                 });
             for index in 0..size {
@@ -318,7 +318,7 @@ fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: target.with_offset(AddressOffset::constant(index as i64)),
-                    bytes: (OldMachineTerm::constant(4)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(4),
                     wide: false,
                 });
             }
@@ -329,7 +329,7 @@ fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
                         point: Default::default(),
                         memory: memory.clone(),
                         base: target.clone(),
-                        bytes: (OldMachineTerm::constant(4)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from(4),
                         wide: false,
                     },
                 )
@@ -485,7 +485,10 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: (bytes).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            bytes,
+        ),
         wide: false,
     };
     for width in [1, 2, 4, 8, 16] {

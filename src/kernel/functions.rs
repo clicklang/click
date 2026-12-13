@@ -1792,7 +1792,7 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
             StoredMachineTerm::from_root(crate::kernel::eval::canonical_root(root))
                 .expect("machine-integer bound")
         }
-        _ => StoredMachineTerm::new(
+        _ => StoredMachineTerm::from_written_word(
             format,
             crate::kernel::eval::canonical_term(bound.old_form()),
         ),
