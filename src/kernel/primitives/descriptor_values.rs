@@ -2518,12 +2518,11 @@ impl ConditionFacts {
         &self,
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        self.get_atomic(ConditionIdentity::machine_predicate(
+        self.get_atomic(ConditionIdentity::retained_machine_predicate(
             BitvectorComparisonOp::Overflows(format, op),
-            [left, right],
+            operands,
         ))
     }
 }
@@ -3096,17 +3095,15 @@ impl StoredConditionTerm {
     pub(crate) fn machine_overflows(
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Self {
         // A closed guard needs only its Boolean result in the store.
-        if let [Some(a), Some(b)] =
-            [&left, &right].map(|word| MachineOperandView::from(word).written_literal())
+        if let [Some(a), Some(b)] = operands.map(|operand| operand.written_literal())
             && let Some(value) = a.overflows(format, op, &b)
         {
             return Self::constant(value);
         }
-        Self::machine_overflows_views(format, op, [&left, &right].map(MachineOperandView::Old))
+        Self::machine_overflows_views(format, op, operands)
     }
 
     pub(in crate::kernel) fn machine_overflows_views(
@@ -3125,8 +3122,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3134,8 +3133,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Subtract,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3143,8 +3144,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Multiply,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3153,8 +3156,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Divide,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3163,8 +3168,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::ShiftLeft,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3172,8 +3179,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Add,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3184,8 +3193,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Subtract,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3197,8 +3208,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Multiply,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3210,8 +3223,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Divide,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 

@@ -564,14 +564,28 @@ impl PureFactContext {
         }
         let operands = [left, right].map(MachineOperandView::Old);
         let [a, b] = [left, right].map(|value| self.simplify_bitvector_under_assumptions(value));
-        let simplified = StoredConditionTerm::machine_overflows(format, op, a, b);
+        let simplified = StoredConditionTerm::machine_overflows(
+            format,
+            op,
+            [
+                crate::kernel::MachineOperandView::Old(&a),
+                crate::kernel::MachineOperandView::Old(&b),
+            ],
+        );
         if let Some(value) = simplified.producer_view().constant() {
             return Some(value);
         }
         if !simplified.matches_written_field(field) {
             if let Some(value) = self
                 .condition_facts
-                .written_overflow_value(format, op, left, right)
+                .written_overflow_value(
+                    format,
+                    op,
+                    [
+                        crate::kernel::MachineOperandView::Old(left),
+                        crate::kernel::MachineOperandView::Old(right),
+                    ],
+                )
                 .or_else(|| self.condition_facts.stored_value(&simplified))
             {
                 return Some(value);
@@ -1991,9 +2005,14 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Option<bool> {
-        let direct = self
-            .condition_facts
-            .written_overflow_value(format, op, left, right);
+        let direct = self.condition_facts.written_overflow_value(
+            format,
+            op,
+            [
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            ],
+        );
         self.exact_overflow_reading(
             format,
             op,

@@ -11093,8 +11093,10 @@ pub(in crate::kernel) fn population_quantity_sum(
         && assumptions.condition_facts.written_overflow_value(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            left,
-            right,
+            [
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            ],
         ) == Some(false)
     {
         return Some(sum());
