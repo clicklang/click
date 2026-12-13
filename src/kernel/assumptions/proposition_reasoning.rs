@@ -898,7 +898,6 @@ impl PureFactContext {
         }
         let mut conjuncts = Vec::new();
         conjuncts_of(body, &mut conjuncts);
-        let bound = OldMachineTerm::var(var);
         let mut witnesses = Vec::new();
         for conjunct in &conjuncts {
             let Proposition::ConditionIs(condition, true) = conjunct else {
@@ -929,22 +928,34 @@ impl PureFactContext {
             if !matching_carrier {
                 continue;
             }
-            let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
-                unreachable!("written machine equality");
+            let Some((_, _, [left, right])) = condition.producer_view().comparison() else {
+                unreachable!("machine equality");
             };
             for (side, other) in [(left, right), (right, left)] {
-                let mentions_var =
-                    substitute_bitvector_variable(other, var, &OldMachineTerm::constant(0))
-                        != *other;
-                if *side == bound && !mentions_var {
-                    witnesses.push(other.clone());
+                if side.variable() != Some(&var) {
+                    continue;
+                }
+                let other = match other {
+                    MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
+                    MachineOperandView::Old(word) => {
+                        Some(StoredMachineTerm::new(format, word.clone()))
+                    }
+                }
+                .expect("machine equality operand");
+                let zero = KernelTerm::written_machine_literal(format, 0);
+                if substitute_bitvector_variable_in_word(&other, var, &zero) == other {
+                    witnesses.push(other);
                 }
             }
         }
         witnesses.iter().any(|witness| {
             conjuncts.iter().all(|conjunct| {
-                try_substitute_bitvector_variable_in_proposition(conjunct, var, witness)
-                    .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
+                try_substitute_bitvector_variable_in_proposition(
+                    conjunct,
+                    var,
+                    witness.operand_view(),
+                )
+                .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
             })
         })
     }

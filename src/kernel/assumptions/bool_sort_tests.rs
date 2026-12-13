@@ -619,17 +619,22 @@ fn a_bool_equality_fact_decides_one_operand_from_the_other() {
 fn a_bool_binder_takes_the_truth_of_its_instance() {
     let _session = VerificationSession::enter();
     let flag = Variable(90);
-    let value = OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        crate::kernel::StoredConditionTerm::variable(flag),
-    );
+    let cast = |condition: &StoredConditionTerm| {
+        crate::kernel::proof::term_rewrite::bool_cast_root(condition)
+    };
+    let value =
+        crate::kernel::StoredMachineTerm::from_root(cast(&StoredConditionTerm::variable(flag)))
+            .expect("Bool cast word");
     let instance = applied("q", 91);
-    let substituted = crate::kernel::reasoning::substitute_bitvector_variable(
+    let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_word(
         &value,
         flag,
-        &OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, instance.clone()),
+        &cast(&instance),
     );
-    assert_eq!(substituted.bool_cast_operand(), Some(&instance));
+    let MachineOperandView::Shared(root) = substituted.operand_view() else {
+        unreachable!("a typed word substitutes to a typed word")
+    };
+    assert_eq!(root, &cast(&instance));
 }
 #[cfg(test)]
 mod scaling_tests {
