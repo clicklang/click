@@ -761,7 +761,10 @@ mod tests {
                 "unjustified equality for {label}",
             );
             assert!(
-                held.int32_values_known_equal(left, right),
+                held.int32_values_known_equal_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right)
+                ),
                 "held graph authority missing for {label}",
             );
             assert!(

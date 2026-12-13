@@ -7,7 +7,7 @@ fn wide_cast_chains_retain_prefixes_with_linear_work() {
         let _session = VerificationSession::enter();
         let mut value: SpecValue = root(
             MachineIntegerType::Int128,
-            &OldMachineTerm::var(Variable(995720)),
+            &crate::kernel::test_terms::int32_var(Variable(995720)),
         )
         .into();
         let exports = KernelTermExport::machine_export_count();
@@ -30,13 +30,14 @@ fn wide_quotient_chains_retain_integer_sources_with_linear_work() {
         let _session = VerificationSession::enter();
         let mut value: SpecValue = root(
             MachineIntegerType::Int128,
-            &OldMachineTerm::var(Variable(995721)),
+            &crate::kernel::test_terms::int32_var(Variable(995721)),
         )
         .into();
-        let divisor: SpecValue = MachineIntegerType::Int128
-            .value_from_term(word(MachineIntegerType::Int128, 3.into()))
-            .unwrap()
-            .into();
+        let divisor: SpecValue = value_of(
+            MachineIntegerType::Int128,
+            word(MachineIntegerType::Int128, 3.into()),
+        )
+        .into();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let exports = KernelTermExport::machine_export_count();

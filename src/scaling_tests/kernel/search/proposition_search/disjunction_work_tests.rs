@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 // A generated unsigned-arithmetic guard is `false or bound`. Checking its
@@ -10,13 +11,10 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
     let bound = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [
-                &OldMachineTerm::var(Variable(950_000)),
-                &OldMachineTerm::constant(20),
-            ],
+            [&int32_var(Variable(950_000)), &int32_literal(20)],
         ),
         true,
     );
@@ -32,13 +30,10 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
         let mut context = PureFactContext::new().assume_proposition(bound.clone());
         for index in 0..size {
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    [
-                        &OldMachineTerm::var(Variable(960_000 + index)),
-                        &OldMachineTerm::constant(100),
-                    ],
+                    [&int32_var(Variable(960_000 + index)), &int32_literal(100)],
                 ),
                 true,
             );

@@ -914,9 +914,9 @@ fn joining_ranges_by_a_proved_endpoint_ignores_unrelated_equalities() {
             ),
         ]);
         assert_eq!(warm.normalized(&assumptions).facts().len(), 1);
-        assert!(assumptions.int32_values_known_equal(
-            &OldMachineTerm::var(Variable(end)),
-            &OldMachineTerm::var(Variable(start)),
+        assert!(assumptions.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(end))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(start)))
         ));
         let (normalized, work) = crate::instrumentation::measure_deterministic_work(|| {
             frame.clone().normalized(&assumptions)

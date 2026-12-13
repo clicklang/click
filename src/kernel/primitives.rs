@@ -10567,26 +10567,6 @@ impl AllocationSize {
         }
     }
 
-    /// The number of `element_width`-byte elements this size holds, in its
-    /// format, when its byte count spells it: an `int32` count through
-    /// [`crate::kernel::reasoning::element_count_from_bytes`], a `uint64` one
-    /// through [`crate::kernel::reasoning::uint64_element_count_from_bytes`].
-    #[cfg(test)]
-    pub(crate) fn element_count(&self, element_width: u32) -> Option<OldMachineTerm> {
-        match self.kind {
-            AllocationSizeKind::Int32 => crate::kernel::reasoning::element_count_from_bytes(
-                self.bytes.old_form(),
-                element_width,
-            ),
-            AllocationSizeKind::UInt64 => {
-                crate::kernel::reasoning::uint64_element_count_from_bytes(
-                    self.bytes.old_form(),
-                    element_width,
-                )
-            }
-        }
-    }
-
     /// Retain the written count when this size spells a whole number of elements.
     pub(crate) fn stored_element_count(&self, element_width: u32) -> Option<StoredMachineTerm> {
         use crate::kernel::reasoning::path_facts::{
@@ -12105,7 +12085,13 @@ pub(crate) fn record_memory_derivation(result: &mut SymbolicMemory, derivation: 
     // A state this call interns is one no query has seen yet, so filling
     // its derivation cannot change an earlier answer.
     let next_id = C_MEMORY_ARENA.with(|arena| arena.borrow().1.memories.len());
-    let derived = intern_memory_ref_with_read_identity(result, read_identity);
+    // A join can reproduce an interned state through a different path.
+    // Compare both candidates' changes from this parent, skipping shared trees.
+    let derived = intern_memory_with(
+        std::borrow::Cow::Borrowed(result),
+        Some(variable_base.memory()),
+        read_identity,
+    );
     let interned_here = derived.id as usize >= next_id;
     if !result.retains_written_cells && !result.same_storage_roots(derived.memory()) {
         *result = derived.memory().clone();
@@ -12296,17 +12282,7 @@ pub(crate) fn interned_storage_of(memory: &SymbolicMemory) -> Option<SharedMemor
 /// cloning it, so hot memoization lookups keyed by interned identity pay a
 /// hash and comparison but no allocation.
 pub fn intern_memory_ref(memory: &SymbolicMemory) -> SharedMemory {
-    intern_memory_ref_with_read_identity(memory, None)
-}
-
-/// First interning wins, including its read identity. Existing states never
-/// change keys underneath registered applications; an earlier unannotated hit
-/// conservatively loses this equality rather than requiring graph rescans.
-fn intern_memory_ref_with_read_identity(
-    memory: &SymbolicMemory,
-    read_identity: Option<(u32, u32)>,
-) -> SharedMemory {
-    intern_memory_with(std::borrow::Cow::Borrowed(memory), None, read_identity)
+    intern_memory_with(std::borrow::Cow::Borrowed(memory), None, None)
 }
 
 /// Select the caller's retained payload while using the arena's content identity.
@@ -12322,6 +12298,9 @@ fn select_memory_payload(
     canonical.clone()
 }
 
+/// First interning wins, including its read identity. Existing states never
+/// change keys underneath registered applications; an earlier unannotated hit
+/// conservatively loses this equality rather than requiring graph rescans.
 fn intern_memory_with(
     memory: std::borrow::Cow<'_, SymbolicMemory>,
     base: Option<&SymbolicMemory>,

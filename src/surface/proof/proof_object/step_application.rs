@@ -633,8 +633,8 @@ impl<'a> Proof<'a> {
             // initialization and resource preparation, which the frontier alone
             // need not represent.
             if let (Some(old), Some(new)) = (
-                before.core.execution_evidence.get(0),
-                after.core.execution_evidence.get(0),
+                before.core.execution_evidence().get(0),
+                after.core.execution_evidence().get(0),
             ) {
                 for event in new.recent(new.len().saturating_sub(old.len())) {
                     let crate::kernel::proof::CheckedExecutionEvent::Statement(theorem) = event

@@ -13,7 +13,9 @@ fn strict_upper_bound_queries_do_not_scan_condition_side_buckets() {
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(!facts.has_exact_strict_upper_bound(&var(0)));
+                assert!(!facts.has_exact_strict_upper_bound_view(
+                    crate::kernel::MachineOperandView::Old(&var(0))
+                ));
             }
         });
         samples.push(work);
@@ -85,7 +87,7 @@ fn direct_order_extrema_preserve_truth_formats_and_branch_isolation() {
         parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
         Some((10, 99))
     );
-    assert!(parent.has_exact_strict_upper_bound(&x));
+    assert!(parent.has_exact_strict_upper_bound_view(crate::kernel::MachineOperandView::Old(&x)));
     assert_eq!(
         parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), true),
         None
@@ -125,7 +127,9 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
                         ),
                         Some((i64::from(i32::MIN), 100))
                     );
-                    assert!(facts.has_exact_strict_upper_bound(&x));
+                    assert!(facts.has_exact_strict_upper_bound_view(
+                        crate::kernel::MachineOperandView::Old(&x)
+                    ));
                 }
                 let mut index = facts.checked_order_bounds.clone();
                 index.adjust(
@@ -164,8 +168,16 @@ fn equality_queries_do_not_scan_shared_endpoint_buckets() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     match query {
-                        0 => assert!(!facts.range_facts_force_equal(&var(0), &0u32.into())),
-                        1 => assert_eq!(facts.signed_constant_known_equal(&var(0)), None),
+                        0 => assert!(!facts.range_facts_force_equal_views(
+                            crate::kernel::MachineOperandView::Old(&var(0)),
+                            crate::kernel::MachineOperandView::Old(&0u32.into())
+                        )),
+                        1 => assert_eq!(
+                            facts.signed_constant_known_equal_view(
+                                crate::kernel::MachineOperandView::Old(&var(0))
+                            ),
+                            None
+                        ),
                         _ => assert!(
                             !facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
                                 &var(0),
@@ -240,7 +252,12 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert_eq!(facts.signed_constant_known_equal(&var(0)), Some(7));
+                assert_eq!(
+                    facts.signed_constant_known_equal_view(crate::kernel::MachineOperandView::Old(
+                        &var(0)
+                    )),
+                    Some(7)
+                );
                 assert_eq!(
                     facts.signed_interval_view(crate::kernel::MachineOperandView::Old(&var(0))),
                     Some((7, 7))
@@ -293,7 +310,10 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
         let facts = halves.clone().assume_condition_field(joining, false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(facts.range_facts_force_equal(&x, &size.into()));
+                assert!(facts.range_facts_force_equal_views(
+                    crate::kernel::MachineOperandView::Old(&x),
+                    crate::kernel::MachineOperandView::Old(&size.into())
+                ));
                 assert_eq!(
                     facts.signed_interval_past_exclusions_view(
                         crate::kernel::MachineOperandView::Old(&x)

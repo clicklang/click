@@ -1355,7 +1355,10 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) if borrowed_equality.is_none() => self
-                .exact_bitvector_equality_path_evidence(left, right)
+                .exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
                 .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
         };
@@ -1367,9 +1370,12 @@ impl SelectedFacts<'_> {
             )) if self.equality_graph.exact_literal_sources(left).is_some()
                 || self.equality_graph.exact_literal_sources(right).is_some() =>
             {
-                self.direct_bitvector_equality_evidence(left, right)
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
+                self.direct_bitvector_equality_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
             }
             _ => None,
         };
@@ -1771,8 +1777,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => exact_predecessor_equal_zero_base(left, right).and_then(|value| {
-                self.exact_bitvector_equality_path_evidence(&value, &OldMachineTerm::constant(1))
-                    .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
+                self.exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                )
+                .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
             }),
             _ => None,
         };
@@ -2860,13 +2869,16 @@ impl PureFactContext {
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {
-        self.exact_bitvector_equality_path_evidence(value, &OldMachineTerm::constant(1))
-            .map(Int32OneLeEvidence::EqualOne)
-            .or_else(|| {
-                self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
-                    .map(Box::new)
-                    .map(Int32OneLeEvidence::Direct)
-            })
+        self.exact_bitvector_equality_path_evidence_views(
+            crate::kernel::MachineOperandView::Old(value),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        )
+        .map(Int32OneLeEvidence::EqualOne)
+        .or_else(|| {
+            self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
+                .map(Box::new)
+                .map(Int32OneLeEvidence::Direct)
+        })
     }
 
     pub(in crate::kernel) fn checks_exact_bitvector_equality_path(
@@ -3304,6 +3316,9 @@ impl PureFactContext {
     /// cell. Exact conclusions take precedence; otherwise one retained value
     /// source may establish the guard. No candidate bucket is enumerated and
     /// no instantiated equality is replayed into the fact context.
+    // TODO(M5-delete): B: the iterated guard (`iterated.rs`) passes and reads
+    // written words; this returns one until its cell, bounds and
+    // `guard_holds_for` take roots.
     pub(in crate::kernel) fn selected_universal_equality_value(
         &self,
         var: Variable,
@@ -4306,8 +4321,10 @@ impl PureFactContext {
         // Transport compares int32 values, so wrapping equality from the
         // trusted graph is sufficient here. Broader proof reasoning remains
         // separate from this known-value query.
-        if self.int32_values_known_equal(left, right)
-            || self.bitvector_terms_proven_equal(left, right)
+        if self.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(left),
+            crate::kernel::MachineOperandView::Old(right),
+        ) || self.bitvector_terms_proven_equal(left, right)
         {
             return true;
         }

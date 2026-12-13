@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[test]
 fn retained_fold_affine_matching_counts_shared_dag_occurrences() {
     let mut samples = Vec::new();
@@ -57,7 +58,7 @@ fn fold_endpoint_constant_spines_do_not_rewalk_growing_prefixes() {
     for count in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let one = KernelTermImport::default().machine(format, &OldMachineTerm::constant(1));
+        let one = int32_literal(1).with_machine_observation_type(format);
         let mut root =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999301));
         let exports = KernelTermExport::machine_export_count();
@@ -151,8 +152,8 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                         format,
                         CompareRelation::Equal,
                         [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(anchor)),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            crate::kernel::MachineOperandView::Shared(&int32_var(anchor)),
+                            crate::kernel::MachineOperandView::Shared(&int32_var(Variable(
                                 1001100 + index,
                             ))),
                         ],
@@ -181,9 +182,9 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                 ));
                 if format == MachineIntegerType::UInt64 {
                     let low_word = PureFactContext::new().assume_condition_field(
-                        StoredConditionTerm::int32_equal(
-                            OldMachineTerm::var(anchor),
-                            OldMachineTerm::var(Variable(1001500)),
+                        root_condition::int32_equal(
+                            int32_var(anchor),
+                            int32_var(Variable(1001500)),
                         ),
                         true,
                     );

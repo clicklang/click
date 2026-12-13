@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
 #[cfg(test)]
-use crate::kernel::binary_term;
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Whether a memory fact about `base` established in `range_memory` still
@@ -204,11 +203,9 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     // survive the public-fact projection. The latter is planning metadata,
     // not an additional path premise, and is consumed when Click constructs
     // the corresponding explicit transport step.
-    facts.persistent_facts().filtered(|fact| {
-        fact.transport_theorem().is_some()
-            || fact.reference_observation.is_some()
-            || fact.certified_store_data().is_some()
-    })
+    facts
+        .persistent_facts()
+        .filtered(ExecutionPureFact::is_memory_effect)
 }
 
 fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Option<bool> {
@@ -224,7 +221,7 @@ fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Op
 pub(crate) fn solve_builtin_prop(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            algebraic_terms_equal(left.old_form(), right.old_form())
+            algebraic_terms_equal(left, right)
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => left == right,
         Proposition::Equal(Term::Sequence(left), Term::Sequence(right)) => {
@@ -332,7 +329,12 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
     }
 }
 
-fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
+fn algebraic_terms_equal(
+    left_term: &StoredAlgebraicTerm,
+    right_term: &StoredAlgebraicTerm,
+) -> bool {
+    // TODO(M5-delete): B. Reflexivity and pure calls still read the written form.
+    let (left, right) = (left_term.old_form(), right_term.old_form());
     if !left.is_well_formed()
         || !right.is_well_formed()
         || left.algebraic_type != right.algebraic_type
@@ -342,8 +344,11 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
     // Reflexivity applies to opaque applications and symbolic matches too.
     // This checks exact terms, not injectivity or evaluation of pure calls.
     left.node == right.node
-        || algebraic_match_rebuilds_scrutinee(left, right)
-        || algebraic_match_rebuilds_scrutinee(right, left)
+        || {
+            let (left, right) = (left_term.kernel_operand(), right_term.kernel_operand());
+            algebraic_match_rebuilds_scrutinee(&left, &right)
+                || algebraic_match_rebuilds_scrutinee(&right, &left)
+        }
         || match (&left.node, &right.node) {
             (
                 AlgebraicTermNode::PureFunctionApplication {
@@ -362,30 +367,49 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
         }
 }
 
-/// Check the arm bodies and binders of a reconstruction. Callers validate
-/// the operand types and schemas before using this as equality evidence.
+/// The variable a match arm declares, and whether it binds an algebraic
+/// value. A program-carried parameter declares its algebraic variable.
+pub(in crate::kernel) fn match_binder(binding: &KernelTerm) -> Option<(bool, Variable)> {
+    match binding.node() {
+        KernelTermNode::Variable(variable) => Some((
+            matches!(binding.ty(), crate::kernel::KernelType::Algebraic(_)),
+            *variable,
+        )),
+        KernelTermNode::ProgramParameter { operand } => match operand.node() {
+            KernelTermNode::Variable(variable) => Some((true, *variable)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Check the arm bodies and binders of a reconstruction: every arm rebuilds
+/// its own constructor from distinct binders.
 pub(in crate::kernel) fn algebraic_match_rebuilds_scrutinee(
-    matched: &AlgebraicTerm,
-    other: &AlgebraicTerm,
+    matched: &KernelTerm,
+    other: &KernelTerm,
 ) -> bool {
-    let AlgebraicTermNode::Match { scrutinee, arms } = &matched.node else {
+    let KernelTermNode::Match(matched) = matched.node() else {
         return false;
     };
-    scrutinee.as_ref() == other
-        && arms.iter().all(|arm| {
-            let AlgebraicTermNode::Constructor { variant, fields } = &arm.body.node else {
-                return false;
-            };
-            crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
-            if variant != &arm.variant || fields != &arm.bindings {
-                return false;
-            }
-            let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
-            arm.bindings.iter().all(|binding| {
-                crate::kernel::proof::term_rewrite::typed_declaration_variable(binding)
-                    .is_some_and(|(_, variable)| variables.insert(variable))
+    &matched.arguments[0] == other
+        && matched
+            .arms
+            .iter()
+            .zip(&matched.arguments[1..])
+            .all(|(arm, body)| {
+                let KernelTermNode::Constructor(constructor) = body.node() else {
+                    return false;
+                };
+                crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
+                if constructor.variant != arm.variant || constructor.fields != arm.bindings {
+                    return false;
+                }
+                let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
+                arm.bindings.iter().all(|binding| {
+                    match_binder(binding).is_some_and(|(_, variable)| variables.insert(variable))
+                })
             })
-        })
 }
 
 #[cfg(test)]
@@ -508,16 +532,6 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
 /// the index would have to be got right independently at each of the dozen
 /// consumers and at every certificate that re-checks them, while refusing
 /// costs an answer none of them can use.
-pub(in crate::kernel) fn element_index_from_offset(
-    offset: &AddressOffset,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset(offset, element_width)
-        .map(|index| index.structural_value().clone())
-}
 
 /// The same residue extraction retaining shared index operands. Native-output
 /// callers keep `element_index_from_offset`; evidence checking uses this view.
@@ -586,18 +600,6 @@ pub(in crate::kernel) fn shared_element_index_from_offset(
 /// unsigned symbolic values require their native upper bound. Checked scalar
 /// aliases preserve that bound, including a constant subtraction whose bound
 /// the proof establishes explicitly. No low-word fact establishes high bits.
-#[cfg(test)]
-pub(in crate::kernel) fn element_index_from_offset_with_facts(
-    offset: &AddressOffset,
-    element_width: u32,
-    assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset_with_facts(offset, element_width, assumptions)
-        .map(|index| index.structural_value().clone())
-}
 
 pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
     offset: &AddressOffset,
@@ -961,15 +963,6 @@ fn element_index_literal(bytes: i64, width: u32) -> Option<u32> {
         .map(|index| index as u32)
 }
 
-pub(in crate::kernel) fn byte_offset_from_pointer_offset(
-    offset: &AddressOffset,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, 1).map(OldMachineTerm::constant);
-    }
-    shared_byte_offset_from_pointer_offset(offset).map(|index| index.structural_value().clone())
-}
-
 fn shared_offset_sum(
     a: crate::kernel::SharedMachineIntegerTerm,
     b: crate::kernel::SharedMachineIntegerTerm,
@@ -1028,18 +1021,6 @@ pub(in crate::kernel) fn shared_byte_offset_from_pointer_offset(
     }
 }
 
-pub(in crate::kernel) fn element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    use crate::kernel::MachineOperandView as V;
-    let count = element_count_from_byte_operand(V::Old(bytes), element_width)?;
-    Some(V::Shared(&count).written_predicate_operand().into_owned())
-}
-
 /// Read the written 32-bit byte span as elements without rebuilding its word.
 pub(in crate::kernel) fn element_count_from_byte_operand(
     bytes: crate::kernel::MachineOperandView<'_>,
@@ -1077,33 +1058,6 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
-#[cfg(test)]
-pub(in crate::kernel) fn uint64_element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 0 {
-        return None;
-    }
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    let width = OldMachineTerm::uint64_constant(u64::from(element_width));
-    match bytes {
-        binary_term!(UInt64, Multiply, left, right) if right.as_ref() == &width => {
-            Some(left.as_ref().clone())
-        }
-        binary_term!(UInt64, Multiply, left, right) if left.as_ref() == &width => {
-            Some(right.as_ref().clone())
-        }
-        _ => {
-            let bytes = bytes.uint64_as_const()?;
-            bytes
-                .is_multiple_of(u64::from(element_width))
-                .then(|| OldMachineTerm::uint64_constant(bytes / u64::from(element_width)))
-        }
-    }
-}
 
 /// Retain the exact element count of a checked unsigned allocation size.
 pub(in crate::kernel) fn uint64_element_count_from_byte_operand(

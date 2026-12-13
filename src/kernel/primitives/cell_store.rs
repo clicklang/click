@@ -1677,6 +1677,7 @@ impl CellStore {
         resources: Option<&crate::kernel::ResourceContext>,
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
+        through_pointer: bool,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1687,7 +1688,14 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let mut cells = self.concrete_candidate_keys(&ordinary, cells_kept);
+        let mut cells = if through_pointer && cells_kept.is_empty() {
+            ordinary
+                .entries(&self.caught_up_pointer_reachable())
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else {
+            self.concrete_candidate_keys(&ordinary, cells_kept)
+        };
         cells.extend(
             candidates
                 .entries(&index.unknown)

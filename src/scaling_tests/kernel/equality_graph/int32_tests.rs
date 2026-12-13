@@ -401,7 +401,10 @@ fn offset_premise_shallow_decision_and_forks_scale() {
                 }
                 for i in 1..=size {
                     assert_eq!(
-                        parent.decide_bitvector_equality_shallow(&add(var(0)), &add(var(i))),
+                        parent.decide_bitvector_equality_shallow_views(
+                            crate::kernel::MachineOperandView::Old(&add(var(0))),
+                            crate::kernel::MachineOperandView::Old(&add(var(i)))
+                        ),
                         Some(true)
                     );
                     assert_eq!(
@@ -413,11 +416,17 @@ fn offset_premise_shallow_decision_and_forks_scale() {
                     .clone()
                     .assume_condition_field(eq(&var(size), &var(size + 1)), true);
                 assert_eq!(
-                    branch.decide_bitvector_equality_shallow(&add(var(0)), &add(var(size + 1))),
+                    branch.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&add(var(0))),
+                        crate::kernel::MachineOperandView::Old(&add(var(size + 1)))
+                    ),
                     Some(true)
                 );
                 assert_ne!(
-                    parent.decide_bitvector_equality_shallow(&add(var(0)), &add(var(size + 1))),
+                    parent.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&add(var(0))),
+                        crate::kernel::MachineOperandView::Old(&add(var(size + 1)))
+                    ),
                     Some(true)
                 );
             })

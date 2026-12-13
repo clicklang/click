@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 /// A static-storage array's initializer is held as what it wrote, whatever
 /// the array's declared length: a tentative definition lists no element, a
@@ -72,9 +73,9 @@ fn c_static_array_initializers_cost_what_they_write_whatever_the_length() {
                 table.value_at(length - 1)
             ],
             [
-                &crate::kernel::int32(2),
-                &crate::kernel::int32(0),
-                &crate::kernel::int32(7)
+                &int32_literal_value(2),
+                &int32_literal_value(0),
+                &int32_literal_value(7)
             ],
             "[{length}] table contents"
         );
