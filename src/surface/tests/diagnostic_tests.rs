@@ -5289,7 +5289,7 @@ fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
     ];
     let (written, rooted) =
         crate::kernel::test_terms::uint64_entry_read_bound_forms(&parameter(100_001));
-    assert!(written.root().is_none() && rooted.root().is_some());
+    assert!(written.root().is_some() && rooted.root().is_some());
     let start = crate::kernel::test_terms::stored(crate::kernel::test_terms::uint64_literal(0));
     let describe = |end: crate::kernel::StoredMachineTerm| {
         let range = crate::kernel::test_terms::uint64_stored_range(

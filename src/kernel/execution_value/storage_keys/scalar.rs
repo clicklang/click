@@ -495,6 +495,7 @@ impl ScalarStorageKey {
         Self::new(ScalarShape::Atom(atom))
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn mixed_call(application: &SharedPureApplication) -> Self {
         let slots = (0..application.arity())
             .map(|index| {

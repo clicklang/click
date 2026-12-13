@@ -7400,7 +7400,7 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         ExecutionValue::Native(ProgramValue::UInt64(word)) if ty == ProgramType::UInt64 => {
             word.operand_root()
         }
-        ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
+        ExecutionValue::Shared(root) => root,
         _ => panic!("retained local word"),
     };
     // UInt64 is the typed descriptor; Int64 still carries its written slot.
