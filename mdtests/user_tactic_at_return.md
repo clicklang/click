@@ -3,7 +3,8 @@
 The application shapes the resources the proof holds at function exit.
 One caller proves the requirement explicitly, and the others use the
 ordinary obligation solver. The branch proof applies the tactic separately
-to each return.
+to each return. The implicit and void callers infer the sole input
+from an omitted and an empty map, respectively.
 
 ```c filename=user_tactic_at_return.c
 struct pr { int32 a; int32 b; };
@@ -90,7 +91,7 @@ int32 implicit_proof(struct pr* p, int32 n) {
     ensures y.tag == result;
 } by {
     step_until(function.exit);
-    let { y: y, z: z } = divide(p, result, { x: x });
+    let { y: y, z: z } = divide(p, result);
 }
 
 void void_proof(struct pr* p) {
@@ -100,7 +101,7 @@ void void_proof(struct pr* p) {
     ensures y.tag == 4;
 } by {
     step_until(function.exit);
-    let { y: y, z: z } = divide(p, 4, { x: x });
+    let { y: y, z: z } = divide(p, 4, {});
 }
 
 void by_child_path(struct pr* p) {

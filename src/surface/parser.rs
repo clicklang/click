@@ -9169,9 +9169,10 @@ impl Parser {
         // An unbound named-contract step uses the ordinary contract checker,
         // which can give a combined input-map and output-pattern hint.
         let plain_contract_step = named_contract && output.is_none() && bound.is_empty();
-        // A direct named step with an omitted or empty input map can use
+        // Direct named steps and tactic calls with no input entries use
         // the same unique-instance binding as a bare step.
-        let infer_inputs = named_function && binding_contract.is_none() && bound.is_empty();
+        let infer_inputs =
+            (tactic || named_function) && binding_contract.is_none() && bound.is_empty();
         if !plain_contract_step
             && let Some((missing, _)) = declared.iter().find(|(name, entry)| {
                 (entry.kind == CalleeResourceBinderKind::Type

@@ -2840,8 +2840,8 @@ fn execute_verified_function_rule(
     let environment = execution_context.environment;
     let statement_free = execution_context.semantics.statement_free_application;
     // A call step's binder map names exactly this call.
-    // The map is the whole binding: every instance binder the callee declares
-    // is looked up once, and nothing else is consulted.
+    // Resolve omitted inputs by the same unique-instance rule for C calls
+    // and statement-free tactic applications.
     let binder_application = match selected_call_binder_application(
         rule.function.name(),
         None,
@@ -3732,7 +3732,7 @@ fn execute_verified_function_applications_with_suspension(
     // Every named instance the callee declares must be bound by the selected
     // application. The check is one map lookup per declared binder, so an
     // unbound binder is refused here rather than transported silently.
-    if let Some((unbound_function, unbound_binder)) =
+    if let Some((unbound, unbound_binder)) =
         applications
             .iter()
             .enumerate()
@@ -3768,21 +3768,20 @@ fn execute_verified_function_applications_with_suspension(
                             !bindings.is_some_and(|bindings| bindings.contains(identity))
                         })
                     })
-                    .map(|resource| {
-                        (
-                            application.name.to_string(),
-                            resource.binding_name().unwrap_or("<unnamed>").to_string(),
-                        )
-                    })
+                    .map(|resource| (application, resource.binding_name().unwrap_or("<unnamed>")))
             })
     {
-        return Ok(vec![FunctionPath::new(
-            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
-                "calls with named resource instances require checked binder transport: `{unbound_function}` has an unbound instance binder `{unbound_binder}`; bind it in `step(..., {{ {unbound_binder}: instance }})`"
-            ))),
-            vec![].into(),
-            vec![],
-        )]);
+        let name = unbound.name;
+        let message = if unbound.statement_free {
+            format!(
+                "tactic `{name}` cannot infer a unique owned instance for `{unbound_binder}`; supply a complete input map with `{unbound_binder}: instance` as an entry"
+            )
+        } else {
+            format!(
+                "calls with named resource instances require checked binder transport: `{name}` has an unbound instance binder `{unbound_binder}`; bind it in `step(..., {{ {unbound_binder}: instance }})`"
+            )
+        };
+        return Ok(vec![resource_call_failure(&message)]);
     }
     budget.consume_function_call()?;
     let fact_bound = assumptions.execution_variable_ceiling();

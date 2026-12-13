@@ -119,8 +119,10 @@ the resource operations that supply their calls.
   and after its exit, loop `initialize` and `maintain`, `branch` and proof
   `if` arms, other tactic bodies, and pure theorem proofs when the tactic has
   no resource clauses.
-- **What it checks.** The map selects held resource instances of the
-  declared types and arguments. The step driver proves argument evaluation
+- **What it checks.** A nonempty input map selects every input explicitly.
+  With an omitted or empty map the ordinary call checker infers unique
+  owned instances just as for `step()`. In either case it checks the declared
+  types and arguments. The step driver proves argument evaluation
   obligations and instantiated `requires` clauses at the caller's frontier
   using the existing statement obligation proofs.
 - **What it does.** Removes the consumed instances, adds the produced ones
