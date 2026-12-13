@@ -113,8 +113,8 @@ fn constant_start_order_evidence_scales_flat_in_unrelated_constant_bounds() {
             }
             let (evidence, work) = crate::instrumentation::measure_deterministic_work(|| {
                 context.exact_signed_order_path_evidence(
-                    &OldMachineTerm::constant(0),
-                    &index,
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&index),
                     false,
                 )
             });
