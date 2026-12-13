@@ -1044,7 +1044,7 @@ impl NodeKey {
                 MachineIntegerType::from_program_type(*destination).is_some()
             }
             KernelTermNode::BoolCast { .. } => true,
-            KernelTermNode::IntegerToMachine { .. } => !opaque_observation_boundary,
+            KernelTermNode::IntegerToMachine { .. } => true,
             KernelTermNode::ApplicationCount(_)
             | KernelTermNode::MachineObservationInput { .. }
             | KernelTermNode::WrittenMachine(_) => true,
