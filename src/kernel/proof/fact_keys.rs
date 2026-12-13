@@ -3766,10 +3766,7 @@ mod proposition_identity_tests {
             root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
-                ],
+                [&left, &right],
             ),
             true,
         )

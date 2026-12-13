@@ -241,12 +241,12 @@ mod tests {
                     ty,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&binary(
+                        &binary(
                             Op::Add,
                             binary(Op::BitwiseAnd, input.clone(), literal(mask)),
                             literal(offset),
-                        )),
-                        crate::kernel::MachineOperandView::Old(&literal(0)),
+                        ),
+                        &literal(0),
                     ],
                 )
             };

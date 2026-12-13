@@ -22,10 +22,7 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
             root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&a),
-                    crate::kernel::MachineOperandView::Old(&b),
-                ],
+                [&a, &b],
             ),
             true,
         )

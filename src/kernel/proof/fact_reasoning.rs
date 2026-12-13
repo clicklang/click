@@ -2812,10 +2812,7 @@ mod tests {
             let condition = crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 relation,
-                [
-                    crate::kernel::MachineOperandView::Old(&right),
-                    crate::kernel::MachineOperandView::Old(&left),
-                ],
+                [&right, &left],
             );
             let fact = Proposition::condition_is(condition.clone(), truth);
             // TODO(M5-delete): needs root API `ScalarReadBridgeSide` for a
@@ -4462,10 +4459,7 @@ mod integer_reflexivity_tests {
                 root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
-                    ],
+                    [&left, &right],
                 ),
                 value,
             );
@@ -4473,10 +4467,7 @@ mod integer_reflexivity_tests {
                 root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&right),
-                        crate::kernel::MachineOperandView::Old(&left),
-                    ],
+                    [&right, &left],
                 ),
                 value,
             );
