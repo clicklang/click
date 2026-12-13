@@ -422,6 +422,7 @@ mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
 pub(super) use resource_algebra::*;
+pub(in crate::kernel) use term_operations::written_uint64_constant;
 pub(crate) use term_operations::{
     PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
     mirrored_equality, proposition_holds_without_facts, single_variable_of_program_value,
