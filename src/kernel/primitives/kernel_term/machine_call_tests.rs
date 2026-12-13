@@ -445,8 +445,9 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let calls = [before, after].map(|memory| {
         SharedPureApplication::intern_fixture(
             "read_arg".into(),
-            vec![PureFunctionArgument::Value(int32_value(
-                int32_read(ProgramPoint::at(&memory), pointer.clone()),
+            vec![PureFunctionArgument::Value(int32_read_value(
+                ProgramPoint::at(&memory),
+                pointer.clone(),
             ))],
         )
     });
