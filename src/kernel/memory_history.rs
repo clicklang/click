@@ -625,7 +625,7 @@ fn canonicalize_retained_tree(
             {
                 Some(std::slice::from_ref(operand))
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let guard = BooleanOperandView::Shared(&arguments[0]);
                 if matches!(
                     arguments[0].node(),
@@ -819,7 +819,7 @@ fn canonicalize_retained_tree(
                             .with_machine_observation_type(carrier)
                     }
                 }
-                KernelTermNode::MachineIf {
+                KernelTermNode::If {
                     arguments: [guard, yes, no],
                 } => {
                     let [left, right] = [yes, no].map(|arm| &results[&arm.id()]);
@@ -7378,7 +7378,7 @@ pub(in crate::kernel) fn transport_framed_common_condition(
     match condition.node() {
         Node::BoolLiteral(_)
         | Node::Variable(_)
-        | Node::BoolIf { .. }
+        | Node::If { .. }
         | Node::BoolEqual { .. }
         | Node::Call { .. } => None,
         Node::FloatIdentity { .. } | Node::FloatCompare { .. } | Node::FloatClassify { .. } => {

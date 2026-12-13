@@ -131,7 +131,7 @@ pub(super) fn has_written_arithmetic_children_in(
             KernelTermNode::MachineBinary { arguments, .. } => pending.extend(arguments),
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
-            KernelTermNode::MachineIf {
+            KernelTermNode::If {
                 arguments: [condition, yes, no],
             } => {
                 if !RetainedWord64::<false>::accepts_boolean_guard_in(condition, seen) {

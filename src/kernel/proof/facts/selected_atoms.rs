@@ -82,7 +82,7 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                     arguments: [left, right],
                     ..
                 }
-                | KernelTermNode::MachineIf {
+                | KernelTermNode::If {
                     arguments: [_, left, right],
                 } => {
                     if !finish {
@@ -145,7 +145,7 @@ pub(super) fn collect_predicate_word(
     }) {
         for (_, leaf) in leaves.iter() {
             match leaf.node() {
-                KernelTermNode::MachineIf {
+                KernelTermNode::If {
                     arguments: [guard, ..],
                 } => {
                     collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);

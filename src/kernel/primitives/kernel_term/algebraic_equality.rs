@@ -81,10 +81,9 @@ impl KernelTerm {
                 (KernelTermNode::Variable(a), KernelTermNode::Variable(b)) if a == b => {}
                 (KernelTermNode::IntegerLiteral(a), KernelTermNode::IntegerLiteral(b))
                     if a == b => {}
-                (
-                    KernelTermNode::AlgebraicIf { arguments: a },
-                    KernelTermNode::AlgebraicIf { arguments: b },
-                ) => pending.extend(a.iter().cloned().zip(b.iter().cloned())),
+                (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) => {
+                    pending.extend(a.iter().cloned().zip(b.iter().cloned()))
+                }
                 (KernelTermNode::AlgebraicRead(a), KernelTermNode::AlgebraicRead(b)) => {
                     let (am, aa) = a.parts();
                     let (bm, ba) = b.parts();
@@ -139,10 +138,6 @@ impl KernelTerm {
                 ) if a == b && aa.len() == ba.len() => {
                     pending.extend(aa.iter().cloned().zip(ba.iter().cloned()));
                 }
-                (
-                    KernelTermNode::IntegerIf { arguments: a },
-                    KernelTermNode::IntegerIf { arguments: b },
-                ) => pending.extend(a.iter().cloned().zip(b.iter().cloned())),
                 (
                     KernelTermNode::Call {
                         name: a,

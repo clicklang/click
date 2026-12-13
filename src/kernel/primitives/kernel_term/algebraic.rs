@@ -259,7 +259,7 @@ impl KernelTermExport {
                                 pointer: Box::new(address.export()?),
                             },
                         }));
-                    } else if let KernelTermNode::AlgebraicIf { arguments } = root.node() {
+                    } else if let KernelTermNode::If { arguments } = root.node() {
                         let KernelType::Algebraic(ty) = root.ty() else {
                             unreachable!()
                         };
@@ -615,7 +615,7 @@ impl KernelTerm {
                         }
                     }
                 }
-                (KernelType::Algebraic(_), KernelTermNode::AlgebraicIf { arguments }) => {
+                (KernelType::Algebraic(_), KernelTermNode::If { arguments }) => {
                     let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
                     let carrier = KernelTerm::machine_if_shared(
                         MachineIntegerType::Int32,

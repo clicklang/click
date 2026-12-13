@@ -399,6 +399,11 @@ impl<'a> BooleanOperandView<'a> {
                     {
                         return AtomicConditionKey::IntegerComparison(operator, operands);
                     }
+                    if let Some(pair) = self.pointer_term_operands() {
+                        return AtomicConditionKey::PointerTermEquality(
+                            pair.each_ref().map(KernelTerm::condition_storage_key),
+                        );
+                    }
                     AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
                         self.pointer_equality()
                             .expect("written Boolean leaf")

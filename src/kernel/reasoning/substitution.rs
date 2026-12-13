@@ -4449,9 +4449,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. }
             | KernelTermNode::BoolCast { operand, .. } => pending.push(operand),
-            KernelTermNode::MachineIf { arguments }
-            | KernelTermNode::BoolIf { arguments }
-            | KernelTermNode::AlgebraicIf { arguments } => pending.extend(arguments),
+            KernelTermNode::If { arguments } => pending.extend(arguments),
             KernelTermNode::AddressEqual { arguments, .. } => {
                 for address in arguments {
                     push_offset_indices(address.offset(), &mut pending);
@@ -12363,7 +12361,7 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
     let value = ExecutionValue::Shared(root.clone());
     let expected = (999971..=999976).map(Variable).collect::<BTreeSet<_>>();
-    let KernelTermNode::MachineIf { arguments } = root.node() else {
+    let KernelTermNode::If { arguments } = root.node() else {
         panic!("expected a shared machine conditional");
     };
     let guard = StoredConditionTerm::from_root(arguments[0].clone()).unwrap();

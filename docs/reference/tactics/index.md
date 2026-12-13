@@ -2469,6 +2469,10 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   written form, so substituting `x | 1` under `& ~1` leaves `x & ~1`, the
   term a stated `x & ~1` lowers to
   ([`rewriting_a_read_under_a_mask_folds_like_its_written_form.md`](https://github.com/clicklang/click/blob/master/mdtests/rewriting_a_read_under_a_mask_folds_like_its_written_form.md)).
+- A pointer equality keeps a conditional on either side intact. Given
+  `p == (if c { q } else { r })`, use `rewrite(p, if c { q } else { r })`
+  in a pointer comparison even before you know `c`. When the guard becomes
+  known, Click can check the comparison using the selected arm.
 - When the equality's left side contains a read, the occurrence in the
   goal must read the same version. If two versions are known to agree,
   state that equality first and use it to rewrite the occurrence.

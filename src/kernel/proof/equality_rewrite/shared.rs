@@ -488,7 +488,7 @@ fn format(term: &KernelTerm) -> T {
 fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
     match term.node() {
         KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
         KernelTermNode::MachineUnary { operand, .. }
         | KernelTermNode::MachineCast { operand, .. } => vec![operand],
@@ -718,7 +718,7 @@ pub(in crate::kernel) fn transport_node(
                 names: fold.names.clone(),
             }
             .into_term(),
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let [left, right] = children else { return None };
                 KernelTerm::machine_if_shared(
                     format(node),
@@ -844,7 +844,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
             leaf(term).is_some_and(|value| crate::kernel::eval::term_mentions_a_memory_load(&value))
         };
         let has_load = has_load
-            || if let KernelTermNode::MachineIf { arguments } = term.node() {
+            || if let KernelTermNode::If { arguments } = term.node() {
                 crate::kernel::eval::shared_condition_mentions_a_memory_load(&arguments[0])
             } else {
                 false
@@ -862,7 +862,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                     arguments.iter().map(|arg| values[&arg.id()].clone()).collect(),
                 )
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let guard_view = BooleanOperandView::Shared(&arguments[0]);
                 let guard = if guard_view.is_bool_value_form() {
                     arguments[0].clone()
@@ -1242,7 +1242,7 @@ pub(super) fn rewrite<'a>(
                     }
                 }
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
                 // A guard the rewrite changed selects its arm as lowering
                 // does for the written conditional: rewriting `flag(x)` by
@@ -1374,7 +1374,7 @@ fn static_syntax(root: &KernelTerm) -> Option<bool> {
             let value = match term.node() {
                 KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
                 KernelTermNode::MachineLiteral(_) => true,
-                KernelTermNode::MachineIf { .. }
+                KernelTermNode::If { .. }
                 | KernelTermNode::IntegerToMachine { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MemoryLoad { .. }
@@ -2172,7 +2172,7 @@ mod tests {
             super::super::rewrite_term_at(leaf, format, &from, &to)
         })
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = result.node() else {
+        let KernelTermNode::If { arguments } = result.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
@@ -2257,7 +2257,7 @@ mod tests {
             |_, _| panic!("a retained whole-guard rewrite needs no written leaf"),
         )
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[to_guard, yes, no]);
@@ -2300,7 +2300,7 @@ mod tests {
             leaf.clone()
         })
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[next, yes, no]);
@@ -2340,7 +2340,7 @@ mod tests {
                 super::super::rewrite_term(leaf, from, to)
             })
             .unwrap();
-            let KernelTermNode::MachineIf { arguments } = result.node() else {
+            let KernelTermNode::If { arguments } = result.node() else {
                 panic!("raw conditional")
             };
             let expected_word = super::super::rewrite_term(&cast, from, to);

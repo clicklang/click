@@ -1015,7 +1015,7 @@ Progress:
   values. Four value forms that are not comparisons join it, after every
   other variant so the derived order of the existing conditions is
   unchanged (`src/kernel/primitives/bool_sort.rs`): `BoolApplication`, a
-  `-> Bool` function's application; `BoolIf`; `BoolEqual`, logical
+  `-> Bool` function's application; `If` with a `Bool` result; `BoolEqual`, logical
   equality; and `BoolLoad`, a `bool` cell's read. Every traversal reads
   them (substitution, rewriting, variable, memory and read collection,
   keys, the havoc identity, the width check, canonicalization, which keeps

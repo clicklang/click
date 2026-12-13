@@ -3485,6 +3485,14 @@ fn collect_condition_operand_memory_loads(
             }
             return Ok(());
         }
+        if matches!(leaf.root().node(), KernelTermNode::PointerTermEqual { .. }) {
+            return retained_folds::collect_common_memory_loads(
+                vec![(leaf.root(), None)],
+                current_memory,
+                loads,
+                seen_integers,
+            );
+        }
         collect_condition_atom_memory_loads(
             &leaf.stored_field(),
             current_memory,
@@ -8879,7 +8887,7 @@ impl PureFactContext {
                 KernelTermNode::BoolLiteral(_)
                     | KernelTermNode::Variable(_)
                     | KernelTermNode::BoolEqual { .. }
-                    | KernelTermNode::BoolIf { .. }
+                    | KernelTermNode::If { .. }
             ) {
                 return self.assume_retained_boolean(source, None, value, known);
             }

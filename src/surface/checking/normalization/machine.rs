@@ -162,7 +162,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     }
     if !matches!(
         root.node(),
-        N::MachineIf { .. }
+        N::If { .. }
             | N::MachineCast { .. }
             | N::BoolCast { .. }
             | N::Fold(_)
@@ -238,7 +238,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                         pending.extend(fold.arguments.iter().rev().map(Work::Visit));
                         continue;
                     }
-                    N::MachineIf { arguments } => {
+                    N::If { arguments } => {
                         let [guard, yes, no] = arguments;
                         let guard = StoredConditionTerm::from_root(guard.clone())
                             .expect("machine conditional guard");

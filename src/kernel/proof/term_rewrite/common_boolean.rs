@@ -199,7 +199,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                         KernelTerm::boolean_equal_raw([children[0].clone(), children[1].clone()])
                     },
                 ),
-                KernelTermNode::BoolIf { .. } => {
+                KernelTermNode::If { .. } => {
                     let guard = folded_shared_machine_condition(children[0].clone());
                     let yes = B::Shared(&children[1]);
                     let no = B::Shared(&children[2]);

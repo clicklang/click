@@ -1720,7 +1720,7 @@ fn polarity_equivalent_by(
     let matches_as_written = |condition: &SingleCondition| {
         matches!(condition, SingleCondition::Stored(field) if {
             let view = field.producer_view();
-            view.overflow().is_some() || view.float_predicate().is_some()
+            view.pointer_term_operands().is_some() || view.overflow().is_some() || view.float_predicate().is_some()
         })
     };
     if matches_as_written(&left_condition) || matches_as_written(&right_condition) {

@@ -163,6 +163,7 @@ pub(super) fn evaluate(
     expression: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut pending = vec![(
         expression,
@@ -223,11 +224,12 @@ pub(super) fn evaluate(
             // The explicit work stack retains source path order.
             pending[start..].reverse();
         } else {
-            let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
+            let paths = evaluate_spec_result_in(
                 local_scope,
                 expression,
                 &path.context,
                 budget,
+                comparison_operand && continuation.is_empty(),
             )?;
             let mut paths = paths.into_iter().peekable();
             let mut prefix = Some((path, continuation));

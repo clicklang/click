@@ -4747,7 +4747,7 @@ fn with_selected_read_over_write<T>(
                 KernelTermNode::MachineCast { .. }
                     | KernelTermNode::IntegerToMachine { .. }
                     | KernelTermNode::BoolCast { .. }
-                    | KernelTermNode::MachineIf { .. }
+                    | KernelTermNode::If { .. }
             ) {
             // The proof reader also understands the retained decoding of
             // these explicit written conversions and conditionals.
@@ -6884,7 +6884,8 @@ pub(crate) fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, va
 /// Logical values keep their written operands. Machine tests also keep their
 /// roots when neither operand can name a memory read.
 fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
-    view.is_bool_value_form()
+    view.pointer_term_operands().is_some()
+        || view.is_bool_value_form()
         || view.is_integer_comparison()
         || match view {
             BooleanOperandView::Shared(root) => match root.node() {
@@ -7620,7 +7621,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
             | KernelTermNode::MachineBinary { .. }
             | KernelTermNode::MachineUnary { .. }
             | KernelTermNode::MachineCast { .. } => pending.extend(term.children()),
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 if shared_condition_mentions_a_memory_load(&arguments[0]) {
                     return true;
                 }
@@ -13740,7 +13741,7 @@ mod pointer_read_value_definition_tests {
                     panic!("shared count");
                 };
                 assert_eq!(root, &count);
-                let KernelTermNode::MachineIf { arguments } = root.node() else {
+                let KernelTermNode::If { arguments } = root.node() else {
                     panic!("stored conditional");
                 };
                 assert_eq!(arguments, &[guard, yes, no]);

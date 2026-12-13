@@ -3531,7 +3531,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
             "a conditional's arms have one type: one is an integer and the other a `Bool`; write `b as int32`, or use `true` and `false` arms".to_string()
         }
         ExecutionLimit::SymbolicPointerConditional => {
-            "Click cannot yet represent a symbolic choice between distinct pointers. Put the comparison inside both cases, using `or`".to_string()
+            "This operation needs a single pointer. Compare the conditional with `==` or `!=`, or split on its guard first.".to_string()
         }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
             "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()

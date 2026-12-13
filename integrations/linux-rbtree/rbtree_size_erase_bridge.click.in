@@ -1,0 +1,109 @@
+// Recover the two remaining cache cells after propagation.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_erase_repair.click";
+import "rbtree_size_model_unique.click";
+import "rbtree_size_valid_value.click";
+import "rbtree_size_context_resources.click";
+
+function remaining_pair(top: struct rb_node*, leaf: struct rb_node*, side: int32) -> SizedTree {
+    if side == 0 {
+        SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty))
+    } else {
+        SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)
+    }
+}
+
+theorem remaining_counts(top: struct rb_node*, leaf: struct rb_node*, side: int32) {
+    ensures sized_counts_valid(remaining_pair(top, leaf, side)) == 1 by {
+        reveal(sized_counts_valid(SizedTree::Empty));
+        reveal(sized_value(SizedTree::Empty));
+        apply(sized_valid_node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty));
+        reveal(sized_value(SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
+        reveal(remaining_pair(top, leaf, side));
+        if side == 0 {
+            apply(sized_valid_node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
+            have remaining_pair(top, leaf, side) == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty));
+            rewrite(remaining_pair(top, leaf, side), SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
+            close();
+        } else {
+            apply(sized_valid_node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty));
+            have remaining_pair(top, leaf, side) == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty);
+            rewrite(remaining_pair(top, leaf, side), SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty));
+            close();
+        }
+    }
+    ensures sized_value(remaining_pair(top, leaf, side)) == 2 by {
+        reveal(remaining_pair(top, leaf, side));
+        if side == 0 {
+            have remaining_pair(top, leaf, side) == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty));
+            rewrite(remaining_pair(top, leaf, side), SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
+            reveal(sized_value(SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty))));
+            close();
+        } else {
+            have remaining_pair(top, leaf, side) == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty);
+            rewrite(remaining_pair(top, leaf, side), SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty));
+            reveal(sized_value(SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
+            close();
+        }
+    }
+}
+
+tactic prepare_repair(root: struct rb_root*, top: struct rb_node*, leaf: struct rb_node*, side: int32) {
+    consumes root->rb_node;
+    consumes whole: sized_result_at(0);
+    requires side == 0 or side == 1;
+    requires sized_result_root(whole.model) == root->rb_node;
+    requires sized_counts_valid(sized_result_tree(whole.model)) == 1;
+    requires sized_counts_valid(remaining_pair(top, leaf, side)) == 1;
+    requires sized_shape(sized_result_tree(whole.model)) == sized_shape(remaining_pair(top, leaf, side));
+    produces pair: repair_pair(root);
+    ensures pair.model == RepairPair::Pair(top, leaf);
+    ensures pair.bit == 1;
+    ensures pair.side == side;
+    ensures pair.total == 2;
+    ensures pair.single == 1;
+} by {
+    apply(sized_model_unique(sized_result_tree(whole.model), remaining_pair(top, leaf, side)));
+    match whole.model {
+        SizedResult::Tree(r, model) => {
+            reveal(sized_result_root(SizedResult::Tree(r, model)));
+            reveal(sized_result_tree(SizedResult::Tree(r, model)));
+            let { tree: tree } = unfold(whole);
+            have tree.model == remaining_pair(top, leaf, side);
+            reveal(remaining_pair(top, leaf, side));
+            reveal(color_bit(Color::Black));
+            if side == 0 {
+                have tree.model == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Empty, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty));
+                let { metadata: count, left: empty, right: sub } = unfold(tree);
+                unfold(empty);
+                let { metadata: one, left: l, right: rsub } = unfold(sub);
+                unfold(l);
+                unfold(rsub);
+                have r == top;
+                have r->rb_right == leaf;
+                have top->__rb_parent_color == 1;
+                let pair = fold(repair_pair(root), {
+                    model: RepairPair::Pair(top, leaf), side: side, bit: 1,
+                    total: 2, single: 1, count: count, one: one
+                });
+            } else {
+                have side == 1;
+                have tree.model == SizedTree::Node(top, 0, Color::Black, 2, SizedTree::Node(leaf, top, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty);
+                let { metadata: count, left: sub, right: empty } = unfold(tree);
+                unfold(empty);
+                let { metadata: one, left: l, right: rsub } = unfold(sub);
+                unfold(l);
+                unfold(rsub);
+                have r == top;
+                have r->rb_left == leaf;
+                have top->__rb_parent_color == 1;
+                let pair = fold(repair_pair(root), {
+                    model: RepairPair::Pair(top, leaf), side: side, bit: 1,
+                    total: 2, single: 1, count: count, one: one
+                });
+            }
+        },
+    }
+}

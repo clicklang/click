@@ -84,6 +84,85 @@ impl SpecValue {
         )
     }
 
+    /// Keep complete pointer producers on both arms, including qualifiers
+    /// that are intentionally ignored by logical pointer equality.
+    pub(super) fn pointer_choice(proposition: &Proposition, yes: &Self, no: &Self) -> Option<Self> {
+        let ty = [yes, no]
+            .into_iter()
+            .map(Self::program_type)
+            .find(|ty| ty.is_pointer())?;
+        let operand = |value: &Self| {
+            if value.program_type() == ty {
+                return Some(value.common_operand());
+            }
+            if let Some((MachineIntegerType::Int32, word)) = value.machine()
+                && word.word32_constant() == Some(0)
+            {
+                return Some(KernelTerm::shared_pointer_value(
+                    Pointer::new(Address::null(), ty).into_shared(),
+                ));
+            }
+            None
+        };
+        let yes = operand(yes)?;
+        let no = operand(no)?;
+        let (condition, expected) = conditional_guard(proposition)?;
+        let (yes, no) = if expected { (yes, no) } else { (no, yes) };
+        Some(Self::Shared(KernelTerm::conditional(
+            KernelType::Program(ty),
+            [condition.kernel_operand(), yes, no],
+            false,
+        )))
+    }
+
+    pub(super) fn pointer_arms(&self) -> Option<&[KernelTerm; 3]> {
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        match root.node() {
+            KernelTermNode::If { arguments } if self.program_type().is_pointer() => Some(arguments),
+            _ => None,
+        }
+    }
+
+    pub(super) fn compare_pointer_choices(
+        &self,
+        op: ComparisonOperator,
+        other: &Self,
+    ) -> ExecutionResult<Option<Proposition>> {
+        if !matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual) {
+            return Err(ExecutionLimit::SymbolicPointerConditional);
+        }
+        let ty = if self.pointer_arms().is_some() {
+            self.program_type()
+        } else {
+            other.program_type()
+        };
+        let operand = |value: &Self| {
+            if value.program_type().is_pointer()
+                && ty.pointer_types_compatible(value.program_type())
+            {
+                Some(value.common_operand())
+            } else if let Some((MachineIntegerType::Int32, word)) = value.machine()
+                && word.word32_constant() == Some(0)
+            {
+                Some(KernelTerm::shared_pointer_value(
+                    Pointer::new(Address::null(), ty).into_shared(),
+                ))
+            } else {
+                None
+            }
+        };
+        let (Some(left), Some(right)) = (operand(self), operand(other)) else {
+            return Ok(None);
+        };
+        Ok(Some(Proposition::condition_is(
+            StoredConditionTerm::pointer_terms([left, right])
+                .expect("conditional pointer operands"),
+            op == ComparisonOperator::Equal,
+        )))
+    }
+
     pub(in crate::kernel) fn conditional(
         proposition: &Proposition,
         then_value: &Self,
@@ -143,16 +222,11 @@ impl SpecValue {
                 (right, left)
             };
             let condition = condition.kernel_operand();
-            let result = match condition.node() {
-                KernelTermNode::BoolLiteral(true) => left,
-                KernelTermNode::BoolLiteral(false) => right,
-                _ if !preserve_equal_arms
-                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
-                {
-                    left
-                }
-                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
-            };
+            let result = KernelTerm::conditional(
+                KernelType::Program(format.program_type()),
+                [condition, left, right],
+                preserve_equal_arms,
+            );
             return Ok(Some(Self::Shared(result)));
         }
         if !retain {
@@ -772,7 +846,7 @@ fn reads_memory_in_a_signed_wide_reading(root: &KernelTerm) -> bool {
     let mut operators = Vec::new();
     while let Some(term) = readings.pop() {
         match term.node() {
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 readings.extend(arguments[1..].iter().filter(|arm| arm.ty() == &int64));
             }
             _ if unsigned_operator(term) => operators.push(term),
@@ -2022,5 +2096,49 @@ mod native_observation_tests {
             );
             assert_eq!(SpecValue::Native(value).observe(), written, "{source:?}");
         }
+    }
+}
+
+impl StoredConditionTerm {
+    /// Reuse the ordinary comparison when substitution or guard selection
+    /// leaves two concrete producers. No address is invented for a choice.
+    pub(in crate::kernel) fn pointer_terms(arguments: [KernelTerm; 2]) -> Option<Self> {
+        if arguments
+            .iter()
+            .any(|term| matches!(term.node(), KernelTermNode::If { .. }))
+        {
+            return Self::from_root(KernelTerm::pointer_term_equal(arguments));
+        }
+        let [left, right] = arguments.map(SpecValue::Shared);
+        match left
+            .comparison_in(ComparisonOperator::Equal, &right, false)
+            .ok()??
+        {
+            Proposition::ConditionIs(test, true) => Some(test),
+            _ => None,
+        }
+    }
+
+    /// Expose one layer to checking, keeping nested choices shared and
+    /// avoiding a Cartesian product of the two operands' paths.
+    pub(in crate::kernel) fn pointer_cases(&self) -> Option<[Self; 3]> {
+        let KernelTermNode::PointerTermEqual { arguments } = self.operand_view().root().node()
+        else {
+            return None;
+        };
+        let (i, [guard, yes, no]) =
+            arguments
+                .iter()
+                .enumerate()
+                .find_map(|(i, term)| match term.node() {
+                    KernelTermNode::If { arguments } => Some((i, arguments)),
+                    _ => None,
+                })?;
+        let branch = |arm: &KernelTerm| {
+            let mut pair = arguments.clone();
+            pair[i] = arm.clone();
+            Self::pointer_terms(pair)
+        };
+        Some([Self::from_root(guard.clone())?, branch(yes)?, branch(no)?])
     }
 }

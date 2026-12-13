@@ -831,7 +831,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
         .unwrap();
     assert!(matches!(
         combined.shared().unwrap().node(),
-        KernelTermNode::BoolIf { .. }
+        KernelTermNode::If { .. }
     ));
     assert_eq!(
         combined.clone().into_native(),

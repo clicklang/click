@@ -241,7 +241,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                 )
                 .or_else(|| normalize_machine_comparison(format, relation, arguments));
             }
-            KernelTermNode::BoolIf { .. }
+            KernelTermNode::If { .. }
             | KernelTermNode::BoolEqual { .. }
             | KernelTermNode::AlgebraicEqual { .. } => {
                 return crate::kernel::SelectedFacts::from_propositions(&[])

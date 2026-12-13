@@ -115,7 +115,7 @@ impl TermRewrite<'_> {
                 let view = BooleanOperandView::Shared(term);
                 if matches!(
                     term.node(),
-                    KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+                    KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
                 ) && (rewrite.logical_conditions.is_some() || rewrite.cited_conditions.is_some())
                     && let Some(value) = rewrite.cited_logical_value(&view.stored_field())
                 {
@@ -196,13 +196,13 @@ impl TermRewrite<'_> {
                 }
                 let raw = rewrite.integer_exact.is_some();
                 let result = match (term.node(), children) {
-                    (KernelTermNode::BoolIf { .. }, [guard, yes, no]) if raw => {
+                    (KernelTermNode::If { .. }, [guard, yes, no]) if raw => {
                         KernelTerm::boolean_if_raw([guard.clone(), yes.clone(), no.clone()])
                     }
                     (KernelTermNode::BoolEqual { .. }, [left, right]) if raw => {
                         KernelTerm::boolean_equal_raw([left.clone(), right.clone()])
                     }
-                    (KernelTermNode::BoolIf { arguments }, [guard, yes, no]) => {
+                    (KernelTermNode::If { arguments }, [guard, yes, no]) => {
                         let guard = common_boolean::folded_shared_machine_condition(guard.clone());
                         let selected = (guard != arguments[0])
                             .then(|| StoredConditionTerm::from_root(guard.clone()))
@@ -251,7 +251,7 @@ impl TermRewrite<'_> {
         }
         if matches!(
             root.node(),
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
         ) && (self.condition_exact.is_some()
             || self.conditions.is_some()
             || self.cited_conditions.is_some()
@@ -306,7 +306,7 @@ impl TermRewrite<'_> {
                 }
                 let raw = rewrite.integer_exact.is_some();
                 let result = match (term.node(), children) {
-                    (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => {
+                    (KernelTermNode::If { .. }, [guard, yes, no]) => {
                         let guard = if raw {
                             guard.clone()
                         } else {

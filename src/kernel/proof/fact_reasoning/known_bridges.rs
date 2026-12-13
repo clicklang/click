@@ -146,7 +146,7 @@ fn integer_arm(
     other: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    if let KernelTermNode::IntegerIf {
+    if let KernelTermNode::If {
         arguments: [guard, then_term, else_term],
     } = value.root().node()
     {
@@ -759,6 +759,16 @@ pub(crate) fn known_bridge_leaf(
             return *truth
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
                     || bool_arm(right, |arm| arm.syntax_equal(left), available));
+        }
+        if let Some([guard, yes, no]) = condition.pointer_cases() {
+            let guard = guard.operand_view();
+            return [(true, yes), (false, no)]
+                .into_iter()
+                .any(|(selected, arm)| {
+                    holds(&Proposition::condition_is(arm, *truth), available)
+                        && (holds(&guard.truth_claim(selected), available)
+                            || guard_holds(guard, selected, available))
+                });
         }
         if view.conditional().is_some() {
             return bool_arm(
