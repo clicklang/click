@@ -793,7 +793,7 @@ impl PureFactContext {
         let simplified = self.shared_word_checking_form(view).unwrap_or_else(|| {
             let simplified = operands
                 .map(|operand| self.simplify_machine_operand_under_assumptions(operand, format));
-            crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            StoredConditionTerm::machine_compare(
                 format,
                 relation,
                 simplified.each_ref().map(|term| term.operand_view()),
@@ -2865,7 +2865,7 @@ impl PureFactContext {
             OldMachineTerm::If { .. } => {
                 self.conditional_constant_resolution_view(MachineOperandView::Old(term), visiting)
             }
-            // TODO(M5-delete): equality_graph::fold_arithmetic takes Old (W2).
+            // TODO(M5-delete): dies with MachineOperandView::Old (X); fold_arithmetic deleted by W2.
             _ => crate::kernel::equality_graph::fold_arithmetic(term, |operand| {
                 self.constant_class_resolution_view(MachineOperandView::Old(operand), visiting)
             }),
@@ -5017,7 +5017,6 @@ mod promotion_operand_tests {
             Equal => left == right,
             GreaterThan => left > right,
             GreaterEqual => left >= right,
-            _ => unreachable!(),
         }
     }
 
