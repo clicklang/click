@@ -170,16 +170,13 @@ spelling and both formats. Reconstructing it from the spelling alone
 can change its source. Check entry reads by their program point, address,
 kind and observation identity (see [identity](#identity-rules)).
 
-Remaining comparison builders:
-
-- The Int32 written-word comparison builder (descriptor_values.rs ~2700,
-  `written_arithmetic_operand(..).unwrap_or_else(|| machine_predicate_operand(..))`)
-  can use `machine()` alone. A probe of the non-Int32 branch of
-  `shared_machine_comparison` found 7,139/7,139 identical roots between the
-  walk and `machine()`; re-probe the Int32 site before switching.
-- `written_machine_comparison` (descriptor_values.rs ~2480) uses the walk
-  with `wide_equality=true`, which calls `remember_arithmetic_root` as a
-  side effect. Treat it separately.
+#6982 switched the main producer. The signed Int32 builder now uses
+the same exact input path after folding literal pairs. A probe at that
+site found identical roots for all 3,130 observed operands. The separate
+written arithmetic walk and its wide-equality cache update are gone.
+Numeric imports resolve load names independently of predicate construction.
+Keep raw load descriptors for two written operands and preserve selected
+reads when a shared operand is present.
 
 ### Step 4: remaining producer sites
 
