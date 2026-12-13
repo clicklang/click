@@ -3489,12 +3489,13 @@ impl PointerIndex {
 /// it is unsigned: a `uint32` widened to `uint64`, a 64-bit value itself.
 fn pointer_wide_index_term(value: ProgramValue) -> Option<(KernelTerm, bool)> {
     match value {
+        // The C conversion's own spelling, the operand read at `uint32`, so
+        // every producer of this address (a store's owner coordinates
+        // included) names one index.
         ProgramValue::UInt32(value) => Some((
-            KernelTerm::machine_cast_folded(
-                crate::kernel::MachineCastSpelling::UInt64From32,
+            value.operand_root().checking_legacy_machine_conversion(
                 MachineIntegerType::UInt32,
                 MachineIntegerType::UInt64,
-                value.operand_view(),
             ),
             true,
         )),
