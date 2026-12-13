@@ -6473,7 +6473,7 @@ pub(in crate::kernel) fn canonical_selected_read_value(
     let key = canonical_written_read_key(read);
     let value = memoized_canonical_word(&key, CanonicalWordMemo::root_read_value, || {
         let result = match canonicalize_atomic_written_read(read, &key, carrier) {
-            RootReadValue::Read(carrier, read) => {
+            RootReadValue::Read(carrier, read) | RootReadValue::Produced(carrier, read) => {
                 let (point, address, kind) = read.written_read_parts();
                 if point.is_exact_read() {
                     let cell = comparison_cell_of_exact_read(point, address, kind);

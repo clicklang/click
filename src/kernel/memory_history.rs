@@ -5633,7 +5633,7 @@ impl CanonicalWordMemo {
                 let (carrier, selected) = producer
                     .exact_written_read()
                     .expect("a read key's produced value is a read");
-                RootReadValue::Read(carrier, selected.into_owned())
+                RootReadValue::Produced(carrier, selected.into_owned())
             }
             Self::Word(_) => unreachable!("a read key holds a root or a read"),
         }
@@ -5644,7 +5644,11 @@ impl CanonicalWordMemo {
 /// root, or the read it selects (itself when nothing resolves it).
 pub(in crate::kernel) enum RootReadValue {
     Operand(KernelTerm),
+    /// A read the chain followed to, memoized as a bare read slot.
     Read(MachineIntegerType, WrittenMachineRead),
+    /// A stored cell's checked wide or count producer's read, memoized as
+    /// that producer.
+    Produced(MachineIntegerType, WrittenMachineRead),
 }
 
 impl RootReadValue {
@@ -5663,7 +5667,9 @@ impl RootReadValue {
             Self::Operand(root) => CanonicalReadValue::RetainedOperand(
                 StoredMachineTerm::from_root(root).expect("a machine-integer root"),
             ),
-            Self::Read(carrier, read) => CanonicalReadValue::RetainedRead(carrier, read),
+            Self::Read(carrier, read) | Self::Produced(carrier, read) => {
+                CanonicalReadValue::RetainedRead(carrier, read)
+            }
         }
     }
 
@@ -5673,10 +5679,9 @@ impl RootReadValue {
             Self::Operand(root) => CanonicalWordMemo::Retained(
                 StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
             ),
-            Self::Read(_, read) => CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
-                read.clone(),
-                std::sync::OnceLock::new(),
-            )),
+            Self::Read(_, read) | Self::Produced(_, read) => CanonicalWordMemo::Word(
+                crate::kernel::WrittenWordSlot::Read(read.clone(), std::sync::OnceLock::new()),
+            ),
         }
     }
 
@@ -5685,14 +5690,20 @@ impl RootReadValue {
             Self::Operand(root) => CanonicalWordMemo::Retained(
                 StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
             ),
-            Self::Read(carrier, read) => CanonicalWordMemo::Word(
+            // A followed read keeps the bare read slot a narrow union view
+            // takes from the memo; a checked producer keeps its producer.
+            Self::Read(_, read) => CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
+                read.clone(),
+                std::sync::OnceLock::new(),
+            )),
+            Self::Produced(carrier, read) => CanonicalWordMemo::Word(
                 StoredMachineTerm::from_written_read(*carrier, read.clone()).into(),
             ),
         }
     }
 
     fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind, Load)> {
-        let Self::Read(_, read) = self else {
+        let (Self::Read(_, read) | Self::Produced(_, read)) = self else {
             return None;
         };
         let (point, address, kind) = read.written_read_parts();
@@ -5866,7 +5877,7 @@ fn canonical_read_cell_value(
     if let Some(stored) = memory.cells.concrete().get(pointer) {
         if kind == LoadKind::SliceCount {
             if let Some(read) = exact_stored_slice_count(stored) {
-                return Some(RootReadValue::Read(MachineIntegerType::UInt64, read));
+                return Some(RootReadValue::Produced(MachineIntegerType::UInt64, read));
             }
         } else if let Some(carrier @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
             MachineIntegerType::from_program_type(stored.program_type())
@@ -5875,7 +5886,7 @@ fn canonical_read_cell_value(
         {
             let (point, _, read_kind) = read.written_read_parts();
             if read_kind == kind && point.read_version_id().is_some() {
-                return Some(RootReadValue::Read(carrier, read.clone()));
+                return Some(RootReadValue::Produced(carrier, read.clone()));
             }
         }
     }
