@@ -136,6 +136,10 @@ authorities.
 
 ## Memory safety and postconditions
 
+- `mdtests/reveal_pointer_conditional.md` rewrites a pointer conditional before the guard is known.
+- `mdtests/pointer_conditional_selected.md` checks the selected pointer on each return path.
+- `mdtests/pointer_conditional_missing_guard.md` rejects selection without a guard fact.
+- `mdtests/pointer_conditional_reversed.md` rejects swapped pointer arms.
 - `mdtests/pointer_range.md`: basic pointer viewability.
 - `mdtests/pointer_range_missing_requires.md`: missing viewable range fails.
 - `mdtests/fill3_memory_postconditions.md`: post-state memory facts.

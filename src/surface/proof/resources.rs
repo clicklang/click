@@ -2454,12 +2454,10 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
 
     append_composite_definition_observable_facts(
         definition,
-        composite_body,
         &Resource::Composite {
             name: definition.name().to_string(),
             arguments: resource_arguments.clone(),
         },
-        &substitutions,
         &contained_resources,
         parameter_binding,
         &fact_state,
@@ -2472,9 +2470,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
 
 fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     definition: &ResourceDefinition,
-    composite_body: &CompositeResourceBody,
     parent_resource: &Resource,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
     contained_resources: &ResourceContext,
     parameter_binding: ParameterBinding<'_>,
     fact_state: &ExecutionState,
@@ -2494,14 +2490,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
         },
     );
 
-    append_composite_resource_loadable_facts(
-        definition,
-        composite_body,
-        substitutions,
-        parameter_binding,
-        fact_state,
-        propositions,
-    )?;
+    append_composite_resource_loadable_facts(contained_resources, fact_state, propositions);
 
     // The declared facts are the definition's, compiled once against its
     // parameters and instantiated at this held fact's arguments.
@@ -2569,60 +2558,30 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     }
 }
 
+/// Each memory child of an observed body is loadable where it is held, with
+/// the span facts its range was admitted under. The children are the body's
+/// lowered resources, so the facts name the same ranges the body holds.
 fn append_composite_resource_loadable_facts<F: ResourcePureFacts>(
-    definition: &ResourceDefinition,
-    composite_body: &CompositeResourceBody,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
-    parameter_binding: ParameterBinding<'_>,
+    contained_resources: &ResourceContext,
     state: &ExecutionState,
     propositions: &mut F,
-) -> Result<(), String> {
-    for contained in composite_body.contains() {
-        let contained = instantiate_resource_clause(contained, substitutions).map_err(|message| {
-            format!(
-                "could not instantiate resource `{}` contained resource for viewability: {message}",
-                definition.name()
-            )
-        })?;
-        append_resource_clause_loadable_fact_with_store(
-            &contained,
-            parameter_binding,
-            state,
-            propositions,
-        )
-        .map_err(|error| {
-            format!(
-                "could not project resource `{}` contained `{}` viewability: {}",
-                definition.name(),
-                describe_resource_clause(&contained),
-                error.raw_summary()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn append_resource_clause_loadable_fact_with_store<F: ResourcePureFacts>(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    propositions: &mut F,
-) -> Result<(), ClickError> {
-    let Some(ranges) = resource_clause_memory_ranges_at_state(resource, parameter_binding, state)?
-    else {
-        return Ok(());
-    };
-    for range in ranges {
-        for guard in crate::kernel::admitted_memory_range_span_facts(&range) {
+) {
+    for child in contained_resources.facts() {
+        let Some(range) = child
+            .memory_view_range()
+            .or_else(|| child.memory_own_range())
+        else {
+            continue;
+        };
+        for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             propositions.insert(guard);
         }
+        propositions.insert(memory_range_loadable_atom_prop(
+            state.memory(),
+            state.memory_point(),
+            range,
+        ));
     }
-    if let Some(proposition) =
-        resource_clause_loadable_prop_at_state(resource, parameter_binding, state)?
-    {
-        propositions.insert(proposition);
-    }
-    Ok(())
 }
 
 pub(super) fn append_lowered_resource_clause_loadable_fact(
@@ -4482,21 +4441,71 @@ fn fold_composite_resources_on_outcome_with_facts(
                 preserve_exposed_body: true
             }
         );
-        for contained in contained_clauses {
-            let contained =
-                instantiate_resource_clause(contained, &substitutions).map_err(|message| {
-                    ClickError::new(format!(
-                        "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
-                        describe_resource_clause(resource)
-                    ))
-                })?;
-            let mut lowered = lower_resource_clause_at_state_with_assumptions(
-                &contained,
+        // The children are the compiled definition's, evaluated at the
+        // instance's arguments in the outcome state. A fold owes each
+        // written value's evaluation domain, spelled as the instance writes
+        // that value.
+        let children = if contained_clauses.is_empty() {
+            Vec::new()
+        } else {
+            let target = lower_resource_clause_at_state_with_assumptions(
+                resource,
                 parameter_binding,
                 &post_state,
                 Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
+            let compiled = crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?;
+            let refuse = |message: String| {
+                ClickError::new(format!(
+                    "`{claim_label}` path {path_index}: could not lower `fold({})` body: {message}",
+                    describe_resource_clause(resource)
+                ))
+            };
+            let domains = crate::kernel::composite_resource_contained_value_domains(
+                target.resource(),
+                compiled,
+                &post_state,
+                pure_facts.assumptions(),
+            )
+            .map_err(refuse)?;
+            for domain in &domains {
+                let source = contained_clauses.get(domain.clause).ok_or_else(|| {
+                    ClickError::new("a compiled body clause has no source clause")
+                })?;
+                let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
+                    ClickError::new(format!(
+                        "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
+                        describe_resource_clause(resource)
+                    ))
+                })?;
+                refuse_unproved_contained_value_domain(
+                    &written,
+                    domain,
+                    parameter_binding,
+                    &post_state,
+                    pure_facts.assumptions(),
+                )?;
+            }
+            crate::kernel::lower_composite_resource_contained(
+                target.resource(),
+                compiled,
+                &post_state,
+                pure_facts.assumptions(),
+            )
+            .map_err(refuse)?
+        };
+        let mut written_contained = Vec::new();
+        for (source, mut lowered) in contained_clauses.iter().zip(children) {
+            let written = instantiate_resource_clause(source, &substitutions).map_err(|message| {
+                ClickError::new(format!(
+                    "`{claim_label}` path {path_index}: could not instantiate `fold({})`: {message}",
+                    describe_resource_clause(resource)
+                ))
+            })?;
             // The constructor's owned-child slots determine witness height,
             // including when this fold describes them through views.
             if lowered.is_own() {
@@ -4601,13 +4610,14 @@ fn fold_composite_resources_on_outcome_with_facts(
                 }
             }
             lowered_contained.push(lowered);
+            written_contained.push(written);
         }
         let mut witness_fold = post_state
             .resources()
             .prepare_structural_witness_fold(&witness_fold_children, &assumptions);
         let pre_fold_resources = post_state.resources().clone();
         let mut resources = post_state.resources().clone();
-        for lowered in lowered_contained.as_slice() {
+        for (lowered, written) in lowered_contained.iter().zip(&written_contained) {
             let next = {
                 // The kernel checks the selected exchange, with its frame intact.
                 resources
@@ -4629,8 +4639,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                 };
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: {action} failed: {}",
-                    describe_missing_resource_fact(
+                    describe_missing_written_resource_fact(
                         lowered,
+                        written,
                         &available_pure_facts,
                         &diagnostic_facts,
                         parameter_binding,
@@ -5424,6 +5435,60 @@ fn instantiate_contract_segment(
 /// them. Callers pass the definition's own clause, not the instance's
 /// instantiated copy: its layout is the one the compiled definition carries,
 /// so the cells do not depend on how the instance spells its arguments.
+/// Refuses, or records for the implicit closer, the first evaluation
+/// obligation of a contained clause's written value that the premises do not
+/// establish. The obligations are the kernel's, from the compiled clause; the
+/// instance's clause only spells the value they belong to.
+fn refuse_unproved_contained_value_domain(
+    written: &ResourceClause,
+    domain: &crate::kernel::ContainedValueDomain,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<(), ClickError> {
+    use super::fixed_state_proofs::conversion_conditions::{
+        StatedForm, StatedSite, refuse_unproved_conversion_bounds,
+    };
+    use crate::kernel::ContainedValueSlot;
+    let form = match (written, domain.slot) {
+        (ResourceClause::Declared { arguments, .. }, ContainedValueSlot::Argument(index)) => {
+            arguments.get(index).map(|argument| {
+                StatedForm::Expression(
+                    crate::surface::lowering::resource_argument_source(argument).0,
+                )
+            })
+        }
+        (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment), slot) => {
+            match slot {
+                ContainedValueSlot::SegmentBase => {
+                    Some(StatedForm::ProgramExpression(&segment.base))
+                }
+                ContainedValueSlot::SegmentStart => {
+                    Some(StatedForm::ProgramExpression(&segment.start))
+                }
+                ContainedValueSlot::SegmentEnd => Some(StatedForm::ProgramExpression(&segment.end)),
+                ContainedValueSlot::Argument(_) => None,
+            }
+        }
+        _ => None,
+    }
+    .ok_or_else(|| {
+        ClickError::new(format!(
+            "the compiled value {:?} of `{}` has no written form",
+            domain.slot,
+            describe_resource_clause(written)
+        ))
+    })?;
+    let values =
+        crate::surface::lowering::resource_clause_parameter_values(written, parameter_binding)?;
+    refuse_unproved_conversion_bounds(
+        &domain.obligations,
+        assumptions,
+        &StatedSite::new(form, state, &values),
+    )
+    .map_err(ClickError::new)
+}
+
 fn materialize_composite_resource_cells_from_state(
     memory: SymbolicMemory,
     naming_point: &crate::kernel::ProgramPoint,

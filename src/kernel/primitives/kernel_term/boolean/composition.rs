@@ -47,27 +47,23 @@ impl KernelTerm {
     }
 
     pub(crate) fn boolean_if(arguments: [Self; 3]) -> Self {
-        Self::boolean_if_in(arguments, false)
+        Self::conditional(KernelType::Bool, arguments, false)
     }
 
     pub(in crate::kernel) fn boolean_if_preserving_equal_arms(arguments: [Self; 3]) -> Self {
-        Self::boolean_if_in(arguments, true)
+        Self::conditional(KernelType::Bool, arguments, true)
     }
 
-    fn boolean_if_in([guard, yes, no]: [Self; 3], preserve_equal_arms: bool) -> Self {
+    pub(in crate::kernel::primitives::kernel_term) fn boolean_choice(
+        [guard, yes, no]: [Self; 3],
+    ) -> Self {
         let view = BooleanOperandView::Shared;
-        match view(&guard).constant() {
-            Some(true) => yes,
-            Some(false) => no,
-            None if !preserve_equal_arms && view(&yes).syntax_equal(view(&no)) => yes,
-            None if view(&yes).constant() == Some(true) && view(&no).constant() == Some(false) => {
-                guard
-            }
+        match (view(&yes).constant(), view(&no).constant()) {
+            (Some(true), Some(false)) => guard,
             // The complements of IEEE equality and inequality preserve
             // their NaN behavior. Order comparisons must keep the negation.
-            None if view(&yes).constant() == Some(false)
-                && view(&no).constant() == Some(true)
-                && let KernelTermNode::FloatCompare {
+            (Some(false), Some(true))
+                if let KernelTermNode::FloatCompare {
                     format,
                     operator: operator @ (ComparisonOperator::Equal | ComparisonOperator::NotEqual),
                     arguments,
@@ -80,7 +76,7 @@ impl KernelTerm {
                 Self::float_compare(*format, opposite, arguments.clone())
                     .expect("existing floating-point operands")
             }
-            None => Self::boolean_if_raw([guard, yes, no]),
+            _ => Self::boolean_if_raw([guard, yes, no]),
         }
     }
     pub(crate) fn boolean_equal([left, right]: [Self; 2]) -> Self {

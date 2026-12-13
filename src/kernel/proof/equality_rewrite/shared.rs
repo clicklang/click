@@ -38,6 +38,160 @@ fn rewrite_retained_leaf(
     }
     Some(term.rewritten_machine_leaf(format(term), &original, &rewritten))
 }
+/// How the walker rewrites a leaf it did not match whole. The route is
+/// fixed by the leaf's kind and by whether its own roots mention the
+/// source by identity; no native rewrite is tried and then discarded.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LeafRoute {
+    /// No root of the leaf is the source: the leaf is unchanged.
+    Unchanged,
+    /// The leaf is rewritten through its native reading, under the census
+    /// kind of a retiring route where it has one.
+    Native(Option<&'static str>),
+}
+
+/// [`LeafRoute`] for `term`. `is_source` answers, by interned identity,
+/// whether a machine root is the source at that root's own format.
+fn leaf_route(
+    term: &KernelTerm,
+    from: MachineOperandView<'_>,
+    is_source: &mut dyn FnMut(&KernelTerm) -> bool,
+) -> LeafRoute {
+    match term.node() {
+        // A literal is replaced whole, which the walker's identity match
+        // decides. Native rewriting also recovers a 64-bit literal that a
+        // cast of a cited 32-bit constant folded into.
+        // TODO(M5): decide that widening on roots; its written cast
+        // spelling has no root constructor yet.
+        KernelTermNode::MachineLiteral(_) => {
+            if from.written_word32_bits().is_some() && matches!(format(term), T::Int64 | T::UInt64)
+            {
+                LeafRoute::Native(Some("rewrite_leaf_widening"))
+            } else {
+                LeafRoute::Unchanged
+            }
+        }
+        KernelTermNode::Variable(variable) => {
+            if crate::kernel::is_load_variable(variable) {
+                // TODO(M5): rewrite a load variable through its address
+                // roots, as a read is.
+                LeafRoute::Native(Some("rewrite_leaf_load_variable"))
+            } else {
+                LeafRoute::Unchanged
+            }
+        }
+        // Native rewriting substitutes only inside the address offset.
+        KernelTermNode::MemoryLoad { address, .. }
+        | KernelTermNode::IntegerAddress { address, .. } => {
+            // TODO(M5): rebuild the offset and read from roots.
+            match offset_mentions_source(address.offset(), from, is_source) {
+                Some(route) => LeafRoute::Native(Some(route)),
+                None => LeafRoute::Unchanged,
+            }
+        }
+        _ => LeafRoute::Native(None),
+    }
+}
+
+/// Whether a root inside `offset`'s scaled indices, or inside the address
+/// offsets of reads among them, may be the source, as the census kind of
+/// the native route it takes: it is the source by identity; it is a call of
+/// the source's name (a written call does not import at another observation
+/// type, so it has no root to compare; task #69); or it is an opaque leaf
+/// whose content no root exposes. The native rewrite decides the last two.
+fn offset_mentions_source(
+    offset: &crate::kernel::SharedAddressOffset,
+    from: MachineOperandView<'_>,
+    is_source: &mut dyn FnMut(&KernelTerm) -> bool,
+) -> Option<&'static str> {
+    let source_call = match from {
+        MachineOperandView::Shared(root) => match root.node() {
+            KernelTermNode::Call { name, .. } | KernelTermNode::MachineWordCall { name, .. } => {
+                Some(name.as_str())
+            }
+            _ => None,
+        },
+        MachineOperandView::Old(
+            OldMachineTerm::ClickFunctionApplication { name, .. }
+            | OldMachineTerm::PureFunctionApplication { name, .. },
+        ) => Some(name.as_str()),
+        MachineOperandView::Old(_) => None,
+    };
+    use crate::kernel::KernelAddressOffset as O;
+    let mut offsets = vec![offset.clone()];
+    let mut roots: Vec<KernelTerm> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        if let Some(offset) = offsets.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match offset.node() {
+                O::Constant(_) | O::Variable(_) => {}
+                O::Add(parts) => offsets.extend(parts.iter().cloned()),
+                O::Int32Scaled { value, .. } | O::Int64Scaled { value, .. } => {
+                    roots.push(value.clone())
+                }
+            }
+            continue;
+        }
+        let Some(root) = roots.pop() else {
+            return None;
+        };
+        if !seen.insert(root.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        if matches!(root.ty(), KernelType::Program(ty) if T::from_program_type(*ty).is_some())
+            && is_source(&root)
+        {
+            return Some("rewrite_leaf_address");
+        }
+        let call_name = match root.node() {
+            KernelTermNode::Call { name, .. } | KernelTermNode::MachineWordCall { name, .. } => {
+                Some(name.as_str())
+            }
+            _ => None,
+        };
+        // TODO(M5): decide by identity once a call has one identity (#69).
+        if call_name.is_some() && call_name == source_call {
+            return Some("rewrite_leaf_address_call");
+        }
+        if root.children().is_empty()
+            && !matches!(
+                root.node(),
+                KernelTermNode::Variable(_)
+                    | KernelTermNode::MachineLiteral(_)
+                    | KernelTermNode::IntegerLiteral(_)
+                    | KernelTermNode::MemoryLoad { .. }
+                    | KernelTermNode::IntegerAddress { .. }
+            )
+        {
+            // TODO(M5): expose these leaves' content as roots.
+            return Some(opaque_route(&root));
+        }
+        if let KernelTermNode::MemoryLoad { address, .. }
+        | KernelTermNode::IntegerAddress { address, .. } = root.node()
+        {
+            offsets.push(address.offset().clone());
+        }
+        roots.extend(root.children().iter().cloned());
+    }
+}
+
+/// The census kind of the native route an opaque index root takes, by its
+/// node kind.
+fn opaque_route(root: &KernelTerm) -> &'static str {
+    match root.node() {
+        KernelTermNode::WrittenMachine(_) => "rewrite_leaf_address_opaque_written",
+        KernelTermNode::MachineObservationInput { .. } => "rewrite_leaf_address_opaque_observation",
+        KernelTermNode::ImportedScalar(_) => "rewrite_leaf_address_opaque_imported",
+        KernelTermNode::NativeDescriptor(_)
+        | KernelTermNode::CallArgument(_)
+        | KernelTermNode::ObservedArgument(_) => "rewrite_leaf_address_opaque_argument",
+        KernelTermNode::ApplicationCount(_) => "rewrite_leaf_address_opaque_count",
+        _ => "rewrite_leaf_address_opaque_other",
+    }
+}
+
 fn constant(format: T, bits: u64) -> KernelTerm {
     KernelTerm::machine_word(format, u128::from(bits))
 }
@@ -334,7 +488,7 @@ fn format(term: &KernelTerm) -> T {
 fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
     match term.node() {
         KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::If { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
         KernelTermNode::MachineUnary { operand, .. }
         | KernelTermNode::MachineCast { operand, .. } => vec![operand],
@@ -564,7 +718,7 @@ pub(in crate::kernel) fn transport_node(
                 names: fold.names.clone(),
             }
             .into_term(),
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let [left, right] = children else { return None };
                 KernelTerm::machine_if_shared(
                     format(node),
@@ -690,7 +844,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
             leaf(term).is_some_and(|value| crate::kernel::eval::term_mentions_a_memory_load(&value))
         };
         let has_load = has_load
-            || if let KernelTermNode::MachineIf { arguments } = term.node() {
+            || if let KernelTermNode::If { arguments } = term.node() {
                 crate::kernel::eval::shared_condition_mentions_a_memory_load(&arguments[0])
             } else {
                 false
@@ -708,7 +862,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                     arguments.iter().map(|arg| values[&arg.id()].clone()).collect(),
                 )
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let guard_view = BooleanOperandView::Shared(&arguments[0]);
                 let guard = if guard_view.is_bool_value_form() {
                     arguments[0].clone()
@@ -1088,7 +1242,7 @@ pub(super) fn rewrite<'a>(
                     }
                 }
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
                 // A guard the rewrite changed selects its arm as lowering
                 // does for the written conditional: rewriting `flag(x)` by
@@ -1169,7 +1323,24 @@ pub(super) fn rewrite<'a>(
             {
                 term.clone()
             }
-            _ => rewrite_retained_leaf(term, &rewrite_leaf)?,
+            _ => {
+                let mut is_source = |root: &KernelTerm| {
+                    let ty = format(root);
+                    sources
+                        .entry(ty)
+                        .or_insert_with(|| source_root(ty, from))
+                        .as_ref()
+                        == Some(root)
+                };
+                match leaf_route(term, from, &mut is_source) {
+                    LeafRoute::Unchanged => term.clone(),
+                    LeafRoute::Native(kind) => {
+                        let _conversion =
+                            crate::omt_census::enter_if(kind.is_some(), kind.unwrap_or_default());
+                        rewrite_retained_leaf(term, &rewrite_leaf)?
+                    }
+                }
+            }
         }
         .with_machine_observation_type(ty);
         if let Some(key) = cache_key {
@@ -1203,7 +1374,7 @@ fn static_syntax(root: &KernelTerm) -> Option<bool> {
             let value = match term.node() {
                 KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
                 KernelTermNode::MachineLiteral(_) => true,
-                KernelTermNode::MachineIf { .. }
+                KernelTermNode::If { .. }
                 | KernelTermNode::IntegerToMachine { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MemoryLoad { .. }
@@ -1224,6 +1395,156 @@ fn static_syntax(root: &KernelTerm) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn int32_variable(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id))
+    }
+
+    /// `x0 + x1 + ... + x(n-1)` over fresh variables from `base`.
+    pub(super) fn variable_sum(base: u64, count: u64) -> KernelTerm {
+        (1..count).fold(int32_variable(base), |sum, i| {
+            KernelTerm::machine_binary_shared(T::Int32, O::Add, [sum, int32_variable(base + i)])
+        })
+    }
+
+    /// A 4-byte read at `base[index]`.
+    fn scaled_read(base: u64, index: OldMachineTerm) -> OldMachineTerm {
+        KernelTermExport::machine(&read_root_at(
+            base,
+            crate::kernel::AddressOffset::scaled_int32_node(index, 4),
+        ))
+        .unwrap()
+    }
+
+    fn read_root_at(base: u64, offset: crate::kernel::AddressOffset) -> KernelTerm {
+        let address = crate::kernel::Address::symbolic(Variable(base)).with_offset(offset);
+        let point = crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
+            crate::kernel::SymbolicMemory::new(),
+        ));
+        KernelTerm::shared_scalar_read_descriptor(
+            T::Int32,
+            &point,
+            address.shared(),
+            crate::kernel::LoadKind::Int32,
+        )
+    }
+
+    /// A leaf whose roots do not mention the source is unchanged without
+    /// writing the source or its replacement.
+    #[test]
+    fn unrelated_leaves_are_unchanged_without_exporting_the_equality() {
+        let _session = VerificationSession::enter();
+        let root = variable_sum(996_100, 4);
+        let [from, to] = [int32_variable(996_200), int32_variable(996_201)];
+        let leaf = super::super::written_leaf_rewrite(
+            MachineOperandView::Shared(&from),
+            MachineOperandView::Shared(&to),
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let result = rewrite(
+            &root,
+            MachineOperandView::Shared(&from),
+            MachineOperandView::Shared(&to),
+            &leaf,
+        )
+        .unwrap();
+        assert_eq!(result, root);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+    }
+
+    /// A read whose address index is the source is rewritten as natively;
+    /// one whose index is unrelated is kept.
+    #[test]
+    fn reads_are_rewritten_exactly_when_their_index_names_the_source() {
+        let _session = VerificationSession::enter();
+        let [index, other, replacement] =
+            [996_300, 996_301, 996_302].map(|id| OldMachineTerm::var(Variable(id)));
+        let native = scaled_read(996_310, index.clone());
+        let root = imported(T::Int32, &native);
+        for (from, changes) in [(&index, true), (&other, false)] {
+            let expected = super::super::rewrite_term(&native, from, &replacement);
+            assert_eq!(expected != native, changes);
+            let result = rewrite(&root, from, &replacement, |leaf, format| {
+                super::super::rewrite_term_at(leaf, format, from, &replacement)
+            })
+            .unwrap();
+            assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+            if !changes {
+                assert_eq!(result, root);
+            }
+        }
+    }
+
+    /// A call in a read's index observed at another type than the written
+    /// call declares has no import to compare by identity. Its name routes
+    /// the read through the native rewrite, which matches it
+    /// (`string_get_size.click`'s `rewrite(tmp_len(j), 2u64)`).
+    #[test]
+    fn a_read_indexed_by_the_source_call_is_rewritten() {
+        let _session = VerificationSession::enter();
+        let argument = Variable(996_500);
+        let index = KernelTerm::declared_call(
+            KernelType::Program(ProgramType::Int64),
+            "tmp_len".into(),
+            vec![int32_variable(argument.0)],
+            KernelType::Program(ProgramType::UInt64),
+        );
+        let root = read_root_at(
+            996_510,
+            crate::kernel::AddressOffset::int64_scaled(
+                SharedMachineIntegerTerm::from_shared(T::Int64, index).unwrap(),
+                1,
+                true,
+            ),
+        );
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "tmp_len".into(),
+            arguments: vec![crate::kernel::PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::intern(T::Int32, OldMachineTerm::var(argument)),
+            )],
+            declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
+                ProgramType::UInt64,
+            )),
+        };
+        assert!(imported_source(T::Int64, &call).is_none());
+        let native = KernelTermExport::machine(&root).unwrap();
+        let replacement = OldMachineTerm::uint64_constant(2);
+        let expected = super::super::rewrite_term(&native, &call, &replacement);
+        assert_ne!(expected, native);
+        let result = rewrite(&root, &call, &replacement, |leaf, format| {
+            super::super::rewrite_term_at(leaf, format, &call, &replacement)
+        })
+        .unwrap();
+        assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
+    }
+
+    fn imported_source(format: T, term: &OldMachineTerm) -> Option<KernelTerm> {
+        KernelTermImport::default().machine_arithmetic(format, term)
+    }
+
+    /// The literal route is fixed by shape: a 64-bit literal under a cited
+    /// 32-bit constant keeps the native widening recovery; any other literal
+    /// is unchanged.
+    #[test]
+    fn literal_leaves_route_by_shape() {
+        let _session = VerificationSession::enter();
+        let wide = KernelTerm::machine_word(T::Int64, 7);
+        let narrow = KernelTerm::machine_word(T::Int32, 7);
+        let variable = int32_variable(996_400);
+        let mut never = |_: &KernelTerm| false;
+        assert_eq!(
+            leaf_route(&wide, MachineOperandView::Shared(&narrow), &mut never),
+            LeafRoute::Native(Some("rewrite_leaf_widening"))
+        );
+        assert_eq!(
+            leaf_route(&wide, MachineOperandView::Shared(&variable), &mut never),
+            LeafRoute::Unchanged
+        );
+        assert_eq!(
+            leaf_route(&narrow, MachineOperandView::Shared(&narrow), &mut never),
+            LeafRoute::Unchanged
+        );
+    }
 
     #[test]
     fn retained_float_conversion_exact_rewrite_matches_native() {
@@ -1851,7 +2172,7 @@ mod tests {
             super::super::rewrite_term_at(leaf, format, &from, &to)
         })
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = result.node() else {
+        let KernelTermNode::If { arguments } = result.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
@@ -1936,7 +2257,7 @@ mod tests {
             |_, _| panic!("a retained whole-guard rewrite needs no written leaf"),
         )
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[to_guard, yes, no]);
@@ -1979,7 +2300,7 @@ mod tests {
             leaf.clone()
         })
         .unwrap();
-        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+        let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
         };
         assert_eq!(arguments, &[next, yes, no]);
@@ -2019,7 +2340,7 @@ mod tests {
                 super::super::rewrite_term(leaf, from, to)
             })
             .unwrap();
-            let KernelTermNode::MachineIf { arguments } = result.node() else {
+            let KernelTermNode::If { arguments } = result.node() else {
                 panic!("raw conditional")
             };
             let expected_word = super::super::rewrite_term(&cast, from, to);

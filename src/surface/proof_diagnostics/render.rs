@@ -2771,6 +2771,12 @@ impl Renderer<'_> {
             self.push("condition(<bounded operation>)");
             return;
         }
+        if let Some([left, right]) = view.pointer_term_operands() {
+            self.pointer_term(left);
+            self.push(" = ");
+            self.pointer_term(right);
+            return;
+        }
         view.pointer_equality()
             .expect("pointer equality")
             .with_written(|pair| match pair {
@@ -3025,6 +3031,31 @@ impl Renderer<'_> {
     }
     /// A pointer value: its address, or for a wide pointer
     /// `slice::from_raw_parts(address, count)`.
+    fn pointer_term(&mut self, term: &crate::kernel::KernelTerm) {
+        if !self.visit() {
+            return;
+        }
+        if let crate::kernel::KernelTermNode::If {
+            arguments: [guard, yes, no],
+        } = term.node()
+        {
+            self.depth += 1;
+            self.push("(if ");
+            self.condition_operand(BooleanOperandView::Shared(guard));
+            self.push(" { ");
+            self.pointer_term(yes);
+            self.push(" } else { ");
+            self.pointer_term(no);
+            self.push(" })");
+            self.depth -= 1;
+        } else if let Some(crate::kernel::ProgramValue::Pointer(pointer)) = term.old_pointer_value()
+        {
+            self.pointer_value(pointer);
+        } else {
+            self.push("<pointer>");
+        }
+    }
+
     fn pointer_value(&mut self, value: &crate::kernel::Pointer) {
         match value.shared().element_count_operand() {
             Some(count) => {

@@ -3433,28 +3433,6 @@ fn loadable_requirement_props(
     Ok(propositions)
 }
 
-pub(in crate::surface) fn resource_clause_loadable_prop_at_state(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-) -> Result<Option<Proposition>, ClickError> {
-    let Some(ranges) = resource_clause_memory_ranges_at_state(resource, parameter_binding, state)?
-    else {
-        return Ok(None);
-    };
-    let mut propositions = ranges
-        .iter()
-        .map(|range| memory_range_loadable_atom_prop(state.memory(), state.memory_point(), range))
-        .collect::<Vec<_>>();
-    let first = propositions
-        .drain(..1)
-        .next()
-        .expect("memory resource clause has at least one range");
-    Ok(Some(propositions.into_iter().fold(first, |left, right| {
-        Proposition::And(Box::new(left), Box::new(right))
-    })))
-}
-
 pub(in crate::surface) fn resource_clause_loadable_props_at_state(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -4265,7 +4243,7 @@ fn resource_clause_referenced_names(resource: &ResourceClause) -> Option<BTreeSe
 }
 
 /// The parameter values lowering `resource` reads.
-fn resource_clause_parameter_values(
+pub(in crate::surface) fn resource_clause_parameter_values(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<ProgramValueBindings, ClickError> {

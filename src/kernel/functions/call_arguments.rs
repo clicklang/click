@@ -1107,6 +1107,56 @@ pub(in crate::kernel) fn bind_program_function_arguments_with(
     bind_program_function_arguments_impl(caller_state, function, values, binding, None, None)
 }
 
+fn callee_entry_state(
+    caller_state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    next_frame: u64,
+) -> ExecutionState {
+    // The frame is the caller's state at the call, seen through the callee's
+    // parameter names: it stands at the caller's point.
+    let mut callee_state = ExecutionState::at_state(caller_state)
+        .with_resource_context(caller_state.resources.clone())
+        .with_next_local_frame(next_frame)
+        .with_next_local_lifetime(caller_state.next_local_lifetime())
+        // The body below declares its locals into the caller's memory with
+        // this fresh locals map, which cannot see the caller's objects. Pass
+        // down whether there are any to collide with, so each declaration
+        // that could take a caller's `local:<name>` takes its own identity
+        // instead. A frame that has bound nothing owns nothing, which is what
+        // makes the outermost one answer no.
+        .with_enclosing_frame_holds_locals(
+            caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
+        );
+    callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
+    callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
+    callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
+    callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
+    // The caller's outstanding workers stay outstanding across the call. A
+    // callee cannot join them (each completion right names the caller's borrow
+    // participant), and returning its ledger must not erase their rights or
+    // the population changes they defer to join.
+    callee_state.thread_ledger = caller_state.thread_ledger.clone();
+    // The frame goes on from the caller's path, with the mints it made and
+    // the origins of the model fields they drew.
+    callee_state.mint_log = caller_state.mint_log.clone();
+    callee_state.preserves_mutex_protocols =
+        caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
+    callee_state.population_access = caller_state.population_access.clone();
+    callee_state.observed_population_families = caller_state.observed_population_families.clone();
+    Arc::make_mut(&mut callee_state.population_effects).creation = caller_state
+        .population_effects
+        .creation
+        .as_ref()
+        .map(|events| events.enter_call());
+    // A function entry is a lexical/frame rebind, not an authority reset.
+    // Preserve an already-active candidate borrow through calls whose resource
+    // interface is empty; the resource-transfer planner may replace these
+    // fields with a checked callee participant when it lends new views.
+    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
+    callee_state.borrow_participant = caller_state.borrow_participant;
+    callee_state
+}
+
 fn bind_program_function_arguments_impl(
     caller_state: &ExecutionState,
     function: &ProgramFunction,
@@ -1151,54 +1201,13 @@ fn bind_program_function_arguments_impl(
         .parameters()
         .iter()
         .any(|parameter| parameter.aggregate_layout().is_some());
-    // The frame is the caller's state at the call, seen through the callee's
-    // parameter names: it stands at the caller's point.
-    let mut callee_state = ExecutionState::at_state(caller_state)
-        .with_resource_context(caller_state.resources.clone())
-        .with_next_local_frame(
-            if address_taken_parameters.is_empty() && !has_aggregate_parameters {
-                frame
-            } else {
-                frame.saturating_add(1)
-            },
-        )
-        .with_next_local_lifetime(caller_state.next_local_lifetime())
-        // The body below declares its locals into the caller's memory with
-        // this fresh locals map, which cannot see the caller's objects. Pass
-        // down whether there are any to collide with, so each declaration
-        // that could take a caller's `local:<name>` takes its own identity
-        // instead. A frame that has bound nothing owns nothing, which is what
-        // makes the outermost one answer no.
-        .with_enclosing_frame_holds_locals(
-            caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
-        );
-    callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
-    callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
-    callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
-    callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
-    // The caller's outstanding workers stay outstanding across the call. A
-    // callee cannot join them (each completion right names the caller's borrow
-    // participant), and returning its ledger must not erase their rights or
-    // the population changes they defer to join.
-    callee_state.thread_ledger = caller_state.thread_ledger.clone();
-    // The frame goes on from the caller's path, with the mints it made and
-    // the origins of the model fields they drew.
-    callee_state.mint_log = caller_state.mint_log.clone();
-    callee_state.preserves_mutex_protocols = caller_state.preserves_mutex_protocols
-        || preserves_mutex_protocols(function.contract_interface());
-    callee_state.population_access = caller_state.population_access.clone();
-    callee_state.observed_population_families = caller_state.observed_population_families.clone();
-    Arc::make_mut(&mut callee_state.population_effects).creation = caller_state
-        .population_effects
-        .creation
-        .as_ref()
-        .map(|events| events.enter_call());
-    // A function entry is a lexical/frame rebind, not an authority reset.
-    // Preserve an already-active candidate borrow through calls whose resource
-    // interface is empty; the resource-transfer planner may replace these
-    // fields with a checked callee participant when it lends new views.
-    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
-    callee_state.borrow_participant = caller_state.borrow_participant;
+    let next_frame = if address_taken_parameters.is_empty() && !has_aggregate_parameters {
+        frame
+    } else {
+        frame.saturating_add(1)
+    };
+    let mut callee_state =
+        callee_entry_state(caller_state, function.contract_interface(), next_frame);
     callee_state = initialize_program_function_globals(&callee_state, function);
     // The incoming aggregate fields stand for values the caller already
     // supplied. Keep their reads at a recorded point before the synthetic
@@ -1394,42 +1403,12 @@ pub(super) fn bind_contract_arguments(
         .parameters()
         .iter()
         .any(|parameter| parameter.aggregate_layout().is_some());
-    // The frame is the caller's state at the call, seen through the callee's
-    // parameter names: it stands at the caller's point.
-    let mut callee_state = ExecutionState::at_state(caller_state)
-        .with_resource_context(caller_state.resources.clone())
-        .with_next_local_frame(if has_aggregate_parameters {
-            frame.saturating_add(1)
-        } else {
-            frame
-        })
-        .with_next_local_lifetime(caller_state.next_local_lifetime())
-        .with_enclosing_frame_holds_locals(
-            caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
-        );
-    callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
-    callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
-    callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
-    callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
-    // The caller's outstanding workers stay outstanding across the call. A
-    // callee cannot join them (each completion right names the caller's borrow
-    // participant), and returning its ledger must not erase their rights or
-    // the population changes they defer to join.
-    callee_state.thread_ledger = caller_state.thread_ledger.clone();
-    // The frame goes on from the caller's path, with the mints it made and
-    // the origins of the model fields they drew.
-    callee_state.mint_log = caller_state.mint_log.clone();
-    callee_state.preserves_mutex_protocols =
-        caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
-    callee_state.population_access = caller_state.population_access.clone();
-    callee_state.observed_population_families = caller_state.observed_population_families.clone();
-    Arc::make_mut(&mut callee_state.population_effects).creation = caller_state
-        .population_effects
-        .creation
-        .as_ref()
-        .map(|events| events.enter_call());
-    callee_state.borrow_ledger = caller_state.borrow_ledger.clone();
-    callee_state.borrow_participant = caller_state.borrow_participant;
+    let next_frame = if has_aggregate_parameters {
+        frame.saturating_add(1)
+    } else {
+        frame
+    };
+    let mut callee_state = callee_entry_state(caller_state, interface, next_frame);
     if let Some(function) = storage {
         callee_state = initialize_callee_globals(&callee_state, function);
     }

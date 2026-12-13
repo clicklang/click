@@ -409,10 +409,7 @@ impl KernelTerm {
 
     pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
         debug_assert_eq!(arguments[0].ty(), &KernelType::Bool);
-        Self::intern(
-            KernelType::Program(format.program_type()),
-            KernelTermNode::MachineIf { arguments },
-        )
+        Self::conditional_raw(KernelType::Program(format.program_type()), arguments)
     }
     /// Certificate source matching reads typed machine arguments directly.
     /// Other argument domains retain the written compatibility policy.
@@ -664,7 +661,7 @@ impl KernelTerm {
         }
         if !matches!(
             self.node(),
-            KernelTermNode::MachineIf { .. } | KernelTermNode::Match(_)
+            KernelTermNode::If { .. } | KernelTermNode::Match(_)
         ) {
             return self.reread_at(format);
         }
@@ -686,7 +683,7 @@ impl KernelTerm {
                     cache.insert(key, term.clone());
                     continue;
                 }
-                let value = if let KernelTermNode::MachineIf { arguments } = term.node() {
+                let value = if let KernelTermNode::If { arguments } = term.node() {
                     if !finish {
                         pending.push((term, true));
                         pending.extend(arguments[1..].iter().map(|arm| (arm, false)));
@@ -1016,7 +1013,7 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         {
             Some(KernelMachineLiteral::UInt64(0))
         }
-        KernelTermNode::MachineIf { arguments } => {
+        KernelTermNode::If { arguments } => {
             let KernelTermNode::BoolLiteral(value) = arguments[0].node() else {
                 return None;
             };
@@ -1324,7 +1321,7 @@ impl KernelTermImport {
                 condition,
                 then_term,
                 else_term,
-            } => KernelTermNode::MachineIf {
+            } => KernelTermNode::If {
                 arguments: [
                     self.stored_condition(condition),
                     self.machine_arithmetic(result, then_term)?,
@@ -1512,7 +1509,7 @@ impl KernelTermImport {
                 condition,
                 then_term,
                 else_term,
-            } => Node::MachineIf {
+            } => Node::If {
                 arguments: [
                     self.stored_condition(condition),
                     self.machine(result, then_term),
@@ -1723,7 +1720,7 @@ impl KernelTermExport {
                     declared: term.declared_result().clone(),
                 }
             }
-            Node::MachineIf { arguments } => Old::If {
+            Node::If { arguments } => Old::If {
                 condition: StoredConditionTerm::from_root(arguments[0].clone())
                     .ok_or("machine conditional guard")?,
                 then_term: Box::new(Self::machine(&arguments[1])?),

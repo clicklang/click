@@ -99,7 +99,7 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
             }
         }
         // C's Boolean binder is the written conversion of one fresh word.
-        N::BoolIf { arguments }
+        N::If { arguments }
             if matches!(arguments[1].node(), N::BoolLiteral(false))
                 && matches!(arguments[2].node(), N::BoolLiteral(true)) =>
         {

@@ -1,0 +1,209 @@
+// After a black leaf splice with a black leaf sibling, case 2 stops
+// immediately at a black root or at a red parent anywhere in the tree.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_rotate_set_parents.click";
+import "rbtree_size_model.click";
+import "rbtree_size_packed_tag.click";
+
+void insert::rb_set_black(struct rb_node* rb) {
+    owns rb->__rb_parent_color;
+    requires rb != 0;
+    requires (rb->__rb_parent_color & 1) == 0;
+    ensures rb->__rb_parent_color == ((old(rb->__rb_parent_color) + 1u64) as uint64);
+} by {
+    step_until(function.exit);
+    close();
+}
+
+spec enum RepairPair {
+    Pair(struct rb_node*, struct rb_node*),
+}
+
+function repair_parent(pair: RepairPair) -> struct rb_node* {
+    match pair { RepairPair::Pair(top, leaf) => top, }
+}
+
+resource repair_pair(root: struct rb_root*) {
+    field model: RepairPair;
+    // Side 0 records a missing left child. Side 1 records a missing right child.
+    field side: int32;
+    field root_node: int32*;
+    field above: int32*;
+    field bit: int32;
+    field total: int32;
+    field single: int32;
+    match model {
+        RepairPair::Pair(top, leaf) => {
+            owns root->rb_node;
+            owns top->__rb_parent_color;
+            owns top->rb_left;
+            owns top->rb_right;
+            owns leaf->__rb_parent_color;
+            owns leaf->rb_left;
+            owns leaf->rb_right;
+            owns count: size_metadata(top);
+            owns one: size_metadata(leaf);
+            fact count.value == total;
+            fact one.value == single;
+            fact root->rb_node == root_node;
+            fact above != 0 or root_node == top;
+            fact (address(above) & 7) == 0;
+            fact top != 0;
+            fact aligned(top, 8);
+            // Before repair only a non-root parent is red.
+            fact above != 0 or top->__rb_parent_color == 1;
+            fact above == 0 or (bit != 1 or top->__rb_parent_color == address(above));
+            fact above == 0 or (bit != 1 or (top->__rb_parent_color & 1) == 0);
+            fact above == 0 or bit != 0 or top->__rb_parent_color == ((address(above) + 1u64) as uint64);
+            fact (side == 0 and top->rb_left == 0 and top->rb_right == leaf)
+              or (side == 1 and top->rb_left == leaf and top->rb_right == 0);
+            fact leaf != 0;
+            fact leaf->rb_left == 0;
+            fact leaf->rb_right == 0;
+            fact leaf->__rb_parent_color == address(top) + bit;
+            fact (leaf->__rb_parent_color & 1) == bit;
+            fact ((leaf->__rb_parent_color & ~3) as (struct rb_node *)) == top;
+        },
+    }
+}
+
+void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
+    void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
+    owns pair: repair_pair(root);
+    requires parent == repair_parent(pair.model);
+    requires pair.bit == 1;
+    requires pair.total == 2;
+    requires pair.single == 1;
+    ensures pair.above == old(pair.above);
+    ensures pair.root_node == old(pair.root_node);
+    ensures pair.side == old(pair.side);
+    ensures pair.model == old(pair.model);
+    ensures pair.bit == 0;
+    ensures pair.total == 2;
+    ensures pair.single == 1;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        owns pair: repair_pair(root);
+        decreases 0;
+        invariant node == 0;
+        invariant pair.above == old(pair.above);
+        invariant pair.root_node == old(pair.root_node);
+        invariant pair.side == old(pair.side);
+        invariant pair.model == old(pair.model);
+        invariant parent == repair_parent(pair.model);
+        invariant pair.bit == 1;
+        invariant pair.total == 2;
+        invariant pair.single == 1;
+        initialize by close();
+        maintain by {
+            match pair.model {
+                RepairPair::Pair(top, leaf) => {
+                    reveal(repair_parent(RepairPair::Pair(top, leaf)));
+                    let { count: count, one: one } = unfold(pair);
+                    have parent == top;
+                    if old(pair.side) == 0 {
+                        have top->rb_right == leaf;
+                        step(); step();
+                        have sibling == leaf;
+                        have (sibling->__rb_parent_color & 1u64) == 1u64 by {
+                            rewrite(sibling, leaf); close();
+                        }
+                        // The sibling is black with two empty children (case 2).
+                        step(); step(); step(); step(); step(); step();
+                        step(insert::rb_set_parent_color);
+                        if old(pair.above) == 0 {
+                            have parent->__rb_parent_color == 1;
+                            have (parent->__rb_parent_color & 1u64) == 1u64 by {
+                                rewrite(parent->__rb_parent_color, 1u64); close();
+                            }
+                            let pair = fold(repair_pair(root), {
+                                model: RepairPair::Pair(top, leaf), side: old(pair.side), bit: 0,
+                                above: old(pair.above), root_node: old(pair.root_node), total: 2, single: 1,
+                                count: count, one: one
+                            });
+                            // The black parent is the root, so the deficit stops here.
+                            step(); step(); step(); step(); step();
+                        } else {
+                            have (top->__rb_parent_color & 1) == 0;
+                            have (parent->__rb_parent_color & 1) == 0 by { rewrite(parent, top); close(); }
+                            step();
+                            have ((leaf->__rb_parent_color & ~3) as (struct rb_node *)) == top;
+                            have (leaf->__rb_parent_color & 1) == 0;
+                            have leaf->__rb_parent_color == address(top);
+                            step(insert::rb_set_black);
+                            have top->__rb_parent_color == ((address(old(pair.above)) + 1u64) as uint64);
+                            let pair = fold(repair_pair(root), {
+                                model: RepairPair::Pair(top, leaf), side: old(pair.side), bit: 0,
+                                above: old(pair.above), root_node: old(pair.root_node), total: 2, single: 1,
+                                count: count, one: one
+                            });
+                            step();
+                        }
+                    } else {
+                        have top->rb_right == 0;
+                        have top->rb_left == leaf;
+                        step(); step(); step();
+                        have sibling == leaf;
+                        have (sibling->__rb_parent_color & 1u64) == 1u64 by {
+                            rewrite(sibling, leaf); close();
+                        }
+                        // The sibling is black with two empty children (case 2).
+                        step(); step(); step(); step(); step(); step();
+                        step(insert::rb_set_parent_color);
+                        if old(pair.above) == 0 {
+                            have parent->__rb_parent_color == 1;
+                            have (parent->__rb_parent_color & 1u64) == 1u64 by {
+                                rewrite(parent->__rb_parent_color, 1u64); close();
+                            }
+                            let pair = fold(repair_pair(root), {
+                                model: RepairPair::Pair(top, leaf), side: old(pair.side), bit: 0,
+                                above: old(pair.above), root_node: old(pair.root_node), total: 2, single: 1,
+                                count: count, one: one
+                            });
+                            // The black parent is the root, so the deficit stops here.
+                            step(); step(); step(); step(); step();
+                        } else {
+                            have (top->__rb_parent_color & 1) == 0;
+                            have (parent->__rb_parent_color & 1) == 0 by { rewrite(parent, top); close(); }
+                            step();
+                            have ((leaf->__rb_parent_color & ~3) as (struct rb_node *)) == top;
+                            have (leaf->__rb_parent_color & 1) == 0;
+                            have leaf->__rb_parent_color == address(top);
+                            step(insert::rb_set_black);
+                            have top->__rb_parent_color == ((address(old(pair.above)) + 1u64) as uint64);
+                            let pair = fold(repair_pair(root), {
+                                model: RepairPair::Pair(top, leaf), side: old(pair.side), bit: 0,
+                                above: old(pair.above), root_node: old(pair.root_node), total: 2, single: 1,
+                                count: count, one: one
+                            });
+                            step();
+                        }
+                    }
+                },
+            }
+        }
+    }
+    step_until(function.exit);
+    close();
+}
+
+void insert::__rb_erase_color(struct rb_node* parent, struct rb_root* root,
+    void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
+    owns pair: repair_pair(root);
+    requires parent == repair_parent(pair.model);
+    requires pair.bit == 1;
+    requires pair.total == 2;
+    requires pair.single == 1;
+    ensures pair.above == old(pair.above);
+    ensures pair.root_node == old(pair.root_node);
+    ensures pair.side == old(pair.side);
+    ensures pair.model == old(pair.model);
+    ensures pair.bit == 0;
+    ensures pair.total == 2;
+    ensures pair.single == 1;
+} by {
+    step(insert::____rb_erase_color, { pair: pair });
+}

@@ -194,6 +194,18 @@ fn opaque_owners_syntax_equal(a: &KernelArrayObject, b: &KernelArrayObject) -> b
 }
 
 impl KernelTerm {
+    pub(in crate::kernel) fn pointer_term_equal(arguments: [Self; 2]) -> Self {
+        debug_assert!(
+            arguments
+                .iter()
+                .all(|a| matches!(a.ty(), KernelType::Program(ty) if ty.is_pointer()))
+        );
+        Self::intern(
+            KernelType::Bool,
+            KernelTermNode::PointerTermEqual { arguments },
+        )
+    }
+
     pub(crate) fn pointer_equal_raw(arguments: [SharedPointer; 2]) -> Self {
         Self::intern(
             KernelType::Bool,

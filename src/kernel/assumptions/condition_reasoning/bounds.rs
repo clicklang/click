@@ -173,10 +173,8 @@ impl PureFactContext {
         let Some(ranges) = finite_forall_ranges(&variables, body) else {
             return;
         };
-        let Some(instantiation_count) = ranges.iter().try_fold(1usize, |count, range| {
-            let width = usize::try_from(range.upper - range.lower + 1).ok()?;
-            count.checked_mul(width)
-        }) else {
+        let Some(instantiation_count) = crate::kernel::reasoning::automatic_table_size(&ranges)
+        else {
             return;
         };
         crate::instrumentation::record_deterministic_work(instantiation_count);
@@ -213,7 +211,7 @@ impl PureFactContext {
         }
 
         let range = &ranges[values.len()];
-        for value in range.lower..=range.upper {
+        for value in range.values() {
             values.push(value);
             self.collect_finite_forall_order_fact_instantiations(
                 body,

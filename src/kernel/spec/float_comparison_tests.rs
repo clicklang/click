@@ -33,6 +33,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
                 &expression,
                 &PureFactContext::new(),
                 &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+                false,
             )
             .unwrap();
             let [path] = paths.as_slice() else {

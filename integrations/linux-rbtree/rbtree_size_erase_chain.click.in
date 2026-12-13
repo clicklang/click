@@ -1,0 +1,84 @@
+// Non-root black leaf, with any number of case-2 flips up to the root.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_propagate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_erase_splice_leaf.click";
+import "rbtree_size_erase_route.click";
+
+spec enum GapParent {
+    Parent(struct rb_node*),
+}
+
+function gap_parent(gap: GapParent) -> struct rb_node* {
+    match gap { GapParent::Parent(p) => p, }
+}
+
+resource erase_chain_at(node: struct rb_node*, root: struct rb_root*) {
+    field gap: GapParent;
+    field path: SizedPath;
+    field plan: FlipRoute;
+    field surviving: SizedTree;
+    match gap {
+        GapParent::Parent(target) => {
+            owns before: sized_path_at(node, 0, 1);
+            owns route: flip_route(0, target);
+            owns root->rb_node;
+            fact before.model == path;
+            fact route.model == plan;
+            fact route.tree == surviving;
+            fact root->rb_node == sized_path_root(path);
+            fact sized_context_parent(sized_path_context(path), 0) == target;
+            fact target != 0;
+        },
+    }
+}
+
+void insert::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                const struct rb_augment_callbacks* augment) {
+    consumes initial: erase_chain_at(node, root);
+    views leaf_callbacks(augment);
+    owns node->__rb_parent_color;
+    owns node->rb_left;
+    owns node->rb_right;
+    owns victim: size_metadata(node);
+    requires node != 0;
+    requires node->rb_left == 0;
+    requires node->rb_right == 0;
+    requires victim.value == 1;
+    requires (node->__rb_parent_color & 1) == 1;
+    requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == gap_parent(initial.gap);
+    requires rb_subtree_size(sized_shape(sized_plug(sized_path_context(initial.path), SizedTree::Empty))) <= 2147483647;
+    requires sized_shape(sized_plug(sized_path_context(initial.path), SizedTree::Empty)) == sized_shape(initial.surviving);
+    requires sized_counts_valid(initial.surviving) == 1;
+    produces whole: repaired_at(root);
+    ensures victim.value == 1;
+    ensures whole.model == flip_result(reverse_route(old(initial.plan), DeficitPath::Top), SizedTree::Empty);
+    ensures sized_counts_valid(whole.model) == 1;
+} by {
+    match initial.gap {
+        GapParent::Parent(target) => {
+            reveal(gap_parent(GapParent::Parent(target)));
+            step();
+            let { before: before, route: route } = unfold(initial);
+            with(leaf_callbacks(augment)) {
+                have separate(before, memory(*augment)) by close();
+                have separate(victim, memory(*augment)) by close();
+            }
+            let { whole: propagated } = step(insert::__rb_erase_augmented, { before: before, victim: victim });
+            have (old(node->__rb_parent_color) & 1u64) != 0u64 by {
+                rewrite(old(node->__rb_parent_color) & 1u64, 1u64); close();
+            }
+            reveal(repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(initial.path)), 0)));
+            have repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(initial.path)), 0)) == target by close();
+            step();
+            have rebalance == target;
+            let { ready: ready } = open_gap(root, target, { whole: propagated, route: route });
+            let { path: path } = unfold(ready);
+            step();
+            let { whole: whole } = step(insert::__rb_erase_color, { path: path });
+            step_until(function.exit);
+            close();
+        },
+    }
+}

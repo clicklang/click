@@ -268,7 +268,7 @@ fn literal_integer_conditionals_in_folds_keep_retained_arms() {
             // when the two arms coincide. The replacement stays free.
             let mut body = &result.arguments[3];
             for _ in 0..depth {
-                let KernelTermNode::IntegerIf {
+                let KernelTermNode::If {
                     arguments: [condition, yes, no],
                 } = body.node()
                 else {

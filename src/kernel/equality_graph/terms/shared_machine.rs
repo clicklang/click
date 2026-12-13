@@ -387,7 +387,7 @@ impl TermClasses {
                         self.intern_opaque_shared_machine(term, width)
                     }
                 }
-                N::MachineIf { .. } => self.intern_opaque_shared_machine(term, width),
+                N::If { .. } => self.intern_opaque_shared_machine(term, width),
                 // Leaves retain load-name registration and literal normalization.
                 N::MemoryLoad { .. } => {
                     // Match native graph registration at the selected leaf;
@@ -540,7 +540,7 @@ impl TermClasses {
                 }
                 _ => unreachable!("cached shared native fragment"),
             };
-            if width == W::Bits32 && matches!(term.node(), N::MachineIf { .. }) {
+            if width == W::Bits32 && matches!(term.node(), N::If { .. }) {
                 self.register_scalar_witness_view(
                     crate::kernel::MachineOperandView::Shared(term),
                     class,

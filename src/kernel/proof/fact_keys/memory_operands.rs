@@ -164,7 +164,8 @@ pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
             then_term,
             else_term,
         } if !condition.producer_view().is_integer_comparison()
-            && !condition.producer_view().is_bool_value_form() =>
+            && !condition.producer_view().is_bool_value_form()
+            && condition.producer_view().pointer_term_operands().is_none() =>
         {
             Node::If(
                 Box::new(memory_erased_boolean_operand_key(condition.producer_view())),
@@ -316,7 +317,10 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
                 child_key(child),
             ))
         } else if let Some((condition, [left, right])) = view.conditional_view() {
-            if condition.is_integer_comparison() || condition.is_bool_value_form() {
+            if condition.is_integer_comparison()
+                || condition.is_bool_value_form()
+                || condition.pointer_term_operands().is_some()
+            {
                 intern(Node::ExactOperand(
                     crate::kernel::SharedMachineIntegerTerm::observe_shared(
                         MachineIntegerType::Int32,

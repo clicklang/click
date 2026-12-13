@@ -1996,7 +1996,7 @@ impl EqualityGraph {
                     PureFunctionArgument::Algebraic(term) => {
                         use crate::kernel::KernelTermNode as N;
                         match term.root().map(|root| root.node()) {
-                            Some(N::Variable(_) | N::Match(_) | N::AlgebraicIf { .. }) => {}
+                            Some(N::Variable(_) | N::Match(_) | N::If { .. }) => {}
                             Some(N::AlgebraicRead(read))
                                 if let Ok(address) = read.parts().1.written() =>
                             {
@@ -2094,7 +2094,7 @@ impl EqualityGraph {
                         // Native pointer discovery treats conditionals, Boolean
                         // casts and folds as opaque; do not inspect their children.
                         N::MachineWordCall { .. }
-                        | N::MachineIf { .. }
+                        | N::If { .. }
                         | N::BoolCast { .. }
                         | N::Fold(_)
                         | N::Match(_)

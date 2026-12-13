@@ -4521,6 +4521,13 @@ Pointer-typed datatype constructor fields use the same rule in function
 contracts and pure expressions: a field declared `int32*` accepts `0` as its
 typed null pointer. Nonzero integers do not implicitly convert to pointers.
 
+A pointer-valued `if` in a specification can appear on either side of
+`==` or `!=`. For example, `result == (if tag == 0 { 0 } else { parent })`
+requires a null result for a zero tag and the parent pointer otherwise.
+The two arms can also be pointers of the same type. Split on the guard
+before using a symbolic choice where a single pointer is needed, such as
+a dereference.
+
 Supported C accepts the struct shapes listed in
 [struct subset](c.md#struct-subset). The C side lowers chained `obj->child->field` loads and stores at
 LP64-aligned byte offsets while retaining intermediate struct-pointer types.

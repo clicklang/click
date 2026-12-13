@@ -151,8 +151,30 @@ function bodies.
   on either side, at arbitrary depth. The replacement is empty or a black
   leaf. The root pointer stays fixed. Propagation starts at the parent and
   restores valid sizes along the path to the root. These contracts require
-  the resulting size to fit in a signed 32-bit cache. None of the checked
-  writable erasures needs a color repair loop.
+  the resulting size to fit in a signed 32-bit cache.
+- The [internal leaf splice](rbtree_size_erase_splice_leaf.click.in) also
+  covers black leaves at arbitrary depth.
+  It returns the parent for repair on black and null on red. The public
+  red-leaf proof uses the null case.
+- [Color repair](rbtree_size_erase_repair.click.in) separately checks
+  `____rb_erase_color` and `__rb_erase_color` after a black leaf is
+  removed from a three-node all-black tree. On either side, the sibling
+  turns red and the root stays black. The caches remain two and one.
+  With a red parent and a black leaf sibling, the same repair functions
+  turn the parent black and the sibling red, preserving both counts and
+  the root link. Neither case needs a rotation.
+- The [black-leaf wrapper](rbtree_size_erase_black.click.in) checks
+  `rb_erase_augmented` through both propagation and repair for this case.
+  The [intermediate tree proof](rbtree_size_erase_bridge.click.in) uses
+  shape and valid counts to identify the two cached nodes after propagation.
+  The wrapper returns ownership of those nodes and the removed leaf.
+- The [general chain proof](rbtree_size_erase_chain.click.in) checks
+  `rb_erase_augmented` when every parent up to the root is black and each
+  sibling is black with empty or black-rooted children. A
+  [route](rbtree_size_erase_route.click.in) identifies the vacant slot in
+  the tree after size propagation. The [repair loop](rbtree_size_erase_flips.click.in)
+  checks Linux case 2 on either side at each level. It turns each sibling
+  red and preserves the updated counts all the way to the root.
 
 The general structural proofs below still use non-writing callbacks.
 The [launch requirements](../../roadmap/rbtree-example.md#augmented) track

@@ -169,7 +169,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 | KernelTermNode::IntegerCompare { arguments, .. }
                 | KernelTermNode::AlgebraicEqual { arguments }
                 | KernelTermNode::BoolEqual { arguments } => arguments.to_vec(),
-                KernelTermNode::MachineIf { arguments } | KernelTermNode::BoolIf { arguments } | KernelTermNode::AlgebraicIf { arguments } => {
+                KernelTermNode::If { arguments } => {
                     arguments.to_vec()
                 }
                 KernelTermNode::IntegerOperation { arguments, .. } => arguments.clone(),
@@ -241,10 +241,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 | KernelTermNode::ArrayReference { .. } => {
                     KernelTerm::observe_pointer_argument(&term)
                 }
-                KernelTermNode::AlgebraicIf { arguments } => {
-                    let KernelType::Algebraic(ty) = term.ty() else { unreachable!() };
-                    KernelTerm::algebraic_if_raw(ty.clone(), arguments.each_ref().map(&get))
-                }
+                KernelTermNode::If { arguments } => KernelTerm::conditional_raw(term.ty().clone(), arguments.each_ref().map(&get)),
                 KernelTermNode::AlgebraicCall(call) => {
                     let mut call = call.clone();
                     call.arguments = call.arguments.iter().map(&get).collect();
@@ -359,15 +356,6 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     KernelTermNode::MachineObservation {
                         format: *format,
                         operand: get(operand),
-                    },
-                ),
-                KernelTermNode::MachineIf { arguments } => {
-                    KernelTerm::machine_if_shared(format, arguments.each_ref().map(&get))
-                }
-                KernelTermNode::BoolIf { arguments } => KernelTerm::intern(
-                    KernelType::Bool,
-                    KernelTermNode::BoolIf {
-                        arguments: arguments.each_ref().map(&get),
                     },
                 ),
                 KernelTermNode::BoolEqual { arguments } => KernelTerm::intern(

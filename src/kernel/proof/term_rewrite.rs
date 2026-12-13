@@ -813,6 +813,27 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             KernelTermNode::AlgebraicEqual { arguments } => {
                 collect_algebraic_operand_carriers(arguments, variables);
             }
+            KernelTermNode::PointerTermEqual { arguments } => {
+                let mut stack = Vec::from(arguments.each_ref());
+                let mut visited = BTreeSet::new();
+                while let Some(root) = stack.pop() {
+                    if !visited.insert(root.id()) {
+                        continue;
+                    }
+                    if variables.exhausted() {
+                        return;
+                    }
+                    if let KernelTermNode::If {
+                        arguments: [guard, yes, no],
+                    } = root.node()
+                    {
+                        pending.push(BooleanOperandView::Shared(guard));
+                        stack.extend([yes, no]);
+                    } else if let Some(pointer) = root.pointer_payload() {
+                        collect_complete_pointer_carriers(pointer, variables);
+                    }
+                }
+            }
             KernelTermNode::PointerEqual(pair) => {
                 for pointer in pair.arguments() {
                     collect_complete_pointer_carriers(pointer, variables);
@@ -1029,7 +1050,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             | KernelTermNode::MachineCast { operand, .. } => {
                 pending.push((std::slice::from_ref(operand).iter(), Children::Numeric));
             }
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 collect_condition_view_carriers(
                     BooleanOperandView::Shared(&arguments[0]),
                     variables,
@@ -1426,7 +1447,7 @@ fn collect_integer_root_carriers(
                 collect_machine_carriers(&machine, variables);
             }
         }
-        KernelTermNode::IntegerIf {
+        KernelTermNode::If {
             arguments: [guard, yes, no],
         } => {
             if !variables.visit() {
@@ -8680,7 +8701,7 @@ impl<'a> TermRewrite<'a> {
             )
         };
         let choice = |term: &KernelTerm| {
-            matches!(term.node(), KernelTermNode::MachineIf { arguments }
+            matches!(term.node(), KernelTermNode::If { arguments }
                 if matches!(arguments[0].node(), KernelTermNode::Variable(_))
                     && arguments[1..].iter().all(leaf))
         };
@@ -9836,7 +9857,7 @@ impl<'a> TermRewrite<'a> {
                         return false;
                     }
                 }
-                KernelTermNode::MachineIf { arguments } => {
+                KernelTermNode::If { arguments } => {
                     let Some((guard, [MachineOperandView::Old(yes), MachineOperandView::Old(no)])) =
                         view.conditional_view()
                     else {

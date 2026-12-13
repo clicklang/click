@@ -65,7 +65,7 @@ pub(super) fn graph_root(
             Node::MachineUnary { operand, .. } | Node::MachineCast { operand, .. } => {
                 std::slice::from_ref(operand)
             }
-            Node::MachineIf { arguments } => &arguments[1..],
+            Node::If { arguments } => &arguments[1..],
             Node::Fold(fold) => &fold.arguments,
             Node::Match(matched) => &matched.arguments[1..],
             _ => &[],
@@ -105,7 +105,7 @@ pub(super) fn graph_root(
                 operand,
             } => KernelTerm::machine_cast_shared(*encoding, *source, *destination, get(operand))
                 .with_machine_observation_type(carrier),
-            Node::MachineIf {
+            Node::If {
                 arguments: [guard, yes, no],
             } => KernelTerm::machine_if_shared(carrier, [guard.clone(), get(yes), get(no)]),
             Node::Fold(fold) => {

@@ -343,7 +343,7 @@ impl Comparison {
             {
                 // A typed choice requires the same retained guard. Written
                 // choices admit only the guards the native certificate checks.
-                let typed = |view| matches!(view, Operand::Shared(root) if matches!(root.node(), N::MachineIf { .. }));
+                let typed = |view| matches!(view, Operand::Shared(root) if matches!(root.node(), N::If { .. }));
                 let equal = match (typed(left), typed(right)) {
                     (true, true) => matches!((a, b),
                         (crate::kernel::BooleanOperandView::Shared(a), crate::kernel::BooleanOperandView::Shared(b)) if a == b),

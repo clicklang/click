@@ -629,7 +629,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             crate::instrumentation::record_deterministic_work(1);
             match node.node() {
                 KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
-                KernelTermNode::BoolIf { arguments } => pending.extend(arguments),
+                KernelTermNode::If { arguments } => pending.extend(arguments),
                 KernelTermNode::BoolEqual { arguments } => pending.extend(arguments),
                 KernelTermNode::IntegerCompare { .. } => {}
                 KernelTermNode::Call { arguments, .. }
@@ -946,7 +946,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     pub(crate) fn from_operator_result(root: KernelTerm) -> Result<Self, KernelTerm> {
         let format = Self::FORMAT;
         let root = root.with_machine_observation_type(format);
-        if matches!(root.node(), KernelTermNode::MachineIf { .. }) {
+        if matches!(root.node(), KernelTermNode::If { .. }) {
             return RetainedConditionalWord::from_root::<SIGNED>(&root).ok_or(root);
         }
         if matches!(root.node(), KernelTermNode::Match(_)) {
@@ -2269,7 +2269,7 @@ impl StoredAlgebraicTerm {
                 _ => None,
             },
             StoredAlgebraic::Shared(root) => match root.node() {
-                KernelTermNode::AlgebraicIf {
+                KernelTermNode::If {
                     arguments: [condition, then_term, else_term],
                 } => Some((
                     StoredConditionTerm::from_root(condition.clone())?,
@@ -2733,10 +2733,16 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
+        if let Some([left, right]) = self.operand_view().pointer_term_operands() {
+            return Self::pointer_terms([right.clone(), left.clone()]);
+        }
         Some(self.pointer_equality()?.mirrored())
     }
 
     pub(crate) fn reflexive_value(&self) -> Option<bool> {
+        if let Some([left, right]) = self.operand_view().pointer_term_operands() {
+            return (left.condition_storage_key() == right.condition_storage_key()).then_some(true);
+        }
         self.with_written_pointer_equality(|pair| match pair {
             WrittenPointerEquality::Address([a, b]) => a == b,
             WrittenPointerEquality::Offset([a, b]) => a == b,
@@ -3479,6 +3485,10 @@ impl StoredConditionTerm {
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
         let root = &self.0;
         match root.node() {
+            KernelTermNode::PointerTermEqual { arguments } => {
+                let keys = arguments.each_ref().map(KernelTerm::condition_storage_key);
+                read(ConditionIdentity::PointerTermEqual(keys.each_ref()))
+            }
             KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
             KernelTermNode::Variable(variable) => read(ConditionIdentity::Variable(variable)),
             KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(
@@ -3554,7 +3564,7 @@ impl StoredConditionTerm {
     fn connective_key(&self) -> Option<ConditionStorageKey> {
         matches!(
             self.0.node(),
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
         )
         .then(|| self.0.condition_storage_key())
     }
@@ -3595,10 +3605,10 @@ impl PartialEq for StoredConditionTerm {
                     .is_some_and(|right_key| left_key == right_key);
             }
             if let (
-                KernelTermNode::BoolIf {
+                KernelTermNode::If {
                     arguments: [a, a_yes, a_no],
                 },
-                KernelTermNode::BoolIf {
+                KernelTermNode::If {
                     arguments: [b, b_yes, b_no],
                 },
             ) = (left.node(), right.node())

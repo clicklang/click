@@ -16,6 +16,7 @@ fn pointer_equality_root(view: BooleanOperandView<'_>) -> Option<&KernelTerm> {
         root.node(),
         KernelTermNode::AddressEqual { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
+            | KernelTermNode::PointerTermEqual { .. }
             | KernelTermNode::PointerEqual(_)
     )
     .then_some(root)
@@ -1395,7 +1396,7 @@ pub(in crate::kernel) fn collect_algebraic_root_bitvector_variables(
                 let (point, pointer, kind) = read.written_read_parts();
                 collect_machine_read_variables(point, pointer, kind, variables);
             }
-            (KernelType::Algebraic(_), KernelTermNode::AlgebraicIf { arguments }) => {
+            (KernelType::Algebraic(_), KernelTermNode::If { arguments }) => {
                 let carrier = KernelTerm::machine_if_shared(
                     MachineIntegerType::Int32,
                     [
@@ -4104,7 +4105,7 @@ fn collect_integer_root_variables(
                 variables,
             );
         }
-        KernelTermNode::IntegerIf {
+        KernelTermNode::If {
             arguments: [guard, yes, no],
         } => {
             let condition =
@@ -4645,7 +4646,12 @@ pub(super) fn visit_checked_condition_inputs(
             Ok(())
         }
     };
-    let mut read = |leaf: BooleanOperandView<'_>| {
+    let mut read = |term: &KernelTerm| {
+        if term.pointer_payload().is_some() {
+            visit(ConditionInput::PointerEquality(term));
+            return Ok(());
+        }
+        let leaf = BooleanOperandView::Shared(term);
         if leaf.constant().is_some() {
             return Ok(());
         }
@@ -4691,11 +4697,29 @@ pub(super) fn visit_checked_condition_inputs(
         }
         Ok(())
     };
-    if view.is_bool_value_form() {
-        view.try_visit_dependency_leaves(enter, read).is_ok()
-    } else {
-        enter().and_then(|()| read(view)).is_ok()
+    if !view.is_bool_value_form()
+        && !matches!(view.root().node(), KernelTermNode::PointerTermEqual { .. })
+    {
+        return enter().and_then(|()| read(view.root())).is_ok();
     }
+    let mut pending = vec![view.root()];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(term) = pending.pop() {
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        if enter().is_err() {
+            return false;
+        }
+        match term.node() {
+            KernelTermNode::PointerTermEqual { arguments }
+            | KernelTermNode::BoolEqual { arguments } => pending.extend(arguments.iter().rev()),
+            KernelTermNode::If { arguments } => pending.extend(arguments.iter().rev()),
+            _ if read(term).is_err() => return false,
+            _ => {}
+        }
+    }
+    true
 }
 
 fn collect_condition_capture_variables(
@@ -5381,9 +5405,8 @@ impl RetainedIntegerScopeSummaries {
 
             let children = match term.node() {
                 Node::IntegerOperation { .. }
-                | Node::IntegerIf { .. }
+                | Node::If { .. }
                 | Node::IntegerCompare { .. }
-                | Node::BoolIf { .. }
                 | Node::BoolEqual { .. }
                 | Node::Call { .. }
                     if matches!(term.ty(), KernelType::Integer | KernelType::Bool) =>

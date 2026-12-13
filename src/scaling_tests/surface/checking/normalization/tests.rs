@@ -182,7 +182,7 @@ fn normalize_machine_choice_only_visits_selected_distinct_arms() {
         let (selected, selected_work) = check(KernelTerm::boolean_literal(true));
         assert_eq!(selected.root(), Some(&KernelTerm::int32_literal(1)));
         let (unknown, _) = check(flag.clone());
-        let KernelTermNode::MachineIf { arguments } = unknown.root().unwrap().node() else {
+        let KernelTermNode::If { arguments } = unknown.root().unwrap().node() else {
             panic!("unresolved guard")
         };
         assert_eq!(arguments, &[flag, KernelTerm::int32_literal(1), no]);

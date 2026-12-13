@@ -90,13 +90,37 @@ pub(crate) fn uint64_range(
     end: KernelTerm,
     element_width: u32,
 ) -> MemoryRange {
-    MemoryRange::from_bound_operands(
-        base,
-        stored(start),
-        stored(end),
-        element_width,
-        RangeIndexKind::UInt64,
-    )
+    uint64_stored_range(base, stored(start), stored(end), element_width)
+}
+
+/// The range `base[start..end)` with stored `uint64` bounds.
+pub(crate) fn uint64_stored_range(
+    base: Address,
+    start: StoredMachineTerm,
+    end: StoredMachineTerm,
+    element_width: u32,
+) -> MemoryRange {
+    MemoryRange::from_bound_operands(base, start, end, element_width, RangeIndexKind::UInt64)
+}
+
+/// One `uint64` read of `address` in the entry memory, stored both as the
+/// written read and rooted at its typed read descriptor.
+pub(crate) fn uint64_entry_read_bound_forms(
+    address: &Address,
+) -> (StoredMachineTerm, StoredMachineTerm) {
+    let point = crate::kernel::ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point()
+        .for_indexed_cell_read();
+    let kind = crate::kernel::LoadKind::Bits64;
+    crate::kernel::eval::record_read_access_width(&point, address, kind, 8);
+    let read =
+        crate::kernel::WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
+    let written = StoredMachineTerm::from_written_read(MachineIntegerType::UInt64, read);
+    let descriptor =
+        KernelTerm::scalar_read_descriptor(MachineIntegerType::UInt64, &point, address, kind)
+            .expect("uint64 read descriptor");
+    (written, stored(descriptor))
 }
 
 /// The `int32` sum `left + right`, retained without folding. Use it only for

@@ -98,7 +98,7 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                 } else if let MachineOperandView::Shared(root) = operand
                     && matches!(
                         root.node(),
-                        KernelTermNode::MachineIf { .. }
+                        KernelTermNode::If { .. }
                             | KernelTermNode::Fold(_)
                             | KernelTermNode::Match(_)
                     )
@@ -234,7 +234,17 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             | KernelTermNode::Variable(_)
             | KernelTermNode::IntegerCompare { .. }
             | KernelTermNode::Call { .. } => {}
-            KernelTermNode::BoolIf { .. }
+            _ if let Some(value) = root.pointer_payload() => {
+                let value = value.export().expect("written pointer comparison operand");
+                for pointer in value.pointers() {
+                    collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
+                }
+                if let Some(PointerMetadata::ElementCount(word)) = value.metadata() {
+                    collect_bitvector_memory_load_keys(word, keys);
+                }
+            }
+            KernelTermNode::PointerTermEqual { .. }
+            | KernelTermNode::If { .. }
             | KernelTermNode::BoolEqual { .. }
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::FloatIdentity { .. }

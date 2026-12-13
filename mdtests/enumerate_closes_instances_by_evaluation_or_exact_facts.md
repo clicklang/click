@@ -63,6 +63,17 @@ theorem singleton_guards() {
     }
 }
 
+theorem sparse_instances() {
+    requires f(0) == 0;
+    requires f(1000000) == 1000000;
+    ensures forall (k: int32) {
+        (k == 0 implies f(k) == 0) and
+        (k == 1000000 implies f(k) == 1000000)
+    } by {
+        enumerate();
+    }
+}
+
 theorem empty_range() {
     ensures forall (k: int32) { 0 <= k and k < 0 implies f(k) == 7 } by {
         enumerate();
