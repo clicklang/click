@@ -423,8 +423,8 @@ mod tests {
 
     #[test]
     fn float_argument_types_preserve_their_width() {
-        let single = crate::kernel::float32(OldMachineTerm::var(Variable(41501)));
-        let double = crate::kernel::float64(OldMachineTerm::var(Variable(41502)));
+        let single = crate::kernel::float32(Variable(41501));
+        let double = crate::kernel::float64(Variable(41502));
         assert!(program_value_matches_click_type(
             &single,
             InterfaceType::Float32

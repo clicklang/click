@@ -725,8 +725,12 @@ pub(super) fn aggregate_zero_fields(
                         .unwrap(),
                     )
                     .unwrap(),
-                ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
-                ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+                ProgramType::Float32 => {
+                    crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0))
+                }
+                ProgramType::Float64 => {
+                    crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
+                }
                 ProgramType::Int128Pointer
                 | ProgramType::UInt128Pointer
                 | ProgramType::Int128PointerPointer
@@ -1445,12 +1449,12 @@ pub(super) fn copy_aggregate_fields_from(
                         ProgramType::UInt32 => Some(uint32(0)),
                         ProgramType::Int64 => Some(ProgramValue::int64_literal(0)),
                         ProgramType::UInt64 => Some(ProgramValue::uint64_literal(0)),
-                        ProgramType::Float32 => {
-                            Some(crate::kernel::float32(OldMachineTerm::constant(0)))
-                        }
-                        ProgramType::Float64 => {
-                            Some(crate::kernel::float64(OldMachineTerm::uint64_constant(0)))
-                        }
+                        ProgramType::Float32 => Some(crate::kernel::float32(
+                            crate::kernel::FloatWord::int32_bits(0),
+                        )),
+                        ProgramType::Float64 => Some(crate::kernel::float64(
+                            crate::kernel::FloatWord::uint64_bits(0),
+                        )),
                         _ => None,
                     };
                 }

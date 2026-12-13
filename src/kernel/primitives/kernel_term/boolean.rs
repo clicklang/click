@@ -1460,7 +1460,10 @@ mod tests {
                 &SharedPureApplication::intern(
                     "predicate".into(),
                     vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(961_003)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(961_003),
+                        ),
                     ))],
                 ),
             )])

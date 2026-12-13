@@ -2068,7 +2068,10 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .clone()
             .with_local(
                 "x0",
-                crate::kernel::uint32(OldMachineTerm::var(Variable(8_179_600))),
+                crate::kernel::uint32(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    Variable(8_179_600),
+                )),
             )
             .with_local("second", crate::kernel::int32(stored.clone()));
         let mut recorded_surfaces = SurfacePropositionMap::default();
