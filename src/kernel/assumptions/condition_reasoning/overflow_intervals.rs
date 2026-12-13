@@ -39,6 +39,7 @@ impl PureFactContext {
     ) -> Option<(i64, i64)> {
         match term {
             MachineOperandView::Old(term) => {
+                // TODO(M5-delete): X; a written word is canonicalized as written.
                 let canonical = crate::kernel::eval::canonical_term(term);
                 self.checked_order_bounds
                     .interval_view(MachineOperandView::Old(&canonical), unsigned)
@@ -775,6 +776,7 @@ impl PureFactContext {
             self.widened_unsigned_interval(operand, |term, unsigned| {
                 let sources = match term {
                     MachineOperandView::Old(term) => {
+                        // TODO(M5-delete): X; a written word is canonicalized as written.
                         let canonical = crate::kernel::eval::canonical_term(term);
                         self.checked_order_bounds
                             .interval_sources_view(MachineOperandView::Old(&canonical), unsigned)
@@ -832,6 +834,7 @@ impl PureFactContext {
         }
         let (mut lower, mut upper) = term.int64_width_interval().unwrap_or((i64::MIN, i64::MAX));
         let canonical = match term {
+            // TODO(M5-delete): X; a written word is canonicalized as written.
             MachineOperandView::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
             _ => None,
         };
@@ -1013,6 +1016,7 @@ impl PureFactContext {
         let canonical;
         let indexed = match term {
             MachineOperandView::Old(term) => {
+                // TODO(M5-delete): X; a written word is canonicalized as written.
                 canonical = crate::kernel::eval::canonical_term(term);
                 MachineOperandView::Old(&canonical)
             }
@@ -1067,6 +1071,7 @@ impl PureFactContext {
         let canonical;
         let indexed = match term {
             MachineOperandView::Old(term) => {
+                // TODO(M5-delete): X; a written word is canonicalized as written.
                 canonical = crate::kernel::eval::canonical_term(term);
                 MachineOperandView::Old(&canonical)
             }
@@ -1141,6 +1146,7 @@ impl PureFactContext {
                 ResolvedMemoryLoad::Native(word) => self
                     .checked_order_bounds
                     .interval_with_strict_view(MachineOperandView::Old(
+                        // TODO(M5-delete): X; a written word is canonicalized as written.
                         &crate::kernel::eval::canonical_term(&word),
                     )),
             }

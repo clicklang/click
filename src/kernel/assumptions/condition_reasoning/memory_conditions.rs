@@ -369,6 +369,7 @@ impl PureFactContext {
             }
         };
         let value = if let Some(read) = named {
+            // TODO(M5-delete): X; a written word is canonicalized as written.
             let canonical = crate::kernel::eval::canonical_term(&value);
             if MachineOperandView::Old(&canonical)
                 .held_read_identity()

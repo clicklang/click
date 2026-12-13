@@ -54,6 +54,7 @@ impl PureFactContext {
         };
         let canonical = |view: MachineOperandView<'_>| match view {
             MachineOperandView::Old(term) => separated(MachineOperandView::Old(
+                // TODO(M5-delete): X; a written word is canonicalized as written.
                 &crate::kernel::eval::canonical_term(term),
             )),
             MachineOperandView::Shared(_) => false,
