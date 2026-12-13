@@ -426,9 +426,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         let is_switch = matches!(step, ProofStep::Step)
             && matches!(statement, Some(ProgramStatement::Switch { .. }));
-        // A direct call on values has no argument domains to recover. With
-        // no live borrow there are no written write bounds either. Prepare
-        // its replay obligations once, before proving any preconditions.
+        // Prepare the written obligations once for direct calls on values
+        // and simple arithmetic. Address-taking and inline reads still need
+        // the bare execution's state. With live views, require an explicit
+        // memory write: consuming a borrowing head can itself release the
+        // view, so its abstract footprint is not an entry write bound.
         let written_call = match statement {
             Some(
                 ProgramStatement::Call {
@@ -445,25 +447,35 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     ..
                 },
             ) => {
+                let value = |arg: &ProgramExpression| {
+                    matches!(
+                        arg,
+                        ProgramExpression::Variable(_) | ProgramExpression::Value(_)
+                    )
+                };
                 !implicit_solve_disabled()
-                    // An inline body can introduce its own reads even when
-                    // every argument is a value. Let its bare step run first.
-                    && !driver_proof.execution_context().is_some_and(|context| {
-                        context.function_environment.get_function(function_name)
-                            .is_some_and(|function| function.has_inline_body())
+                    && arguments.iter().all(|arg| match arg {
+                        ProgramExpression::Add(left, right)
+                        | ProgramExpression::Subtract(left, right)
+                        | ProgramExpression::Multiply(left, right) => value(left) && value(right),
+                        _ => value(arg),
                     })
-                    && arguments.iter().all(|arg| {
-                        matches!(
-                            arg,
-                            ProgramExpression::Variable(_) | ProgramExpression::Value(_)
-                        )
-                    })
-                    && driver_proof.execution().is_some_and(|execution| {
-                        execution
-                            .core
-                            .reached_state()
-                            .borrow_ledger()
-                            .is_none_or(|ledger| !ledger.has_active_memory_borrows())
+                    && driver_proof.execution_context().is_some_and(|context| {
+                        let Some(function) =
+                            context.function_environment.get_function(function_name)
+                        else {
+                            return false;
+                        };
+                        !function.has_inline_body()
+                            && driver_proof.execution().is_some_and(|execution| {
+                                let borrows = execution.core.reached_state().borrow_ledger();
+                                borrows.is_none_or(|ledger| !ledger.has_active_memory_borrows())
+                                    || function.resource_requires().iter().any(|spec| {
+                                        spec.family() == ResourceFamily::Memory
+                                            && !spec.is_view()
+                                            && spec.guard().is_none()
+                                    })
+                            })
                     })
             }
             _ => false,

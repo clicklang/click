@@ -1974,10 +1974,8 @@ pub(super) enum PostExecutionTactic {
     },
     /// A sole surviving arm checks its interface on each reached outcome.
     Ensuring(Arc<[ProofAssertion]>),
-    /// Surface-only control structure scheduled after terminal execution.
-    /// The arms contain no semantic state: ordered finalization asks the
-    /// focused outcome `Proof` to decide the condition, then applies only the
-    /// selected arm's checked operations to that same descendant.
+    /// Deferred proof split. Finalization follows an existing outcome
+    /// decision or checks a local join against the opened resource state.
     If {
         condition: SyntaxProposition,
         /// The arms are the two sides of `condition`, a `cases` disjunction,
@@ -1986,6 +1984,9 @@ pub(super) enum PostExecutionTactic {
         /// A terminal join routes its deferred operations through this exact
         /// checked decision. Written post-execution cases have no such route.
         execution_route: Option<usize>,
+        /// Inside a returned with-block the resources exist only after opening.
+        /// Partition and rejoin on that state at the written split.
+        local_join: bool,
         ensuring: Option<Arc<DeferredPostExecutionTactic>>,
         then_tactics: DeferredArm,
         else_tactics: DeferredArm,
