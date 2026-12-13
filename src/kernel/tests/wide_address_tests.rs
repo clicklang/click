@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::*;
 
 fn normal(state: ExecutionState, statement: ProgramStatement) -> ExecutionState {
     let theorem = prove_execution_statement_execution(state, statement).unwrap();
@@ -281,14 +282,14 @@ fn wide_address_pointer_slot_read_needs_eight_bytes_but_pointee_read_needs_sixte
             ),
         );
     for bytes in [8, 16] {
-        let range = |p| MemoryRange::new_with_element_width(p, 0u32.into(), 1u32.into(), bytes);
+        let range = |p| int32_width_range(p, int32_literal(0u32), int32_literal(1u32), bytes);
         let state = ExecutionState::new()
             .with_memory(memory.clone())
             .with_resource_context(ResourceContext::new().unchecked_with_facts([
-                ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                ResourceFact::view_memory(int32_width_range(
                     slot.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    int32_literal(0u32),
+                    int32_literal(1u32),
                     8,
                 )),
                 ResourceFact::view_memory(range(pointee.clone())),
@@ -329,10 +330,10 @@ fn wide_address_symbolic_pointer_slot_reads_keep_eight_byte_access_identity() {
             let state = ExecutionState::new()
                 .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8))
                 .with_resource_context(ResourceContext::new().unchecked_with_facts([
-                    ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                    ResourceFact::view_memory(int32_width_range(
                         slot.clone(),
-                        0u32.into(),
-                        bytes.into(),
+                        int32_literal(0u32),
+                        int32_literal(bytes),
                         1,
                     )),
                 ]));
@@ -496,7 +497,7 @@ fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
         state.memory(),
         state.memory_point(),
         address,
-        crate::kernel::StoredMachineTerm::from(4),
+        stored(int32_literal(4)),
         false,
     );
     let before = PureFactContext::new().retaining_written_statement_domains();

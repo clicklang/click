@@ -2671,8 +2671,10 @@ mod tests {
                 };
                 assert_eq!(mirrored.root(), expected.root());
                 let unused = OldMachineTerm::var(Variable(895014));
-                let rewritten = super::super::term_rewrite::TermRewrite::for_bits(&unused, &unused)
-                    .proposition(&claim);
+                let unused_root = crate::kernel::proof::term_rewrite::written_source_root(&unused);
+                let rewritten =
+                    super::super::term_rewrite::TermRewrite::for_bits(&unused_root, &unused)
+                        .proposition(&claim);
                 let (result, false) = condition_claim(&rewritten).unwrap() else {
                     panic!("expected original claim")
                 };

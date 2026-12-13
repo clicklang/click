@@ -732,7 +732,10 @@ pub(in crate::kernel) fn bitvector_variable_and_constant(
 }
 
 /// The existing cancellation rule with retained endpoints.
+/// `format` is the 32-bit carrier the equality compares at; each retained
+/// side is observed at it.
 pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
+    format: crate::kernel::MachineIntegerType,
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
 ) -> Option<(
@@ -743,7 +746,7 @@ pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
         Relation,
         comparison::{ComparisonOperand, NativeComparisonView},
     };
-    let ty = crate::kernel::MachineIntegerType::Int32;
+    let ty = format;
     let view = NativeComparisonView {
         format: ty,
         relation: Relation::Equal,
@@ -974,19 +977,13 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
 /// one alpha key per fold, linear in the fold term under that key builder's
 /// own work budget. Nothing scans the ambient facts.
 pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::MachineOperandView as V;
-    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(
-        V::Old(left),
-        V::Old(right),
-        |left, right| match (left, right) {
-            (V::Old(left), V::Old(right)) => assumptions.bitvector_terms_proven_equal(left, right),
-            _ => false,
-        },
-    ) == Some(true)
+    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(left, right, |left, right| {
+        assumptions.bitvector_terms_proven_equal(left, right)
+    }) == Some(true)
 }
 
 /// Endpoint congruence for an `Integer`-carrier range fold.

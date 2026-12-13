@@ -50,7 +50,7 @@ pub(crate) fn float64_value(root: KernelTerm) -> ProgramValue {
 }
 
 /// The stored operand of `root` observed at `format`, the value
-/// `StoredMachineTerm::new(format, word)` stores.
+/// `StoredMachineTerm::from_written_word(format, word)` stores.
 pub(crate) fn stored_at(
     format: MachineIntegerType,
     root: KernelTerm,

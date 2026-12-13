@@ -29,8 +29,7 @@ pub(crate) fn machine_literal(format: MachineIntegerType, bits: u128) -> KernelT
 
 /// The `int32` program value of an `int32` producer.
 pub(crate) fn int32_value(root: impl Int32Operand) -> ProgramValue {
-    let root = root.into_int32_root();
-    ProgramValue::Int32(RetainedInt32::from_exact_root(&root).expect("an int32 producer"))
+    root.into_int32_value()
 }
 
 /// The `int32` program value of the literal `bits`.
@@ -498,8 +497,14 @@ pub(crate) fn int32_width_range(
 }
 
 /// A 32-bit operand a test writes either as a literal or as a root.
-pub(crate) trait Int32Operand {
+pub(crate) trait Int32Operand: Sized {
     fn into_int32_root(self) -> KernelTerm;
+
+    /// The `int32` program value of this operand.
+    fn into_int32_value(self) -> ProgramValue {
+        let root = self.into_int32_root();
+        ProgramValue::Int32(RetainedInt32::from_exact_root(&root).expect("an int32 producer"))
+    }
 }
 
 impl Int32Operand for u32 {
@@ -521,6 +526,10 @@ impl Int32Operand for &KernelTerm {
 }
 
 impl Int32Operand for crate::kernel::OldMachineTerm {
+    fn into_int32_value(self) -> ProgramValue {
+        ProgramValue::Int32(RetainedInt32::from_written_word(self))
+    }
+
     fn into_int32_root(self) -> KernelTerm {
         KernelTerm::retained_machine_operand(
             MachineIntegerType::Int32,

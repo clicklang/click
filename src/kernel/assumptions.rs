@@ -934,15 +934,6 @@ fn overflow_condition_match_key(
     Some(ConditionMatchKey::OverflowAdd(sides))
 }
 
-fn word_comparison_match_key(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> crate::kernel::primitives::ConditionMatchKey {
-    word_comparison_match_key_views(format, relation, [left, right].map(MachineOperandView::Old))
-}
-
 fn word_comparison_match_key_views(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -9309,9 +9300,10 @@ impl PureFactContext {
             retained.written_comparison_operands()
         };
         let matches_written = |field: &StoredConditionTerm| field.matches_written_field(&retained);
+        let view_comparison = condition.comparison().filter(|_| comparison.is_some());
         self.check_assumed_condition_widths(&condition, || {
-            if let Some((format, relation, operands)) = comparison {
-                crate::kernel::comparison_variable_widths(format, relation, operands)
+            if view_comparison.is_some() {
+                crate::kernel::condition_variable_widths(&retained)
             } else {
                 Ok(Vec::new())
             }
@@ -9320,18 +9312,18 @@ impl PureFactContext {
             format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             CompareRelation::Equal,
             [left, right],
-        )) = comparison
+        )) = view_comparison
         {
-            if let Some((left, right)) = bitvector_equality_after_additive_cancellation(left, right)
+            if let Some((left, right)) =
+                crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                    format, left, right,
+                )
             {
                 self = self.assume_stored_condition(
-                    StoredConditionTerm::machine_compare(
+                    StoredConditionTerm::word32_compare_views(
                         format,
                         CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&left),
-                            crate::kernel::MachineOperandView::Old(&right),
-                        ],
+                        [left.operand_view(), right.operand_view()],
                     ),
                     value,
                     None,
@@ -17446,7 +17438,11 @@ mod promotion_key_tests {
                         }
                         assert_eq!(
                             typed,
-                            word_comparison_match_key(format, relation, left_word, right_word),
+                            word_comparison_match_key_views(
+                                format,
+                                relation,
+                                [left_word, right_word].map(MachineOperandView::Old)
+                            ),
                             "{format:?} {relation:?} {left_word:?} {right_word:?}"
                         );
                     }

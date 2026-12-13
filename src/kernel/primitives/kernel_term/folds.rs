@@ -187,10 +187,7 @@ impl KernelFold {
         let accumulator = KernelTerm::variable(ty.clone(), self.accumulator);
         let item = KernelTerm::variable(ty, self.item);
         let substitute = |body: &KernelTerm, binder: &KernelTerm, value: &KernelTerm| {
-            let mut rewrite = TermRewrite::for_bits(
-                MachineOperandView::Shared(binder),
-                MachineOperandView::Shared(value),
-            );
+            let mut rewrite = TermRewrite::for_bits(binder, MachineOperandView::Shared(value));
             rewrite.enable_registered_load_resolution();
             let result = rewrite.shared_machine_operand(body);
             let refusal = rewrite.refusal();

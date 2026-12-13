@@ -1252,164 +1252,24 @@ fn refined_lower_bound(
     direct.unwrap_or(current).max(current)
 }
 
-/// Whether `expression` takes the address of the local `name`.
+/// Record direct addresses of local variables, including nested address operations.
 fn expression_address_taken_locals(
     expression: &ProgramExpression,
     names: &mut BTreeSet<BindingName>,
 ) {
     use ProgramExpression::*;
-    let mut inner = |body: &ProgramExpression| expression_address_taken_locals(body, names);
-    match expression {
-        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {}
-        Cast { expression, .. } => inner(expression),
-        Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression) => inner(expression),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                inner(field);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            inner(condition);
-            inner(then_branch);
-            inner(else_branch);
-        }
-        AddressOf(body) | CheckedObjectAddress(body) => {
-            if let Variable(target) = body.as_ref() {
-                names.insert(target.clone());
-            } else {
-                inner(body);
-            }
-        }
-        PointerOffsetBytes { pointer, .. }
-        | Subobject { pointer, .. }
-        | TypedLoad { pointer, .. } => inner(pointer),
-        Not(body) | BitwiseNot(body) | Load(body) => inner(body),
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            inner(left);
-            inner(right);
-        }
+    if let AddressOf(body) | CheckedObjectAddress(body) = expression
+        && let Variable(target) = body.as_ref()
+    {
+        names.insert(target.clone());
+        return;
     }
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        expression_address_taken_locals(child, names)
+    });
 }
 
-pub(in crate::kernel) fn collect_program_expression_variables(
-    expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
-) {
-    use ProgramExpression::*;
-    match expression {
-        Variable(name) => {
-            names.insert(name.clone());
-        }
-        StepResult { .. } => {}
-        Cast { expression, .. }
-        | Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression)
-        | AddressOf(expression)
-        | CheckedObjectAddress(expression)
-        | PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | Subobject {
-            pointer: expression,
-            ..
-        }
-        | Not(expression)
-        | BitwiseNot(expression)
-        | Load(expression) => collect_program_expression_variables(expression, names),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_variables(field, names);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_variables(condition, names);
-            collect_program_expression_variables(then_branch, names);
-            collect_program_expression_variables(else_branch, names);
-        }
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_variables(left, names);
-            collect_program_expression_variables(right, names);
-        }
-        TypedLoad { pointer, .. } => collect_program_expression_variables(pointer, names),
-        StringLiteral(_) | Value(_) | FunctionAddress(_) => {}
-    }
-}
+pub(in crate::kernel) use crate::kernel::program_expression::collect_variables as collect_program_expression_variables;
 
 /// The locals whose address some expression in `statement` takes. A local's
 /// cell can be written through a pointer only if its address was taken
@@ -4542,78 +4402,9 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
                 taken.insert(name.to_string());
             }
         }
-        Variable(_) | StepResult { .. } => {}
-        Cast { expression, .. }
-        | Negate(expression)
-        | FloatNegate(expression)
-        | FloatClassification { expression, .. }
-        | EnumField {
-            value: expression, ..
-        }
-        | EnumIs {
-            value: expression, ..
-        }
-        | SliceLength(expression)
-        | SliceData(expression)
-        | AddressOf(expression)
-        | CheckedObjectAddress(expression)
-        | PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | Subobject {
-            pointer: expression,
-            ..
-        }
-        | TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | Not(expression)
-        | BitwiseNot(expression)
-        | Load(expression) => expression_function_addresses(expression, taken),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                expression_function_addresses(field, taken);
-            }
-        }
-        Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            expression_function_addresses(condition, taken);
-            expression_function_addresses(then_branch, taken);
-            expression_function_addresses(else_branch, taken);
-        }
-        LessThan(left, right)
-        | LessEqual(left, right)
-        | GreaterThan(left, right)
-        | GreaterEqual(left, right)
-        | Equal(left, right)
-        | NotEqual(left, right)
-        | And(left, right)
-        | Or(left, right)
-        | Add(left, right)
-        | Subtract(left, right)
-        | Multiply(left, right)
-        | Divide(left, right)
-        | Remainder(left, right)
-        | ShiftLeft(left, right)
-        | RustShiftLeft(left, right)
-        | RustShiftRight(left, right)
-        | ShiftRight(left, right)
-        | BitwiseAnd(left, right)
-        | BitwiseOr(left, right)
-        | BitwiseXor(left, right)
-        | Index(left, right)
-        | SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            expression_function_addresses(left, taken);
-            expression_function_addresses(right, taken);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            expression_function_addresses(child, taken)
+        }),
     }
 }
 

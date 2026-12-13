@@ -379,7 +379,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             _ => {
                 let source = rewrite_source(self.from);
                 let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
-                    MachineOperandView::Shared(&source),
+                    &source,
                     self.operand(),
                 );
                 rewrite
@@ -485,11 +485,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue {
         if let Some(root) = value.shared() {
             let source = rewrite_source(self.from);
-            if let Some(rewritten) = crate::kernel::proof::term_rewrite::TermRewrite::for_bits(
-                MachineOperandView::Shared(&source),
-                self.operand(),
-            )
-            .shared_machine_operand(root)
+            if let Some(rewritten) =
+                crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, self.operand())
+                    .shared_machine_operand(root)
             {
                 return rewritten.into();
             }
