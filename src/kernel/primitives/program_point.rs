@@ -110,6 +110,9 @@ pub(crate) struct StepLog {
     named_cells_origin: Option<NamedCellsOrigin>,
     first_base: SharedMemory,
     contiguous: bool,
+    // Every step in this batch is a direct non-static store or setup
+    // with no write range. Summarized effects need the region judgment.
+    only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
 }
@@ -156,6 +159,21 @@ impl StepLog {
                 )
             },
         );
+        let only_nonstatic_stores = previous
+            .as_ref()
+            .is_none_or(|log| log.only_nonstatic_stores)
+            && match step.as_ref() {
+                MemoryDerivation::Store { pointer, .. }
+                | MemoryDerivation::RepresentationWrite { pointer, .. } => {
+                    !pointer.base.is_static_storage_block()
+                }
+                MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::LocalLifetimeEnded { .. }
+                | MemoryDerivation::CellObserved { .. }
+                | MemoryDerivation::CellsForgotten { .. }
+                | MemoryDerivation::ObjectInitializationRecorded { .. } => true,
+                _ => false,
+            };
         let step_preserves_external_storage =
             step_preserves_external_storage(&step, names_existing_cells);
         let preserves_external_storage = step_preserves_external_storage
@@ -178,6 +196,7 @@ impl StepLog {
             named_cells_origin,
             first_base,
             contiguous,
+            only_nonstatic_stores,
             preserves_external_storage,
             preserves_external_arrays,
         })
@@ -348,6 +367,9 @@ impl PartialEq for PointReadWrite {
 
 pub(super) struct PointNode {
     id: ProgramPointId,
+    /// Start of the single-predecessor suffix whose writes are all
+    /// direct and non-static. This is a path identity, never a memory id.
+    nonstatic_origin: ProgramPointId,
     /// The number of points before this one on its longest path from the
     /// path's start: one more than its deepest predecessor. A walk back
     /// toward an ancestor stops once it reaches the ancestor's depth.
@@ -956,6 +978,13 @@ fn path_depth(predecessors: &[PathLink]) -> u32 {
 }
 
 impl PathLink {
+    /// Sufficient only for the static-storage part of a framed exit.
+    /// False also covers regions for which the full history is required.
+    pub(in crate::kernel) fn only_nonstatic_stores_from(&self, from: &PathLink) -> bool {
+        self.node()
+            .is_some_and(|node| Some(node.nonstatic_origin) == from.id())
+    }
+
     /// Visits every recorded step on the path from `from` to this point,
     /// newest first, until `visit` returns false: the memory history between
     /// two points. `Some(true)` when every step was visited, `Some(false)`
@@ -1370,6 +1399,7 @@ impl PathLink {
         });
         let node = Arc::new(PointNode {
             id,
+            nonstatic_origin: id,
             touch_index: {
                 let touch = touches::Touch::at(id, path_depth(&predecessors));
                 // An arm without a recorded view restarts history.
@@ -1465,8 +1495,20 @@ impl PathLink {
                 id,
                 transition,
             );
+            // Inspect only the newly recorded edge. A join, a loop or
+            // thread record, or any unclassified effect ends the suffix.
+            let nonstatic_origin = match predecessors.as_ref() {
+                [parent]
+                    if point_writes.is_none()
+                        && steps.as_ref().is_none_or(|log| log.only_nonstatic_stores) =>
+                {
+                    parent.node().map_or(id, |node| node.nonstatic_origin)
+                }
+                _ => id,
+            };
             PointNode {
                 id,
+                nonstatic_origin,
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
@@ -3499,6 +3541,46 @@ mod tests {
         );
         let link = format!("{:?}", state.path_link());
         assert!(link.len() < 256, "{link}");
+    }
+
+    #[test]
+    fn nonstatic_store_suffix_needs_the_same_entry_and_rejects_static_batches() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let other = ExecutionState::new().begin_function_entry_memory();
+        let left = stored(&entry, 1);
+        let right = stored(&left, 2);
+        assert!(
+            right
+                .path_link()
+                .only_nonstatic_stores_from(entry.path_link())
+        );
+        assert!(
+            !right
+                .path_link()
+                .only_nonstatic_stores_from(other.path_link())
+        );
+        for block in ["static:cell", "global:cell"] {
+            let memory = left
+                .memory()
+                .clone()
+                .store(
+                    Address::new(block.into(), AddressOffset::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(3),
+                )
+                .store(slot(), crate::kernel::test_terms::int32_literal_value(2));
+            let changed = left.clone().with_memory(memory);
+            assert!(
+                !changed
+                    .path_link()
+                    .only_nonstatic_stores_from(entry.path_link())
+            );
+            assert!(
+                !stored(&changed, 4)
+                    .path_link()
+                    .only_nonstatic_stores_from(entry.path_link())
+            );
+        }
     }
 
     /// Two paths store different values and then the same one, so they end
