@@ -6177,25 +6177,11 @@ impl<'a> TermRewrite<'a> {
                 }) {
                     result
                 } else {
-                    let original = MachineOperandView::Shared(root).written_predicate_operand();
-                    let rewritten = self.bits(&original);
-                    if rewritten == *original || self.refusal_status().is_some() {
-                        v.clone()
-                    } else if let Some(result) =
-                        crate::kernel::wrap_exact_machine_value(format, rewritten)
-                    {
-                        // TODO(M5-delete): this fallback only refuses. A rewrite that
-                        // yields a value rewraps its root above; the fallback and
-                        // `bits()` go with V's engine.
-                        assert!(
-                            !cfg!(test),
-                            "a rewritten integer value retains its shared root"
-                        );
-                        result
-                    } else {
-                        self.unsupported_integer_scope = true;
-                        v.clone()
-                    }
+                    // The walker kept no root this format retains, such as a
+                    // read that names no registered site. Refuse rather than
+                    // keep a stale value.
+                    self.unsupported_integer_scope = true;
+                    v.clone()
                 }
             }
             ProgramValue::Float32(v) => {
