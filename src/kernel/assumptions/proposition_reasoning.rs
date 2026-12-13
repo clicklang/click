@@ -4017,17 +4017,18 @@ impl PureFactContext {
     /// Broader expression reasoning, including conditionals, folds, and
     /// checked memory resolution. Maintained int32 equality is queried through
     /// `int32_values_known_equal` without invoking these rules.
-    pub(in crate::kernel) fn bitvector_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        left == right
+        let (left, right) = (left.into(), right.into());
+        same_operand(left, right)
             || self.bitvector_if_terms_proven_equal(left, right)
             || self.bitvector_add_terms_proven_equal(left, right)
             || self.count_fold_split_terms_proven_equal(left, right)
             || self.range_fold_terms_alpha_equivalent(left, right)
-            || self.memory_loads_proven_equal(left, right)
+            || self.memory_load_operands_proven_equal(left, right)
     }
 
     /// Fact-transport equality, memoized by fact-set content identity.
@@ -4213,8 +4214,8 @@ impl PureFactContext {
                         if *remaining == num_bigint::BigUint::default() {
                             continue;
                         }
-                        let equal = if let (Some(a), Some(b)) = (leaf(a), leaf(*b)) {
-                            self.bitvector_addend_terms_proven_equal(&a, &b)
+                        let equal = if leaf(a).is_some() && leaf(*b).is_some() {
+                            self.bitvector_addend_terms_proven_equal(a, *b)
                         } else {
                             self.equality_graph.are_int32_equal(a, *b)
                         };
@@ -4477,63 +4478,62 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn bitvector_if_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_if_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
         let (
-            OldMachineTerm::If {
-                condition: left_condition,
-                then_term: left_then,
-                else_term: left_else,
-            },
-            OldMachineTerm::If {
-                condition: right_condition,
-                then_term: right_then,
-                else_term: right_else,
-            },
-        ) = (left, right)
+            Some((left_condition, [left_then, left_else])),
+            Some((right_condition, [right_then, right_else])),
+        ) = (
+            left.into().conditional_view(),
+            right.into().conditional_view(),
+        )
         else {
             return false;
         };
-
-        (left_condition == right_condition
-            || self.stored_condition_matches(left_condition, right_condition.producer_view())
-            || self.stored_condition_matches(right_condition, left_condition.producer_view()))
+        (left_condition.syntax_equal(right_condition)
+            || self.stored_condition_matches(&left_condition.stored_field(), right_condition)
+            || self.stored_condition_matches(&right_condition.stored_field(), left_condition))
             && self.bitvector_terms_proven_equal(left_then, right_then)
             && self.bitvector_terms_proven_equal(left_else, right_else)
     }
 
-    pub(in crate::kernel) fn bitvector_add_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_add_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
+        let (left, right) = (left.into(), right.into());
         // Two sums, or a sum and a term, of one 32-bit format: the format
         // of whichever side is a sum.
-        let format = match (left, right) {
-            (
-                binary_term!(Bits32 @ left_format, Add, _, _),
-                binary_term!(Bits32 @ right_format, Add, _, _),
-            ) => {
+        let sum_format = |view: MachineOperandView<'_>| match view.binary() {
+            Some((format, crate::kernel::MachineBinaryOp::Add, _))
+                if format.format().bits() == 32 =>
+            {
+                Some(format)
+            }
+            _ => None,
+        };
+        let format = match (sum_format(left), sum_format(right)) {
+            (Some(left_format), Some(right_format)) => {
                 if left_format != right_format {
                     return false;
                 }
-                *left_format
+                left_format
             }
-            (binary_term!(Bits32 @ format, Add, _, _), _)
-            | (_, binary_term!(Bits32 @ format, Add, _, _)) => *format,
-            _ => return false,
+            (Some(format), None) | (None, Some(format)) => format,
+            (None, None) => return false,
         };
 
         let mut left_terms = Vec::new();
         let mut left_constant = 0u32;
-        collect_bitvector_add_terms(format, left, &mut left_terms, &mut left_constant);
+        collect_operand_add_terms(format, left, &mut left_terms, &mut left_constant);
 
         let mut right_terms = Vec::new();
         let mut right_constant = 0u32;
-        collect_bitvector_add_terms(format, right, &mut right_terms, &mut right_constant);
+        collect_operand_add_terms(format, right, &mut right_terms, &mut right_constant);
 
         if left_constant != right_constant || left_terms.len() != right_terms.len() {
             return false;
@@ -4541,7 +4541,7 @@ impl PureFactContext {
 
         for left_term in left_terms {
             let Some(index) = right_terms.iter().position(|right_term| {
-                self.bitvector_addend_terms_proven_equal(&left_term, right_term)
+                self.bitvector_addend_terms_proven_equal(left_term, *right_term)
             }) else {
                 return false;
             };
@@ -4551,33 +4551,34 @@ impl PureFactContext {
         right_terms.is_empty()
     }
 
-    pub(in crate::kernel) fn bitvector_addend_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_addend_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        left == right
+        let (left, right) = (left.into(), right.into());
+        same_operand(left, right)
             || self.bitvector_if_terms_proven_equal(left, right)
             || self.range_fold_terms_alpha_equivalent(left, right)
-            || self.int32_values_known_equal(left, right)
-            || self.memory_loads_proven_equal(left, right)
+            || self.int32_values_known_equal_views(left, right)
+            || self.memory_load_operands_proven_equal(left, right)
     }
 
-    pub(in crate::kernel) fn count_fold_split_terms_proven_equal(
+    pub(in crate::kernel) fn count_fold_split_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        let [left, right] = [left, right].map(MachineOperandView::Old);
+        let (left, right) = (left.into(), right.into());
         count_fold_split_matches(left, right, self) || count_fold_split_matches(right, left, self)
     }
 
-    pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
+    pub(in crate::kernel) fn range_fold_terms_alpha_equivalent<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        range_fold_terms_alpha_equivalent(left, right, self)
+        range_fold_terms_alpha_equivalent(left.into(), right.into(), self)
     }
 
     pub(in crate::kernel) fn proves_without_prop_facts(&self, proposition: &Proposition) -> bool {
@@ -6425,5 +6426,34 @@ mod atomic_memo_determinism_tests {
             charges.iter().all(|work| *work == charges[0]),
             "{charges:?}"
         );
+    }
+}
+
+/// The same operand in one form: one shared root, or one written word.
+fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+    match (left, right) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
+        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// The addends of a `format` sum, with its literal addends folded into one
+/// wrapping constant.
+fn collect_operand_add_terms<'a>(
+    format: MachineIntegerType,
+    term: MachineOperandView<'a>,
+    terms: &mut Vec<MachineOperandView<'a>>,
+    constant: &mut u32,
+) {
+    if let Some((found, crate::kernel::MachineBinaryOp::Add, [left, right])) = term.binary()
+        && found == format
+    {
+        collect_operand_add_terms(format, left, terms, constant);
+        collect_operand_add_terms(format, right, terms, constant);
+    } else if let Some(value) = term.written_word32_bits() {
+        *constant = constant.wrapping_add(constant_u32(value));
+    } else {
+        terms.push(term);
     }
 }

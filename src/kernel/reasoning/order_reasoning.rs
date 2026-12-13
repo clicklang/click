@@ -974,19 +974,13 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
 /// one alpha key per fold, linear in the fold term under that key builder's
 /// own work budget. Nothing scans the ambient facts.
 pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::MachineOperandView as V;
-    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(
-        V::Old(left),
-        V::Old(right),
-        |left, right| match (left, right) {
-            (V::Old(left), V::Old(right)) => assumptions.bitvector_terms_proven_equal(left, right),
-            _ => false,
-        },
-    ) == Some(true)
+    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(left, right, |left, right| {
+        assumptions.bitvector_terms_proven_equal(left, right)
+    }) == Some(true)
 }
 
 /// Endpoint congruence for an `Integer`-carrier range fold.
