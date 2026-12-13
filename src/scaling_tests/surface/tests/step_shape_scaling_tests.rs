@@ -1596,6 +1596,56 @@ void caller({parameters}) {{
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: complete joins over growing unrelated state"]
+fn complete_joins_ignore_untouched_state() {
+    // The writing-loop scalar case has its own larger sweep below.
+    for (name, cells) in [("branch", false), ("branch", true), ("loop", true)] {
+        let work = [1, 4, 16, 64].map(|n| {
+            let (mut c, mut proof) = if name == "branch" {
+                branches(3)
+            } else {
+                loops(3)
+            };
+            let setup = if cells {
+                c = c.replace("caller(", "caller(int32* stable, ");
+                proof = proof.replace("caller(", "caller(int32* stable, ").replace(
+                    "    ensures result",
+                    &format!("    owns stable[0..{n}];\n    ensures result"),
+                );
+                lines(n, |i| format!("    stable[{i}] = {i};"))
+            } else {
+                lines(n, |i| format!("    int32 spare{i};\n    spare{i} = {i};"))
+            };
+            c = c.replacen("    int32 ", &format!("{setup}\n    int32 "), 1);
+            proof = proof.replacen(
+                "step();",
+                &format!("{}\n    step();", steps(setup.lines().count())),
+                1,
+            );
+            let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("at {n}: {}", error.report()));
+            // Skip one-time function annotation and measure a fixed, warmed join.
+            let joins: Vec<_> = samples
+                .iter()
+                .filter(|s| s.tactic.tactic_name == name && s.work > 1)
+                .map(|s| s.work)
+                .collect();
+            assert_eq!(joins.len(), 3);
+            joins[2]
+        });
+        eprintln!("{name} work (cells={cells}): {work:?}");
+        // Allow tree depth changes, but not two full scans of 64 entries.
+        assert!(
+            work.iter().max().unwrap() - work.iter().min().unwrap() <= 80,
+            "{name} scales with untouched state (cells={cells}): {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: checks three complete writing loops at four sizes"]
 fn writing_loop_havoc_ignores_untouched_scalar_slots() {
     let costs = [4, 16, 64, 128].map(|count| {
