@@ -1,4 +1,6 @@
 //! Differential checks for retained exact-rewrite sources.
+//!
+//! TODO(M5-delete): V2. Old-vs-root parity checks; they go with the old form.
 use super::*;
 
 fn imported(format: MachineIntegerType, term: &OldMachineTerm) -> KernelTerm {

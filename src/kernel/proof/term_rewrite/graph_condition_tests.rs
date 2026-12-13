@@ -1,9 +1,10 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::equality_graph::EqualityGraph;
+use crate::kernel::test_terms::*;
 
 fn offset(id: u64) -> AddressOffset {
-    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4)
+    scaled_int32_node(int32_var(Variable(id)), 4)
 }
 
 fn guard() -> StoredConditionTerm {
@@ -13,8 +14,8 @@ fn guard() -> StoredConditionTerm {
 fn choice() -> OldMachineTerm {
     OldMachineTerm::If {
         condition: guard(),
-        then_term: Box::new(OldMachineTerm::constant(7)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
+        then_term: Box::new(old_word(&int32_literal(7))),
+        else_term: Box::new(old_word(&int32_literal(0))),
     }
 }
 
@@ -31,7 +32,7 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
     let offsets = [99851, 99852].map(offset);
     let pointers = addresses.each_ref().map(|a| {
         Pointer::new(a.clone(), ProgramType::Int32Pointer)
-            .with_element_count(OldMachineTerm::uint64_constant(5))
+            .with_element_count(old_word(&uint64_literal(5)))
     });
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
@@ -124,12 +125,12 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
         Address::symbolic(Variable(99834)),
         ProgramType::Int32Pointer,
     );
-    let [a, b] = [99835, 99836].map(|id| OldMachineTerm::var(Variable(id)));
+    let [a, b] = [99835, 99836].map(|id| int32_var(Variable(id)));
     let source = KernelTerm::pointer_equal_raw([&a, &b].map(|word| {
         pointer
             .clone()
             .with_address(
-                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+                Address::from_integer_address(view(&word))
                     .expect("test value reconstructs a numeric address"),
             )
             .into_shared()
@@ -141,8 +142,8 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     assert_eq!(
         TermRewrite::conditional_guards(&goal),
         [
-            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
-            StoredConditionTerm::uint64_less_than(a.clone(), b.clone()),
+            root_condition::uint64_less_equal(a.clone(), b.clone()),
+            root_condition::uint64_less_than(a.clone(), b.clone()),
         ]
         .map(StoredConditionTerm::from)
     );
@@ -181,7 +182,7 @@ fn graph_condition_reduction_keeps_unknown_equalities_and_branches_isolated() {
     branch.add_offset_equality(&offset(51).clone(), &offset(52).clone());
     assert_eq!(
         TermRewrite::for_conditions_with_graph(&empty, &branch).bits(&choice()),
-        OldMachineTerm::constant(7)
+        old_word(&int32_literal(7))
     );
     assert_eq!(
         TermRewrite::for_conditions_with_graph(&empty, &parent).bits(&choice()),
@@ -203,31 +204,25 @@ fn graph_condition_reduction_preserves_all_binder_bodies() {
 fn check_binder_bodies(scalar: bool) {
     let guard = || {
         if scalar {
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(51)),
-                OldMachineTerm::var(Variable(52)),
-            )
+            root_condition::int32_equal(int32_var(Variable(51)), int32_var(Variable(52)))
         } else {
             guard()
         }
     };
     let choice = || OldMachineTerm::If {
         condition: guard(),
-        then_term: Box::new(OldMachineTerm::constant(7)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
+        then_term: Box::new(old_word(&int32_literal(7))),
+        else_term: Box::new(old_word(&int32_literal(0))),
     };
     let mut graph = graph();
-    graph.add_int32_equality(
-        &OldMachineTerm::var(Variable(51)),
-        &OldMachineTerm::var(Variable(52)),
-    );
+    graph.add_int32_equality(&int32_var(Variable(51)), &int32_var(Variable(52)));
     let cited = HashMap::from([(guard(), true)]);
     let native = HashMap::new();
     let empty = HashMap::new();
     let machine_fold = OldMachineTerm::RangeFold {
-        start: Box::new(OldMachineTerm::constant(0)),
-        end: Box::new(OldMachineTerm::constant(2)),
-        initial: Box::new(OldMachineTerm::constant(0)),
+        start: Box::new(old_word(&int32_literal(0))),
+        end: Box::new(old_word(&int32_literal(2))),
+        initial: Box::new(old_word(&int32_literal(0))),
         accumulator: Variable(60),
         item: Variable(51),
         body: Box::new(choice()),
@@ -235,8 +230,8 @@ fn check_binder_bodies(scalar: bool) {
     let integer_body = IntegerTerm::from_machine(MachineIntegerType::Int32, choice()).unwrap();
     let integer_fold = IntegerTerm::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
-            start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(2)),
+            start: SharedIntegerRangeEndpoint::intern(old_word(&int32_literal(0))),
+            end: SharedIntegerRangeEndpoint::intern(old_word(&int32_literal(2))),
         },
         initial: IntegerTerm::constant_i64(0).into(),
         accumulator: Variable(60),
@@ -306,39 +301,33 @@ fn check_binder_bodies(scalar: bool) {
 
 #[test]
 fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
-    let a = OldMachineTerm::var(Variable(81));
-    let b = OldMachineTerm::var(Variable(82));
-    let c = OldMachineTerm::var(Variable(83));
+    let a = int32_var(Variable(81));
+    let b = int32_var(Variable(82));
+    let c = int32_var(Variable(83));
     let context = PureFactContext::new()
-        .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), b.clone()), true)
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(b.clone(), c.clone()),
-            false,
-        );
+        .assume_condition_field(root_condition::int32_equal(a.clone(), b.clone()), true)
+        .assume_condition_field(root_condition::int32_equal(b.clone(), c.clone()), false);
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
         rewrite
-            .rewrite_written_field(&StoredConditionTerm::int32_equal(a.clone(), b.clone()))
+            .rewrite_written_field(&root_condition::int32_equal(a.clone(), b.clone()))
             .operand_view()
             .constant(),
         Some(true)
     );
     for condition in [
-        StoredConditionTerm::int32_equal(b.clone(), c),
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::int32_equal(b.clone(), c),
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&a),
-                crate::kernel::MachineOperandView::Old(&b),
-            ],
+            [view(&a), view(&b)],
         ),
         crate::kernel::IntegerComparisonOperator::Equal.written(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, a)
+            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&a))
                 .unwrap()
                 .into(),
-            IntegerTerm::from_machine(MachineIntegerType::Int32, b)
+            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&b))
                 .unwrap()
                 .into(),
         ),
@@ -360,7 +349,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
     let offsets = [99855, 99856].map(offset);
     let pointers = [3, 4].map(|count| {
         Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
-            .with_element_count(OldMachineTerm::uint64_constant(count))
+            .with_element_count(old_word(&uint64_literal(count)))
     });
     let after = KernelTerm::checked_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
     for root in [
@@ -558,13 +547,13 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         let mut constructor = scrutinee.clone();
         constructor.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(field))],
+            fields: vec![AlgebraicValue::Program(int32_value(field))],
         };
         StoredConditionTerm::algebraic_equal(&scrutinee, &constructor)
     };
-    let word = OldMachineTerm::var(Variable(93060));
-    let other = OldMachineTerm::var(Variable(93061));
-    let value = OldMachineTerm::constant(7);
+    let word = int32_var(Variable(93060));
+    let other = int32_var(Variable(93061));
+    let value = int32_literal(7);
     let subject = equation(word.clone());
     let expected = equation(value.clone());
     let uncited = equation(other.clone());
@@ -579,16 +568,16 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         } else {
             subject.clone()
         };
-        let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+        let word_root = crate::kernel::proof::term_rewrite::written_source_root(&old_word(&word));
         let value_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&value);
+            crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&value));
         let mut rewrite = TermRewrite::for_bits_checked(&word_root, &value_replacement);
         assert_eq!(rewrite.rewrite_written_field(&subject), expected);
         assert!(rewrite.changed);
         assert_eq!(rewrite.refusal(), None);
-        let other_root = crate::kernel::proof::term_rewrite::written_source_root(&other);
+        let other_root = crate::kernel::proof::term_rewrite::written_source_root(&old_word(&other));
         let value_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&value);
+            crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&value));
         let mut absent = TermRewrite::for_bits_checked(&other_root, &value_replacement);
         assert_eq!(absent.rewrite_written_field(&subject), subject);
         assert!(!absent.changed);

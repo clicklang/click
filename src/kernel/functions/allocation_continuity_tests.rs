@@ -1,12 +1,13 @@
 use super::*;
+use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, VerificationSession};
 
 /// [`allocation_continuity`] of two 32-bit sizes.
 fn int32_continuity(
     input_base: &Address,
-    input_bytes: &OldMachineTerm,
+    input_bytes: &KernelTerm,
     output_base: &Address,
-    output_bytes: &OldMachineTerm,
+    output_bytes: &KernelTerm,
     assumptions: &PureFactContext,
 ) -> AllocationContinuity {
     allocation_continuity(
@@ -26,12 +27,14 @@ fn int32_continuity(
 fn continuity_refuses_allocation_sizes_of_different_formats() {
     let base = Address::new(AddressBase::Heap(930_200), AddressOffset::constant(0));
     let other = Address::new(AddressBase::Heap(930_201), AddressOffset::constant(0));
-    let count = OldMachineTerm::var(Variable(930_202));
-    let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
-    ));
-    let narrow = AllocationSize::int32(OldMachineTerm::constant(16));
+    let count = uint64_var(Variable(930_202));
+    let wide = AllocationSize::uint64(stored(machine_binary(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        count.clone(),
+        uint64_literal(4),
+    )));
+    let narrow = AllocationSize::int32(int32_literal(16));
     let assumptions = PureFactContext::new();
     for (input, output) in [(&wide, &narrow), (&narrow, &wide)] {
         assert_eq!(
@@ -57,13 +60,12 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         allocation_continuity(&base, &wide, &base, &wide, &assumptions),
         AllocationContinuity::Same,
     );
-    let other_wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-        crate::kernel::MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_multiply(
-            OldMachineTerm::var(Variable(930_204)),
-            OldMachineTerm::uint64_constant(4),
-        ),
-    ));
+    let other_wide = AllocationSize::uint64(stored(machine_binary(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        uint64_var(Variable(930_204)),
+        uint64_literal(4),
+    )));
     let AllocationContinuity::Undecided(field) =
         allocation_continuity(&base, &wide, &base, &other_wide, &assumptions)
     else {
@@ -91,12 +93,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         allocation_continuity(&base, &wide, &base, &other_wide, &unequal),
         AllocationContinuity::Inconsistent,
     );
-    let wide_constant = |bytes| {
-        AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_constant(bytes),
-        ))
-    };
+    let wide_constant = |bytes| AllocationSize::uint64(stored(uint64_literal(bytes)));
     assert_eq!(
         allocation_continuity(
             &base,
@@ -145,13 +142,13 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
     let consumed = heap(934_000);
     let slot = heap(934_001);
-    let bytes = OldMachineTerm::constant(4);
+    let bytes = crate::kernel::test_terms::int32_literal(4);
     let memory = SymbolicMemory::new()
         .with_heap_allocation_claim(consumed.clone(), AllocationSize::int32(bytes.clone()))
         .expect("live input allocation")
         .with_heap_allocation_claim(
             slot.clone(),
-            AllocationSize::int32(OldMachineTerm::constant(
+            AllocationSize::int32(crate::kernel::test_terms::int32_literal(
                 ProgramType::Int32Pointer.byte_width(),
             )),
         )
@@ -160,10 +157,7 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
     let state = ExecutionState::new().with_memory(memory.clone());
     let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
         consumed.clone(),
-        crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            bytes,
-        ),
+        stored(bytes),
     ));
     let kept = ResourceContext::new().unchecked_with_fact(ResourceFact::own_composite(
         "descriptor".into(),
@@ -187,13 +181,10 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
 #[test]
 fn contract_retirement_invalidates_creation_history_even_with_replacement() {
     let base = Address::new(AddressBase::Heap(930_100), AddressOffset::constant(0));
-    let bytes = OldMachineTerm::constant(16);
+    let bytes = int32_literal(16);
     let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
         base.clone(),
-        crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            bytes.clone(),
-        ),
+        stored(bytes.clone()),
     ));
     let memory = SymbolicMemory::new()
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(bytes.clone()))
@@ -210,7 +201,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
             .unwrap()
             .created_here(&base.base)
     );
-    let replacement_bytes = OldMachineTerm::var(Variable(930_101));
+    let replacement_bytes = int32_var(Variable(930_101));
     assert!(matches!(
         int32_continuity(
             &base,
@@ -225,10 +216,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
         ResourceContext::new(),
         ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
             base.clone(),
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                replacement_bytes.clone(),
-            ),
+            stored(replacement_bytes.clone()),
         )),
     ] {
         let VerifiedAllocationDelta {
@@ -271,7 +259,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
 fn external_pointer(variable: u64) -> Address {
     Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+        scale_int32(int32_var(Variable(variable)), 4),
     )
 }
 
@@ -279,16 +267,10 @@ fn external_pointer(variable: u64) -> Address {
 fn contract_allocation_retirement_respects_initialized_mutex_storage() {
     for continuity_undecided in [false, true] {
         let base = external_pointer(930_004);
-        let bytes = OldMachineTerm::constant(48);
+        let bytes = int32_literal(48);
         let input = ResourceContext::new()
             .try_compose_with_fact(
-                ResourceFact::own_allocation(
-                    base.clone(),
-                    crate::kernel::StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        bytes.clone(),
-                    ),
-                ),
+                ResourceFact::own_allocation(base.clone(), stored(bytes.clone())),
                 &PureFactContext::new(),
             )
             .unwrap();
@@ -296,13 +278,7 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
         let output = if continuity_undecided {
             ResourceContext::new()
                 .try_compose_with_fact(
-                    ResourceFact::own_allocation(
-                        external_pointer(930_005),
-                        crate::kernel::StoredMachineTerm::from_written_word(
-                            crate::kernel::MachineIntegerType::Int32,
-                            bytes.clone(),
-                        ),
-                    ),
+                    ResourceFact::own_allocation(external_pointer(930_005), stored(bytes.clone())),
                     &PureFactContext::new(),
                 )
                 .unwrap()
@@ -355,9 +331,9 @@ fn continuity_requires_both_the_allocation_base_and_size() {
     assert_eq!(
         int32_continuity(
             &input,
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &input,
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &assumptions,
         ),
         AllocationContinuity::Same,
@@ -365,9 +341,9 @@ fn continuity_requires_both_the_allocation_base_and_size() {
     assert_eq!(
         int32_continuity(
             &input,
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &input,
-            &OldMachineTerm::constant(8),
+            &int32_literal(8),
             &assumptions,
         ),
         AllocationContinuity::Inconsistent,
@@ -375,9 +351,9 @@ fn continuity_requires_both_the_allocation_base_and_size() {
     assert_eq!(
         int32_continuity(
             &Address::new(AddressBase::Heap(930_002), AddressOffset::constant(0)),
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &Address::new(AddressBase::Heap(930_003), AddressOffset::constant(0)),
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &assumptions,
         ),
         AllocationContinuity::Distinct,
@@ -387,9 +363,9 @@ fn continuity_requires_both_the_allocation_base_and_size() {
     assert_eq!(
         int32_continuity(
             &input,
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &other,
-            &OldMachineTerm::constant(4),
+            &int32_literal(4),
             &assumptions,
         ),
         AllocationContinuity::Undecided(StoredConditionTerm::address_equal(&input, &other)),
@@ -400,9 +376,9 @@ fn continuity_requires_both_the_allocation_base_and_size() {
 fn allocation_size_continuity_uses_graph_with_state_scope() {
     let _session = crate::kernel::VerificationSession::enter();
     let before = crate::kernel::intern_memory(SymbolicMemory::new().with_block("alloc-size", 8));
-    let pointer = |index| Address::new("alloc-size".into(), AddressOffset::scale_int32(index, 4));
+    let pointer = |index| Address::new("alloc-size".into(), scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
-        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+        int32_var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
@@ -410,20 +386,17 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
-    let (a, b) = (
-        OldMachineTerm::var(Variable(930_010)),
-        OldMachineTerm::var(Variable(930_011)),
-    );
+    let (a, b) = (int32_var(Variable(930_010)), int32_var(Variable(930_011)));
     let after = crate::kernel::intern_memory(before.memory().clone().store(
         pointer(b.clone()),
         crate::kernel::test_terms::int32_literal_value(9),
     ));
-    let size = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
+    let size = |value| int32_sum(value, int32_literal(1));
     let input_size = size(load(&before, a.clone()));
     let output_size = size(load(&before, b.clone()));
     let later_size = size(load(&after, b.clone()));
     let base = external_pointer(930_012);
-    let premise = StoredConditionTerm::int32_equal(a, b);
+    let premise = root_condition::int32_equal(a, b);
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
@@ -573,29 +546,27 @@ mod scaling_tests {
 /// entry clause, a held body) is assumed.
 #[test]
 fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
-    let count = OldMachineTerm::var(Variable(930_300));
-    let other = OldMachineTerm::var(Variable(930_301));
-    let product =
-        OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4));
+    let count = int32_var(Variable(930_300));
+    let other = int32_var(Variable(930_301));
+    let product = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        count.clone(),
+        uint64_literal(4),
+    );
     let unbounded = PureFactContext::new();
     let bounded = [
-        StoredConditionTerm::uint64_greater_than(count.clone(), OldMachineTerm::uint64_constant(0)),
-        StoredConditionTerm::uint64_less_equal(
-            count.clone(),
-            OldMachineTerm::uint64_constant(1000),
-        ),
-        StoredConditionTerm::uint64_greater_than(other.clone(), OldMachineTerm::uint64_constant(0)),
-        StoredConditionTerm::uint64_less_equal(
-            other.clone(),
-            OldMachineTerm::uint64_constant(1000),
-        ),
+        root_condition::uint64_greater_than(count.clone(), uint64_literal(0)),
+        root_condition::uint64_less_equal(count.clone(), uint64_literal(1000)),
+        root_condition::uint64_greater_than(other.clone(), uint64_literal(0)),
+        root_condition::uint64_less_equal(other.clone(), uint64_literal(1000)),
     ]
     .into_iter()
     .fold(PureFactContext::new(), |context, condition| {
         context.assume_condition_field(condition, true)
     });
 
-    let product = ProgramValue::from_bitvector_term(ProgramType::UInt64, product)
+    let product = ProgramValue::from_bitvector_term(ProgramType::UInt64, old_word(&product))
         .expect("written allocation product");
     assert_eq!(
         uint64_allocation_size_argument(&ProgramValue::uint64_literal(16), &unbounded),
@@ -615,7 +586,12 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
     );
     let symbolic_product = ProgramValue::from_bitvector_term(
         ProgramType::UInt64,
-        OldMachineTerm::uint64_multiply(count.clone(), other),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            count.clone(),
+            other,
+        )),
     )
     .expect("written symbolic product");
     assert!(matches!(
