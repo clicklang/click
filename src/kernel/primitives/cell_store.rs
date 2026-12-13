@@ -1217,12 +1217,38 @@ struct ParameterPartitionIndex {
 /// caught up by diffing the concrete map it was taken from, so a store only
 /// pays for the cells changed since; a change to the addressability registry
 /// rebuilds it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct PointerReachableIndex {
     cells: HashedOrdMap<Address, StoredMemoryValue>,
     generation: u64,
     reachable: HashedOrdMap<Address, StoredMemoryValue>,
     external: HashedOrdMap<Address, StoredMemoryValue>,
+}
+
+impl PointerReachableIndex {
+    fn update(&mut self, key: Address, value: Option<&StoredMemoryValue>) {
+        if super::block_is_never_address_taken_local(&key.base) {
+            return;
+        }
+        if key.base.observable_by_load(&AddressBase::ExternalArgument) {
+            match value {
+                Some(value) => {
+                    self.external.insert(key.clone(), value.clone());
+                }
+                None => {
+                    self.external.remove(&key);
+                }
+            }
+        }
+        match value {
+            Some(value) => {
+                self.reachable.insert(key, value.clone());
+            }
+            None => {
+                self.reachable.remove(&key);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -1819,10 +1845,8 @@ impl CellStore {
             .take()
             .filter(|index| index.generation == generation)
             .unwrap_or_else(|| PointerReachableIndex {
-                cells: HashedOrdMap::new(),
                 generation,
-                reachable: HashedOrdMap::new(),
-                external: HashedOrdMap::new(),
+                ..Default::default()
             });
         let changes = index
             .cells
@@ -1834,27 +1858,8 @@ impl CellStore {
             })
             .collect::<Vec<_>>();
         for key in changes {
-            if super::block_is_never_address_taken_local(&key.base) {
-                continue;
-            }
-            if key.base.observable_by_load(&AddressBase::ExternalArgument) {
-                match self.concrete.get(&key) {
-                    Some(value) => {
-                        index.external.insert(key.clone(), value.clone());
-                    }
-                    None => {
-                        index.external.remove(&key);
-                    }
-                }
-            }
-            match self.concrete.get(&key) {
-                Some(value) => {
-                    index.reachable.insert(key, value.clone());
-                }
-                None => {
-                    index.reachable.remove(&key);
-                }
-            }
+            let value = self.concrete.get(&key);
+            index.update(key, value);
         }
         index.cells = self.concrete.clone();
         let reachable = if external {
@@ -3041,12 +3046,28 @@ impl CellStore {
     }
 
     pub(crate) fn insert_retained(&mut self, pointer: Address, value: StoredMemoryValue) {
-        let hidden_local = super::block_is_never_address_taken_local(&pointer.base);
-        self.insert_cached_cell(pointer, value);
-        // Keep the reachable projection up to date as private scalar stores
-        // accumulate. A later loop, or several forks of this state, must
-        // not each pay to discover that these writes are unreachable.
-        if hidden_local {
+        // Advance a current projection by the one cell being written.
+        // This also covers refilling a run, which removes a concrete cell.
+        // A stale projection after a bulk edit still needs the ordinary diff.
+        let before = self.concrete.clone();
+        self.insert_cached_cell(pointer.clone(), value);
+        let generation = super::memory_state::never_address_taken_generation();
+        let projection = self.pointer_reachable_index.get_mut().unwrap();
+        if before.is_empty() {
+            *projection = Some(PointerReachableIndex {
+                cells: before.clone(),
+                generation,
+                ..Default::default()
+            });
+        }
+        if let Some(index) = projection
+            && index.generation == generation
+            && index.cells.ptr_eq(&before)
+        {
+            let value = self.concrete.get(&pointer);
+            index.update(pointer, value);
+            index.cells = self.concrete.clone();
+        } else {
             self.caught_up_pointer_reachable();
         }
     }

@@ -420,13 +420,31 @@ fn retained_order_bounds_prepare_one_new_store_transition() {
     }
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: fixed assignment after growing pointer histories"]
+fn first_private_assignment_ignores_prior_pointer_stores() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let sample = run(|n| deep_chain_with_rhs(n, "9"), n);
+        let steps = sample.statement_steps("private assignment");
+        let (statement, work) = &steps[steps.len() - 2];
+        assert_eq!(statement, "out = #;");
+        *work
+    });
+    eprintln!("private assignment after pointer stores: {work:?}");
+    assert!(work.iter().all(|w| *w <= work[0] + 8), "{work:?}");
+}
+
 fn deep_chain(n: usize) -> (String, String) {
+    deep_chain_with_rhs(n, &format!("n0{}->v", "->next".repeat(n)))
+}
+
+fn deep_chain_with_rhs(n: usize, rhs: &str) -> (String, String) {
     let params = (0..=n)
         .map(|i| format!("struct node* n{i}"))
         .collect::<Vec<_>>()
         .join(", ");
     let links = lines(n, |i| format!("    n{i}->next = n{};", i + 1));
-    let path = format!("n0{}", "->next".repeat(n));
     let c = format!(
         "struct node {{
     struct node* next;
@@ -440,7 +458,7 @@ int32 caller(int32* data, {params}) {{
 {links}
     n{n}->v = 9;
     touch(data);
-    out = {path}->v;
+    out = {rhs};
     return out;
 }}"
     );
