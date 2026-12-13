@@ -16,6 +16,20 @@ pub(super) fn raw_machine_comparison(
     )
 }
 
+/// [`raw_machine_comparison`] over roots.
+pub(super) fn raw_root_comparison(
+    format: crate::kernel::MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    left: &crate::kernel::KernelTerm,
+    right: &crate::kernel::KernelTerm,
+) -> crate::kernel::StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::written_machine_comparison(
+        format,
+        relation,
+        [left, right].map(crate::kernel::MachineOperandView::Shared),
+    )
+}
+
 // Semantic fixtures cold-check both the original and written output. Reuse the
 // original certificate here instead of searching for that same proof again.
 fn expand_checked_grouped_claim(

@@ -49,7 +49,10 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             if ty == T::Int32 { T::Int32 } else { T::Int64 },
                             CompareRelation::Equal,
-                            [&OldMachineTerm::var(x), &OldMachineTerm::var(y)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(x)),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(y)),
+                            ],
                         ),
                         true,
                     );

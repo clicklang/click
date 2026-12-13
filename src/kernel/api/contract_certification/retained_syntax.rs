@@ -1675,8 +1675,8 @@ mod tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::var(Variable(999983)),
-                    &OldMachineTerm::constant(4),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(999983))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
                 ],
             ),
         ] {
@@ -1961,7 +1961,14 @@ mod tests {
             )],
             declared: crate::kernel::DeclaredResultType::int32(),
         };
-        StoredConditionTerm::from_written_machine_comparison(format, relation, [&left, &right])
+        StoredConditionTerm::from_written_machine_comparison(
+            format,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
+        )
     }
 
     fn algebraic_call(argument: AlgebraicTerm, name: &str) -> AlgebraicTerm {

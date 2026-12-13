@@ -86,6 +86,8 @@ impl ScalarAtom {
         }
     }
 
+    // TODO(M5-delete): keys an old word still passed by `MachineOperandView::Old`
+    // callers (assumptions, memory history, integer imports).
     pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Option<Self> {
         if let Some(leaf) = MachineOperandView::from(word).written_leaf() {
             return Some(Self::written(leaf));
@@ -94,12 +96,6 @@ impl ScalarAtom {
             OldMachineTerm::PureApplicationCount(application) => {
                 Some(Self::ApplicationCount(application.identity()))
             }
-            _ => Self::read_operand(word),
-        }
-    }
-
-    pub(in crate::kernel) fn read_operand(word: &OldMachineTerm) -> Option<Self> {
-        match word {
             OldMachineTerm::RetainedVariable(variable) => {
                 Some(Self::Variable(*variable.variable()))
             }
@@ -448,11 +444,7 @@ impl ScalarStorageKey {
                             body: keys.pop().expect("match arm"),
                         })
                         .collect();
-                    let scrutinee = scrutinee.root().map_or_else(
-                        || AlgebraicStorageKey::native(scrutinee.old_form()),
-                        algebraic_for_root,
-                    );
-                    Self::new(ScalarShape::Match(scrutinee, arms))
+                    Self::new(ScalarShape::Match(scrutinee.storage_key(), arms))
                 }
                 Part::Atom(leaf) => Self::written_leaf(leaf.leaf()),
                 Part::Leaf(slot) => Self::for_written_slot(slot),
@@ -591,6 +583,8 @@ impl ScalarStorageKey {
 
     /// Check a bucket entry against a borrowed native word. Only the selected
     /// syntax is read, and common shapes need no second storage key.
+    // TODO(M5-delete): matches an old word for `NumericWordKey::compound`'s
+    // bucket lookup; dies with `MachineOperandView::Old`.
     pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {
         let mut pending = vec![(self, word)];
         while let Some((key, word)) = pending.pop() {
@@ -720,6 +714,8 @@ impl ScalarStorageKey {
         true
     }
 
+    // TODO(M5-delete): keys an old word for `MachineOperandView::Old`,
+    // `ImportedScalar` and written-call callers; dies with them.
     pub(in crate::kernel) fn native(value: &OldMachineTerm) -> Self {
         #[derive(Clone, Copy)]
         enum Task<'a> {

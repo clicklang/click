@@ -1468,7 +1468,9 @@ mod exact_word_address_tests {
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        operands.each_ref(),
+                        operands
+                            .each_ref()
+                            .map(crate::kernel::MachineOperandView::Old),
                     )
                 };
                 let lower = bound(constant(0), value.clone());

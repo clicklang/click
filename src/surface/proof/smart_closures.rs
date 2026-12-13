@@ -2981,18 +2981,24 @@ impl<'a> Proof<'a> {
                     view.fixed_state.recorded_states,
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
+            // The observation's own root, or its written word imported at its
+            // type; never a written-payload value.
+            let root = machine.written_root().cloned().unwrap_or_else(|| {
+                crate::kernel::KernelTermImport::default().machine(machine.ty(), machine.value())
+            });
             let value = if unsigned {
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    machine.value().clone(),
-                ))
+                crate::kernel::RetainedUInt32::from_exact_root(&root).map(ProgramValue::UInt32)
             } else {
-                crate::kernel::int32(machine.value().clone())
+                crate::kernel::RetainedInt32::from_exact_root(&root).map(ProgramValue::Int32)
             };
-            if let Some(value) = crate::surface::proof::surface_synthesis::synthesize_surface_value(
-                &value,
-                view.parameter_binding,
-                view.fixed_state.state,
-            ) {
+            if let Some(value) = value
+                && let Some(value) =
+                    crate::surface::proof::surface_synthesis::synthesize_surface_value(
+                        &value,
+                        view.parameter_binding,
+                        view.fixed_state.state,
+                    )
+            {
                 return Some(SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![if unsigned {

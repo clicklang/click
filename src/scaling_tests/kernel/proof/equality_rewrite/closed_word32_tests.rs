@@ -169,7 +169,14 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             format,
                             CompareRelation::LessEqual,
-                            [&OldMachineTerm::constant(3), &OldMachineTerm::constant(100)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    3,
+                                )),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    100,
+                                )),
+                            ],
                         )
                     },
                     true
@@ -218,8 +225,12 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                                 format,
                                 CompareRelation::LessEqual,
                                 [
-                                    &OldMachineTerm::constant(i as u32),
-                                    &OldMachineTerm::constant(100),
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(i as u32),
+                                    ),
+                                    crate::kernel::MachineOperandView::Old(
+                                        &OldMachineTerm::constant(100),
+                                    ),
                                 ],
                             )
                         },

@@ -11,7 +11,10 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
     let zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        [&status, &OldMachineTerm::constant(0)],
+        [
+            crate::kernel::MachineOperandView::Old(&status),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        ],
     );
     let success_assumptions =
         PureFactContext::new().assume_proposition(Proposition::condition_is(zero.clone(), true));

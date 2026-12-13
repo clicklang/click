@@ -42,7 +42,10 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt8,
             CompareRelation::LessThan,
-            [&deep_uint8_value(depth), &seven],
+            [
+                crate::kernel::MachineOperandView::Old(&deep_uint8_value(depth)),
+                crate::kernel::MachineOperandView::Old(&seven),
+            ],
         );
         let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
             native.producer_view(),

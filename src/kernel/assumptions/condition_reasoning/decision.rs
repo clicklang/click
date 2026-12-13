@@ -3397,8 +3397,14 @@ fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
         let root =
             KernelTerm::boolean_comparison_raw(format, relation, [value.clone(), value.clone()]);
         let view = BooleanOperandView::Shared(&root);
-        let written =
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [&word, &word]);
+        let written = StoredConditionTerm::from_written_machine_comparison(
+            format,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(&word),
+                crate::kernel::MachineOperandView::Old(&word),
+            ],
+        );
         if written_first {
             assert_eq!(
                 context.decide_boolean_operand(written.producer_view()),
@@ -3445,8 +3451,14 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
         [&load, &limit].map(|term| KernelTerm::written_machine_operand(format, term)),
     );
     let view = BooleanOperandView::Shared(&root);
-    let written =
-        StoredConditionTerm::from_written_machine_comparison(format, relation, [&load, &limit]);
+    let written = StoredConditionTerm::from_written_machine_comparison(
+        format,
+        relation,
+        [
+            crate::kernel::MachineOperandView::Old(&load),
+            crate::kernel::MachineOperandView::Old(&limit),
+        ],
+    );
     let context = PureFactContext::new();
     assert_eq!(
         context
@@ -3482,7 +3494,10 @@ fn stored_comparison_decision_cites_the_written_fact_without_export() {
     let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt32,
         relation,
-        [&left, &right],
+        [
+            crate::kernel::MachineOperandView::Old(&left),
+            crate::kernel::MachineOperandView::Old(&right),
+        ],
     );
     let context = PureFactContext::new().assume_condition_field(fact, true);
     let query = StoredConditionTerm::written_machine_comparison_with_raw_reads(

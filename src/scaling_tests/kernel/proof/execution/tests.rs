@@ -14,18 +14,15 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     let one = OldMachineTerm::constant(1);
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), one.clone()),
-            OldMachineTerm::subtract(b.clone(), one),
+            &OldMachineTerm::add(a.clone(), one.clone()),
+            &OldMachineTerm::subtract(b.clone(), one),
         ),
         false,
     );
     let mut measurements = Vec::new();
     for n in [8, 32, 128, 512] {
         let mut facts = PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
-                false,
-            )
+            .assume_condition_field(StoredConditionTerm::signed_add_overflows(&a, &b), false)
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(
                     a.clone(),
@@ -825,7 +822,10 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&x, &x],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&x),
+            ],
         ),
         true,
     );

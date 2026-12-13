@@ -337,7 +337,10 @@ impl StoredConditionTerm {
         Self::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [status, &OldMachineTerm::constant(0)],
+            [
+                crate::kernel::MachineOperandView::Old(status),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            ],
         )
     }
 
@@ -4644,11 +4647,9 @@ impl SharedPureApplication {
 
     /// Borrow the selected numeric word of an integer-reconstructed address.
     pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        let operand = self.integer_address_operand()?;
-        if let Some(root) = operand.written_operand_root() {
-            return Some(MachineOperandView::Shared(root));
-        }
-        operand.legacy_retained_word().map(MachineOperandView::Old)
+        self.integer_address_operand()?
+            .written_operand_root()
+            .map(MachineOperandView::Shared)
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
@@ -5917,10 +5918,7 @@ mod shift_overflow_refusal_tests {
             "the helper must refuse to decide an out-of-range count"
         );
         assert_eq!(
-            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(
-                left.clone(),
-                right.clone()
-            ),
+            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(&left, &right),
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::ShiftLeft,
@@ -6271,10 +6269,14 @@ mod integer_equality_citation_tests {
                 format,
                 CompareRelation::LessThan,
                 [
-                    &crate::kernel::machine_integer::range::constant_word(format, &0.into())
-                        .unwrap(),
-                    &crate::kernel::machine_integer::range::constant_word(format, &2.into())
-                        .unwrap(),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::machine_integer::range::constant_word(format, &0.into())
+                            .unwrap(),
+                    ),
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::machine_integer::range::constant_word(format, &2.into())
+                            .unwrap(),
+                    ),
                 ],
             );
             assert!(listed_premise_holds(
@@ -6507,7 +6509,10 @@ mod format_range_premise_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 relation,
-                [&left, &OldMachineTerm::constant(bound as u32)],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bound as u32)),
+                ],
             ),
             true,
         ))

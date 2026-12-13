@@ -3025,17 +3025,12 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
         else {
             continue;
         };
-        resolved = if let Some(root) = load.integer_operand() {
-            substitute_bitvector_variable_in_proposition(&resolved, variable, &root)
-        } else {
-            // TODO(M5-delete): Y (memory_history) — a written load origin
-            // has no root yet.
-            let word = load.into_word();
-            let replacement = crate::kernel::proof::term_rewrite::machine_replacement_root(
-                MachineOperandView::Old(&word),
-            );
-            substitute_bitvector_variable_in_proposition(&resolved, variable, &replacement)
-        };
+        // A bitvector load variable names an integer read, whose root is its
+        // selected read at the kind's own format.
+        let root = load
+            .integer_operand()
+            .expect("a bitvector load variable names an integer read");
+        resolved = substitute_bitvector_variable_in_proposition(&resolved, variable, &root);
     }
     resolved
 }
@@ -4838,7 +4833,12 @@ fn collect_condition_view_bound_variables(
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
-        ConditionInput::FloatOperand(value) => collect_bitvector_bound_variables(value, variables),
+        ConditionInput::FloatOperand(root) => collect_bitvector_bound_variables(
+            crate::kernel::FloatOperandView::Shared(root)
+                .written_operand()
+                .expect("float operand"),
+            variables,
+        ),
         ConditionInput::AlgebraicOperand(value) => value.for_each_machine_operand(|operand| {
             collect_machine_bound_variables(operand, variables)
         }),
@@ -6909,12 +6909,18 @@ mod machine_integer_substitution_tests {
                 let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&OldMachineTerm::var(variable), &word(5)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&word(5)),
+                    ],
                 );
                 let expected = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&word(9), &word(5)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(9)),
+                        crate::kernel::MachineOperandView::Old(&word(5)),
+                    ],
                 );
                 let substituted = BitvectorSubstitution::from_operand(
                     variable,
@@ -10034,7 +10040,10 @@ mod integer_to_machine_substitution_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(from), &OldMachineTerm::constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(from)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
+                ],
             ),
         );
         for native in [integer, boolean] {
@@ -12506,7 +12515,10 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&fold(999971), &OldMachineTerm::constant(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&fold(999971)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            ],
         ),
         then_term: Box::new(fold(999973)),
         else_term: Box::new(fold(999975)),
