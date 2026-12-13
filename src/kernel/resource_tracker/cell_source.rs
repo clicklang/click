@@ -1316,10 +1316,7 @@ mod shared_range_bound_evidence_tests {
         let next = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            [
-                product.clone(),
-                KernelTerm::machine_word(format, 1),
-            ],
+            [product.clone(), KernelTerm::machine_word(format, 1)],
         );
         let observed = SharedMachineIntegerTerm::from_shared(format, product.clone()).unwrap();
         let compare = |a, b| {
