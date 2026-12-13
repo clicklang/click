@@ -9518,7 +9518,7 @@ pub(super) fn describe_bitvector_with_context(
     describe_machine_operand(MachineOperandView::Old(term), parameter_binding)
 }
 
-fn describe_machine_operand(
+pub(super) fn describe_machine_operand(
     operand: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {

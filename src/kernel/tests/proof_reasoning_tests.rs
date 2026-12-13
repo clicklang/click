@@ -6365,7 +6365,7 @@ fn uint32_order_axioms_hold_at_the_wrapping_boundaries() {
         assert!(premises > 0, "a uint32 order axiom has a premise");
         decide(proposition)
     }
-    let constant = |bits: u32| old_word(&int32_literal(bits));
+    let constant = |bits: u32| int32_literal(bits);
     let mut premises_true = 0usize;
     for left in BOUNDARIES {
         for right in BOUNDARIES {

@@ -540,23 +540,23 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     use crate::kernel::{KernelTermImport, PureFunctionArgument};
     let memory = intern_memory(entry_memory());
     let read = |name| {
-        OldMachineTerm::read_named(
+        crate::kernel::test_terms::read_word(
             ProgramPoint::at(&memory),
             Box::new(at(block(name), 0)),
             LoadKind::Int32,
         )
     };
-    let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+    let source = crate::kernel::test_terms::conditions::written_comparison(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::written_binary(
+            &crate::kernel::test_terms::binary(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
                 read("global:g"),
                 read("global:h"),
             ),
-            &OldMachineTerm::constant(0),
+            &crate::kernel::test_terms::int32_literal(0),
         ],
     );
     let application = crate::kernel::SharedPureApplication::intern(
@@ -577,7 +577,7 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     let shared = reads_of_proposition(&fact);
     let mut expected = Vec::new();
     for name in ["global:g", "global:h"] {
-        collect_bitvector_reads(&read(name), &mut expected);
+        collect_operand_reads(crate::kernel::test_terms::view(&read(name)), &mut expected);
     }
     assert_eq!(expected.len(), 2);
     assert_eq!(native, expected);
@@ -589,8 +589,8 @@ fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
     use crate::kernel::{BooleanOperandView, KernelTermImport};
     let memory = intern_memory(entry_memory());
     let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&memory),
                 Box::new(at(block(name), 0)),
                 LoadKind::Int32,
@@ -623,8 +623,8 @@ fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
     use crate::kernel::{BooleanOperandView, KernelTermImport};
     let memory = intern_memory(entry_memory());
     let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&memory),
                 Box::new(at(block(name), 0)),
                 LoadKind::Int32,
@@ -661,8 +661,8 @@ fn complete_pointer_conditions_keep_read_order() {
     use crate::kernel::{BooleanOperandView, KernelTermImport};
     let memory = intern_memory(entry_memory());
     let offset = |name| {
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::read_named(
+        crate::kernel::test_terms::scaled_int32_node(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&memory),
                 Box::new(at(block(name), 0)),
                 LoadKind::Int32,
