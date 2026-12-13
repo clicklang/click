@@ -488,34 +488,63 @@ impl<'a> Proof<'a> {
                 "population authority `{operation}` requires a C execution proof"
             )));
         };
-        self.require_execution_frontier("population authority exchange")?;
+        let original = self.focused_branch().ok_or_else(|| {
+            self.step_error("population authority exchange requires an open goal")
+        })?;
         let mut execution = self
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("population authority exchange lost its C state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(self.step_error(format!(
-                "population authority `{operation}` must run before function exit"
-            )));
-        }
-        let before_facts = self.facts().clone();
-        let selected = lower_resource_clause_at_state(
-            resource,
-            context.parameter_binding(),
-            execution.core.reached_state(),
-        )?;
-        let after_state = execution
-            .core
-            .record_population_authority_rewrite(&before_facts, &selected, establish)
-            .map_err(|message| self.step_error(message))?;
-        execution.core.state = after_state.into();
-        let branch = self
-            .focused_branch()
-            .expect("population authority exchange requires an open goal")
-            .with_state(BranchState {
-                facts: before_facts,
+        let facts = self.facts();
+        let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
+            if establish {
+                return Err(
+                    self.step_error("population authority `create` must run before function exit")
+                );
+            }
+            let selected =
+                crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
+                    resource,
+                    context.parameter_binding(),
+                    &goal.data.core.state,
+                    (!goal.data.core.is_exceptional)
+                        .then_some(FixedStateResult::Retained(&goal.data.core.result)),
+                    facts.assumptions(),
+                )?;
+            let after = execution
+                .core
+                .record_return_authority_retirement(
+                    goal.path_index,
+                    &goal.data.core,
+                    facts,
+                    &selected,
+                )
+                .map_err(|message| self.step_error(message))?;
+            let mut goal = goal.clone();
+            Arc::make_mut(&mut goal.data).core.state = after.clone().into();
+            execution.core.state = after.into();
+            Obligation::FunctionOutcome(goal)
+        } else {
+            self.require_execution_frontier("population authority exchange")?;
+            let selected = lower_resource_clause_at_state(
+                resource,
+                context.parameter_binding(),
+                execution.core.reached_state(),
+            )?;
+            execution.core.state = execution
+                .core
+                .record_population_authority_rewrite(facts, &selected, establish)
+                .map_err(|message| self.step_error(message))?
+                .into();
+            original.obligation.clone()
+        };
+        let branch = OpenBranch::new(
+            obligation,
+            BranchState {
+                facts: facts.clone(),
                 execution: Some(Arc::new(execution)),
-            });
+            },
+        );
         Ok(CheckedFocusedTransition {
             locals: self.state().locals().clone(),
             branch: Some(branch),

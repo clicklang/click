@@ -23691,33 +23691,40 @@ fn matches_member_exchange(
         .is_some_and(|(before, after)| {
             if final_release {
                 expected_description.as_ref().is_some_and(|description| {
-                    let consumed =
-                        if expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1) {
-                            after.spent_imported_member_since(before, description)
-                        } else {
-                            expected_quantity.as_ref().is_some_and(|expected| {
-                                after
-                                    .imported_member_delta_since_entry(description)
-                                    .is_some_and(|(produce, actual)| {
-                                        (!produce
-                                            || crate::kernel::quantity_comparison_holds(
-                                                assumptions,
-                                                MachineIntegerType::Int32,
-                                                CompareRelation::Equal,
-                                                &actual,
-                                                &OldMachineTerm::constant(0),
-                                            ))
-                                            && crate::kernel::quantity_comparison_holds(
-                                                assumptions,
-                                                MachineIntegerType::Int32,
-                                                CompareRelation::Equal,
-                                                &actual,
-                                                expected,
-                                            )
-                                    })
-                            })
-                        };
-                    consumed && after.retired_imported_authority_since(before, description)
+                    // The spend identifies the exact member, while retirement
+                    // identifies the population that governed it. A wildcard
+                    // population's total alone cannot prove which key was spent.
+                    let Some(scope) = after.governing_authority(description) else {
+                        return false;
+                    };
+                    let consumed = if scope == *description
+                        && expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1)
+                    {
+                        after.spent_imported_member_since(before, description)
+                    } else {
+                        expected_quantity.as_ref().is_some_and(|expected| {
+                            after
+                                .imported_member_delta_since_entry(description)
+                                .is_some_and(|(produce, actual)| {
+                                    (!produce
+                                        || crate::kernel::quantity_comparison_holds(
+                                            assumptions,
+                                            MachineIntegerType::Int32,
+                                            CompareRelation::Equal,
+                                            &actual,
+                                            &OldMachineTerm::constant(0),
+                                        ))
+                                        && crate::kernel::quantity_comparison_holds(
+                                            assumptions,
+                                            MachineIntegerType::Int32,
+                                            CompareRelation::Equal,
+                                            &actual,
+                                            expected,
+                                        )
+                                })
+                        })
+                    };
+                    consumed && after.retired_imported_authority_since(before, &scope)
                 })
             } else if let (Some(description), Some(expected_quantity)) =
                 (expected_description.as_ref(), expected_quantity.as_ref())
