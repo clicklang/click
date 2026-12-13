@@ -2398,7 +2398,6 @@ fn decide_overflow_with_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
-    use crate::kernel::MachineOperandView as V;
     let view = condition.producer_view();
     let (format, operation, operands) = view.overflow()?;
     [true, false]
@@ -2407,15 +2406,7 @@ fn decide_overflow_with_facts(
             assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
         })
         .or_else(|| PureFactContext::decide_intrinsic_operand(view))
-        .or_else(|| {
-            let written = operands.map(V::written_predicate_operand);
-            assumptions.known_overflow_as_written(
-                condition,
-                format,
-                operation,
-                written.each_ref().map(|operand| operand.as_ref()),
-            )
-        })
+        .or_else(|| assumptions.known_overflow_as_written(condition, format, operation, operands))
         .or_else(|| {
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, value)

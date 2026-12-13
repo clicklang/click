@@ -3,11 +3,6 @@ use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
-#[cfg(test)]
-thread_local! {
-    static NATIVE_OVERFLOW_OPERAND_READS: Cell<usize> = const { Cell::new(0) };
-}
-
 impl PureFactContext {
     /// Selects exact premises for two terms pinned to the same signed constant.
     /// This query reads the constant-equality index, never the connected facts
@@ -386,42 +381,23 @@ impl PureFactContext {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        let written = std::cell::OnceCell::new();
-        let native = || {
-            written
-                .get_or_init(|| {
-                    #[cfg(test)]
-                    NATIVE_OVERFLOW_OPERAND_READS.with(|count| count.set(count.get() + 1));
-                    operands.map(MachineOperandView::written_predicate_operand)
-                })
-                .each_ref()
-                .map(|word| word.as_ref())
-        };
-        let (keys, retains_operands) = match operands.map(retained_overflow_word_key) {
-            [Some(left), Some(right)] => (
-                [left, right],
-                operands
-                    .iter()
-                    .any(|operand| matches!(operand, MachineOperandView::Shared(_))),
-            ),
-            _ => (native().map(NumericWordKey::written), false),
-        };
+        let keys = operands.map(|operand| {
+            retained_overflow_word_key(operand).unwrap_or_else(|| NumericWordKey::of_view(operand))
+        });
         self.memoized_condition_decision(
             ConditionDecisionKey::Overflow(format, op, keys),
             None,
             || {
                 let input = condition.stored_field();
-                if retains_operands {
-                    if let Some(value) = self.known_selected_overflow(&input) {
-                        return Some(value);
-                    }
-                    if let [Some(a), Some(b)] = operands.map(MachineOperandView::written_literal)
-                        && let Some(value) = a.overflows(format, op, &b)
-                    {
-                        return Some(value);
-                    }
+                if let Some(value) = self.known_selected_overflow(&input) {
+                    return Some(value);
                 }
-                self.decide_overflow_as_written(&input, format, op, native())
+                if let [Some(a), Some(b)] = operands.map(MachineOperandView::written_literal)
+                    && let Some(value) = a.overflows(format, op, &b)
+                {
+                    return Some(value);
+                }
+                self.decide_overflow_as_written(&input, format, op, operands)
                     .or_else(|| {
                         let resolved = condition_after_read(&input)?;
                         if resolved.matches_written_field(&input) {
@@ -480,13 +456,7 @@ impl PureFactContext {
             return Some(value);
         }
         if let Some((format, op, operands)) = view.overflow() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            return self.decide_overflow_as_written(
-                field,
-                format,
-                op,
-                written.each_ref().map(|operand| operand.as_ref()),
-            );
+            return self.decide_overflow_as_written(field, format, op, operands);
         }
         if let Some((format, relation, operands)) = view.comparison() {
             return self.decide_machine_as_written(view, format, relation, operands);
@@ -507,17 +477,12 @@ impl PureFactContext {
         field: &StoredConditionTerm,
         format: MachineIntegerType,
         op: OverflowOperation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        if let Some(value) = self.exact_overflow_value(format, op, left, right) {
+        if let Some(value) = self.exact_overflow_value(format, op, operands) {
             return Some(value);
         }
-        self.overflow_from_written_graph(
-            field,
-            format,
-            op,
-            [left, right].map(MachineOperandView::Old),
-        )
+        self.overflow_from_written_graph(field, format, op, operands)
     }
 
     pub(super) fn known_selected_overflow(&self, field: &StoredConditionTerm) -> Option<bool> {
@@ -545,20 +510,27 @@ impl PureFactContext {
         field: &StoredConditionTerm,
         format: MachineIntegerType,
         op: OverflowOperation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        if let Some(value) = self.known_overflow_as_written(field, format, op, [left, right]) {
+        if let Some(value) = self.known_overflow_as_written(field, format, op, operands) {
             return Some(value);
         }
-        let operands = [left, right].map(MachineOperandView::Old);
-        let [a, b] = [left, right].map(|value| self.simplify_bitvector_under_assumptions(value));
+        // A shift count keeps its own type; every other operand is read at
+        // the operation's format.
+        let [left, right] = operands;
+        let right_format = if op == OverflowOperation::ShiftLeft {
+            right.binary_right_format(crate::kernel::MachineBinaryOp::ShiftLeft, format)
+        } else {
+            format
+        };
+        let simplified = [
+            self.simplify_machine_operand_under_assumptions(left, format),
+            self.simplify_machine_operand_under_assumptions(right, right_format),
+        ];
         let simplified = StoredConditionTerm::machine_overflows(
             format,
             op,
-            [
-                crate::kernel::MachineOperandView::Old(&a),
-                crate::kernel::MachineOperandView::Old(&b),
-            ],
+            simplified.each_ref().map(|term| term.operand_view()),
         );
         if let Some(value) = simplified.producer_view().constant() {
             return Some(value);
@@ -566,29 +538,17 @@ impl PureFactContext {
         if !simplified.matches_written_field(field) {
             if let Some(value) = self
                 .condition_facts
-                .retained_overflow_value(
-                    format,
-                    op,
-                    [
-                        crate::kernel::MachineOperandView::Old(left),
-                        crate::kernel::MachineOperandView::Old(right),
-                    ],
-                )
+                .retained_overflow_value(format, op, operands)
                 .or_else(|| self.condition_facts.stored_value(&simplified))
             {
                 return Some(value);
             }
             let (format, op, reduced) = simplified.producer_view().overflow()?;
-            let [a, b] = reduced.map(MachineOperandView::written_predicate_operand);
-            return self.exact_overflow_value(format, op, &a, &b).or_else(|| {
-                self.decide_overflow_operands(
-                    format,
-                    op,
-                    [a.as_ref(), b.as_ref()].map(MachineOperandView::Old),
-                )
-            });
+            return self
+                .exact_overflow_value(format, op, reduced)
+                .or_else(|| self.decide_overflow_operands(format, op, reduced));
         }
-        self.exact_overflow_value(format, op, left, right)
+        self.exact_overflow_value(format, op, operands)
             .or_else(|| self.decide_overflow_operands(format, op, operands))
     }
 
@@ -1954,24 +1914,12 @@ impl PureFactContext {
         &self,
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        let direct = self.condition_facts.retained_overflow_value(
-            format,
-            op,
-            [
-                crate::kernel::MachineOperandView::Old(left),
-                crate::kernel::MachineOperandView::Old(right),
-            ],
-        );
-        self.exact_overflow_reading(
-            format,
-            op,
-            [left, right].map(MachineOperandView::Old),
-            direct,
-            None,
-        )
+        let direct = self
+            .condition_facts
+            .retained_overflow_value(format, op, operands);
+        self.exact_overflow_reading(format, op, operands, direct, None)
     }
 
     fn exact_overflow_reading(
@@ -3258,7 +3206,6 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
             assert!(!call.node().written_call_has_native_output());
         }
         let before = KernelTermExport::machine_export_count();
-        let reads = NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get);
         // Exercise the memo after the separate difference-graph precheck. The
         // graph can still read the numeric observation of a written call.
         assert_eq!(
@@ -3268,7 +3215,6 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
         if truth {
             assert!(!call.node().written_call_has_native_output());
         }
-        assert_eq!(NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get), reads);
         assert_eq!(KernelTermExport::machine_export_count(), before);
         drop(scope);
         assert_eq!(stated.decide_boolean_operand(view), Some(truth));
@@ -3370,7 +3316,6 @@ fn retained_overflow_memo_keys_preserve_width_wrapping_order_and_read_versions()
             [a, b].map(|bits| KernelTerm::machine_word(format, bits.into())),
         ))
         .unwrap();
-        let reads = NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get);
         assert_eq!(
             context.decide_boolean_operand(field.producer_view()),
             Some(expected)
@@ -3379,7 +3324,6 @@ fn retained_overflow_memo_keys_preserve_width_wrapping_order_and_read_versions()
             context.decide_boolean_operand(field.producer_view()),
             Some(expected)
         );
-        assert_eq!(NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get), reads);
     }
 
     let other = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991135));
