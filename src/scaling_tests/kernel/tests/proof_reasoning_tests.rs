@@ -1103,11 +1103,15 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
         PureFactContext::reset_condition_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                context.bitvector_constant_from_direct_equalities(&var(97_000)),
+                context.bitvector_constant_from_direct_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&var(97_000))
+                ),
                 Some(7)
             );
             assert_eq!(
-                context.bitvector_constant_from_direct_equalities(&var(300_000)),
+                context.bitvector_constant_from_direct_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&var(300_000))
+                ),
                 None
             );
         });
@@ -1116,8 +1120,12 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
         assert!(work <= 12, "size={size}, work={work}");
         let start = std::time::Instant::now();
         for _ in 0..2048 {
-            std::hint::black_box(context.bitvector_constant_from_direct_equalities(&var(97_000)));
-            std::hint::black_box(context.bitvector_constant_from_direct_equalities(&var(300_000)));
+            std::hint::black_box(context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(97_000)),
+            ));
+            std::hint::black_box(context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(300_000)),
+            ));
         }
         eprintln!(
             "direct constant lookup: size={size}, visits={visits}, work={work}, 4096 queries={:?}",
@@ -1142,14 +1150,18 @@ fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
             true,
         );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.bitvector_constant_from_direct_equalities(&var(0))
+            context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(0)),
+            )
         });
         assert_eq!(result, None);
         assert!(work <= 12, "size={size}, refusal work={work}");
         let explicit = context
             .assume_condition_field(StoredConditionTerm::int32_equal(var(0), 7u32.into()), true);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            explicit.bitvector_constant_from_direct_equalities(&var(0))
+            explicit.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(0)),
+            )
         });
         assert_eq!(result, Some(7));
         assert!(work <= 12, "size={size}, explicit work={work}");

@@ -2480,7 +2480,9 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
-                        facts.bitvector_constant_from_direct_equalities(&query),
+                        facts.bitvector_constant_from_direct_equalities_view(
+                            crate::kernel::MachineOperandView::Old(&query)
+                        ),
                         expected
                     );
                     let _ = facts.decide_bitvector_equality_shallow_views(
@@ -2501,7 +2503,9 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                 let (_, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
                     for _ in 0..4 {
                         assert_eq!(
-                            explicit.bitvector_constant_from_direct_equalities(&query),
+                            explicit.bitvector_constant_from_direct_equalities_view(
+                                crate::kernel::MachineOperandView::Old(&query)
+                            ),
                             Some(7)
                         );
                         assert_eq!(

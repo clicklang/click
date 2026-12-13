@@ -269,9 +269,12 @@ impl PureFactContext {
         &self,
         variable: Variable,
     ) -> Option<(i64, DirectBitvectorEqualityEvidence)> {
-        let term = OldMachineTerm::var(variable);
+        let term = KernelTerm::variable(
+            crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
+            variable,
+        );
         let (value, variable_evidence) =
-            self.signed_constant_evidence_view(crate::kernel::MachineOperandView::Old(&term))?;
+            self.signed_constant_evidence_view(MachineOperandView::Shared(&term))?;
         Some((
             value,
             DirectBitvectorEqualityEvidence::EqualSignedConstants {
@@ -1789,13 +1792,13 @@ impl PureFactContext {
         }
         let signed_literal = operands.map(|operand| {
             (format == MachineIntegerType::Int32 || relation == CompareRelation::Equal)
-                .then(|| operand.written_word32().map(OldMachineTerm::constant))
+                .then(|| operand.written_word32().map(|word| int32_word(word as i32)))
                 .flatten()
         });
         let [left, right] = std::array::from_fn(|index| {
             signed_literal[index]
                 .as_ref()
-                .map_or(operands[index], MachineOperandView::Old)
+                .map_or(operands[index], MachineOperandView::Shared)
         });
         let read = |format, relation, operands| {
             self.condition_facts
@@ -2088,12 +2091,11 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn bitvector_constant_from_direct_equalities(
+    pub(in crate::kernel) fn bitvector_constant_from_direct_equalities_view(
         &self,
-        term: &OldMachineTerm,
+        term: MachineOperandView<'_>,
     ) -> Option<u32> {
-        self.equality_graph
-            .direct_scalar_constant(MachineOperandView::Old(term))
+        self.equality_graph.direct_scalar_constant(term)
     }
 
     /// Preserve the existing wide constant rules on borrowed operand roots.
@@ -2167,9 +2169,9 @@ impl PureFactContext {
             } else {
                 value.map(|value| {
                     if view.format == MachineIntegerType::Int64 && !equality {
-                        OldMachineTerm::int64_constant(value as i64)
+                        literal64(MachineIntegerType::Int64, value)
                     } else {
-                        OldMachineTerm::uint64_constant(value)
+                        literal64(MachineIntegerType::UInt64, value)
                     }
                 })
             }
@@ -2182,8 +2184,8 @@ impl PureFactContext {
         self.decide_operand_comparison(
             view.format,
             view.relation,
-            a.as_ref().map(MachineOperandView::Old).unwrap_or(left),
-            b.as_ref().map(MachineOperandView::Old).unwrap_or(right),
+            a.as_ref().map(MachineOperandView::Shared).unwrap_or(left),
+            b.as_ref().map(MachineOperandView::Shared).unwrap_or(right),
         )
     }
 
@@ -2633,7 +2635,9 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> OldMachineTerm {
-        if let Some(value) = self.bitvector_constant_from_direct_equalities(term) {
+        if let Some(value) =
+            self.bitvector_constant_from_direct_equalities_view(MachineOperandView::Old(term))
+        {
             return OldMachineTerm::constant(value);
         }
         match term {
