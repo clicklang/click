@@ -4435,7 +4435,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_call_of_a_fold_binder_stays_written() {
+    fn a_click_call_of_a_fold_binder_is_its_own_shared_root() {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::ClickFunctionApplication {
             name: "binder_click_call".into(),
@@ -4446,7 +4446,19 @@ mod tests {
         };
         let stored =
             SharedMachineIntegerTerm::intern_native_identity(MachineIntegerType::Int32, &word);
-        assert!(matches!(stored.operand_view(), MachineOperandView::Old(_)));
+        // A call naming a binder is a shared call root keyed by the root
+        // itself, not by its application identity, which does not
+        // distinguish binder scopes.
+        assert!(matches!(
+            stored.operand_view(),
+            MachineOperandView::Shared(_)
+        ));
+        assert!(
+            stored
+                .shared_operand()
+                .expect("call root")
+                .mentions_binder()
+        );
     }
 
     #[test]
