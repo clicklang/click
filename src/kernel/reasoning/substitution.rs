@@ -7982,10 +7982,10 @@ fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
         "bytes_of".into(),
         vec![argument(OldMachineTerm::var(from))],
     );
-    let size = AllocationSize::new(
+    let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::PureApplicationCount(call.clone()),
-        AllocationSizeKind::UInt64,
-    );
+    ));
     let replacement = OldMachineTerm::constant(7);
     let before = KernelTermExport::machine_export_count();
     let untouched =

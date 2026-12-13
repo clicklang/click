@@ -15,7 +15,10 @@ fn a_32_bit_size_hashes_and_prints_as_its_bytes() {
     let _session = crate::kernel::VerificationSession::enter();
     let bytes = OldMachineTerm::var(Variable(7));
     let narrow = AllocationSize::int32(bytes.clone());
-    let wide = AllocationSize::new(bytes.clone(), AllocationSizeKind::UInt64);
+    let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
+        bytes.clone(),
+    ));
     assert_eq!(hash_of(&narrow), hash_of(&bytes));
     assert_eq!(format!("{narrow:?}"), format!("{bytes:?}"));
     assert_ne!(narrow, wide);
@@ -31,10 +34,10 @@ fn allocation_tokens_and_ranges_carry_the_allocation_size_kind() {
     for (size, value_is_wide, range_kind) in [
         (AllocationSize::int32(16), false, RangeIndexKind::Int32),
         (
-            AllocationSize::new(
+            AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(16),
-                AllocationSizeKind::UInt64,
-            ),
+            )),
             true,
             RangeIndexKind::UInt64,
         ),
@@ -116,7 +119,12 @@ fn allocation_element_ranges_keep_the_written_count_cold() {
 fn a_64_bit_size_counts_its_elements_at_uint64() {
     let _session = crate::kernel::VerificationSession::enter();
     let n = OldMachineTerm::var(Variable(7));
-    let wide = |bytes| AllocationSize::new(bytes, AllocationSizeKind::UInt64);
+    let wide = |bytes| {
+        AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
+            bytes,
+        ))
+    };
     let product = wide(OldMachineTerm::uint64_multiply(
         n.clone(),
         OldMachineTerm::uint64_constant(4),

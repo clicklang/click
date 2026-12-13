@@ -3645,12 +3645,7 @@ impl MemoryBlock {
     }
 
     fn allocation_size_of(size: crate::kernel::LayoutSize) -> AllocationSize {
-        match size {
-            crate::kernel::LayoutSize::Bytes(bytes) => AllocationSize::int32(bytes),
-            crate::kernel::LayoutSize::Of(_) => {
-                AllocationSize::new(size.term(), crate::kernel::AllocationSizeKind::UInt64)
-            }
-        }
+        AllocationSize::of_layout(size)
     }
 
     pub fn read_only(size: impl Into<crate::kernel::LayoutSize>) -> Self {
@@ -4927,10 +4922,7 @@ impl SymbolicMemory {
         let block = block.into();
         std::sync::Arc::make_mut(&mut self.blocks).insert(
             block.clone(),
-            MemoryBlock::with_symbolic_size(AllocationSize::new(
-                size.term(),
-                crate::kernel::AllocationSizeKind::UInt64,
-            )),
+            MemoryBlock::with_symbolic_size(AllocationSize::of_layout(size)),
         );
         self.with_uninitialized_object(
             Address::new(block, AddressOffset::constant(0)),

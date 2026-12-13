@@ -9912,10 +9912,10 @@ mod wide_range_reader_tests {
     fn recorded_releases_keep_wide_byte_ranges() {
         let _session = crate::kernel::VerificationSession::enter();
         let allocation = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
-        let size = AllocationSize::new(
+        let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
             OldMachineTerm::uint64_constant(1 << 33),
-            AllocationSizeKind::UInt64,
-        );
+        ));
         let memory = SymbolicMemory::new()
             .with_heap_allocation_claim(allocation.clone(), size.clone())
             .expect("a fresh allocation claim");
