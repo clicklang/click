@@ -187,19 +187,19 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
             });
             let cells = words.each_ref().map(|word| {
                 let cell = StoredMemoryValue::from(word.clone());
-                let root = cell
-                    .0
-                    .value
-                    .root()
-                    .expect("retained opaque floating producer");
-                assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+                let root = cell.0.value.root().expect("retained floating selection");
+                assert!(matches!(root.node(), KernelTermNode::If { .. }));
                 assert_eq!(cell.identity(), &ProgramStorageKey::native(word));
                 assert!(cell.0.word_output.get().is_none());
                 let mut locals = crate::kernel::LocalEnvironment::new();
                 locals.set("float_choice", word.clone());
                 let local = locals.get("float_choice").expect("stored floating local");
                 assert_eq!(local.program_type(), format.program_type());
-                assert_eq!(local.native_payload(), Some(word));
+                assert!(local.native_payload().is_none());
+                assert!(matches!(
+                    local.shared().map(KernelTerm::node),
+                    Some(KernelTermNode::If { .. })
+                ));
                 cell
             });
             assert!(cells[0] == cells[1]);
@@ -217,22 +217,27 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
                     .memory()
                     .indexed_stored_value(&target)
                     .expect("stored conditional");
-                let Some(OldMachineTerm::If {
-                    condition,
-                    then_term,
-                    else_term,
-                }) = FloatOperandView::from_value(stored).and_then(FloatOperandView::written_input)
+                let Some(FloatOperandView::Shared(root)) = FloatOperandView::from_value(stored)
                 else {
-                    panic!("the written floating conditional");
+                    panic!("the stored floating conditional");
                 };
-                assert_eq!(condition, &guard);
-                let OldMachineTerm::MemoryLoad(read, address, kind) = then_term.as_ref() else {
+                let KernelTermNode::If { arguments } = root.node() else {
+                    panic!("the floating conditional root");
+                };
+                assert_eq!(
+                    crate::kernel::StoredConditionTerm::from_root(arguments[0].clone()).as_ref(),
+                    Some(&guard)
+                );
+                let KernelTermNode::FloatRead(read) = arguments[1].node() else {
                     panic!("the branch's selected read");
                 };
-                assert_eq!(read.is_exact_read(), exact);
-                assert_eq!(address.address(), &source);
-                assert_eq!(*kind, format.load_kind());
-                assert_eq!(else_term.as_ref(), &old_word(&same_bits));
+                let (read_point, address) = read.parts();
+                assert_eq!(read_point.is_exact_read(), exact);
+                assert_eq!(address.written(), Ok(&source));
+                assert_eq!(
+                    FloatOperandView::Shared(&arguments[2]).literal(),
+                    FloatOperandView::Shared(&same_bits).literal()
+                );
             }
         }
     }

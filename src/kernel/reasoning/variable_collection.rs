@@ -9011,6 +9011,19 @@ fn collect_float_scope_summary(
         KernelTermNode::ImportedScalar(input) => {
             collect_bitvector_scope_summary(input.value(), summaries)
         }
+        KernelTermNode::If { arguments } => {
+            let condition = StoredConditionTerm::from_root(arguments[0].clone())
+                .expect("float selection guard");
+            let mut summary =
+                collect_condition_scope_summary(condition.variable_collection_view(), summaries);
+            for branch in &arguments[1..] {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return IntegerScopeSummary::default();
+                }
+                summary.merge(collect_float_scope_summary(branch, summaries));
+            }
+            summary
+        }
         node => unreachable!("float value root {node:?}"),
     }
 }
