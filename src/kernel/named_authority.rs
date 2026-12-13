@@ -75,7 +75,7 @@ impl NamedMutexAuthorities {
                 _
             )
         ) || fact
-            .owned_quantity_term()
+            .owned_quantity_stored()
             .is_none_or(|quantity| quantity.as_const() != Some(1))
         {
             return Err(NamedMutexAuthorityError::NotMutexAuthority);

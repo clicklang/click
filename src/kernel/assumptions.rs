@@ -5229,24 +5229,42 @@ impl PureFactContext {
     }
 
     fn adjust_algebraic_graph_equality(&mut self, proposition: &Proposition) {
-        // TODO(M5) consumer still written: e-graph algebraic interning reads
-        // the written sides until congruence interns an algebraic root.
-        let Some((left, right)) = proposition.written_algebraic_sides() else {
-            return;
+        use crate::kernel::equality_graph::AlgebraicOperand;
+        let [left, right] = match proposition {
+            Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
+                [AlgebraicOperand::stored(a), AlgebraicOperand::stored(b)]
+            }
+            Proposition::ConditionIs(stored, true) => {
+                let Some(operands) = stored.producer_view().algebraic_equality_operands() else {
+                    return;
+                };
+                operands.map(AlgebraicOperand::Root)
+            }
+            _ => return,
         };
-        if left.algebraic_type != right.algebraic_type
-            || !left.is_well_formed()
-            || !right.is_well_formed()
+        if left.algebraic_type() != right.algebraic_type()
+            || !crate::kernel::equality_graph::algebraic_operand_well_formed(left)
+            || !crate::kernel::equality_graph::algebraic_operand_well_formed(right)
         {
             return;
         }
         // Retained explicit edges use stable IDs. Deep model keys never enter
         // the persistent graph or its support-count map.
-        let atom = |term: &AlgebraicTerm| {
-            SharedPureApplication::intern(
-                "equality:algebraic-edge".into(),
-                vec![PureFunctionArgument::algebraic(term.clone())],
-            )
+        let atom = |operand: AlgebraicOperand<'_>| {
+            let argument = match operand {
+                AlgebraicOperand::Root(root) if AlgebraicArgument::is_root_argument(root) => {
+                    PureFunctionArgument::Algebraic(AlgebraicArgument::from_root(root.clone()))
+                }
+                // TODO(M5-delete): an argument formed from a root with a
+                // written argument form, or a rootless term, is written.
+                AlgebraicOperand::Root(root) => PureFunctionArgument::algebraic(
+                    crate::kernel::KernelTermExport::default()
+                        .algebraic(root)
+                        .expect("algebraic root"),
+                ),
+                AlgebraicOperand::Written(term) => PureFunctionArgument::algebraic(term.clone()),
+            };
+            SharedPureApplication::intern("equality:algebraic-edge".into(), vec![argument])
         };
         let (left_atom, right_atom) = (atom(left), atom(right));
         let edge = if left_atom <= right_atom {
@@ -8627,9 +8645,11 @@ impl PureFactContext {
                         self,
                     ) && self.pointers_known_equal(left.address(), right.address()))
             }
-            Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => self
-                .equality_graph
-                .are_algebraic_equal(a.old_form(), b.old_form()),
+            Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
+                use crate::kernel::equality_graph::AlgebraicOperand;
+                self.equality_graph
+                    .are_algebraic_equal(AlgebraicOperand::stored(a), AlgebraicOperand::stored(b))
+            }
             Proposition::Predicate { .. } => {
                 self.equality_graph.knows_pointer_predicate(proposition)
                     || same_allocation_pointers(proposition)

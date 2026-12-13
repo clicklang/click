@@ -4051,7 +4051,7 @@ fn check_named_authority_import(arity: Option<usize>) {
     );
     let doubled = ResourceFact::own_quantity(
         Resource::PopulationAuthority(description.clone()),
-        OldMachineTerm::constant(2),
+        crate::kernel::StoredMachineTerm::from(2),
     );
     assert!(
         state

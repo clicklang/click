@@ -172,7 +172,7 @@ fn memory_direct_support_preserves_held_identity_and_authority() {
             );
             for quantity in [0u32, u32::MAX] {
                 let invalid = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
-                    ResourceFact::own_quantity(Resource::Memory(range(0, 4)), quantity.into()),
+                    ResourceFact::own_quantity(Resource::Memory(range(0, 4)), quantity),
                 );
                 assert!(!invalid.satisfies_fact(&required, &facts));
                 assert!(

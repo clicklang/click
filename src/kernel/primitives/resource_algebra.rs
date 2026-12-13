@@ -9174,7 +9174,7 @@ impl ResourceContext {
             }
             let merged = ResourceFact::own_quantity(
                 fact.resource().clone(),
-                OldMachineTerm::constant(total),
+                crate::kernel::StoredMachineTerm::from(total),
             );
             if let Some(ResourceFactConsumption::Replace(residual)) =
                 algebra.consume(&merged, fact, assumptions)
@@ -11197,7 +11197,10 @@ mod zero_quantity_graph_tests {
                 name: "zero-quantity".into(),
                 arguments: Vec::new().into(),
             },
-            quantity,
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                quantity,
+            ),
         )
     }
 
@@ -11315,7 +11318,13 @@ fn consume_exact_resource_fact(
         ResourceFactConsumption::Replace(if residual_is_zero {
             Vec::new()
         } else {
-            vec![ResourceFact::own_quantity(available.clone(), residual)]
+            vec![ResourceFact::own_quantity(
+                available.clone(),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    residual,
+                ),
+            )]
         })
     })
 }
@@ -14359,24 +14368,11 @@ impl ResourceFact {
     }
 
     pub fn own(resource: Resource) -> Self {
-        Self::Own(
-            resource,
-            Box::new(crate::kernel::StoredMachineTerm::from(1)),
-        )
+        Self::Own(resource, Box::new(StoredMachineTerm::from(1u32)))
     }
 
-    pub fn own_quantity(resource: Resource, quantity: OldMachineTerm) -> Self {
-        Self::own_quantity_stored(
-            resource,
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                quantity,
-            ),
-        )
-    }
-
-    pub(crate) fn own_quantity_stored(resource: Resource, quantity: StoredMachineTerm) -> Self {
-        Self::Own(resource, Box::new(quantity))
+    pub fn own_quantity(resource: Resource, quantity: impl Into<StoredMachineTerm>) -> Self {
+        Self::Own(resource, Box::new(quantity.into()))
     }
 
     pub(crate) fn has_proven_zero_quantity(&self, assumptions: &PureFactContext) -> bool {
@@ -14394,8 +14390,10 @@ impl ResourceFact {
     }
 
     /// `allocation(base, bytes)` with a 32-bit byte count.
-    pub fn own_allocation(base: Address, bytes: impl Into<OldMachineTerm>) -> Self {
-        Self::own_heap_allocation(base, &AllocationSize::int32(bytes))
+    pub fn own_allocation(base: Address, bytes: impl Into<StoredMachineTerm>) -> Self {
+        let size =
+            AllocationSize::from_stored(bytes.into()).expect("an int32 or uint64 byte count");
+        Self::own_heap_allocation(base, &size)
     }
 
     /// `allocation(base, bytes)` with the byte count in the size's format.
@@ -14693,13 +14691,6 @@ impl ResourceFact {
         self.owned_quantity_stored().is_some_and(|quantity| {
             quantity.operand_view().written_literal_bits() == Some((MachineIntegerType::Int32, 1))
         })
-    }
-
-    pub fn owned_quantity_term(&self) -> Option<&OldMachineTerm> {
-        match self {
-            Self::Own(_, quantity) => Some(quantity.old_form()),
-            Self::View(_) => None,
-        }
     }
 }
 

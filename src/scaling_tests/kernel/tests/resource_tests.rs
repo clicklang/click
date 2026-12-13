@@ -970,7 +970,7 @@ fn zero_resource_identity_ignores_unrelated_resources() {
             name: "empty".to_string(),
             arguments: vec![int32(7).into()].into(),
         },
-        quantity,
+        crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, quantity),
     );
     let samples = [16, 64, 256, 1024]
         .into_iter()
@@ -1941,7 +1941,7 @@ fn incremental_quantity_consumption_normalizes_only_the_exact_resource_bucket() 
             )),
         );
         let required =
-            ResourceFact::own_quantity(target_resource.clone(), OldMachineTerm::constant(2));
+            ResourceFact::own_quantity(target_resource.clone(), crate::kernel::StoredMachineTerm::from(2));
         let context = ResourceContext::new()
             .unchecked_with_facts((0..size).map(|index| {
                 ResourceFact::own_token("shared_name".to_string(), vec![int32(index)])
@@ -2007,7 +2007,7 @@ fn incremental_quantity_consumption_normalizes_only_the_exact_resource_bucket() 
             name: "target".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(3),
+        crate::kernel::StoredMachineTerm::from(3),
     );
     assert!(
         context
@@ -2246,10 +2246,10 @@ fn symbolic_quantity_consumption_ignores_unrelated_facts() {
         name: "counted".to_string(),
         arguments: vec![int32(7).into()].into(),
     };
-    let available = ResourceFact::own_quantity(resource.clone(), available_quantity.clone());
-    let required = ResourceFact::own_quantity(resource.clone(), required_quantity.clone());
+    let available = ResourceFact::own_quantity(resource.clone(), crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, available_quantity.clone()));
+    let required = ResourceFact::own_quantity(resource.clone(), crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, required_quantity.clone()));
     let empty_quantity = OldMachineTerm::var(Variable(960_014));
-    let empty_core = ResourceFact::own_quantity(resource, empty_quantity.clone());
+    let empty_core = ResourceFact::own_quantity(resource, crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, empty_quantity.clone()));
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
@@ -3515,8 +3515,7 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
     let mut samples = Vec::new();
     for count in [4u32, 16, 64] {
         let context = ResourceContext::new().unchecked_with_facts(
-            (2..count + 2)
-                .map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity.into())),
+            (2..count + 2).map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity)),
         );
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.directly_supporting_owned_entry(&required, &facts)
@@ -3535,8 +3534,8 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
         samples.windows(2).all(|pair| pair[0] == pair[1]),
         "{samples:?}"
     );
-    let empty_owner = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32.into()));
+    let empty_owner =
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32));
     assert!(
         empty_owner
             .directly_supporting_owned_entry(&required, &facts)

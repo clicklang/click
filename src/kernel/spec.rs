@@ -11888,7 +11888,15 @@ pub(super) fn pointer_comparison_proposition(
         {
             let left = byte_offset_from_pointer_offset(&left.offset)?;
             let right = byte_offset_from_pointer_offset(&right.offset)?;
-            (pointer_order_condition(left, right, operator), true)
+            // TODO(M5-delete): byte_offset_from_pointer_offset returns the old word.
+            (
+                pointer_order_condition(
+                    MachineOperandView::Old(&left),
+                    MachineOperandView::Old(&right),
+                    operator,
+                ),
+                true,
+            )
         }
         ComparisonOperator::LessThan
         | ComparisonOperator::LessEqual

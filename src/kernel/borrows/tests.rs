@@ -3271,7 +3271,8 @@ fn composite_planner_keeps_other_counted_token_units_usable() {
         name: "unit".into(),
         arguments: Vec::new().into(),
     };
-    let owned_units = ResourceFact::own_quantity(token.clone(), OldMachineTerm::constant(3));
+    let owned_units =
+        ResourceFact::own_quantity(token.clone(), crate::kernel::StoredMachineTerm::from(3));
     let view = ResourceFact::View(token);
     let caller = ResourceContext::new().unchecked_with_fact(owned_units.clone());
     let plan = plan_stable_view_transfer(
@@ -3289,7 +3290,7 @@ fn composite_planner_keeps_other_counted_token_units_usable() {
                 name: "unit".into(),
                 arguments: Vec::new().into(),
             },
-            OldMachineTerm::constant(2),
+            crate::kernel::StoredMachineTerm::from(2),
         ),
         &assumptions,
     ));

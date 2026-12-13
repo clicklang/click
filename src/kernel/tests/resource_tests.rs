@@ -1651,10 +1651,13 @@ fn resource_instances_are_exclusive_not_counted_or_viewable() {
     assert!(owned.core().is_none());
     assert!(owned.core_with_assumptions(&assumptions).is_none());
     let mut invalid = vec![ResourceFact::View(owned.resource().clone())];
-    invalid.extend([0, 2].map(|q| ResourceFact::own_quantity(owned.resource().clone(), q.into())));
+    invalid.extend([0u32, 2].map(|q| ResourceFact::own_quantity(owned.resource().clone(), q)));
     invalid.push(ResourceFact::own_quantity(
         owned.resource().clone(),
-        OldMachineTerm::var(Variable(8)),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            OldMachineTerm::var(Variable(8)),
+        ),
     ));
     for fact in invalid {
         assert!(matches!(
@@ -2153,7 +2156,10 @@ fn symbolic_resource_indices_preserve_types_equality_and_linear_transfer() {
         assert!(!facts.satisfies_fact(&renamed, &empty));
         assert!(!facts.satisfies_fact(&wrong_type, &empty));
         assert!(!facts.satisfies_fact(
-            &ResourceFact::own_quantity(owned.resource().clone(), OldMachineTerm::constant(2)),
+            &ResourceFact::own_quantity(
+                owned.resource().clone(),
+                crate::kernel::StoredMachineTerm::from(2)
+            ),
             &empty,
         ));
         assert!(
@@ -2339,7 +2345,10 @@ fn zero_owned_resource_is_identity_after_symbolic_resolution() {
             name: "empty".to_string(),
             arguments: vec![int32(7).into()].into(),
         },
-        quantity,
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            quantity,
+        ),
     );
     let empty = ResourceContext::new();
 
@@ -2350,8 +2359,10 @@ fn zero_owned_resource_is_identity_after_symbolic_resolution() {
         .expect("consuming a symbolically zero resource must be an identity");
     assert!(remaining.is_empty());
 
-    let positive =
-        ResourceFact::own_quantity(required.resource().clone(), OldMachineTerm::constant(1));
+    let positive = ResourceFact::own_quantity(
+        required.resource().clone(),
+        crate::kernel::StoredMachineTerm::from(1),
+    );
     assert!(!empty.satisfies_fact(&positive, &assumptions));
     assert!(
         empty
@@ -3200,7 +3211,13 @@ fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
         name: "permit".to_string(),
         arguments: vec![int32(9).into()].into(),
     };
-    let symbolic = ResourceFact::own_quantity(resource.clone(), quantity.clone());
+    let symbolic = ResourceFact::own_quantity(
+        resource.clone(),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            quantity.clone(),
+        ),
+    );
     let unit = ResourceFact::own(resource.clone());
     let assumptions = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -3220,7 +3237,10 @@ fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
         remaining.facts(),
         &[ResourceFact::own_quantity(
             resource,
-            OldMachineTerm::subtract(quantity, OldMachineTerm::constant(1)),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::subtract(quantity, OldMachineTerm::constant(1))
+            ),
         )]
     );
 }
@@ -3259,15 +3279,26 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
             false,
         );
         let context = ResourceContext::new().unchecked_with_facts([
-            ResourceFact::own_quantity(resource.clone(), quantity.clone()),
+            ResourceFact::own_quantity(
+                resource.clone(),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    quantity.clone(),
+                ),
+            ),
             ResourceFact::own(resource.clone()),
         ]);
         let (normalized, normalization_work) =
             crate::instrumentation::measure_deterministic_work(|| context.normalized(&assumptions));
         assert_eq!(normalized.facts().len(), 1);
 
-        let available = ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own_quantity(resource.clone(), quantity));
+        let available = ResourceContext::new().unchecked_with_fact(ResourceFact::own_quantity(
+            resource.clone(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                quantity,
+            ),
+        ));
         let (remaining, consumption_work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 available.without_fact(&ResourceFact::own(resource.clone()), &assumptions)
@@ -3302,7 +3333,7 @@ fn zero_declared_resource_quantity_is_the_composition_identity() {
             name: "permit".to_string(),
             arguments: vec![int32(9).into()].into(),
         },
-        OldMachineTerm::constant(0),
+        crate::kernel::StoredMachineTerm::from(0),
     );
     assert!(zero.core().is_none());
     let context = ResourceContext::new()
@@ -4253,7 +4284,7 @@ fn zero_folded_composite_quantity_supplies_no_body_read_authority() {
             ]
             .into(),
         },
-        OldMachineTerm::constant(0),
+        crate::kernel::StoredMachineTerm::from(0),
     );
     let supply = crate::kernel::functions::resource_clause_section_supply(
         &state,
@@ -5726,7 +5757,7 @@ mod owned_quantity_sign {
                 name: "tok".to_string(),
                 arguments: Vec::new().into(),
             },
-            OldMachineTerm::constant(quantity as u32),
+            crate::kernel::StoredMachineTerm::from(quantity as u32),
         )
     }
 
@@ -5789,7 +5820,10 @@ mod population_quantity_totals {
                 name: "tok".to_string(),
                 arguments: Vec::new().into(),
             },
-            quantity,
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                quantity,
+            ),
         )
     }
 
@@ -5810,7 +5844,11 @@ mod population_quantity_totals {
             .normalized(assumptions);
         let facts = merged.facts().to_vec();
         match facts.as_slice() {
-            [fact] => Some(fact.owned_quantity_term().cloned().expect("owned quantity")),
+            [fact] => Some(
+                fact.owned_quantity_stored()
+                    .map(|quantity| quantity.old_form().clone())
+                    .expect("owned quantity"),
+            ),
             _ => None,
         }
     }

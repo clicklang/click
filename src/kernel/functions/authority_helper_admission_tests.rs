@@ -17,7 +17,8 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
             name: "member".into(),
             arguments: vec![pointer.clone().into()].into(),
         };
-        let member = ResourceFact::own_quantity(resource, OldMachineTerm::constant(amount));
+        let member =
+            ResourceFact::own_quantity(resource, crate::kernel::StoredMachineTerm::from(amount));
         let mut entry = ExecutionState::new()
             .with_population_creation_tracking()
             .with_local("p", pointer)

@@ -771,7 +771,7 @@ fn symbolic_max_function_call_reports_branch_facts() {
     let b = Variable(15);
     let a_bits = OldMachineTerm::var(a);
     let b_bits = OldMachineTerm::var(b);
-    let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let condition = program_max_lt_condition(a, b);
     let state = ExecutionState::new();
     let function = program_max_function();
     let arguments = vec![

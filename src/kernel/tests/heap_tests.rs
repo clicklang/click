@@ -1922,7 +1922,10 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_allocation(
                 alias.clone(),
-                bytes.bytes().clone(),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    bytes.bytes().clone(),
+                ),
             ))
             .unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_literal_range(alias.clone(), 0, 4),

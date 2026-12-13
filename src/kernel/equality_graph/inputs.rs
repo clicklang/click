@@ -14,12 +14,36 @@ pub(super) enum Input {
     Address(Address, Address),
     Offset(AddressOffset, AddressOffset),
     Machine(MachineEquality),
-    Algebraic(AlgebraicTerm, AlgebraicTerm),
+    Algebraic(AlgebraicSide, AlgebraicSide),
     Integer(
         crate::kernel::SharedIntegerTerm,
         crate::kernel::SharedIntegerTerm,
     ),
     CheckedRead(Address, Address),
+}
+
+/// One side of an admitted algebraic equality, kept in the form it was
+/// asserted in: a lowered root, or a written term.
+#[derive(Clone)]
+pub(super) enum AlgebraicSide {
+    Written(AlgebraicTerm),
+    Root(crate::kernel::KernelTerm),
+}
+
+impl AlgebraicSide {
+    pub(super) fn new(operand: super::AlgebraicOperand<'_>) -> Self {
+        match operand {
+            super::AlgebraicOperand::Written(term) => Self::Written(term.clone()),
+            super::AlgebraicOperand::Root(root) => Self::Root(root.clone()),
+        }
+    }
+
+    pub(super) fn operand(&self) -> super::AlgebraicOperand<'_> {
+        match self {
+            Self::Written(term) => super::AlgebraicOperand::Written(term),
+            Self::Root(root) => super::AlgebraicOperand::Root(root),
+        }
+    }
 }
 
 /// The selected operands and the written comparison format. Wide scalar
@@ -301,7 +325,7 @@ impl EqualityGraph {
                     self.add_integer_equality(left, right);
                 }
                 Input::Algebraic(left, right) => {
-                    self.add_algebraic_equality(left, right);
+                    self.add_algebraic_equality(left.operand(), right.operand());
                 }
                 Input::CheckedRead(left, right) => self.add_checked_read_equality(left, right),
             }
