@@ -5113,8 +5113,12 @@ impl PureFactContext {
             return true;
         }
         if element_width == 1 && byte_width > 1 {
-            let bytes =
-                MemoryRange::new_with_element_width(resolved, 0u32.into(), byte_width.into(), 1);
+            let bytes = MemoryRange::new_with_element_width(
+                resolved,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&byte_width.into()),
+                1,
+            );
             return crate::kernel::primitives::wide_memory_range_covers(range, &bytes, self);
         }
         if byte_width != element_width {
@@ -5249,8 +5253,8 @@ impl PureFactContext {
                         &range,
                         &MemoryRange::new_with_element_width(
                             position.clone(),
-                            0u32.into(),
-                            bytes.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&bytes.into()),
                             1,
                         ),
                     ) {
@@ -5344,8 +5348,8 @@ impl PureFactContext {
             );
             let required = MemoryRange::new_with_element_width(
                 pointer.clone(),
-                0u32.into(),
-                byte_width.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&byte_width.into()),
                 1,
             );
             if crate::kernel::primitives::memory_range_covers_interior_element(
@@ -6515,8 +6519,8 @@ mod shallow_composition_separation_tests {
             pointers.iter().map(|pointer| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     4,
                 ))
             }),
@@ -6565,7 +6569,12 @@ mod shallow_composition_separation_tests {
     }
 
     fn cells(variable: u64) -> MemoryRange {
-        MemoryRange::new_with_element_width(symbolic(variable), 0u32.into(), 1u32.into(), 4)
+        MemoryRange::new_with_element_width(
+            symbolic(variable),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4,
+        )
     }
 
     fn separate(left: u64, right: u64) -> Proposition {
@@ -6856,8 +6865,8 @@ mod wide_separation_index_tests {
         let wide = |base| {
             MemoryRange::new_wide(
                 base,
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(8),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
                 4,
             )
         };
@@ -7141,7 +7150,11 @@ mod shared_range_index_tests {
         let pointer = base.offset_by_shared_elements(index.clone(), 4);
         let zero = OldMachineTerm::constant(0);
         let end = OldMachineTerm::constant(8);
-        let range = MemoryRange::new(base.clone(), zero.clone(), end.clone());
+        let range = MemoryRange::new(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&zero),
+            crate::kernel::MachineOperandView::Old(&end),
+        );
         let lower = index_comparison(
             CompareRelation::LessEqual,
             MachineOperandView::Old(&zero),
@@ -7185,7 +7198,11 @@ mod shared_range_index_tests {
         );
         let pointer =
             base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&absolute));
-        let range = MemoryRange::new(base.clone(), start.clone(), end.clone());
+        let range = MemoryRange::new(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+        );
         let lower = StoredConditionTerm::signed_less_equal(start.clone(), absolute.clone());
         let upper = StoredConditionTerm::signed_less_than(absolute, end.clone());
         let lower_only = PureFactContext::new().assume_condition_field(lower, true);
@@ -7283,8 +7300,8 @@ mod separation_pointer_copy_tests {
     fn bytes(pointer: Address, count: u32) -> Resource {
         Resource::Memory(MemoryRange::new_with_element_width(
             pointer,
-            0u32.into(),
-            count.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&count.into()),
             1,
         ))
     }
@@ -7346,14 +7363,14 @@ mod separation_pointer_copy_tests {
             .assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     p.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     4,
                 ))),
                 right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     q.clone(),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     8,
                 ))),
             })

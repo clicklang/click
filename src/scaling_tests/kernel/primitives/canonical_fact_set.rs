@@ -79,8 +79,8 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
                             4,
                         ),
                     ),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(4),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
                 )
             })
             .collect::<Vec<_>>();
@@ -94,13 +94,13 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
             let whole = &owners[selected];
             let left = MemoryRange::new(
                 whole.base.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
             );
             let right = MemoryRange::new(
                 whole.base.clone(),
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(4),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
             );
             let mut remainder = owners.clone();
             remainder.remove(selected);

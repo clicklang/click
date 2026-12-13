@@ -821,7 +821,7 @@ fn compatibility_root(
         RootStage::Selection => crate::kernel::eval::select_scalar_reads(&written),
         RootStage::Fused => crate::kernel::eval::canonical_term(&written),
     };
-    KernelTerm::owned_written_machine_operand(carrier, word)
+    KernelTermImport::default().machine(carrier, &word)
 }
 
 fn canonicalize_retained_tree(
@@ -1362,12 +1362,25 @@ fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     })
 }
 
+/// A Boolean cell value with its reads canonicalized by the root walk, its
+/// root kept exactly (a literal is not folded to 0/1).
+fn canonicalize_retained_bool(word: &RetainedBool, preserve_root_read: bool) -> RetainedBool {
+    let view = MachineOperandView::Shared(word.operand_root());
+    if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
+        return word.clone();
+    }
+    let canonical = structural_root(word.operand_root());
+    // The walk keeps a root's type and selects only through admitted reads.
+    RetainedBool::from_exact_root(&canonical).expect("the root walk keeps a Boolean cell's root")
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
     // was. Resolving it here would force every slot of a compact run to expand.
-    // TODO(M5-delete): X root node for a Boolean or float cell value and a
-    // wide pointer's written element count; integer cells take the root walk.
+    // TODO(M5-delete): X root node for a float cell value and a wide
+    // pointer's written element count; integer and Boolean cells take the
+    // root walk.
     let scalar = |term: &OldMachineTerm| {
         if matches!(term, OldMachineTerm::MemoryLoad(..)) {
             term.clone()
@@ -1395,7 +1408,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(term) => ProgramValue::from_written_bool(scalar(term.old_form())),
+        ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_retained_bool(term, true)),
         ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
         ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
         ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_retained_integer(term, true)),
@@ -1504,9 +1517,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             }
             ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => {
-                ProgramValue::from_written_bool(canonicalize_atomic_loads(term.old_form()))
-            }
+            ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_retained_bool(term, false)),
             ProgramValue::Int8(term) => {
                 ProgramValue::Int8(canonicalize_retained_integer(term, false))
             }
@@ -3875,8 +3886,8 @@ pub(super) fn heap_allocation_proven_separate_from_pointer(
     // own `free`.
     let cell = Resource::Memory(MemoryRange::new(
         pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
     ));
     // The allocation's memory in its own index kind, read through the
     // size's element count as the heap reads its blocks.
@@ -4480,12 +4491,7 @@ impl RecordedWrites {
                     {
                         writes.seeded_runs += 1;
                         writes.ranges.push((
-                            MemoryRange::new_with_element_width(
-                                run.base().clone(),
-                                0u32.into(),
-                                run.count().into(),
-                                run.element_width(),
-                            ),
+                            MemoryRange::new_with_element_width(run.base().clone(), crate::kernel::MachineOperandView::Old(&0u32.into()), crate::kernel::MachineOperandView::Old(&run.count().into()), run.element_width()),
                             base.clone(),
                         ));
                     }
@@ -4671,11 +4677,7 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
                 || assumptions.ranges_directly_disjoint_from_access(
-                    &[MemoryRange::new(
-                        cell.clone(),
-                        OldMachineTerm::constant(0),
-                        OldMachineTerm::constant(1),
-                    )],
+                    &[MemoryRange::new(cell.clone(), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)))],
                     pointer,
                     load_bytes,
                 )
@@ -9016,8 +9018,8 @@ mod opaque_pointer_frame_tests {
         let resource = |p: Address, bytes| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 p,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 bytes,
             ))
         };
@@ -9201,13 +9203,13 @@ mod opaque_pointer_frame_tests {
         let separation = |header_words: u32| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 header.clone(),
-                0u32.into(),
-                header_words.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&header_words.into()),
             ))),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 buffer.clone(),
-                0u32.into(),
-                8u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
             ))),
         };
         let empty = PureFactContext::new();
@@ -9274,13 +9276,13 @@ mod opaque_pointer_frame_tests {
         let separation = |words: u32| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new(
                 header.clone(),
-                0u32.into(),
-                words.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&words.into()),
             ))),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 buffer.clone(),
-                0u32.into(),
-                8u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
             ))),
         };
         let empty = PureFactContext::new();
@@ -9319,14 +9321,14 @@ mod opaque_pointer_frame_tests {
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 field.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 8,
             ))),
             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 argument.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 4,
             ))),
         };
@@ -9854,6 +9856,39 @@ mod canonical_numeric_run_tests {
         }
     }
 
+    #[test]
+    fn canonical_boolean_cells_keep_their_exact_roots() {
+        // A Boolean cell keeps its root through the deep walk: a literal its
+        // bits and a cast its condition, so distinct cells stay distinct.
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("canonical-bool".into(), AddressOffset::constant(0));
+        let with_bool = |value: RetainedBool| {
+            SymbolicMemory::new()
+                .with_block("canonical-bool", 1)
+                .store(cell.clone(), ProgramValue::Bool(value))
+        };
+        let cast = |id| {
+            with_bool(RetainedBool::from_truth(&StoredConditionTerm::variable(
+                Variable(id),
+            )))
+        };
+        let memories = [
+            with_bool(RetainedBool::literal(true)),
+            with_bool(RetainedBool::literal(false)),
+            cast(1_398_001),
+            cast(1_398_002),
+        ];
+        let canonical = memories.each_ref().map(canonical_memory_deep);
+        for (memory, canonical) in memories.iter().zip(&canonical) {
+            assert!(canonical.cells.get(&cell) == memory.cells.get(&cell));
+        }
+        for (index, left) in canonical.iter().enumerate() {
+            for right in &canonical[index + 1..] {
+                assert!(left != right);
+            }
+        }
+    }
+
     #[cfg(test)]
     mod scaling_tests {
         include!("../scaling_tests/kernel/memory_history/canonical_numeric_run_tests.rs");
@@ -9914,17 +9949,21 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_200));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let other = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(2 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(2 << 33)),
             4,
         );
-        let narrow = MemoryRange::new(base, 0u32.into(), 1u32.into());
+        let narrow = MemoryRange::new(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        );
         let facts = PureFactContext::new();
         assert!(resources_directly_match(
             &Resource::Memory(wide.clone()),
@@ -9952,8 +9991,8 @@ mod borrow_partition_tests {
                 AddressBase::ExternalArgument,
                 AddressOffset::variable(Variable(id)),
             ),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         )
     }
 
@@ -10441,8 +10480,8 @@ mod retained_offset_evidence_tests {
                 Variable(id),
                 &[MemoryRange::new(
                     read.offset_by_bytes(8),
-                    0u32.into(),
-                    8u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&8u32.into()),
                 )],
                 &facts,
                 None,

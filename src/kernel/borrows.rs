@@ -2001,8 +2001,8 @@ impl LocalViewBacking {
         let bytes = memory.block_size(&range.base().base)?.clone();
         let entire = MemoryRange::new_with_element_width(
             range.base().with_offset(super::AddressOffset::constant(0)),
-            0.into(),
-            bytes,
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&bytes),
             1,
         );
         if !memory_range_is_proven_empty(range, assumptions)
@@ -4889,8 +4889,8 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     }
     Some(MemoryRange::new_with_element_width(
         left.base().clone(),
-        left_start.min(right_start).into(),
-        left_end.max(right_end).into(),
+        crate::kernel::MachineOperandView::Old(&left_start.min(right_start).into()),
+        crate::kernel::MachineOperandView::Old(&left_end.max(right_end).into()),
         left.element_width(),
     ))
 }
@@ -6609,8 +6609,8 @@ impl BorrowLedger {
         let record = data.borrows.get(borrow).expect("indexed live borrow");
         let attempted = MemoryRange::new_with_element_width(
             Address::new(block.clone(), super::AddressOffset::constant(0)),
-            0u32.into(),
-            size.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&size),
             1,
         );
         Some(BorrowRefusal::ActiveDependency.diagnostic_with_subject(

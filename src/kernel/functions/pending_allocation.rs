@@ -102,8 +102,10 @@ pub(super) fn prepare(
     {
         MemoryRange::new_wide(
             base,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(u64::from(count)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::from(
+                count,
+            ))),
             width,
         )
     } else {

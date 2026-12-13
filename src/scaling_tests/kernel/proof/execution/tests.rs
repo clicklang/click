@@ -1347,8 +1347,8 @@ fn constructed_composite_observation_preserves_the_owner_beside_growing_frames()
                 frame = frame.unchecked_with_fact(ResourceFact::own_memory(
                     MemoryRange::new_with_element_width(
                         base,
-                        (index * 4).into(),
-                        (index * 4 + 1).into(),
+                        crate::kernel::MachineOperandView::Old(&(index * 4).into()),
+                        crate::kernel::MachineOperandView::Old(&(index * 4 + 1).into()),
                         1,
                     ),
                 ));
@@ -1547,8 +1547,8 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
                 .begin_function_entry_memory();
             let range = MemoryRange::new_with_element_width(
                 base.clone(),
-                0u32.into(),
-                length.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&length.into()),
                 stride,
             );
             let (after, work) = crate::instrumentation::measure_deterministic_work(|| {

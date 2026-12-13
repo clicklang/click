@@ -1425,8 +1425,8 @@ mod ownership_partition_tests {
         let own = |block| {
             ResourceFact::own_memory(super::super::MemoryRange::new(
                 Address::new(block, AddressOffset::constant(0)),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             ))
         };
         let original =

@@ -1865,8 +1865,8 @@ fn symbolic_bounded_range(
             AddressBase::Concrete("candidate:separation".to_string()),
             AddressOffset::constant(0),
         ),
-        start,
-        end,
+        crate::kernel::MachineOperandView::Old(&start),
+        crate::kernel::MachineOperandView::Old(&end),
         element_width,
     )
 }
@@ -2998,12 +2998,15 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
         if case != "implicit" {
             let range = MemoryRange::new(
                 other,
-                0u32.into(),
-                if matches!(case, "aliased_whole" | "owner_with_alias_fact") {
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&if matches!(
+                    case,
+                    "aliased_whole" | "owner_with_alias_fact"
+                ) {
                     4u32.into()
                 } else {
                     1u32.into()
-                },
+                }),
             );
             resources = resources.unchecked_with_fact(if case == "view" {
                 ResourceFact::view_memory(range)

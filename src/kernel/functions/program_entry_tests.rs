@@ -307,8 +307,8 @@ fn startup_includes_uncalled_local_statics_and_typed_arrays() {
     );
     let owned = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         SymbolicMemory::global_pointer("values"),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
         2,
     ));
     assert!(

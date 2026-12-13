@@ -37,7 +37,12 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
             true,
         );
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::from_pointer_value(&b, 0u32.into(), 1u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &b,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                4,
+            ),
         ));
         for index in 0..size {
             let unrelated = value(880_000 + index * 2);
@@ -49,7 +54,12 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
                 true,
             );
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::from_pointer_value(&unrelated, 0u32.into(), 1u32.into(), 4),
+                MemoryRange::from_pointer_value(
+                    &unrelated,
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
+                    4,
+                ),
             ));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

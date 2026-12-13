@@ -21,8 +21,8 @@ fn partition() -> (PureFactContext, ResourceFact, ResourceFact) {
     let range = |start, end| {
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             p.clone(),
-            start,
-            end,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
             1,
         ))
     };
@@ -89,8 +89,8 @@ fn fallback_inventory_constant_return_partition_is_already_search_free() {
             .admit(
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     p.clone(),
-                    start.into(),
-                    end.into(),
+                    crate::kernel::MachineOperandView::Old(&start.into()),
+                    crate::kernel::MachineOperandView::Old(&end.into()),
                     1,
                 )),
                 ReturnOwnershipOrigin::Description,

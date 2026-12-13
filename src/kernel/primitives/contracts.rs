@@ -2896,6 +2896,16 @@ impl MemorySegment {
     }
 }
 
+/// A range bound of `format`: a root observed at `format`, or a written
+/// word imported at `format` as before.
+fn range_bound(format: MachineIntegerType, bound: MachineOperandView<'_>) -> StoredMachineTerm {
+    match bound {
+        MachineOperandView::Shared(root) => StoredMachineTerm::new(format, root.clone()),
+        // TODO(M5-delete): A. Written bounds go once every caller passes a root.
+        MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(format, word.clone()),
+    }
+}
+
 impl RangeIndexKind {
     pub(crate) fn machine_format(self) -> MachineIntegerType {
         match self {
@@ -3007,7 +3017,7 @@ impl MemoryRange {
             })
     }
 
-    pub fn new(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> Self {
+    pub fn new(base: Address, start: MachineOperandView<'_>, end: MachineOperandView<'_>) -> Self {
         Self::new_with_element_width(base, start, end, 4)
     }
 
@@ -3018,20 +3028,14 @@ impl MemoryRange {
     /// should use this constructor instead.
     pub(crate) fn new_with_element_width(
         base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                start,
-            ),
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                end,
-            ),
+            range_bound(MachineIntegerType::Int32, start),
+            range_bound(MachineIntegerType::Int32, end),
             element_width,
             RangeIndexKind::Int32,
         )
@@ -3139,8 +3143,8 @@ impl MemoryRange {
     /// whichever address spelling the resource algebra subsequently selects.
     pub(crate) fn from_pointer_value(
         value: &Pointer,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
         element_width: u32,
     ) -> Self {
         Self::new_with_element_width(value.address().clone(), start, end, element_width)
@@ -3149,8 +3153,8 @@ impl MemoryRange {
 
     pub(crate) fn from_pointer_value_wide(
         value: &Pointer,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
         element_width: u32,
     ) -> Self {
         Self::new_wide(value.address().clone(), start, end, element_width)
@@ -3752,8 +3756,8 @@ impl MemoryRange {
         match extent {
             super::AccessExtent::Bytes(bytes) => Self::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 bytes,
             ),
             super::AccessExtent::Object(parameter) => {
@@ -3784,8 +3788,8 @@ impl MemoryRange {
             }
             other => Self::new_with_element_width(
                 pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                 other.byte_width(),
             ),
         }
@@ -3798,8 +3802,8 @@ impl MemoryRange {
         match size {
             super::LayoutSize::Bytes(bytes) => Self::new_with_element_width(
                 pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
                 1,
             ),
             super::LayoutSize::Of(layout) => {
@@ -3824,14 +3828,14 @@ impl MemoryRange {
     /// A range whose bounds are unsigned 64-bit element indices.
     pub(crate) fn new_wide(
         base: Address,
-        start: OldMachineTerm,
-        end: OldMachineTerm,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
         element_width: u32,
     ) -> Self {
         Self::from_bound_operands(
             base,
-            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, start),
-            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, end),
+            range_bound(MachineIntegerType::UInt64, start),
+            range_bound(MachineIntegerType::UInt64, end),
             element_width,
             RangeIndexKind::UInt64,
         )
@@ -3891,11 +3895,13 @@ impl MemoryRange {
                 super::AddressBase::Symbolic(UNNAMED_FOOTPRINT_BLOCK),
                 super::AddressOffset::constant(0),
             ),
-            OldMachineTerm::constant(0),
-            // Endpoints are `int32` values: this is the largest span whose
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(
+                &// Endpoints are `int32` values: this is the largest span whose
             // guards hold, so no consumer that assumes a held range's span
             // guards can meet a false one here.
             OldMachineTerm::constant(i32::MAX as u32),
+            ),
             1,
         )
     }
@@ -5508,8 +5514,8 @@ mod guarded_quantified_cell_tests {
             MemoryRange::guarded_quantified_cells(&wide_cell(&base), index(), &guard, 1),
             Some(MemoryRange::new_wide(
                 base,
-                OldMachineTerm::uint64_constant(0),
-                length,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&length),
                 1
             ))
         );
@@ -5538,8 +5544,8 @@ mod guarded_quantified_cell_tests {
                     let word = OldMachineTerm::read_named(selected.clone(), cell.clone(), kind);
                     let native = MemoryRange::new_wide(
                         base.clone(),
-                        OldMachineTerm::uint64_constant(0),
-                        word.clone(),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                        crate::kernel::MachineOperandView::Old(&word),
                         1,
                     );
                     let read = if retain_slot {
@@ -5773,15 +5779,15 @@ mod identical_bound_terms_tests {
                             let mut range = if wide {
                                 MemoryRange::new_wide(
                                     Address::symbolic(Variable(10993712)),
-                                    start.clone(),
-                                    end.clone(),
+                                    crate::kernel::MachineOperandView::Old(start),
+                                    crate::kernel::MachineOperandView::Old(end),
                                     4,
                                 )
                             } else {
                                 MemoryRange::new_with_element_width(
                                     Address::symbolic(Variable(10993712)),
-                                    start.clone(),
-                                    end.clone(),
+                                    crate::kernel::MachineOperandView::Old(start),
+                                    crate::kernel::MachineOperandView::Old(end),
                                     4,
                                 )
                             };
@@ -5859,15 +5865,15 @@ mod retained_loadable_count_tests {
                                 let mut range = if wide {
                                     MemoryRange::new_wide(
                                         Address::symbolic(Variable(10993701)),
-                                        start.clone(),
-                                        end.clone(),
+                                        crate::kernel::MachineOperandView::Old(start),
+                                        crate::kernel::MachineOperandView::Old(end),
                                         width,
                                     )
                                 } else {
                                     MemoryRange::new_with_element_width(
                                         Address::symbolic(Variable(10993701)),
-                                        start.clone(),
-                                        end.clone(),
+                                        crate::kernel::MachineOperandView::Old(start),
+                                        crate::kernel::MachineOperandView::Old(end),
                                         width,
                                     )
                                 };

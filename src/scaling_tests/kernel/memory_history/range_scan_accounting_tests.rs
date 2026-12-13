@@ -10,8 +10,8 @@ fn disjoint_write_range_visits_are_charged_even_for_distinct_blocks() {
                         format!("local:write-{index}").into(),
                         AddressOffset::constant(0),
                     ),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                     1,
                 )
             })
@@ -37,8 +37,12 @@ fn disjoint_write_range_visits_are_charged_even_for_distinct_blocks() {
         });
         assert_eq!(one_query, size);
     }
-    let overlapping =
-        MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), 4u32.into(), 1);
+    let overlapping = MemoryRange::new_with_element_width(
+        pointer.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        1,
+    );
     let refusal_work = |size| {
         let _session = crate::kernel::VerificationSession::enter();
         crate::instrumentation::measure_deterministic_work(|| {

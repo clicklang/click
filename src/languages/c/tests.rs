@@ -3590,7 +3590,11 @@ fn memory_range(
     start: impl Into<crate::kernel::OldMachineTerm>,
     end: impl Into<crate::kernel::OldMachineTerm>,
 ) -> crate::kernel::MemoryRange {
-    crate::kernel::MemoryRange::new(base, start.into(), end.into())
+    crate::kernel::MemoryRange::new(
+        base,
+        crate::kernel::MachineOperandView::Old(&start.into()),
+        crate::kernel::MachineOperandView::Old(&end.into()),
+    )
 }
 
 fn view_memory_context(

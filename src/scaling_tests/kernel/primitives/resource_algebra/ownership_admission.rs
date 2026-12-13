@@ -10,8 +10,8 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
             let mut resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer(0),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                     1,
                 )),
             );
@@ -25,8 +25,8 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
                     resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             pointer(0),
-                            (index * 16).into(),
-                            (index * 16 + 4).into(),
+                            crate::kernel::MachineOperandView::Old(&(index * 16).into()),
+                            crate::kernel::MachineOperandView::Old(&(index * 16 + 4).into()),
                             1,
                         ),
                     ));
@@ -35,8 +35,8 @@ fn unsupported_admission_never_discovers_related_owners_or_aliases() {
             resources.synchronize_memory_equalities(&facts);
             let output = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer(0),
-                1u32.into(),
-                OldMachineTerm::var(Variable(8_790_000)),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_790_000))),
                 1,
             ));
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -85,8 +85,8 @@ fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
                     parent = parent.unchecked_with_fact(ResourceFact::own_memory(
                         MemoryRange::new_with_element_width(
                             p.clone(),
-                            (index * 8 + 16).into(),
-                            (index * 8 + 20).into(),
+                            crate::kernel::MachineOperandView::Old(&(index * 8 + 16).into()),
+                            crate::kernel::MachineOperandView::Old(&(index * 8 + 20).into()),
                             1,
                         ),
                     ));
@@ -104,8 +104,12 @@ fn first_ownership_queries_use_produced_indexes_and_direct_symbolic_bounds() {
                 }
                 let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     p,
-                    0u32.into(),
-                    if symbolic { endpoint } else { 4u32.into() },
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&if symbolic {
+                        endpoint
+                    } else {
+                        4u32.into()
+                    }),
                     1,
                 ));
                 let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -139,8 +143,8 @@ fn certified_group_and_loop_exchange_keep_fixed_memory_boundaries_as_aliases_gro
             let owner = |start: u32, end: u32| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base.clone(),
-                    start.into(),
-                    end.into(),
+                    crate::kernel::MachineOperandView::Old(&start.into()),
+                    crate::kernel::MachineOperandView::Old(&end.into()),
                     1,
                 ))
             };
@@ -242,8 +246,8 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
             let span = |start, end| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base.clone(),
-                    start,
-                    end,
+                    crate::kernel::MachineOperandView::Old(&start),
+                    crate::kernel::MachineOperandView::Old(&end),
                     1,
                 ))
             };
@@ -295,8 +299,8 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                         AddressBase::ExternalArgument,
                         AddressOffset::variable(Variable(8_798_103)),
                     ),
-                    0u32.into(),
-                    1u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&1u32.into()),
                     1,
                 ));
                 frame = frame.unchecked_with_fact(old.clone());
@@ -309,8 +313,8 @@ fn symbolic_boundaries_are_bounded_as_owners_aliases_and_explicit_frames_grow() 
                                 AddressBase::ExternalArgument,
                                 AddressOffset::variable(Variable(8_798_200 + view)),
                             ),
-                            0u32.into(),
-                            1u32.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&1u32.into()),
                             1,
                         ),
                     ));
@@ -363,14 +367,14 @@ fn symbolic_outputs_against_private_scalar_frames_do_not_visit_the_slots() {
         let frame = ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
             ResourceFact::own_memory(MemoryRange::new(
                 crate::kernel::SymbolicMemory::local_pointer(format!("boundary_hidden_{i}")),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             ))
         }));
         let output = ResourceFact::own_memory(MemoryRange::new(
             Address::symbolic(Variable(8_798_901)),
-            0u32.into(),
-            OldMachineTerm::var(Variable(8_798_902)),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_798_902))),
         ));
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             let _fast =
@@ -396,8 +400,8 @@ fn entry_argument_and_automatic_storage_boundaries_do_not_visit_owner_blocks() {
             let range = |block, offset| {
                 ResourceFact::own_memory(MemoryRange::new(
                     Address::new(block, AddressOffset::constant(offset)),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                 ))
             };
             let frame = ResourceContext::new().unchecked_with_facts((0..count).map(|i| {
@@ -449,8 +453,8 @@ fn selected_unfold_frame_restoration_does_not_visit_unrelated_owners() {
         let owner = |id| {
             ResourceFact::own_memory(MemoryRange::new(
                 Address::symbolic(Variable(id)),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             ))
         };
         let child = owner(8_798_951);
@@ -496,14 +500,14 @@ fn symbolic_endpoint_refusal_does_not_follow_a_growing_order_chain() {
         }
         let held = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(8_919_100)),
-            0u32.into(),
-            variable(0),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&variable(0)),
             1,
         ));
         let query = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(8_919_100)),
-            variable(count),
-            100u32.into(),
+            crate::kernel::MachineOperandView::Old(&variable(count)),
+            crate::kernel::MachineOperandView::Old(&100u32.into()),
             1,
         ));
         let context = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held);
@@ -538,8 +542,8 @@ fn cold_automatic_return_boundaries_do_not_visit_other_allocations() {
             let owner = |base, start: u32, end: u32| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base,
-                    start.into(),
-                    end.into(),
+                    crate::kernel::MachineOperandView::Old(&start.into()),
+                    crate::kernel::MachineOperandView::Old(&end.into()),
                     1,
                 ))
             };
@@ -589,8 +593,8 @@ fn legacy_composition_cost_tracks_the_delta_and_written_neighbors() {
             let range = |base, start: u32| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     base,
-                    start.into(),
-                    (start + 4).into(),
+                    crate::kernel::MachineOperandView::Old(&start.into()),
+                    crate::kernel::MachineOperandView::Old(&(start + 4).into()),
                     1,
                 ))
             };
