@@ -10758,6 +10758,104 @@ fn evaluate_spec_algebraic_if_paths_in(
     {
         return Err(ExecutionLimit::Paths);
     }
+    evaluate_spec_value_if_paths_in(
+        scope,
+        condition,
+        assumptions,
+        budget,
+        retain_closed,
+        |truth, context, budget| {
+            evaluate_spec_algebraic_at_state_with_bindings_in(
+                scope,
+                if truth { then_branch } else { else_branch },
+                context,
+                budget,
+            )
+        },
+        |condition, retain_closed, budget| {
+            let shared_guard = (retain_closed || !budget.machine_result_production_disabled)
+                .then(|| condition.kernel_operand());
+            move |then_value: AlgebraicResult, else_value: AlgebraicResult| {
+                if let Some(guard) = &shared_guard {
+                    let arguments = [
+                        guard.clone(),
+                        then_value.into_kernel(),
+                        else_value.into_kernel(),
+                    ];
+                    AlgebraicResult::Shared(if retain_closed {
+                        KernelTerm::algebraic_if_raw(algebraic_type.clone(), arguments)
+                    } else {
+                        KernelTerm::algebraic_if(arguments)
+                    })
+                } else {
+                    AlgebraicTerm::if_then_else_stored(
+                        condition.clone(),
+                        then_value.into_native_compat(),
+                        else_value.into_native_compat(),
+                    )
+                    .into()
+                }
+            }
+        },
+    )
+}
+
+/// Preserve a closed guard over simple arms in a logical comparison.
+fn evaluate_spec_integer_if_paths_in(
+    scope: SpecScope<'_>,
+    condition: &SpecProposition,
+    then_branch: &SpecIntegerExpression,
+    else_branch: &SpecIntegerExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    retain_closed: bool,
+) -> ExecutionResult<Vec<SpecIntegerPath>> {
+    evaluate_spec_value_if_paths_in(
+        scope,
+        condition,
+        assumptions,
+        budget,
+        retain_closed,
+        |truth, context, budget| {
+            evaluate_spec_integer_expression_paths_in(
+                scope,
+                if truth { then_branch } else { else_branch },
+                context,
+                budget,
+            )
+        },
+        |condition, retain_closed, _| {
+            let condition = condition.kernel_operand();
+            move |then_value: IntegerResult, else_value: IntegerResult| {
+                if retain_closed {
+                    IntegerResult::from_kernel(KernelTerm::integer_if_raw([
+                        condition.clone(),
+                        then_value.into_kernel(),
+                        else_value.into_kernel(),
+                    ]))
+                } else {
+                    IntegerResult::conditional(condition.clone(), then_value, else_value)
+                }
+            }
+        },
+    )
+}
+
+/// Select a constant arm, or prepare the typed guard once before evaluating
+/// both arms. Only the selected arm owes its obligations on each path.
+fn evaluate_spec_value_if_paths_in<T: Clone, Join: Fn(T, T) -> T>(
+    scope: SpecScope<'_>,
+    condition: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    retain_closed: bool,
+    evaluate_branch: impl Fn(
+        bool,
+        &PureFactContext,
+        &mut SpecEvaluation<'_>,
+    ) -> ExecutionResult<Vec<LoweredTermPath<T>>>,
+    prepare_join: impl Fn(StoredConditionTerm, bool, &SpecEvaluation<'_>) -> Join,
+) -> ExecutionResult<Vec<LoweredTermPath<T>>> {
     let mut paths = Vec::new();
     for condition_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
@@ -10775,33 +10873,17 @@ fn evaluate_spec_algebraic_if_paths_in(
             .then(|| constant_spec_condition_value(&condition_path.proposition))
             .flatten()
         {
-            Some(truth) => evaluate_spec_algebraic_at_state_with_bindings_in(
-                scope,
-                if truth { then_branch } else { else_branch },
-                &branch_assumptions,
-                budget,
-            )?,
+            Some(truth) => evaluate_branch(truth, &branch_assumptions, budget)?,
             None => {
                 let (condition, expected) =
                     conditional_guard(&condition_path.proposition).ok_or(ExecutionLimit::Paths)?;
-                let shared_guard = (retain_closed || !budget.machine_result_production_disabled)
-                    .then(|| condition.kernel_operand());
+                let join = prepare_join(condition, retain_closed, budget);
                 // Each arm's obligations are owed only where it is selected,
                 // as [`evaluate_spec_if_paths_in`] scopes a scalar arm's.
                 let lowered_condition = &condition_path.proposition;
                 let negated_condition = negated_lowered_condition(lowered_condition);
-                let then_paths = evaluate_spec_algebraic_at_state_with_bindings_in(
-                    scope,
-                    then_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let else_paths = evaluate_spec_algebraic_at_state_with_bindings_in(
-                    scope,
-                    else_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
+                let then_paths = evaluate_branch(true, &branch_assumptions, budget)?;
+                let else_paths = evaluate_branch(false, &branch_assumptions, budget)?;
                 let mut branch_paths = Vec::new();
                 for then_path in then_paths {
                     let then_obligations = obligations_owed_under(
@@ -10831,26 +10913,8 @@ fn evaluate_spec_algebraic_if_paths_in(
                         } else {
                             (else_path.value.clone(), then_path.value.clone())
                         };
-                        branch_paths.push(SpecAlgebraicPath {
-                            value: if let Some(guard) = &shared_guard {
-                                let arguments = [
-                                    guard.clone(),
-                                    then_value.into_kernel(),
-                                    else_value.into_kernel(),
-                                ];
-                                AlgebraicResult::Shared(if retain_closed {
-                                    KernelTerm::algebraic_if_raw(algebraic_type.clone(), arguments)
-                                } else {
-                                    KernelTerm::algebraic_if(arguments)
-                                })
-                            } else {
-                                AlgebraicTerm::if_then_else_stored(
-                                    condition.clone(),
-                                    then_value.into_native_compat(),
-                                    else_value.into_native_compat(),
-                                )
-                                .into()
-                            },
+                        branch_paths.push(LoweredTermPath {
+                            value: join(then_value, else_value),
                             facts,
                             obligations,
                         });
@@ -10868,133 +10932,7 @@ fn evaluate_spec_algebraic_if_paths_in(
                 assumptions,
                 &branch_assumptions,
             ) {
-                paths.push(SpecAlgebraicPath {
-                    value: branch_path.value,
-                    facts,
-                    obligations,
-                });
-            }
-        }
-    }
-    Ok(paths)
-}
-
-/// Preserve a closed guard over simple arms in a logical comparison.
-fn evaluate_spec_integer_if_paths_in(
-    scope: SpecScope<'_>,
-    condition: &SpecProposition,
-    then_branch: &SpecIntegerExpression,
-    else_branch: &SpecIntegerExpression,
-    assumptions: &PureFactContext,
-    budget: &mut SpecEvaluation<'_>,
-    retain_closed: bool,
-) -> ExecutionResult<Vec<SpecIntegerPath>> {
-    let mut paths = Vec::new();
-    for condition_path in {
-        lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            condition,
-            assumptions,
-            budget,
-        )
-    }? {
-        let branch_assumptions = assumptions_with_path_context(
-            assumptions,
-            &condition_path.facts,
-            &condition_path.obligations,
-        );
-        let retain_closed = retain_closed && retains_closed_value_if(&condition_path.proposition);
-        let branch_paths = match (!retain_closed)
-            .then(|| constant_spec_condition_value(&condition_path.proposition))
-            .flatten()
-        {
-            Some(truth) => evaluate_spec_integer_expression_paths_in(
-                scope,
-                if truth { then_branch } else { else_branch },
-                &branch_assumptions,
-                budget,
-            )?,
-            None => {
-                let (condition, expected) =
-                    conditional_guard(&condition_path.proposition).ok_or(ExecutionLimit::Paths)?;
-                let condition = condition.kernel_operand();
-                // Each arm's obligations are owed only where it is selected,
-                // as [`evaluate_spec_if_paths_in`] scopes a scalar arm's.
-                let lowered_condition = &condition_path.proposition;
-                let negated_condition = negated_lowered_condition(lowered_condition);
-                let then_paths = evaluate_spec_integer_expression_paths_in(
-                    scope,
-                    then_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let else_paths = evaluate_spec_integer_expression_paths_in(
-                    scope,
-                    else_branch,
-                    &branch_assumptions,
-                    budget,
-                )?;
-                let mut branch_paths = Vec::new();
-                for then_path in then_paths {
-                    let then_obligations = obligations_owed_under(
-                        &then_path.obligations,
-                        lowered_condition,
-                        |guard, owed| Proposition::Implies(Box::new(guard), Box::new(owed)),
-                    );
-                    for else_path in &else_paths {
-                        let else_obligations = obligations_owed_under(
-                            &else_path.obligations,
-                            &negated_condition,
-                            |_, owed| {
-                                Proposition::Or(Box::new(lowered_condition.clone()), Box::new(owed))
-                            },
-                        );
-                        let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                            &then_path.facts,
-                            &then_obligations,
-                            &else_path.facts,
-                            &else_obligations,
-                            &branch_assumptions,
-                        ) else {
-                            continue;
-                        };
-                        let (then_value, else_value) = if expected {
-                            (then_path.value.clone(), else_path.value.clone())
-                        } else {
-                            (else_path.value.clone(), then_path.value.clone())
-                        };
-                        branch_paths.push(SpecIntegerPath {
-                            value: if retain_closed {
-                                IntegerResult::from_kernel(KernelTerm::integer_if_raw([
-                                    condition.clone(),
-                                    then_value.into_kernel(),
-                                    else_value.into_kernel(),
-                                ]))
-                            } else {
-                                IntegerResult::conditional(
-                                    condition.clone(),
-                                    then_value,
-                                    else_value,
-                                )
-                            },
-                            facts,
-                            obligations,
-                        });
-                    }
-                }
-                branch_paths
-            }
-        };
-        for branch_path in branch_paths {
-            if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &condition_path.facts,
-                &condition_path.obligations,
-                &branch_path.facts,
-                &branch_path.obligations,
-                assumptions,
-                &branch_assumptions,
-            ) {
-                paths.push(SpecIntegerPath {
+                paths.push(LoweredTermPath {
                     value: branch_path.value,
                     facts,
                     obligations,
