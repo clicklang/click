@@ -85,6 +85,7 @@ pub(super) fn check_concrete_branch_interface(
                     state,
                     result,
                     concrete_facts.assumptions(),
+                    proof_context.spec_definitions,
                 )?;
                 let is_observed_core = resource_is_direct_observed_core(
                     resource,
@@ -237,6 +238,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     .assumptions()
                     .clone()
                     .allow_symbolic_contract_loads(),
+                proof_context.spec_definitions,
             )
             .map_err(|_| {
                 // The clause was read in this arm's own state above, so what
