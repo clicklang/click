@@ -7368,14 +7368,15 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         Some(8)
     );
     if ty == ProgramType::Int64 {
-        let native = read.clone().into_word();
         let name = BindingName::from(name);
         let descriptor = read.producer(MachineIntegerType::Int64).unwrap();
-        assert!(output.locals.holds_integer(&name, (&native).into()));
+        let recorded =
+            crate::kernel::recorded_integer_of(MachineOperandView::Shared(root)).unwrap();
+        assert!(output.locals.holds_integer(&name, recorded));
         assert_eq!(
             output
                 .locals
-                .names_holding_integer(&native)
+                .names_holding_operand(root)
                 .collect::<Vec<_>>(),
             [&name],
         );

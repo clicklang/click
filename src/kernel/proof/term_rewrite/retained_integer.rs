@@ -755,10 +755,14 @@ mod tests {
                     OldMachineTerm::var(from),
                     OldMachineTerm::var(Variable(991973)),
                 ] {
-                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let mut baseline = TermRewrite::for_bits_checked(&source_root, &replacement);
                     let expected = baseline.integer(&input);
                     let expected_debug = format!("{expected:?}");
-                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
                     let exports = KernelTermExport::machine_export_count();
                     let was_cached = root.has_cached_native_argument();
                     let actual = rewrite.shared_integer_operand(&root);

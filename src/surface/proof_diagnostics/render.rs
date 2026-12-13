@@ -153,13 +153,7 @@ pub(in crate::surface) fn diagnostic_value_variable(value: &ProgramValue) -> Opt
 pub(in crate::surface) fn diagnostic_written_variable(
     word: MachineOperandView<'_>,
 ) -> Option<Variable> {
-    match word {
-        MachineOperandView::Old(OldMachineTerm::RetainedVariable(variable)) => {
-            Some(*variable.variable())
-        }
-        MachineOperandView::Shared(_) => word.variable().copied(),
-        MachineOperandView::Old(_) => None,
-    }
+    word.variable().copied()
 }
 
 /// The binder a parameter's value is, if it is one: a scalar's variable, or
@@ -2515,7 +2509,7 @@ impl Renderer<'_> {
                 {
                     self.integer_observation(&observation);
                 } else {
-                    self.native_integer(i.old_form());
+                    self.integer(&i.clone().into_shared());
                 }
             }
             Term::PointerOffset(o) => self.offset(o.root()),
@@ -3781,9 +3775,10 @@ impl Renderer<'_> {
                 self.push("iterated-resource(");
                 self.push(iterated.owner());
                 self.push(", ");
-                self.bitvector(iterated.lower());
+                let (lower, upper) = iterated.retained_bounds();
+                self.bitvector_operand(lower.operand_view());
                 self.push("..");
-                self.bitvector(iterated.upper());
+                self.bitvector_operand(upper.operand_view());
                 let index = Variable(u64::MAX - 7);
                 self.bound_names.push((index, "k".into()));
                 let guard_range = iterated.guard_range();
@@ -3795,7 +3790,7 @@ impl Renderer<'_> {
                 } else {
                     " != "
                 });
-                self.bitvector(iterated.guard().value());
+                self.bitvector_operand(iterated.guard().value_operand());
                 self.push(", element=");
                 self.resource(&Resource::Memory(
                     iterated.element_range(&OldMachineTerm::var(index)),
@@ -3847,7 +3842,47 @@ impl Renderer<'_> {
         })
         .is_none()
         {
-            self.cvalue(value.old_form());
+            match value.value() {
+                crate::kernel::ExecutionValue::Native(native) => self.cvalue(native),
+                crate::kernel::ExecutionValue::Shared(root) => {
+                    self.cvalue_root(root, value.value());
+                }
+            }
+        }
+    }
+    /// A retained value other than a word or a Boolean, spelled from its
+    /// root: a pointer as its written pointer, a float as its float root.
+    fn cvalue_root(
+        &mut self,
+        root: &crate::kernel::KernelTerm,
+        value: &crate::kernel::ExecutionValue,
+    ) {
+        if let Some(pointer) = value.pointer() {
+            self.cvalue_pointer(pointer);
+            return;
+        }
+        let crate::kernel::KernelType::Program(ty) = root.ty() else {
+            self.kernel_argument(root);
+            return;
+        };
+        if crate::kernel::KernelFloatType::from_program_type(*ty).is_some() {
+            self.float_value(crate::kernel::FloatOperandView::Shared(root));
+        } else if *ty == crate::kernel::ProgramType::Void {
+            self.push("void");
+        } else {
+            self.kernel_argument(root);
+        }
+    }
+    fn cvalue_pointer(&mut self, p: &crate::kernel::Pointer) {
+        if self.trace_facts {
+            self.fmt(format_args!(
+                "ptr<{}>(",
+                crate::kernel::program_type_spelling(p.program_type())
+            ));
+            self.pointer(p);
+            self.push(")");
+        } else {
+            self.pointer(p);
         }
     }
     fn bool_word(&mut self, word: MachineOperandView<'_>) {
@@ -3860,10 +3895,7 @@ impl Renderer<'_> {
         if let Some((format, word)) = value.written_integer_operand() {
             self.push(format.name());
             self.push("(");
-            match word {
-                MachineOperandView::Old(word) => self.bitvector(word),
-                word => self.bitvector_operand(word),
-            }
+            self.bitvector_operand(word);
             self.push(")");
             return;
         }
@@ -3875,18 +3907,7 @@ impl Renderer<'_> {
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             crate::kernel::ProgramValue::Float32(v) => self.float_value(v.float_view()),
             crate::kernel::ProgramValue::Float64(v) => self.float_value(v.float_view()),
-            crate::kernel::ProgramValue::Pointer(p) => {
-                if self.trace_facts {
-                    self.fmt(format_args!(
-                        "ptr<{}>(",
-                        crate::kernel::program_type_spelling(p.program_type())
-                    ));
-                    self.pointer(p);
-                    self.push(")");
-                } else {
-                    self.pointer(p);
-                }
-            }
+            crate::kernel::ProgramValue::Pointer(p) => self.cvalue_pointer(p),
         }
     }
     fn outcome(&mut self, outcome: &ExpressionOutcome<crate::kernel::StoredProgramValue>) {

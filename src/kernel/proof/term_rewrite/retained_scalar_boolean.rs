@@ -223,8 +223,12 @@ mod tests {
                     literal(1),
                     OldMachineTerm::var(Variable(998101)),
                 ] {
-                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
-                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let mut baseline = TermRewrite::for_bits_checked(&source_root, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement);
                     for scoped in [false, true, false, false] {
                         let a = scoped.then(|| {
                             baseline.push_program_substitution_scope(from, Variable(998102))
@@ -333,8 +337,10 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
             let source = OldMachineTerm::var(from);
             for raw_first in [false, true] {
-                let mut baseline = TermRewrite::for_bits_checked(&source, &zero);
-                let mut rewrite = TermRewrite::for_bits_checked(&source, &zero);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let mut baseline = TermRewrite::for_bits_checked(&source_root, &zero);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let mut rewrite = TermRewrite::for_bits_checked(&source_root, &zero);
                 for raw in if raw_first {
                     [true, false, true]
                 } else {

@@ -1508,18 +1508,23 @@ impl EqualityGraph {
                 )));
             }
         }
-        if let Some(spelling) = self.wide_additive_address(pointer)
-            && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
+        let pointer_spelling = self.wide_additive_address(pointer);
+        if let Some(spelling) = pointer_spelling
+            .as_ref()
+            .filter(|spelling| spelling.base == base.base)
+            && let Some(aligned) = self.pointer_at_base_with_spelling(spelling, base, false)
         {
             return Some(aligned);
         }
-        // A byte lane of a symbolic cursor has a constant offset but no
-        // additive producer of its own. Align the cursor's retained producer,
-        // then restore the exact byte displacement. Containment still checks
-        // the resulting native index and its non-wrapping addition.
+        // A byte lane of a symbolic cursor has a constant offset. Prefer the
+        // cursor's retained producer at the supplier base over an incidental
+        // intermediate-base alias of the lane itself, then restore the exact
+        // byte displacement. Containment still checks the resulting native
+        // index and its non-wrapping addition.
         if let Some(bytes) = pointer.offset.as_const().filter(|bytes| *bytes != 0) {
             let cursor = pointer.with_offset(AddressOffset::constant(0));
             if let Some(spelling) = self.wide_additive_address(&cursor)
+                && (pointer_spelling.is_none() || spelling.base == base.base)
                 && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
             {
                 return Some(aligned.with_offset(AddressOffset::add(
@@ -1527,6 +1532,11 @@ impl EqualityGraph {
                     AddressOffset::constant(bytes),
                 )));
             }
+        }
+        if let Some(spelling) = pointer_spelling
+            && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
+        {
+            return Some(aligned);
         }
         self.pointer_at_base(pointer, base)
     }
@@ -4422,6 +4432,47 @@ mod tests {
         assert_eq!(
             graph.pointer_at_base_with_wide_index(&mixed, &bytes),
             Some(wide)
+        );
+    }
+
+    #[test]
+    fn wide_byte_lane_prefers_cursor_producer_at_supplier_base_over_intermediate_alias() {
+        let mut graph = EqualityGraph::default();
+        let bytes = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(index(999_410), 1),
+        );
+        let entry = Address::symbolic(Variable(999_411));
+        let cursor = Address::symbolic(Variable(999_412));
+        let entry_from_bytes = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_413)),
+            1,
+            true,
+            true,
+        );
+        let cursor_from_bytes = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_414)),
+            1,
+            true,
+            true,
+        );
+        let cursor_from_entry = entry.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_415)),
+            1,
+            true,
+            true,
+        );
+        assert!(graph.add_equality(&entry, &entry_from_bytes));
+        assert!(graph.add_equality(&cursor, &cursor_from_bytes));
+        assert!(graph.add_equality(&cursor, &cursor_from_entry));
+        // An incidental read on the byte lane through the intermediate symbolic
+        // base must not shadow the cursor's direct supplier-base coordinate.
+        let lane = cursor.offset_by_bytes(1);
+        let intermediate_lane = cursor_from_entry.offset_by_bytes(1);
+        assert!(graph.add_equality(&lane, &intermediate_lane));
+        assert_eq!(
+            graph.pointer_at_base_with_wide_index(&lane, &bytes),
+            Some(cursor_from_bytes.offset_by_bytes(1))
         );
     }
 

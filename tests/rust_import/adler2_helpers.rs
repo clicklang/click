@@ -1897,7 +1897,7 @@ fn charon_adler2_small_batch_compute_rejects_false_induction_and_final_bounds() 
 fn charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking() {
     for (before, after) in [
         (
-            "have loop(5).iter.as_slice().as_ptr() == remainder by",
+            "have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() by",
             "have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() + 1 by",
         ),
         (

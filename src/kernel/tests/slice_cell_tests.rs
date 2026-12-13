@@ -7,9 +7,10 @@
 //! read-over-write authority relates them to a stored slice.
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 
-fn count(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn count(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
 
 fn wide(pointer: u64, length: u64) -> Pointer {
@@ -17,7 +18,7 @@ fn wide(pointer: u64, length: u64) -> Pointer {
         Address::symbolic(Variable(pointer)),
         ProgramType::UInt8Pointer,
     )
-    .with_element_count(count(length))
+    .with_element_count(old_word(&count(length)))
 }
 
 fn bytes() -> ProgramType {
@@ -121,17 +122,17 @@ fn a_store_into_a_slice_cell_ends_it() {
     for (offset, value) in [
         (
             0,
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 961_022,
             ))),
         ),
         (
             8,
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 961_023,
             ))),
         ),
-        (4, crate::kernel::int32(count(961_024))),
+        (4, int32_value(count(961_024))),
     ] {
         let memory = store(
             store(SymbolicMemory::new(), 0, ProgramValue::Pointer(s.clone())),
@@ -266,13 +267,13 @@ fn a_store_into_a_slice_cell_ends_its_read_over_write() {
     for (offset, value) in [
         (
             0,
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 961_044,
             ))),
         ),
         (
             8,
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(count(
                 961_045,
             ))),
         ),
@@ -328,7 +329,9 @@ fn only_a_whole_slice_read_resolves() {
     let s = wide(961_047, 961_048);
     let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(s));
     let read = loaded_slice(&logical_load(&memory, 0, bytes()));
-    let rebuilt = read.clone().with_replaced_element_count(count(961_049));
+    let rebuilt = read
+        .clone()
+        .with_replaced_element_count(old_word(&count(961_049)));
     assert_eq!(
         crate::kernel::eval::slice_read_over_write_value(&rebuilt),
         None

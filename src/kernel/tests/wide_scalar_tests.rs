@@ -1,6 +1,7 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_node;
+use crate::kernel::test_terms::*;
 
 use num_bigint::BigInt;
 
@@ -128,8 +129,8 @@ fn wide_scalar_symbolic_identity_substitution_and_observation_preserve_type() {
         let native_outcome = outcome.old_form();
         let outcome = &native_outcome;
         assert_eq!(outcome, &ExpressionOutcome::Value(value.clone()));
-        let term = OldMachineTerm::var(variable);
-        let observation = IntegerTerm::from_machine(ty, term).unwrap();
+        let term = int32_var(variable);
+        let observation = IntegerTerm::from_machine(ty, old_word(&term)).unwrap();
         let IntegerTerm::Machine(observed) = observation else {
             unreachable!()
         };
@@ -162,23 +163,27 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
         } else {
             MachineIntegerType::Int128
         };
-        let wrong = other
-            .constant_term(MachineIntegerConstant::from_unsigned(other.format(), 1).unwrap())
-            .unwrap();
+        let wrong = old_root(
+            other,
+            &other
+                .constant_term(MachineIntegerConstant::from_unsigned(other.format(), 1).unwrap())
+                .unwrap(),
+        );
         for term in [
-            OldMachineTerm::constant(1),
-            OldMachineTerm::int64_constant(1),
-            OldMachineTerm::uint64_constant(1),
+            int32_literal(1),
+            int64_literal(1),
+            uint64_literal(1),
             wrong,
-            binary_node!(
-                Int32,
-                Add,
-                OldMachineTerm::var(Variable(148_002)),
-                OldMachineTerm::constant(1),
+            int32_binary(
+                crate::kernel::MachineBinaryOp::Add,
+                int32_var(Variable(148_002)),
+                int32_literal(1),
             ),
         ] {
-            assert!(IntegerTerm::from_machine(ty, term.clone()).is_none());
-            let value = ty.value_from_term(term).expect("written wrong-format word");
+            assert!(IntegerTerm::from_machine(ty, old_word(&term)).is_none());
+            let value = ty
+                .value_from_term(old_word(&term))
+                .expect("written wrong-format word");
             assert_mismatch(ProgramExpression::value(value));
         }
     }
@@ -230,7 +235,7 @@ fn wide_scalar_truthiness_uses_all_bits_and_retains_symbolic_guards() {
     ] {
         assert_eq!(
             evaluated(crate::kernel::program_expression::not(expression)),
-            ExpressionOutcome::Value(int32(expected))
+            ExpressionOutcome::Value(int32_value(expected))
         );
     }
     let state = ExecutionState::new().with_local(
@@ -304,7 +309,7 @@ fn wide_scalar_function_parameters_and_returns_keep_caller_storage() {
             vec![program_parameter("input", ty)],
             program_return(crate::kernel::program_expression::variable("input")),
         );
-        let state = ExecutionState::new().with_local("caller", int32(99));
+        let state = ExecutionState::new().with_local("caller", int32_value(99));
         let expected = evaluated(argument.clone());
         let theorem = prove_symbolic_program_function_execution(
             state.clone(),
@@ -343,26 +348,29 @@ fn wide_cast_widening_preserves_integer_observation_but_narrowing_does_not() {
         MachineIntegerType::Int64,
         MachineIntegerType::UInt64,
     ] {
-        let term = OldMachineTerm::var(Variable(149_003));
-        let wide =
-            OldMachineTerm::machine_integer_cast(source, MachineIntegerType::Int128, term.clone());
+        let term = int32_var(Variable(149_003));
+        let wide = OldMachineTerm::machine_integer_cast(
+            source,
+            MachineIntegerType::Int128,
+            old_word(&term.clone()),
+        );
         // The observation keeps its widening as written; its value is the
         // operand's by rule W.
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int128, wide).unwrap();
-        let original = IntegerTerm::from_machine(source, term).unwrap();
+        let original = IntegerTerm::from_machine(source, old_word(&term)).unwrap();
         assert_ne!(observed, original);
         assert_eq!(observed.value_read(), &original);
     }
-    let term = OldMachineTerm::var(Variable(149_004));
+    let term = int32_var(Variable(149_004));
     let narrowed = OldMachineTerm::machine_integer_cast(
         MachineIntegerType::UInt128,
         MachineIntegerType::Int64,
-        term.clone(),
+        old_word(&term.clone()),
     );
     let observation = IntegerTerm::from_machine(MachineIntegerType::Int64, narrowed).unwrap();
     assert_ne!(
         observation.value_read(),
-        &IntegerTerm::from_machine(MachineIntegerType::UInt128, term).unwrap()
+        &IntegerTerm::from_machine(MachineIntegerType::UInt128, old_word(&term)).unwrap()
     );
     let IntegerTerm::Machine(machine) = observation else {
         unreachable!()
@@ -563,19 +571,19 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
             spelling: MachineCastSpelling::Generic,
             from: MachineIntegerType::Int64,
             to: MachineIntegerType::UInt128,
-            value: Box::new(OldMachineTerm::var(Variable(149_006))),
+            value: Box::new(old_word(&int32_var(Variable(149_006)))),
         },
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: MachineIntegerType::Int128,
             to: MachineIntegerType::Int128,
-            value: Box::new(OldMachineTerm::constant(1)),
+            value: Box::new(old_word(&int32_literal(1))),
         },
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: MachineIntegerType::Int64,
             to: MachineIntegerType::Int128,
-            value: Box::new(OldMachineTerm::uint64_constant(1)),
+            value: Box::new(old_word(&uint64_literal(1))),
         },
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
@@ -585,7 +593,7 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
                 spelling: MachineCastSpelling::Generic,
                 from: MachineIntegerType::Int32,
                 to: MachineIntegerType::Int64,
-                value: Box::new(OldMachineTerm::int64_constant(1)),
+                value: Box::new(old_word(&int64_literal(1))),
             }),
         },
     ] {
@@ -622,15 +630,11 @@ fn wide_cast_canonicalization_keeps_source_load_width_and_memory_dependencies() 
             pointer.clone(),
             crate::kernel::test_terms::int32_literal_value((-1i32) as u32),
         );
-    let load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(intern_memory(memory))),
-        Box::new(pointer),
-        LoadKind::Int32,
-    );
+    let load = int32_read(ProgramPoint::at(&(intern_memory(memory))), pointer);
     let wide = OldMachineTerm::machine_integer_cast(
         MachineIntegerType::Int32,
         MachineIntegerType::Int128,
-        load,
+        old_word(&load),
     );
     assert_eq!(
         crate::kernel::api::canonicalize_atomic_loads(&wide),
@@ -645,17 +649,17 @@ fn wide_cast_canonicalization_keeps_source_load_width_and_memory_dependencies() 
 
 #[test]
 fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
-    let bits = OldMachineTerm::var(Variable(149_100));
+    let bits = int32_var(Variable(149_100));
     let mut none = Vec::new();
     assert_eq!(
         crate::kernel::eval::coerce_program_value_to_type(
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone())),
             ProgramType::Int64,
             &mut none,
             &PureFactContext::new(),
         ),
         Some(ProgramValue::Int64(
-            crate::kernel::RetainedInt64::from_test_word(bits.clone())
+            crate::kernel::RetainedInt64::from_test_root(bits.clone())
         ))
     );
     assert!(none.is_empty());
@@ -671,15 +675,12 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
             )
         };
     let bound = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            bits.clone(),
-            OldMachineTerm::uint64_constant(i64::MAX as u64),
-        ),
+        conditions::uint64_less_equal(bits.clone(), uint64_literal(i64::MAX as u64)),
         true,
     );
     let mut obligations = Vec::new();
     let result = coerce_program_value_to_type(
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone())),
         ProgramType::Int64,
         &mut obligations,
         &PureFactContext::new(),
@@ -687,7 +688,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     .unwrap();
     assert_eq!(
         result,
-        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits.clone()))
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_root(bits.clone()))
     );
     assert_eq!(obligations.len(), 1);
     assert_eq!(obligations[0].proposition(), &bound);
@@ -699,7 +700,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     let mut remaining = Vec::new();
     assert_eq!(
         coerce_program_value_to_type(
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone())),
             ProgramType::Int64,
             &mut remaining,
             &assumptions
@@ -708,15 +709,12 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     assert!(remaining.is_empty());
     let weaker = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            bits.clone(),
-            OldMachineTerm::uint64_constant((i64::MAX as u64) + 1),
-        ),
+        conditions::uint64_less_equal(bits.clone(), uint64_literal((i64::MAX as u64) + 1)),
         true,
     );
     let mut remaining = Vec::new();
     coerce_program_value_to_type(
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits)),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits)),
         ProgramType::Int64,
         &mut remaining,
         &PureFactContext::new().assume_proposition(weaker),
@@ -763,14 +761,14 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
     for signed in [false, true] {
         let pointer = Address::new("wide-cached-read".into(), AddressOffset::constant(0));
         let bits = if signed {
-            OldMachineTerm::int64_constant(0x1_0000_0001)
+            int64_literal(0x1_0000_0001)
         } else {
-            OldMachineTerm::uint64_constant(0x1_0000_0001)
+            uint64_literal(0x1_0000_0001)
         };
         let value = if signed {
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits.clone()))
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_root(bits.clone()))
         } else {
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_root(bits.clone()))
         };
         let memory = intern_memory(
             SymbolicMemory::new()
@@ -782,11 +780,11 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
         };
         assert_eq!(
             crate::kernel::api::canonicalize_atomic_loads(&load(LoadKind::Bits64)),
-            bits
+            old_word(&bits)
         );
         assert_ne!(
             crate::kernel::api::canonicalize_atomic_loads(&load(LoadKind::Int32)),
-            bits
+            old_word(&bits)
         );
         let overwritten = intern_memory(
             memory
