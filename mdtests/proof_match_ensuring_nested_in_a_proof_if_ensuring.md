@@ -5,15 +5,10 @@ cell around the first C statement, then steps the store and folds the slot
 again. The arms fold the slot with differently spelled models, so the `if`
 rejoins through its own `ensuring`.
 
-The outer join re-walks each arm's recorded steps, and an arm's steps now
-include the inner join. Two things about that are easy to get wrong:
-
-- the steps after the inner join were proved under facts later than the ones
-  the inner join left, so the walk keeps the arm's own final facts across it
-  instead of falling back to the inner join's;
-- the inner join's memory summary is a checked fact the outer join takes as
-  it stands. A join's memory forgets values no arm wrote, so the summary
-  cannot be derived a second time from the two memories it relates.
+Each arm continues from the memory summary established by its inner join.
+The outer join uses the facts and memory that the arm reached after the
+store and fold. Those facts include what the arm proved after the inner
+join.
 
 ```c filename=proof_match_ensuring_nested_in_a_proof_if_ensuring.c
 struct cell { int32 value; };

@@ -87,15 +87,9 @@ impl LoopControlExit {
 #[derive(Clone)]
 pub(crate) enum CheckedExecutionEvent {
     Statement(Theorem),
-    /// Source navigation issued by entering a checked loop phase. It changes
-    /// neither the symbolic state nor the path's facts.
-    LoopEntry {
-        source_after: Arc<ProgramStatement>,
-        repeat: Arc<ProgramStatement>,
-        exit: Option<Arc<ProgramStatement>>,
-        continuing: Arc<ProgramStatement>,
-        continue_keeps_loop: bool,
-    },
+    /// Mark the split in trace ancestry. The loop destinations stay on
+    /// the live frontier and do not need to be reconstructed at a join.
+    LoopEntry,
     /// One opaque call occurrence introduced by the preceding checked
     /// statement. Its registered states are exact recomputed views of that
     /// occurrence, not a structural claim that matching calls are equal.
@@ -2692,14 +2686,6 @@ impl CheckedViewRelease {
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
     }
-
-    fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
-        (state
-            .memory()
-            .same_storage_roots(self.before_state.memory())
-            && state.shares_non_memory_storage_with(&self.before_state))
-        .then_some(&self.after_state)
-    }
 }
 
 /// One iterated guarded-ownership step, retained with the exact state it
@@ -3942,20 +3928,13 @@ impl CheckedProofCaseArm {
 /// concern: every path's coverage of every partition is checked once, over
 /// the finished traces.
 ///
-/// Only [`Self::check`] and [`Self::check_interface`] build one. A join
-/// keeps each arm's events and the facts they were proved under, so trace
-/// certification re-walks every arm from the split and compares where it
-/// lands.
+/// Arm events retain the proof for publication. The execution core already
+/// holds the position and state established by each arm.
 #[derive(Clone)]
 pub(crate) struct CheckedProofCaseJoin {
     partition: Option<Arc<CheckedProofCasePartition>>,
     arms: Vec<CheckedProofCaseJoinArm>,
     start_state: ExecutionState,
-    /// The source the arms were walked over from the split, and the source
-    /// they all leave: a later walk reaching the join over the same source
-    /// takes this result instead of walking the arms again.
-    start_source: Option<ProgramStatement>,
-    end_source: Option<ProgramStatement>,
     joined_state: ExecutionState,
     /// The facts the proof holds after the join: the partition's root facts,
     /// and what every arm established or the interface admits.
@@ -3981,20 +3960,8 @@ struct CheckedProofCaseJoinArm {
     /// The cases of the partition this arm stands for.
     cases: Vec<usize>,
     facts: PureFactStore,
-    events: Vec<CheckedExecutionEvent>,
-}
-
-impl CheckedProofCaseJoinArm {
-    /// The events to re-walk against the arm's final facts. An arm that
-    /// entered one case begins with that entry, which only swaps the facts
-    /// and is validated on its own; an arm that is itself a join is walked
-    /// whole.
-    fn walked_events(&self) -> &[CheckedExecutionEvent] {
-        match self.events.first() {
-            Some(CheckedExecutionEvent::ProofCase(_)) => &self.events[1..],
-            _ => &self.events,
-        }
-    }
+    // An enclosing join shares this history when it retains a nested join.
+    events: Arc<[CheckedExecutionEvent]>,
 }
 
 /// How one arm of a join begins: the partition it belongs to, the cases it
@@ -4003,7 +3970,7 @@ fn case_join_arm_entry(
     events: &[CheckedExecutionEvent],
 ) -> Option<(&Arc<CheckedProofCasePartition>, Vec<usize>, &PureFactStore)> {
     match events.first()? {
-        CheckedExecutionEvent::ProofCase(entered) if entered.is_valid() => {
+        CheckedExecutionEvent::ProofCase(entered) => {
             Some((&entered.partition, vec![entered.arm_index], &entered.facts))
         }
         CheckedExecutionEvent::ProofCaseJoin(inner) => Some((
@@ -4015,26 +3982,40 @@ fn case_join_arm_entry(
     }
 }
 
-/// The arms of one partition, walked from the split to one program point.
-struct WalkedCaseArms {
+/// The continuation of a live execution, independent of how its state
+/// will be merged. A loop update can still be pending after a continue.
+#[derive(PartialEq)]
+struct JoinPosition<'a> {
+    source: Option<Arc<ProgramStatement>>,
+    try_stack: &'a [EvidenceTryFrame],
+    control: LoopControlExit,
+}
+
+impl JoinPosition<'_> {
+    fn install(self, core: &mut ExecutionProofCore, state: ExecutionState) {
+        core.evidence_state = Some(state);
+        core.evidence_source = self.source;
+        core.evidence_try_stack = self.try_stack.to_vec();
+        core.frontier.loop_control = self.control;
+        core.evidence_completed = false;
+    }
+}
+
+/// The arms of one partition, rejoining at one program point.
+struct PartitionArms {
     partition: Arc<CheckedProofCasePartition>,
     arms: Vec<CheckedProofCaseJoinArm>,
     start_state: ExecutionState,
-    start_source: Option<ProgramStatement>,
-    end_source: Option<ProgramStatement>,
 }
 
 impl CheckedProofCaseJoin {
-    /// Checks that `arms` are arms of one partition over disjoint cases,
-    /// each continuing `parent`'s one trace to the same program point, and
-    /// with `same_state` to the same state.
-    fn walk_arms(
+    /// Retain the disjoint cases of a single partition and their proofs.
+    fn partition_arms(
         parent: &ExecutionProofCore,
         arms: &[(&ExecutionProofCore, &PureFactStore)],
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
-        same_state: bool,
-    ) -> Result<WalkedCaseArms, &'static str> {
+    ) -> Result<PartitionArms, &'static str> {
         if arms.len() < 2 {
             return Err("a case join needs at least two arms");
         }
@@ -4045,11 +4026,9 @@ impl CheckedProofCaseJoin {
             .running_state(function, arguments)
             .map_err(|_| "the case-join parent has no running state")?
             .into_owned();
-        let source = parent.current_source(function).cloned();
         let mut partition: Option<Arc<CheckedProofCasePartition>> = None;
         let mut covered = std::collections::BTreeSet::new();
         let mut checked: Vec<CheckedProofCaseJoinArm> = Vec::with_capacity(arms.len());
-        let mut joined: Option<(&ExecutionProofCore, Option<ProgramStatement>)> = None;
         for (arm, facts) in arms {
             let [trace] = arm.execution_evidence.as_slice() else {
                 return Err("a case-join arm does not have one execution trace");
@@ -4077,54 +4056,16 @@ impl CheckedProofCaseJoin {
             if facts.introduced_since(entry_facts).is_none() {
                 return Err("a case-join arm's facts do not extend the facts it entered with");
             }
-            if arm.evidence_completed {
-                return Err("a case-join arm has already completed its trace");
-            }
-            let walked = CheckedProofCaseJoinArm {
+            checked.push(CheckedProofCaseJoinArm {
                 cases,
                 facts: (*facts).clone(),
-                events,
-            };
-            let progress =
-                check_evidence_events(walked.walked_events(), start_state.clone(), source.clone())
-                    .ok_or("a case-join arm trace does not follow its C source from the split")?;
-            if progress.completed.is_some() {
-                return Err("a case-join arm has already completed its trace");
-            }
-            if same_state
-                && !progress
-                    .state
-                    .eq_with_memories_from(arm.reached_state(), start_state.memory())
-            {
-                return Err("a case-join arm trace does not reach its recorded state");
-            }
-            match &joined {
-                None => joined = Some((arm, progress.remaining)),
-                Some((first, remaining)) => {
-                    if progress.remaining != *remaining {
-                        return Err("the case-join arms end at different program points");
-                    }
-                    if same_state
-                        && !arm
-                            .reached_state()
-                            .eq_with_memories_from(first.reached_state(), start_state.memory())
-                    {
-                        return Err("the case-join arms end in different states");
-                    }
-                    if arm.evidence_try_stack != first.evidence_try_stack {
-                        return Err("the case-join arms end in different `try` regions");
-                    }
-                }
-            }
-            checked.push(walked);
+                events: events.into(),
+            });
         }
-        let (_, end_source) = joined.expect("a join of two arms walked them");
-        Ok(WalkedCaseArms {
-            partition: partition.expect("a join of two arms found their partition"),
+        Ok(PartitionArms {
+            partition: partition.expect("at least two arms entered a partition"),
             arms: checked,
             start_state,
-            start_source: source,
-            end_source,
         })
     }
 
@@ -4138,14 +4079,17 @@ impl CheckedProofCaseJoin {
         arguments: &[ProgramExpression],
         successor_facts: &PureFactStore,
     ) -> Result<Self, &'static str> {
-        let WalkedCaseArms {
+        let PartitionArms {
             partition,
             arms: checked,
             start_state,
-            start_source,
-            end_source,
-            ..
-        } = Self::walk_arms(parent, arms, function, arguments, true)?;
+        } = Self::partition_arms(parent, arms, function, arguments)?;
+        if arms[1..].iter().any(|(arm, _)| {
+            !arm.reached_state()
+                .eq_with_memories_from(arms[0].0.reached_state(), start_state.memory())
+        }) {
+            return Err("the case-join arms end in different states");
+        }
         // A fact every arm established holds whichever of their cases does.
         // The case facts themselves differ between arms, so none survives.
         let introduced = successor_facts
@@ -4167,8 +4111,6 @@ impl CheckedProofCaseJoin {
             partition: Some(partition),
             arms: checked,
             start_state,
-            start_source,
-            end_source,
             joined_state,
             joined_facts: successor_facts.clone(),
             interface: None,
@@ -4195,9 +4137,7 @@ impl CheckedProofCaseJoin {
         successor_facts: &PureFactStore,
         old_reference: Option<&ExecutionState>,
     ) -> Result<Self, &'static str> {
-        let (partition, checked, start_state, start_source, end_source) = if let Some(call) =
-            call_split
-        {
+        let (partition, checked, start_state) = if let Some(call) = call_split {
             let [parent_trace] = parent.execution_evidence.as_slice() else {
                 return Err("the call join has no single parent trace");
             };
@@ -4205,18 +4145,12 @@ impl CheckedProofCaseJoin {
                 .running_state(function, arguments)
                 .map_err(|_| "the call join has no running parent state")?
                 .into_owned();
-            let start_source = parent.current_source(function).cloned();
-            let (end_source, end_try_stack) = arms[0].0.call_join_cursor(function);
-            let (other_end, other_try_stack) = arms[1].0.call_join_cursor(function);
-            if end_source != other_end || end_try_stack != other_try_stack {
-                return Err("the call outcomes end at different program points");
-            }
             let checked = [0, 1].map(|index| {
                 let (arm, facts) = arms[index];
                 let [trace] = arm.execution_evidence.as_slice() else {
                     return Err("a call outcome has no single trace");
                 };
-                if arm.evidence_completed || facts.introduced_since(root_facts).is_none() {
+                if facts.introduced_since(root_facts).is_none() {
                     return Err("a call outcome no longer continues the checked call");
                 }
                 let events = trace
@@ -4225,7 +4159,7 @@ impl CheckedProofCaseJoin {
                 Ok(CheckedProofCaseJoinArm {
                     cases: vec![index],
                     facts: facts.clone(),
-                    events,
+                    events: events.into(),
                 })
             });
             let [returned, threw] = checked;
@@ -4248,21 +4182,13 @@ impl CheckedProofCaseJoin {
             ) {
                 return Err("the call outcomes do not cover the checked call");
             }
-            (
-                None,
-                Vec::from(checked),
-                start_state,
-                start_source,
-                end_source,
-            )
+            (None, Vec::from(checked), start_state)
         } else {
-            let WalkedCaseArms {
+            let PartitionArms {
                 partition,
                 arms: checked,
                 start_state,
-                start_source,
-                end_source,
-            } = Self::walk_arms(parent, &arms, function, arguments, false)?;
+            } = Self::partition_arms(parent, &arms, function, arguments)?;
             let exact_root = partition
                 .root_facts
                 .introduced_since(root_facts)
@@ -4273,13 +4199,7 @@ impl CheckedProofCaseJoin {
             if !exact_root {
                 return Err("the interface join does not start from its partition's root facts");
             }
-            (
-                Some(partition),
-                checked,
-                start_state,
-                start_source,
-                end_source,
-            )
+            (Some(partition), checked, start_state)
         };
         let arm_cores = [arms[0].0, arms[1].0];
         let arm_facts = [arms[0].1, arms[1].1];
@@ -4335,8 +4255,6 @@ impl CheckedProofCaseJoin {
             partition,
             arms: checked,
             start_state,
-            start_source,
-            end_source,
             joined_state: joined_state.clone(),
             joined_facts: successor_facts.clone(),
             interface: Some(CheckedProofCaseJoinInterface {
@@ -4410,72 +4328,9 @@ impl CheckedProofCaseJoin {
             .collect()
     }
 
-    /// Whether any arm did more than reason: it advanced the C program or
-    /// changed the state. When no arm did, the joined state is the split
-    /// state and the frontier is where the split found it.
-    #[cfg(test)]
-    pub(crate) fn arms_changed_execution(&self) -> bool {
-        self.arms.iter().any(|arm| {
-            arm.events.iter().any(|event| match event {
-                CheckedExecutionEvent::ProofCase(_)
-                | CheckedExecutionEvent::Context(_)
-                | CheckedExecutionEvent::CompletedContext(_) => false,
-                CheckedExecutionEvent::ProofCaseJoin(inner) => inner.arms_changed_execution(),
-                _ => true,
-            })
-        }) || !self
-            .joined_state
-            .eq_with_memories_from(&self.start_state, self.start_state.memory())
-    }
-
     /// The events of every arm.
     pub(crate) fn live_arm_events(&self) -> impl Iterator<Item = &[CheckedExecutionEvent]> {
-        self.arms.iter().map(|arm| arm.events.as_slice())
-    }
-
-    /// The source the arms leave when a walk reaches the join at `state`
-    /// over `source`: the recorded result when that is the source they were
-    /// checked over, and otherwise their walk over it, which fails if any
-    /// arm misses that one program point or, without an interface, the
-    /// joined state.
-    fn advance_checked(
-        &self,
-        state: &ExecutionState,
-        source: &Option<ProgramStatement>,
-    ) -> Option<Option<ProgramStatement>> {
-        if state != &self.start_state {
-            return None;
-        }
-        // The check that built this join walked every arm from this state
-        // over this source; walking them again would only repeat it.
-        if source == &self.start_source {
-            return Some(self.end_source.clone());
-        }
-        // A walk over a different source, such as one that continues past
-        // the program point the arms reached, walks the arms over it.
-        let mut remaining: Option<Option<ProgramStatement>> = None;
-        for arm in &self.arms {
-            let (entered, cases, _) = case_join_arm_entry(&arm.events)?;
-            if !Arc::ptr_eq(entered, self.partition.as_ref()?) || cases != arm.cases {
-                return None;
-            }
-            let progress =
-                check_evidence_events(arm.walked_events(), state.clone(), source.clone())?;
-            if progress.completed.is_some()
-                || (self.interface.is_none()
-                    && !progress
-                        .state
-                        .eq_with_memories_from(&self.joined_state, state.memory()))
-            {
-                return None;
-            }
-            match &remaining {
-                None => remaining = Some(progress.remaining),
-                Some(first) if *first == progress.remaining => {}
-                Some(_) => return None,
-            }
-        }
-        remaining
+        self.arms.iter().map(|arm| arm.events.as_ref())
     }
 }
 
@@ -4885,7 +4740,8 @@ pub(crate) struct CheckedExecutionBranch {
 #[derive(Clone)]
 struct CheckedExecutionBranchArm {
     facts: PureFactStore,
-    events: Vec<CheckedExecutionEvent>,
+    // An enclosing join shares this history when it retains a nested join.
+    events: Arc<[CheckedExecutionEvent]>,
 }
 
 fn branch_split_starts_at_parent(
@@ -5074,8 +4930,6 @@ impl CheckedExecutionBranch {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
-        // The walk above is each arm's memory history, so the effects are
-        // read off it and not chained by comparing memories.
         let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok(Self {
             split,
@@ -5099,17 +4953,6 @@ impl CheckedExecutionBranch {
     /// invented identities of its own.
     pub(crate) fn interface_next_kernel_variable(&self) -> Option<u64> {
         self.interface_next_kernel_variable
-    }
-
-    pub(crate) fn matches_source(
-        &self,
-        state: &ExecutionState,
-        branch_statement: &ProgramStatement,
-        continuation: &Option<ProgramStatement>,
-    ) -> bool {
-        &self.split.state == state
-            && &self.split.branch_statement == branch_statement
-            && statement_sequence_is_prefix(&self.split.continuation, continuation)
     }
 
     pub(crate) fn joined_state(&self) -> &ExecutionState {
@@ -6478,7 +6321,7 @@ fn collect_applied_tactics<'e>(
             }
             CheckedExecutionEvent::Branch(branch) => {
                 for arm in &branch.arms {
-                    collect_applied_tactics(&arm.events, tactics);
+                    collect_applied_tactics(arm.events.as_ref(), tactics);
                 }
             }
             CheckedExecutionEvent::ProofCaseJoin(join) => {
@@ -6514,7 +6357,7 @@ fn collect_checked_callees<'e>(
             }
             CheckedExecutionEvent::Branch(branch) => {
                 for arm in &branch.arms {
-                    collect_checked_callees(&arm.events, seen, callees);
+                    collect_checked_callees(arm.events.as_ref(), seen, callees);
                 }
             }
             CheckedExecutionEvent::ProofCaseJoin(join) => {
@@ -6538,7 +6381,7 @@ fn collect_retained_call_events<'e>(
             CheckedExecutionEvent::Call(call) => call_events.insert(call),
             CheckedExecutionEvent::Branch(branch) => {
                 for arm in &branch.arms {
-                    collect_retained_call_events(&arm.events, call_events);
+                    collect_retained_call_events(arm.events.as_ref(), call_events);
                 }
             }
             CheckedExecutionEvent::ProofCaseJoin(join) => {
@@ -6546,7 +6389,7 @@ fn collect_retained_call_events<'e>(
                     collect_retained_call_events(events, call_events);
                 }
             }
-            CheckedExecutionEvent::LoopEntry { .. }
+            CheckedExecutionEvent::LoopEntry
             | CheckedExecutionEvent::Statement(_)
             | CheckedExecutionEvent::Condition(_)
             | CheckedExecutionEvent::Context(_)
@@ -6649,27 +6492,7 @@ pub(super) fn checked_interface_wide_read_equality(
         .any(|(read, expected)| matches_aliased_value(read, expected).unwrap_or(false))
 }
 
-fn split_checked_evidence_statement(
-    statement: ProgramStatement,
-) -> (ProgramStatement, Option<ProgramStatement>) {
-    match statement {
-        ProgramStatement::Seq(statements) => {
-            let (head, first_tail) =
-                split_checked_evidence_statement((**statements.first()).clone());
-            let tail = match first_tail {
-                Some(first_tail) => {
-                    ProgramStatement::Seq(statements.with_statement(0, Arc::new(first_tail)))
-                }
-                None => Arc::unwrap_or_clone(statements.rest()),
-            };
-            (head, Some(tail))
-        }
-        statement => (statement, None),
-    }
-}
-
-/// `split_checked_evidence_statement` without taking the source: the head
-/// is borrowed and the tail shares every statement after it.
+/// Borrow the head and share every statement in the tail.
 fn split_shared_source(
     source: &ProgramStatement,
 ) -> (
@@ -6757,16 +6580,6 @@ fn checked_switch_case(
     }
 }
 
-fn prepend_checked_evidence_statement(
-    statement: ProgramStatement,
-    tail: Option<ProgramStatement>,
-) -> ProgramStatement {
-    match tail {
-        Some(tail) => ProgramStatement::seq(Arc::new(statement), Arc::new(tail)),
-        None => statement,
-    }
-}
-
 /// Whether two statements are the same C source. A proof binds loop
 /// clauses into the `while` statements at its frontier, so the theorem it
 /// records names the annotated statement while the proof object holds the
@@ -6833,7 +6646,7 @@ fn statements_have_same_source(left: &ProgramStatement, right: &ProgramStatement
     }
 }
 
-/// `statement_sequence_is_prefix` up to loop annotations.
+/// Compare a bounded continuation with the full tail up to loop annotations.
 fn statement_sequence_has_same_source_prefix(
     expected_prefix: &Option<ProgramStatement>,
     actual: Option<&ProgramStatement>,
@@ -6866,490 +6679,6 @@ fn statement_sequence_has_same_source_prefix(
             .all(|(expected, actual)| statements_have_same_source(expected, actual))
 }
 
-fn statement_sequence_is_prefix(
-    expected_prefix: &Option<ProgramStatement>,
-    actual: &Option<ProgramStatement>,
-) -> bool {
-    fn flatten<'a>(statement: &'a ProgramStatement, output: &mut Vec<&'a ProgramStatement>) {
-        match statement {
-            ProgramStatement::Seq(statements) => {
-                for statement in statements.iter() {
-                    flatten(statement, output);
-                }
-            }
-            statement => output.push(statement),
-        }
-    }
-
-    let Some(expected_prefix) = expected_prefix else {
-        return true;
-    };
-    let Some(actual) = actual else {
-        return false;
-    };
-    let mut expected_statements = Vec::new();
-    let mut actual_statements = Vec::new();
-    flatten(expected_prefix, &mut expected_statements);
-    flatten(actual, &mut actual_statements);
-    actual_statements.starts_with(&expected_statements)
-}
-
-/// Whether a statement theorem's statement is the C source statement it is
-/// checked against.
-///
-/// A summarized loop's theorem names the loop with the proof's own clauses
-/// attached: the `loop { ... }` tactic re-annotates the C loop at the frontier
-/// before its rule is certified. A `branch` arm is checked against the C source
-/// captured when the branch split, which still carries that loop bare. The two
-/// are the same C program — same condition, same body, same `do`-ness — and the
-/// annotated theorem is the stronger claim, since every attached clause was
-/// discharged to obtain it. So a bare source loop accepts its annotated proof.
-///
-/// A source loop that already carries clauses of its own must match exactly, so
-/// this can never drop an obligation the source asked for.
-fn checked_source_statement_matches(proved: &ProgramStatement, source: &ProgramStatement) -> bool {
-    if proved == source {
-        return true;
-    }
-    let (
-        ProgramStatement::Loop {
-            test: proved_loop_test,
-            update: proved_update,
-            body: proved_body,
-            ..
-        },
-        ProgramStatement::Loop {
-            test: source_loop_test,
-            update: source_update,
-            invariant,
-            invariant_checks,
-            effect_checks,
-            resource_specs,
-            ranking_measures,
-            structural_measure,
-            body: source_body,
-            ..
-        },
-    ) = (proved, source)
-    else {
-        return false;
-    };
-    invariant.is_empty()
-        && invariant_checks.is_empty()
-        && effect_checks.is_empty()
-        && resource_specs.is_empty()
-        && ranking_measures.is_empty()
-        && structural_measure.is_none()
-        && proved_loop_test == source_loop_test
-        && proved_update == source_update
-        && proved_body == source_body
-}
-
-fn checked_statement_event(
-    theorem: &Theorem,
-    state: &ExecutionState,
-    statement: &ProgramStatement,
-) -> Option<StatementOutcome> {
-    let (proved_state, proved_statement, outcome) = match checked_evidence_conclusion(theorem) {
-        Proposition::ProgramStatementVerifies {
-            state,
-            statement,
-            outcome,
-        } => (state, statement, outcome),
-        _ => return None,
-    };
-    (**proved_state == *state && checked_source_statement_matches(proved_statement, statement))
-        .then(|| outcome.clone())
-}
-
-fn checked_condition_event(
-    theorem: &Theorem,
-    state: &ExecutionState,
-    statement: ProgramStatement,
-    tail: Option<ProgramStatement>,
-) -> Option<Option<ProgramStatement>> {
-    let (proved_state, proved_condition, value) = match checked_evidence_conclusion(theorem) {
-        Proposition::ProgramConditionEvaluates {
-            state,
-            condition,
-            outcome: ConditionOutcome::Value(value),
-        } => (state, condition, *value),
-        _ => return None,
-    };
-    if **proved_state != *state {
-        return None;
-    }
-    let selected = match statement {
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } if &condition == proved_condition => {
-            if value {
-                *then_branch
-            } else {
-                *else_branch
-            }
-        }
-        _ => return None,
-    };
-    Some(if matches!(selected, ProgramStatement::Skip) {
-        tail
-    } else {
-        Some(prepend_checked_evidence_statement(selected, tail))
-    })
-}
-
-struct CheckedEvidenceProgress {
-    state: ExecutionState,
-    remaining: Option<ProgramStatement>,
-    completed: Option<StatementOutcome>,
-}
-
-/// Follows a retained event tree, which the recorder checked event by event,
-/// through an exact source tree: each event's recorded result gives the next
-/// state, and nothing it was checked against is checked again. This does not
-/// evaluate a C operation.
-fn check_evidence_events(
-    events: &[CheckedExecutionEvent],
-    mut state: ExecutionState,
-    mut remaining: Option<ProgramStatement>,
-) -> Option<CheckedEvidenceProgress> {
-    enum EvidenceControlFrame {
-        Switch(Option<ProgramStatement>),
-        Loop {
-            repeat: ProgramStatement,
-            exit: Option<ProgramStatement>,
-            continuing: ProgramStatement,
-            continue_keeps_loop: bool,
-        },
-    }
-    let mut completed = None;
-    let mut control_frames: Vec<EvidenceControlFrame> = Vec::new();
-    for event in events {
-        // A completed path's context follows its completion and changes
-        // nothing the walk follows.
-        if matches!(event, CheckedExecutionEvent::CompletedContext(_)) {
-            continue;
-        }
-        if let Some(
-            StatementOutcome::LoopTestFalse(state)
-            | StatementOutcome::Break(state)
-            | StatementOutcome::Continue(state)
-            | StatementOutcome::Jump { state, .. },
-        ) = &mut completed
-            && let CheckedExecutionEvent::ResourceRewrite(rewrite) = event
-        {
-            if **state != rewrite.before_state {
-                return None;
-            }
-            **state = rewrite.after_state.clone();
-            continue;
-        }
-        if let Some(StatementOutcome::Return {
-            state: returned, ..
-        }) = &mut completed
-            && let CheckedExecutionEvent::ResourceRewrite(rewrite) = event
-        {
-            **returned = rewrite.after_state.clone();
-            continue;
-        }
-        if let Some(StatementOutcome::Return {
-            state: returned, ..
-        }) = &mut completed
-            && let CheckedExecutionEvent::PopulationAuthorityRewrite(rewrite) = event
-        {
-            **returned = rewrite.after_state.clone();
-            continue;
-        }
-        if let CheckedExecutionEvent::AutomaticLifetimeEnd(end) = event {
-            if let Some(outcome) = &mut completed {
-                let returned = match outcome {
-                    StatementOutcome::Normal(state)
-                    | StatementOutcome::LoopTestFalse(state)
-                    | StatementOutcome::Break(state)
-                    | StatementOutcome::Continue(state)
-                    | StatementOutcome::Return { state, .. }
-                    | StatementOutcome::Throw { state, .. } => state,
-                    _ => return None,
-                };
-                **returned = end.after_state.clone();
-            } else {
-                state = end.after_state.clone();
-            }
-            continue;
-        }
-        if completed.is_some() {
-            return None;
-        }
-        match event {
-            CheckedExecutionEvent::LoopEntry {
-                source_after,
-                repeat,
-                exit,
-                continuing,
-                continue_keeps_loop,
-            } => {
-                if let Some(EvidenceControlFrame::Loop {
-                    repeat: prev_repeat,
-                    ..
-                }) = control_frames.last()
-                    && remaining.as_ref() == Some(prev_repeat)
-                {
-                    control_frames.pop();
-                }
-                control_frames.push(EvidenceControlFrame::Loop {
-                    repeat: repeat.as_ref().clone(),
-                    exit: exit.as_deref().cloned(),
-                    continuing: continuing.as_ref().clone(),
-                    continue_keeps_loop: *continue_keeps_loop,
-                });
-                remaining = Some(source_after.as_ref().clone());
-                continue;
-            }
-            CheckedExecutionEvent::ReturnProposition(_) => return None,
-            CheckedExecutionEvent::ProofCase(_) => continue,
-            CheckedExecutionEvent::RefutedFrontier(refutation) => {
-                if refutation.state() != &state {
-                    return None;
-                }
-                remaining = None;
-                completed = Some(StatementOutcome::VerificationDiverges);
-                continue;
-            }
-            CheckedExecutionEvent::ProofCaseJoin(join) => {
-                remaining = join.advance_checked(&state, &remaining)?;
-                state = join.joined_state().clone();
-                continue;
-            }
-            CheckedExecutionEvent::ResourceObservation(observation) => {
-                state = observation.after_state.clone();
-                continue;
-            }
-            CheckedExecutionEvent::ResourceRewrite(rewrite) => {
-                state = rewrite.after_state.clone();
-                continue;
-            }
-            CheckedExecutionEvent::ViewRelease(release) => {
-                state = release.advance_checked(&state)?.clone();
-                continue;
-            }
-            CheckedExecutionEvent::PopulationAuthorityRewrite(rewrite) => {
-                state = rewrite.after_state.clone();
-                continue;
-            }
-            CheckedExecutionEvent::PopulationMemberRewrite(rewrite) => {
-                state = rewrite.after_state.clone();
-                continue;
-            }
-            // A checked iterated step does not advance an existing trace: the
-            // authority ledger records its events, so the trace is checked
-            // again from the start.
-            CheckedExecutionEvent::IteratedStep(_) => return None,
-            CheckedExecutionEvent::TacticApplication(application) => {
-                state = application.after_state.clone();
-                continue;
-            }
-            CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::Call(_) => continue,
-            CheckedExecutionEvent::AutomaticLifetimeEnd(_) => {
-                unreachable!("handled before source advance")
-            }
-            CheckedExecutionEvent::Statement(_)
-            | CheckedExecutionEvent::Condition(_)
-            | CheckedExecutionEvent::Branch(_) => {}
-        }
-        // A `Skip` theorem consumes a `Skip` at the head of the source when
-        // there is one and otherwise nothing, exactly as when it was
-        // recorded: the empty arm a condition selected is not kept in the
-        // source, but a proof may still step it.
-        if let CheckedExecutionEvent::Statement(theorem) = event
-            && matches!(
-                checked_evidence_conclusion(theorem),
-                Proposition::ProgramStatementVerifies { statement, .. }
-                    if matches!(**statement, ProgramStatement::Skip)
-            )
-            && !remaining.as_ref().is_some_and(|source| {
-                matches!(*split_shared_source(source).0, ProgramStatement::Skip)
-            })
-        {
-            let StatementOutcome::Normal(next_state) =
-                checked_statement_event(theorem, &state, &ProgramStatement::Skip)?
-            else {
-                return None;
-            };
-            state = *next_state;
-            continue;
-        }
-        while remaining.is_none()
-            && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
-        {
-            if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
-                remaining = tail;
-            }
-        }
-        let source = remaining.take()?;
-        let (next_statement, tail) = split_checked_evidence_statement(source);
-        match event {
-            CheckedExecutionEvent::Statement(theorem) => {
-                if matches!(next_statement, ProgramStatement::Switch { .. })
-                    && let Proposition::ProgramStatementVerifies {
-                        statement,
-                        state: entry,
-                        outcome,
-                    } = checked_evidence_conclusion(theorem)
-                    && let Some(case) = checked_switch_case(statement, &next_statement, outcome)
-                {
-                    if **entry != state {
-                        return None;
-                    }
-                    match (case, outcome) {
-                        (Some(case), StatementOutcome::Jump { state: reached, .. }) => {
-                            control_frames.push(EvidenceControlFrame::Switch(tail));
-                            remaining = switch_case_suffix(&next_statement, case, None)
-                                .map(Arc::unwrap_or_clone);
-                            state = *reached.clone();
-                        }
-                        (None, StatementOutcome::Normal(reached)) => {
-                            remaining = tail;
-                            state = *reached.clone();
-                        }
-                        _ => return None,
-                    }
-                    continue;
-                }
-                match checked_statement_event(theorem, &state, &next_statement)? {
-                    StatementOutcome::Normal(next_state) => {
-                        state = *next_state;
-                        remaining = tail;
-                    }
-                    StatementOutcome::Break(next_state) if !control_frames.is_empty() => {
-                        state = *next_state;
-                        remaining = match control_frames.pop().expect("non-empty control frames") {
-                            EvidenceControlFrame::Switch(tail) => tail,
-                            EvidenceControlFrame::Loop { exit, .. } => exit,
-                        };
-                    }
-                    StatementOutcome::LoopTestFalse(next_state)
-                        if matches!(
-                            control_frames.last(),
-                            Some(EvidenceControlFrame::Loop { .. })
-                        ) =>
-                    {
-                        state = *next_state;
-                        let Some(EvidenceControlFrame::Loop { exit, .. }) = control_frames.pop()
-                        else {
-                            unreachable!("checked loop frame");
-                        };
-                        remaining = exit;
-                    }
-                    StatementOutcome::Continue(next_state)
-                        if control_frames
-                            .iter()
-                            .any(|frame| matches!(frame, EvidenceControlFrame::Loop { .. })) =>
-                    {
-                        state = *next_state;
-                        while matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
-                        {
-                            control_frames.pop();
-                        }
-                        let Some(EvidenceControlFrame::Loop {
-                            repeat,
-                            exit,
-                            continuing,
-                            continue_keeps_loop,
-                        }) = control_frames.pop()
-                        else {
-                            unreachable!("checked loop frame");
-                        };
-                        remaining = Some(continuing.clone());
-                        if continue_keeps_loop {
-                            control_frames.push(EvidenceControlFrame::Loop {
-                                repeat,
-                                exit,
-                                continuing,
-                                continue_keeps_loop,
-                            });
-                        }
-                    }
-                    outcome @ (StatementOutcome::LoopTestFalse(_)
-                    | StatementOutcome::Break(_)
-                    | StatementOutcome::Continue(_)
-                    | StatementOutcome::Return { .. }
-                    | StatementOutcome::Throw { .. }
-                    | StatementOutcome::VerificationDiverges) => {
-                        if tail.is_some() && control_frames.is_empty() {
-                            return None;
-                        }
-                        control_frames.clear();
-                        completed = Some(outcome);
-                    }
-                    StatementOutcome::UndefinedBehavior(_)
-                    | StatementOutcome::RuntimeError(_)
-                    | StatementOutcome::Jump { .. } => return None,
-                }
-            }
-            CheckedExecutionEvent::Condition(theorem) => {
-                remaining = checked_condition_event(theorem, &state, next_statement, tail)?;
-            }
-            CheckedExecutionEvent::Branch(branch) => {
-                let ProgramStatement::If { .. } = &next_statement else {
-                    return None;
-                };
-                // The check that built `branch` walked both arms from this
-                // state over this `if`; they consume it alone, so they leave
-                // `tail` here as they left the branch's own continuation.
-                if !branch.matches_source(&state, &next_statement, &tail) {
-                    return None;
-                }
-                state = branch.joined_state().clone();
-                remaining = tail;
-            }
-            CheckedExecutionEvent::ProofCase(_)
-            | CheckedExecutionEvent::RefutedFrontier(_)
-            | CheckedExecutionEvent::ProofCaseJoin(_)
-            | CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_) => {
-                unreachable!("handled before source advance")
-            }
-            CheckedExecutionEvent::LoopEntry { .. } | CheckedExecutionEvent::Call(_) => {
-                unreachable!("handled before source advance")
-            }
-            CheckedExecutionEvent::AutomaticLifetimeEnd(_)
-            | CheckedExecutionEvent::ResourceObservation(_) => {
-                unreachable!("handled before source advance")
-            }
-            CheckedExecutionEvent::ReturnProposition(_)
-            | CheckedExecutionEvent::ResourceRewrite(_)
-            | CheckedExecutionEvent::PopulationAuthorityRewrite(_)
-            | CheckedExecutionEvent::PopulationMemberRewrite(_)
-            | CheckedExecutionEvent::IteratedStep(_)
-            | CheckedExecutionEvent::ViewRelease(_)
-            | CheckedExecutionEvent::TacticApplication(_) => {
-                unreachable!("handled before source advance")
-            }
-        }
-    }
-    while remaining.is_none()
-        && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
-    {
-        if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
-            remaining = tail;
-        }
-    }
-    Some(CheckedEvidenceProgress {
-        state,
-        remaining,
-        completed,
-    })
-}
-
-/// A completed trace's completing outcome, the context its completing
-/// theorem was proved under (every fact the proof had established on the
-/// path), and the interface facts of the branches it joined. A trace that
-/// does not complete, continues past its completion, or completes in an
-/// error outcome yields nothing.
 /// Extends an already checked completion context by genuinely new facts.
 /// A typed producer can also carry a load bridge beyond its proposition.
 fn retain_completed_path_fact(
@@ -7924,7 +7253,7 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                     interface_execution_facts.push_if_new_proposition(fact);
                 }
             }
-            CheckedExecutionEvent::LoopEntry { .. }
+            CheckedExecutionEvent::LoopEntry
             | CheckedExecutionEvent::Condition(_)
             | CheckedExecutionEvent::ResourceObservation(_)
             | CheckedExecutionEvent::IteratedStep(_) => {
@@ -8009,7 +7338,7 @@ fn events_use_the_function_definitions<E: std::borrow::Borrow<CheckedExecutionEv
                         .live_arm_events()
                         .all(|events| check(function, events, checked_entries))
             }
-            CheckedExecutionEvent::LoopEntry { .. }
+            CheckedExecutionEvent::LoopEntry
             | CheckedExecutionEvent::ViewRelease(_)
             | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
             | CheckedExecutionEvent::IteratedStep(_)
@@ -8101,7 +7430,7 @@ fn validate_checked_event_shapes_after<'e>(
             CheckedExecutionEvent::Branch(branch) => {
                 pending_call_views.clear();
                 for arm in &branch.arms {
-                    validate_checked_event_shapes(&arm.events)?;
+                    validate_checked_event_shapes(arm.events.as_ref())?;
                 }
                 continue;
             }
@@ -8134,7 +7463,7 @@ fn validate_checked_event_shapes_after<'e>(
                 }
                 continue;
             }
-            CheckedExecutionEvent::LoopEntry { .. }
+            CheckedExecutionEvent::LoopEntry
             | CheckedExecutionEvent::RefutedFrontier(_)
             | CheckedExecutionEvent::ViewRelease(_)
             | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
@@ -9153,23 +8482,45 @@ impl ExecutionProofCore {
         }
     }
 
-    /// A normal try fallthrough can leave its empty evidence source just
-    /// before the saved tail. At a join, recognize that exact continuation
-    /// without consuming the next statement.
-    fn call_join_cursor(
-        &self,
-        function: &ProgramFunction,
-    ) -> (Option<ProgramStatement>, &[EvidenceTryFrame]) {
-        let source = self.current_source(function);
-        let stack = self.evidence_try_stack.as_slice();
+    /// Read the successor constructed by the last transition. An arm
+    /// that did no C work still stands at its original frontier.
+    fn join_position(&self, function: &ProgramFunction) -> Result<JoinPosition<'_>, &'static str> {
+        if self.evidence_completed {
+            return Err("a completed execution has no continuing join position");
+        }
+        let mut source = self.current_source_shared(function);
+        let mut try_stack = self.evidence_try_stack.as_slice();
+        // A normal try fallthrough may have just exhausted its body.
+        // Resume only the exact tail saved at entry.
         if source.is_none()
             && let FrontierPosition::StatementEntry { remaining } = &self.frontier.position
-            && let Some((frame, outer)) = stack.split_last()
-            && frame.tail_after_try.as_deref() == Some(remaining.as_ref())
+            && let Some((frame, outer)) = try_stack.split_last()
+            && frame.tail_after_try.as_ref() == Some(remaining)
         {
-            return (Some(remaining.as_ref().clone()), outer);
+            source = frame.tail_after_try.clone();
+            try_stack = outer;
         }
-        (source.cloned(), stack)
+        Ok(JoinPosition {
+            source,
+            try_stack,
+            control: self.frontier.loop_control,
+        })
+    }
+
+    fn common_join_position<'a>(
+        arms: &[(&'a Self, &PureFactStore)],
+        function: &ProgramFunction,
+    ) -> Result<JoinPosition<'a>, &'static str> {
+        let [(first, _), rest @ ..] = arms else {
+            return Err("a join has no arms");
+        };
+        let position = first.join_position(function)?;
+        for (arm, _) in rest {
+            if arm.join_position(function)? != position {
+                return Err("the arms end at different program points");
+            }
+        }
+        Ok(position)
     }
 
     /// `current_source`, shared, for keeping it as it is.
@@ -9230,13 +8581,14 @@ impl ExecutionProofCore {
         if !statement_sequence_has_same_source_prefix(&split.continuation, tail.as_deref()) {
             return Err("the branch continuation does not begin the parent's remaining source");
         }
+        let expected = JoinPosition {
+            source: tail,
+            try_stack: &self.evidence_try_stack,
+            control: self.frontier.loop_control,
+        };
         let retain = |index: usize| {
             let arm = arms[index];
-            if arm.evidence_completed
-                || arm.evidence_state.is_none()
-                || arm.evidence_try_stack != self.evidence_try_stack
-                || arm.evidence_source != tail
-            {
+            if arm.evidence_state.is_none() || arm.join_position(function)? != expected {
                 return Err("a branch arm does not reach the shared continuation");
             }
             let events = arm.execution_evidence[0]
@@ -9249,7 +8601,7 @@ impl ExecutionProofCore {
             }
             Ok(CheckedExecutionBranchArm {
                 facts: facts[index].clone(),
-                events,
+                events: events.into(),
             })
         };
         Ok([retain(0)?, retain(1)?])
@@ -9476,19 +8828,8 @@ impl ExecutionProofCore {
             test_position: test.position,
             try_depth: self.evidence_try_stack.len(),
         };
-        let continue_keeps_loop = sources.continuation.is_some();
-        let continuing = match &sources.continuation {
-            Some(update) => prepend_shared_source(update.clone(), Some(sources.repeat.clone())),
-            None => sources.repeat.clone(),
-        };
         for trace in self.execution_evidence.iter_mut() {
-            trace.push(CheckedExecutionEvent::LoopEntry {
-                source_after: entered.clone(),
-                repeat: sources.repeat.clone(),
-                exit: sources.exit.clone(),
-                continuing: continuing.clone(),
-                continue_keeps_loop,
-            });
+            trace.push(CheckedExecutionEvent::LoopEntry);
         }
         self.evidence_state = Some(state);
         self.evidence_source = Some(entered);
@@ -10303,20 +9644,18 @@ impl ExecutionProofCore {
         arguments: &[ProgramExpression],
         successor_facts: &PureFactStore,
     ) -> Result<bool, &'static str> {
+        let position = Self::common_join_position(arms, function)?;
         let join = CheckedProofCaseJoin::check(parent, arms, function, arguments, successor_facts)?;
-        let changed_execution = join.arms_changed_execution();
-        let first = arms[0].0;
+        let changed_execution = position != parent.join_position(function)?
+            || !join
+                .joined_state
+                .eq_with_memories_from(&join.start_state, join.start_state.memory());
         let mut trace = parent.execution_evidence[0].clone();
         let joined_state = join.joined_state().clone();
         trace.push(CheckedExecutionEvent::ProofCaseJoin(Box::new(join)));
         self.execution_evidence = vec![trace].into();
         self.checked_call_events = parent.checked_call_events.clone();
-        self.evidence_state = Some(joined_state);
-        // An arm that ran no C has recorded no source of its own yet; what
-        // remains for it is what its frontier says.
-        self.evidence_source = first.current_source_shared(function);
-        self.evidence_try_stack = first.evidence_try_stack.clone();
-        self.evidence_completed = false;
+        position.install(self, joined_state);
         Ok(changed_execution)
     }
 
@@ -10341,6 +9680,7 @@ impl ExecutionProofCore {
         successor_facts: &PureFactStore,
         old_reference: Option<&ExecutionState>,
     ) -> Result<crate::kernel::ExecutionFacts, &'static str> {
+        let position = Self::common_join_position(&arms, function)?;
         let join = CheckedProofCaseJoin::construct_interface(
             parent,
             root_facts,
@@ -10366,15 +9706,14 @@ impl ExecutionProofCore {
             return Err("the interface point does not join the checked cases");
         }
         let effect_facts = interface.effect_facts.clone();
-        let joined_state = join.joined_state.clone();
-        let joined_source = join.end_source.clone();
+        let joined_state = join.joined_state().clone();
         self.advance_kernel_variable_mark(interface.next_kernel_variable)?;
         let mut trace = parent.execution_evidence[0].clone();
         trace.push(CheckedExecutionEvent::ProofCaseJoin(Box::new(join)));
         self.execution_evidence = vec![trace].into();
         self.checked_call_events = parent.checked_call_events.clone();
         self.state = joined_state.clone().into();
-        self.evidence_state = Some(joined_state);
+        position.install(self, joined_state);
         // The checked join already holds bound arguments at function entry.
         // The first C operation must use this successor as its input.
         if self.frontier.is_at_function_entry()
@@ -10383,14 +9722,6 @@ impl ExecutionProofCore {
             self.frontier.execution_start_state = Some(entry.caller_state.clone());
             self.frontier.entry_member_prefix = true;
         }
-        // An arm that ran no C has recorded no source of its own yet; what
-        // remains for it is what its frontier says.
-        self.evidence_source = joined_source.map(Arc::new);
-        self.evidence_try_stack = match call_split {
-            Some(_) => arms[0].0.call_join_cursor(function).1.to_vec(),
-            None => arms[0].0.evidence_try_stack.clone(),
-        };
-        self.evidence_completed = false;
         Ok(effect_facts)
     }
 
@@ -12276,14 +11607,12 @@ impl ExecutionProofCore {
         )?;
         let interface_effect_facts = branch.interface_effect_facts().clone();
         let joined_state = branch.joined_state().clone();
-        let source = arms[0].evidence_source.clone();
+        let position = arms[0].join_position(function)?;
         let mut trace = parent_trace.clone();
         trace.push(CheckedExecutionEvent::Branch(Box::new(branch)));
         self.execution_evidence = vec![trace].into();
         self.checked_call_events = parent.checked_call_events.clone();
-        self.evidence_state = Some(joined_state);
-        self.evidence_source = source;
-        self.evidence_completed = false;
+        position.install(self, joined_state);
         Ok(interface_effect_facts)
     }
 
@@ -12345,7 +11674,7 @@ impl ExecutionProofCore {
             .interface_next_kernel_variable()
             .ok_or("the checked interface join did not report its fresh-variable counter")?;
         self.advance_kernel_variable_mark(join_mark)?;
-        let source = arms[0].evidence_source.clone();
+        let position = arms[0].join_position(function)?;
         self.last_footprint = crate::kernel::RegionFootprint::shared_branch_write(
             format!("region({}).footprint", parent.frontier.next_statement_index),
             parent.reached_state(),
@@ -12357,9 +11686,7 @@ impl ExecutionProofCore {
         self.execution_evidence = vec![trace].into();
         self.checked_call_events = parent.checked_call_events.clone();
         self.state = joined_state.clone().into();
-        self.evidence_state = Some(joined_state);
-        self.evidence_source = source;
-        self.evidence_completed = false;
+        position.install(self, joined_state);
         // The checked join establishes its successor context on the
         // common trace. The next split can extend it by the new facts
         // instead of admitting every earlier interface again in both arms.

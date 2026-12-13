@@ -5,16 +5,10 @@ guard is false because the proof holds both cells, steps the empty arm that
 guard selects, and stores through `p`. The arms refold the cell with
 different models, so they rejoin through `ensuring`.
 
-The join re-walks each arm's recorded steps from the split. Three things in
-these arms are easy for that walk to get wrong:
-
-- the comparison's theorem assumes the state held both pointers' owners,
-  which is read off the state the walk has reached, not off the arm's final
-  facts, where the cell is folded again;
-- the stepped empty arm is a `skip` that consumes no source, because the
-  source kept after a decided guard does not include it;
-- the arms forgot cached values from different memories on the way, which
-  must not make their joined memories differ.
+The comparison uses the ownership available when the proof opens the
+cells. Stepping the empty arm leaves the store as the next statement.
+After the store, the join must reconcile the two memories even though
+each arm discarded different cached values.
 
 ```c filename=proof_if_ensuring_arms_step_a_pointer_comparison.c
 struct cell { int32 value; };

@@ -82,6 +82,14 @@ where the input genuinely comes from outside the session, such as expansion
 checks, audits, and certificates read back from disk, which run off the
 simple-checking path.
 
+Execution evidence records what the kernel constructed. Each transition
+advances the execution state and its continuation together. A join reads
+those endpoints and checks what relates the arms, including their common
+origin, control destination and compatible facts and resources. It must
+never interpret the event history to recover the state or continuation
+it just constructed. Nested joins share their arm histories for publication,
+including case coverage and call and tactic dependencies.
+
 The review question for any change is: does this re-validate something the
 same session produced? If so, restructure it so the producing operation is the
 only one. Existing produce-then-check code is a defect, tracked in
