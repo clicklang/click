@@ -23677,12 +23677,12 @@ fn matches_member_exchange(
     let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
     // TODO(M5-delete): the population delta (`imported_member_delta_since_entry`)
     // is still a written word.
-    let quantity_equals = |actual: &OldMachineTerm, expected: MachineOperandView<'_>| {
+    let quantity_equals = |actual: &StoredMachineTerm, expected: MachineOperandView<'_>| {
         crate::kernel::quantity_comparison_holds_views(
             assumptions,
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [MachineOperandView::Old(actual), expected],
+            [actual.operand_view(), expected],
         )
     };
     let expected_description = match expected_member.resource() {

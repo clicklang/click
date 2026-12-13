@@ -14,7 +14,6 @@ pub(super) use super::memory_history::*;
 use super::prelude::*;
 pub(super) use super::resource_tracker::cell_source::*;
 use crate::kernel::ResourceDescription;
-use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::proof::PropositionSource;
@@ -96,7 +95,15 @@ pub(crate) fn memory_access_element_bound(
     };
     Some(MemoryAccessElementBound {
         index,
-        count: crate::kernel::reasoning::element_count_from_bytes(size, stride)?,
+        // TODO(M5-delete): U — the refusal describes written words.
+        count: MachineOperandView::Shared(
+            &crate::kernel::reasoning::element_count_from_byte_operand(
+                MachineOperandView::Old(size),
+                stride,
+            )?,
+        )
+        .written_predicate_operand()
+        .into_owned(),
         stride,
     })
 }
@@ -7172,7 +7179,7 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 
 /// Two signed int32 values are equal when the first is no greater than the
 /// second and is not strictly less than it.
-pub fn prove_int32_le_antisymmetric(
+pub(crate) fn prove_int32_le_antisymmetric(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -8877,7 +8884,7 @@ fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Propo
 
 /// Observe unsigned machine division in Integer arithmetic. Both domains
 /// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(
+pub(crate) fn prove_uint32_divide_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -8885,7 +8892,7 @@ pub fn prove_uint32_divide_to_integer(
 }
 
 /// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(
+pub(crate) fn prove_uint32_remainder_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {
@@ -8953,7 +8960,7 @@ fn prove_unsigned_integer_division_bridge(
 /// Exact mathematical observation of two unsigned 16-bit fields packed
 /// into a 32- or 64-bit word. Both bounds are necessary: the fields must be
 /// disjoint, and the high shift must preserve all bits.
-pub fn prove_unsigned_pack_u16_to_integer(
+pub(crate) fn prove_unsigned_pack_u16_to_integer(
     ty: MachineIntegerType,
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
@@ -8962,7 +8969,7 @@ pub fn prove_unsigned_pack_u16_to_integer(
 }
 
 /// The same disjoint-field packing law for `(high << 16) | low`.
-pub fn prove_unsigned_pack_u16_high_first_to_integer(
+pub(crate) fn prove_unsigned_pack_u16_high_first_to_integer(
     ty: MachineIntegerType,
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
@@ -9054,7 +9061,7 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
 
 /// Recover the low word of `(high << 16) | low` for two bounded uint16 fields.
 /// The bounds are part of the issued theorem, never inferred from its operands.
-pub fn prove_uint32_unpack_uint16_low(
+pub(crate) fn prove_uint32_unpack_uint16_low(
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9062,7 +9069,7 @@ pub fn prove_uint32_unpack_uint16_low(
 }
 
 /// Recover the high word using an unsigned (logical) right shift and mask.
-pub fn prove_uint32_unpack_uint16_high(
+pub(crate) fn prove_uint32_unpack_uint16_high(
     low: MachineOperandView<'_>,
     high: MachineOperandView<'_>,
 ) -> Theorem {
@@ -9143,7 +9150,7 @@ fn prove_unsigned_unpack_uint16_word(
 /// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
 /// division and remainder observations. Division and remainder exclude zero
 /// in both evaluation domains, but impose no bound on the dividend.
-pub fn prove_uint64_integer_bridge(
+pub(crate) fn prove_uint64_integer_bridge(
     name: &str,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -9176,7 +9183,7 @@ pub fn prove_uint64_integer_bridge(
 /// Exact mathematical remainder of a defined signed 32-bit operation.
 /// Both zero division and MIN / -1 are excluded by the native definedness
 /// premise, even though mathematical remainder itself has no overflow.
-pub fn prove_int32_remainder_to_integer(
+pub(crate) fn prove_int32_remainder_to_integer(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> Theorem {

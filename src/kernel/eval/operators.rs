@@ -3999,11 +3999,17 @@ fn pointer_index_from_offset_term(
     offset: &AddressOffset,
     byte_width: u32,
 ) -> Option<OldMachineTerm> {
-    if byte_width == 1 {
-        byte_offset_from_pointer_offset(offset)
-    } else {
-        element_index_from_offset(offset, byte_width)
+    // TODO(M5-delete): A — the pointer index arithmetic below still builds
+    // written words. A constant offset is its literal index, with no export.
+    if let OffsetView::Constant(bytes) = offset.view() {
+        return pointer_index_from_concrete_offset(bytes, byte_width);
     }
+    if byte_width == 1 {
+        crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
+    } else {
+        crate::kernel::reasoning::shared_element_index_from_offset(offset, byte_width)
+    }
+    .map(|index| index.structural_value().clone())
 }
 
 fn pointer_index_from_concrete_offset(offset: i64, byte_width: u32) -> Option<OldMachineTerm> {
@@ -7060,14 +7066,16 @@ fn pointer_at_block_end_condition(
         (Some(offset), Some(size)) => {
             (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
-        _ => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(crate::kernel::assumptions::index_comparison(
-                CompareRelation::Equal,
-                MachineOperandView::Old(&offset),
-                size,
-            )),
-            None => Some(StoredConditionTerm::constant(true)),
-        },
+        _ => {
+            match crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&displacement) {
+                Some(offset) => Some(crate::kernel::assumptions::index_comparison(
+                    CompareRelation::Equal,
+                    offset.operand_view(),
+                    size,
+                )),
+                None => Some(StoredConditionTerm::constant(true)),
+            }
+        }
     }
 }
 
@@ -7080,13 +7088,19 @@ fn pointer_at_object_start_condition(pointer: &Address) -> Option<StoredConditio
     match displacement.as_const() {
         Some(0) => Some(StoredConditionTerm::constant(true)),
         Some(_) => None,
-        None => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(StoredConditionTerm::int32_equal(
-                offset,
-                OldMachineTerm::constant(0),
-            )),
-            None => Some(StoredConditionTerm::constant(true)),
-        },
+        None => {
+            match crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&displacement) {
+                Some(offset) => Some(StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [
+                        offset.operand_view(),
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
+                    ],
+                )),
+                None => Some(StoredConditionTerm::constant(true)),
+            }
+        }
     }
 }
 
