@@ -11477,17 +11477,12 @@ fn conditional_machine_format(
 
 fn native_boolean_conditional(
     proposition: &Proposition,
-    yes: &OldMachineTerm,
-    no: &OldMachineTerm,
+    yes: &crate::kernel::RetainedBool,
+    no: &crate::kernel::RetainedBool,
 ) -> Option<ProgramValue> {
     let (guard, expected) = conditional_guard(proposition)?;
     let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-    let mut import = KernelTermImport::for_exact_field_inputs();
-    let root = KernelTerm::boolean_if([
-        guard.kernel_operand(),
-        import.truth_of_bool_word(yes),
-        import.truth_of_bool_word(no),
-    ]);
+    let root = KernelTerm::boolean_if([guard.kernel_operand(), yes.truth(), no.truth()]);
     Some(ProgramValue::of_stored_bool(
         StoredConditionTerm::from_root(root).expect("Boolean conditional"),
     ))
@@ -11513,7 +11508,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, yes.old_form(), no.old_form())
+            native_boolean_conditional(proposition, &yes, &no)
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
