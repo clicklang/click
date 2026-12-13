@@ -3529,60 +3529,9 @@ fn collect_program_expression_bound_variables(
                 collect_program_value_bound_variables(value.old_form(), variables);
             }
         }
-        ProgramExpression::Variable(_)
-        | ProgramExpression::StringLiteral(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_program_expression_bound_variables(expression, variables);
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_bound_variables(condition, variables);
-            collect_program_expression_bound_variables(then_branch, variables);
-            collect_program_expression_bound_variables(else_branch, variables);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_bound_variables(expression, variables);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_bound_variables(field, variables);
-            }
-        }
-        ProgramExpression::AddressOf(body)
-        | ProgramExpression::CheckedObjectAddress(body)
-        | ProgramExpression::Not(body)
-        | ProgramExpression::Load(body)
-        | ProgramExpression::BitwiseNot(body) => {
-            collect_program_expression_bound_variables(body, variables)
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. }
-        | ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_program_expression_bound_variables(pointer, variables)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_bound_variables(left, variables);
-            collect_program_expression_bound_variables(right, variables);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_program_expression_bound_variables(child, variables)
+        }),
     }
 }
 

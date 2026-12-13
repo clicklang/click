@@ -372,13 +372,9 @@ pub(super) fn stateful_memory_refinement_node(node: SpecNode<'_>) -> Visit<()> {
             SpecExpression::ObjectAddress(_) => Visit::Descend,
             SpecExpression::ResourceField { .. } | SpecExpression::Value(_) => Visit::Skip,
             SpecExpression::IntegerToMachine { .. } => Visit::Stop(()),
-            SpecExpression::ProgramExpression(expression) => {
-                if program_expression_supports_stateful_memory_refinement(expression) {
-                    Visit::Skip
-                } else {
-                    Visit::Stop(())
-                }
-            }
+            // Every executable expression form is supported here. State
+            // independence is a separate, stricter check.
+            SpecExpression::ProgramExpression(_) => Visit::Skip,
             crate::kernel::binary_spec_expression!(_, _)
             | SpecExpression::Negate(_)
             | SpecExpression::BitwiseNot(_)
@@ -653,68 +649,6 @@ pub(super) fn algebraic_match_covers_each_variant_once(
     })
 }
 
-pub(super) fn program_expression_supports_stateful_memory_refinement(
-    expression: &ProgramExpression,
-) -> bool {
-    match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => true,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression)
-        | ProgramExpression::Load(expression) => {
-            program_expression_supports_stateful_memory_refinement(expression)
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            program_expression_supports_stateful_memory_refinement(pointer)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .all(program_expression_supports_stateful_memory_refinement),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_supports_stateful_memory_refinement(condition)
-                && program_expression_supports_stateful_memory_refinement(then_branch)
-                && program_expression_supports_stateful_memory_refinement(else_branch)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_supports_stateful_memory_refinement(left)
-                && program_expression_supports_stateful_memory_refinement(right)
-        }
-    }
-}
-
 pub(in crate::kernel) fn program_expression_is_state_independent(
     expression: &ProgramExpression,
 ) -> bool {
@@ -816,61 +750,9 @@ pub(super) fn program_expression_mentions_variable(
 ) -> bool {
     match expression {
         ProgramExpression::Variable(variable) => same_program_binding(variable, name),
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_mentions_variable(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_mentions_variable(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_mentions_variable(condition, name)
-                || program_expression_mentions_variable(then_branch, name)
-                || program_expression_mentions_variable(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_mentions_variable(left, name)
-                || program_expression_mentions_variable(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_mentions_variable(child, name)
+        }),
     }
 }
 
@@ -883,60 +765,9 @@ pub(super) fn program_expression_takes_address_of_variable(
         | ProgramExpression::CheckedObjectAddress(expression) => {
             program_expression_mentions_variable(expression, name)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_takes_address_of_variable(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_takes_address_of_variable(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_takes_address_of_variable(condition, name)
-                || program_expression_takes_address_of_variable(then_branch, name)
-                || program_expression_takes_address_of_variable(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_takes_address_of_variable(left, name)
-                || program_expression_takes_address_of_variable(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_takes_address_of_variable(child, name)
+        }),
     }
 }
 
@@ -1062,50 +893,9 @@ pub(super) fn program_expression_uses_object_address(
             expression => program_expression_uses_object_address(expression, name),
         },
 
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression)
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression) => {
-            program_expression_uses_object_address(expression, name)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_uses_object_address(field, name)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_uses_object_address(condition, name)
-                || program_expression_uses_object_address(then_branch, name)
-                || program_expression_uses_object_address(else_branch, name)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_uses_object_address(left, name)
-                || program_expression_uses_object_address(right, name)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_uses_object_address(child, name)
+        }),
     }
 }
 

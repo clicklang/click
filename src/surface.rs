@@ -3172,65 +3172,7 @@ pub(crate) fn collect_program_expression_variables(
     expression: &ProgramExpression,
     names: &mut BTreeSet<String>,
 ) {
-    match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Variable(name) => {
-            if let Some(name) = name.named() {
-                names.insert(name.to_owned());
-            }
-        }
-        ProgramExpression::Cast { expression, .. } => {
-            collect_program_expression_variables(expression, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_program_expression_variables(expression, names);
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_program_expression_variables(field, names);
-            }
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_program_expression_variables(condition, names);
-            collect_program_expression_variables(then_branch, names);
-            collect_program_expression_variables(else_branch, names);
-        }
-        ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. }
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. } => {
-            collect_program_expression_variables(inner, names);
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_program_expression_variables(left, names);
-            collect_program_expression_variables(right, names);
-        }
-    }
+    collect_program_expression_referenced_bindings(expression, names);
 }
 
 fn collect_current_segment_variables(segment: &ContractSegment, names: &mut BTreeSet<String>) {

@@ -13035,62 +13035,9 @@ impl ProgramExpression {
             ProgramExpression::StepResult {
                 step, ends: true, ..
             } => steps.push(*step),
-            ProgramExpression::StepResult { ends: false, .. } => {}
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::Variable(_)
-            | ProgramExpression::FunctionAddress(_) => {}
-            ProgramExpression::EnumConstruct { fields, .. } => {
-                for field in fields {
-                    field.collect_step_results_read(steps);
-                }
-            }
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                condition.collect_step_results_read(steps);
-                then_branch.collect_step_results_read(steps);
-                else_branch.collect_step_results_read(steps);
-            }
-            ProgramExpression::Cast { expression, .. }
-            | ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression)
-            | ProgramExpression::BitwiseNot(expression)
-            | ProgramExpression::AddressOf(expression)
-            | ProgramExpression::CheckedObjectAddress(expression)
-            | ProgramExpression::Not(expression)
-            | ProgramExpression::Load(expression)
-            | ProgramExpression::PointerOffsetBytes {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::Subobject {
-                pointer: expression,
-                ..
-            }
-            | ProgramExpression::TypedLoad {
-                pointer: expression,
-                ..
-            } => expression.collect_step_results_read(steps),
-            crate::kernel::binary_c_expression!(left, right)
-            | ProgramExpression::SliceFromRawParts {
-                data: left,
-                count: right,
-            } => {
-                left.collect_step_results_read(steps);
-                right.collect_step_results_read(steps);
-            }
+            _ => crate::kernel::program_expression::for_each_child(self, |child| {
+                child.collect_step_results_read(steps)
+            }),
         }
     }
 }
