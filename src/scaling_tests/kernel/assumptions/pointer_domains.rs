@@ -17,7 +17,7 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
             let root = opaque(998_000);
             let selected = root.clone().with_bounds(Some(SubobjectBounds::new(
                 root.address().clone(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             )));
             let mut facts = PureFactContext::new();
             for i in 0..unrelated {

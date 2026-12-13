@@ -2866,8 +2866,11 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
     match (left.bounds(), right.bounds()) {
         (None, None) => SameArray::Holds,
         (Some(left), Some(right)) => {
-            if left.width().as_const().is_some()
-                && right.width().as_const().is_some()
+            let constant = |bounds: &crate::kernel::SubobjectBounds| {
+                MachineOperandView::Shared(bounds.width()).word32_constant()
+            };
+            if constant(left).is_some()
+                && constant(right).is_some()
                 && left.width() != right.width()
             {
                 return SameArray::Refuted;
@@ -2883,7 +2886,11 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
                         &left.start().clone(),
                         &right.start().clone(),
                     ),
-                    StoredConditionTerm::int32_equal(left.width().clone(), right.width().clone()),
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [left.width(), right.width()].map(MachineOperandView::Shared),
+                    ),
                 ]);
             }
             SameArray::When(vec![StoredConditionTerm::address_equal(
@@ -3529,6 +3536,8 @@ fn pointer_offset_by_index_paths(
             assumptions,
         ),
         PointerIndex::Wide(word, unsigned) => {
+            // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
+            // takes 32-bit roots only.
             let offset = canonicalized_offset_index_term(word);
             pointer_offset_by_elements_paths(
                 state,
@@ -3556,6 +3565,8 @@ pub(super) fn pointer_add_unsigned_word_paths(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
+    // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
+    // takes 32-bit roots only.
     let offset = canonicalized_offset_index_term(offset);
     pointer_offset_by_elements_paths(
         state,
@@ -7184,7 +7195,7 @@ fn subobject_bounds_guards(
                     MachineOperandView::Shared(&int32_literal(bytes)),
                 )
                 .operand_view(),
-                MachineOperandView::Old(bounds.width()),
+                MachineOperandView::Shared(bounds.width()),
             ),
             value: true,
         },
@@ -7295,7 +7306,7 @@ fn subobject_access_refusal_of(
         parent: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
             bounds.start().clone(),
             crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&bounds.width().clone()),
+            MachineOperandView::Shared(bounds.width()),
             1,
         ))),
         child: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
@@ -7895,7 +7906,7 @@ mod pointer_domain_tests {
         );
         let selected = value.clone().with_bounds(Some(SubobjectBounds::new(
             value.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let facts = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::reduced_pointer_equal(&value.clone(), &selected.clone()),

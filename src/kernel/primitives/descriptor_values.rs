@@ -2987,7 +2987,7 @@ impl StoredConditionTerm {
     /// their structure when the arithmetic importer can round-trip both; any
     /// root operand is the comparison's own operand
     /// ([`Self::written_machine_comparison`]).
-    pub fn from_written_machine_comparison(
+    pub(crate) fn from_written_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
@@ -3086,13 +3086,8 @@ impl StoredConditionTerm {
         let operands = if format == MachineIntegerType::Int32 {
             Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old))
         } else {
-            // TODO(M5-delete): S — one importer for written arithmetic; the
-            // arithmetic walk declines opaque payloads, which `machine` imports.
             let mut import = KernelTermImport::for_exact_field_inputs();
-            [&left, &right].map(|word| {
-                written_arithmetic_operand(format, word, &mut import, false)
-                    .unwrap_or_else(|| import.machine(format, word))
-            })
+            [&left, &right].map(|word| import.machine(format, word))
         };
         Self(KernelTerm::boolean_comparison(format, relation, operands))
     }

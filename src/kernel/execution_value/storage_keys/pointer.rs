@@ -62,7 +62,7 @@ impl PointerStorageKey {
             bounds: value.bounds().map(|e| {
                 (
                     AddressKey::native(e.start()),
-                    ScalarStorageKey::native(e.width()),
+                    e.width().scalar_storage_key(),
                 )
             }),
             count: crate::kernel::PointerMetadataKey(value.shared().element_count_operand().map(

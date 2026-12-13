@@ -175,7 +175,7 @@ impl<'a> Value<'a> {
             Self::Native(value) => value.bounds().map(|bounds| {
                 (
                     BorrowedAddress::Native(bounds.start()),
-                    Operand::Old(bounds.width()),
+                    Operand::Shared(bounds.width()),
                 )
             }),
             Self::Shared(value) => value.node().array.bounds().map(|bounds| {
