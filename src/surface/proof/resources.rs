@@ -1502,6 +1502,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             &state,
             result,
             &PureFactContext::new(),
+            Some(spec_definitions),
         )?,
         None => lower_resource_clause_at_state(resource, parameter_binding, &state)?,
     };
@@ -1815,6 +1816,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             resource,
             &surface_substitutions,
             function.composite_resource_definitions(),
+            spec_definitions,
             parameter_binding,
             &fact_state,
             result,
@@ -1885,6 +1887,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     resource: &ResourceClause,
     substitutions: &BTreeMap<String, SyntaxTerm>,
     compiled: &[CompositeResourceDefinition],
+    spec_definitions: SpecDefinitions<'_>,
     parameter_binding: ParameterBinding<'_>,
     fact_state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
@@ -1901,6 +1904,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         fact_state,
         result,
         available_pure_facts.assumptions(),
+        Some(spec_definitions),
     )
     .map_err(|error| error.raw_summary().to_string())?;
     let Some(active) = try_select_composite_resource_body(
@@ -2103,6 +2107,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 state,
                 None,
                 &assumptions,
+                Some(spec_definitions),
             )
             .map_err(|error| error.raw_summary().to_string())?;
             let compiled = crate::surface::verification::compiled_composite_resource_definitions(
@@ -2454,12 +2459,10 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
 
     append_composite_definition_observable_facts(
         definition,
-        composite_body,
         &Resource::Composite {
             name: definition.name().to_string(),
             arguments: resource_arguments.clone(),
         },
-        &substitutions,
         &contained_resources,
         parameter_binding,
         &fact_state,
@@ -2472,9 +2475,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
 
 fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     definition: &ResourceDefinition,
-    composite_body: &CompositeResourceBody,
     parent_resource: &Resource,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
     contained_resources: &ResourceContext,
     parameter_binding: ParameterBinding<'_>,
     fact_state: &ExecutionState,
@@ -2494,14 +2495,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
         },
     );
 
-    append_composite_resource_loadable_facts(
-        definition,
-        composite_body,
-        substitutions,
-        parameter_binding,
-        fact_state,
-        propositions,
-    )?;
+    append_composite_resource_loadable_facts(contained_resources, fact_state, propositions);
 
     // The declared facts are the definition's, compiled once against its
     // parameters and instantiated at this held fact's arguments.
@@ -2569,60 +2563,30 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     }
 }
 
+/// Each memory child of an observed body is loadable where it is held, with
+/// the span facts its range was admitted under. The children are the body's
+/// lowered resources, so the facts name the same ranges the body holds.
 fn append_composite_resource_loadable_facts<F: ResourcePureFacts>(
-    definition: &ResourceDefinition,
-    composite_body: &CompositeResourceBody,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
-    parameter_binding: ParameterBinding<'_>,
+    contained_resources: &ResourceContext,
     state: &ExecutionState,
     propositions: &mut F,
-) -> Result<(), String> {
-    for contained in composite_body.contains() {
-        let contained = instantiate_resource_clause(contained, substitutions).map_err(|message| {
-            format!(
-                "could not instantiate resource `{}` contained resource for viewability: {message}",
-                definition.name()
-            )
-        })?;
-        append_resource_clause_loadable_fact_with_store(
-            &contained,
-            parameter_binding,
-            state,
-            propositions,
-        )
-        .map_err(|error| {
-            format!(
-                "could not project resource `{}` contained `{}` viewability: {}",
-                definition.name(),
-                describe_resource_clause(&contained),
-                error.raw_summary()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn append_resource_clause_loadable_fact_with_store<F: ResourcePureFacts>(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    propositions: &mut F,
-) -> Result<(), ClickError> {
-    let Some(ranges) = resource_clause_memory_ranges_at_state(resource, parameter_binding, state)?
-    else {
-        return Ok(());
-    };
-    for range in ranges {
-        for guard in crate::kernel::admitted_memory_range_span_facts(&range) {
+) {
+    for child in contained_resources.facts() {
+        let Some(range) = child
+            .memory_view_range()
+            .or_else(|| child.memory_own_range())
+        else {
+            continue;
+        };
+        for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             propositions.insert(guard);
         }
+        propositions.insert(memory_range_loadable_atom_prop(
+            state.memory(),
+            state.memory_point(),
+            range,
+        ));
     }
-    if let Some(proposition) =
-        resource_clause_loadable_prop_at_state(resource, parameter_binding, state)?
-    {
-        propositions.insert(proposition);
-    }
-    Ok(())
 }
 
 pub(super) fn append_lowered_resource_clause_loadable_fact(
@@ -2730,6 +2694,7 @@ fn materialize_composite_resource_memory(
             &state,
             None,
             assumptions,
+            None,
         )
         .map_err(|error| {
             format!(
@@ -2789,6 +2754,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             &clause_state,
             None,
             assumptions,
+            None,
         )
         .map_err(|error| {
             format!(
@@ -3097,6 +3063,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &state,
         result,
         available_pure_facts.assumptions(),
+        Some(spec_definitions),
     )?;
     let body_active = composite_resource_body_is_active_with_assumptions(
         definition,
@@ -3368,6 +3335,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 &state,
                 result,
                 &assumptions,
+                Some(spec_definitions),
             )?;
             let Some(next) = remaining.without_fact(&lowered, &assumptions) else {
                 return Err(ClickError::new(format!(
@@ -3951,6 +3919,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             &guard_state,
             Some(FixedStateResult::Retained(&guard_result)),
             pure_facts.assumptions(),
+            Some(spec_definitions),
         )?;
         let mut body_active = composite_resource_body_is_active_with_assumptions(
             definition,
@@ -3989,6 +3958,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 state,
                 Some(FixedStateResult::Retained(value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             let quantity = population
                 .owned_quantity_term()
@@ -4081,6 +4051,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 state,
                 Some(FixedStateResult::Retained(value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             let assumptions = pure_facts.assumptions();
             if !state.resources().satisfies_fact(&population, assumptions) {
@@ -4230,6 +4201,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 state,
                 Some(FixedStateResult::Retained(value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             crate::kernel::lower_composite_resource_required_facts(
                 &target,
@@ -4495,6 +4467,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &post_state,
                 Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             let compiled = crate::surface::verification::compiled_composite_resource_definitions(
                 resource_environment,
@@ -4702,6 +4675,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &post_state,
                 Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             // Move only the selected principal views. A whole group can reuse
             // its hold. If siblings remain, give the head a separate hold so
@@ -4831,6 +4805,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &post_state,
                 Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             let assumptions = pure_facts.assumptions();
             let Some(authority_occurrence) = folded_authority_occurrence.or_else(|| {
@@ -4880,6 +4855,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &post_state,
                 Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
+                Some(spec_definitions),
             )?;
             let resources = post_state
                 .resources()
@@ -4909,6 +4885,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             &post_state,
             Some(FixedStateResult::Retained(&value)),
             pure_facts.assumptions(),
+            Some(spec_definitions),
         )?);
         outcome = FunctionOutcome::Return {
             value,
@@ -5267,6 +5244,7 @@ fn extend_substitutions_with_witnesses(
         state,
         result,
         assumptions,
+        Some(spec_definitions),
     )?;
     let definitions = if let Some(definitions) = compiled_definitions {
         definitions

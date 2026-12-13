@@ -800,6 +800,7 @@ const NIGHTLY: &[&str] = &[
     "fold_join_needs_the_endpoint_equality.md",              // 0.6s
     "fold_joins_ranges_abutting_by_proved_equality.md",      // 0.5s
     "fold_pointer_argument_body_fact_rejects_other_owner.md", // 5.2s
+    "fold_pure_function_argument.md",                        // 0.6s
     "fold_read_solve_extends_endpoint_with_zero_contribution.md", // 7.6s
     "fold_read_transport_across_a_call_with_a_checked_write_set.md", // 3.5s
     "fold_read_transport_below_a_nonzero_start.md",          // 1.0s

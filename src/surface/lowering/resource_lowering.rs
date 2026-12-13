@@ -1982,6 +1982,7 @@ pub(in crate::surface) fn lower_resource_clause_at_state_with_result(
         state,
         Some(FixedStateResult::Retained(result)),
         &PureFactContext::new(),
+        None,
     )
 }
 
@@ -1994,37 +1995,13 @@ pub(in crate::surface) fn lower_resource_clause_at_state_with_assumptions(
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<ResourceFact, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
-    if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lower_resource_clause_facts_with_values_mode_at_entry(
-            resource,
-            &ClauseParameters::new(parameter_binding.parameters, &values, state)
-                .with_index(parameter_binding.index),
-            state,
-            state,
-            result,
-            false,
-            assumptions,
-        )?;
-        if facts.len() != 1 {
-            return Err(ClickError::new(format!(
-                "resource clause expands to {} typed memory facts where one fact is required",
-                facts.len()
-            )));
-        }
-        return Ok(facts.pop().expect("resource clause fact count was checked"));
-    }
-    lower_resource_clause_with_values_mode_at_entry(
-        resource,
-        &ClauseParameters::new(parameter_binding.parameters, &values, state)
-            .with_index(parameter_binding.index),
-        state,
-        state,
-        result,
-        false,
-        assumptions,
-    )
+    let parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
+        .with_index(parameter_binding.index)
+        .with_definitions(definitions);
+    lower_single_proof_clause(resource, &parameters, state, state, result, assumptions)
 }
 
 /// Lower a join interface at the current C bindings, under the proof's facts.
@@ -2034,6 +2011,7 @@ pub(in crate::surface) fn lower_interface_resource_clause(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     assumptions: &PureFactContext,
+    definitions: SpecDefinitions<'_>,
 ) -> Result<ResourceFact, ClickError> {
     lower_resource_clause_at_current_locals_with_assumptions(
         resource,
@@ -2041,6 +2019,7 @@ pub(in crate::surface) fn lower_interface_resource_clause(
         state,
         None,
         assumptions,
+        definitions,
     )
 }
 
@@ -2053,6 +2032,7 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_assumptio
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
+    definitions: SpecDefinitions<'_>,
 ) -> Result<ResourceFact, ClickError> {
     lower_resource_clause_at_current_locals_with_entry_and_assumptions(
         resource,
@@ -2061,6 +2041,7 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_assumptio
         state,
         result,
         assumptions,
+        definitions,
     )
 }
 
@@ -2074,15 +2055,38 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_entry_and
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
+    definitions: SpecDefinitions<'_>,
 ) -> Result<ResourceFact, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
     let array_refs = array_refs_for_values(parameter_binding, &values, &state.program_point());
     let (values, _) = contract_environment_at_state(&values, &array_refs, state);
+    let parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
+        .with_index(parameter_binding.index)
+        .with_definitions(Some(definitions));
+    lower_single_proof_clause(
+        resource,
+        &parameters,
+        entry_state,
+        state,
+        result,
+        assumptions,
+    )
+}
+
+// Both explicit constructions and ordinary resource exchanges must resolve
+// function calls in the argument list with the proof's specification scope.
+fn lower_single_proof_clause(
+    resource: &ResourceClause,
+    parameters: &ClauseParameters<'_>,
+    entry_state: &ExecutionState,
+    state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
+    assumptions: &PureFactContext,
+) -> Result<ResourceFact, ClickError> {
     if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
         let mut facts = lower_resource_clause_facts_with_values_mode_at_entry(
             resource,
-            &ClauseParameters::new(parameter_binding.parameters, &values, state)
-                .with_index(parameter_binding.index),
+            parameters,
             entry_state,
             state,
             result,
@@ -2099,8 +2103,7 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_entry_and
     }
     lower_resource_clause_with_values_mode_at_entry(
         resource,
-        &ClauseParameters::new(parameter_binding.parameters, &values, state)
-            .with_index(parameter_binding.index),
+        parameters,
         entry_state,
         state,
         result,
@@ -3431,28 +3434,6 @@ fn loadable_requirement_props(
     }];
     propositions.extend(guards);
     Ok(propositions)
-}
-
-pub(in crate::surface) fn resource_clause_loadable_prop_at_state(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-) -> Result<Option<Proposition>, ClickError> {
-    let Some(ranges) = resource_clause_memory_ranges_at_state(resource, parameter_binding, state)?
-    else {
-        return Ok(None);
-    };
-    let mut propositions = ranges
-        .iter()
-        .map(|range| memory_range_loadable_atom_prop(state.memory(), state.memory_point(), range))
-        .collect::<Vec<_>>();
-    let first = propositions
-        .drain(..1)
-        .next()
-        .expect("memory resource clause has at least one range");
-    Ok(Some(propositions.into_iter().fold(first, |left, right| {
-        Proposition::And(Box::new(left), Box::new(right))
-    })))
 }
 
 pub(in crate::surface) fn resource_clause_loadable_props_at_state(

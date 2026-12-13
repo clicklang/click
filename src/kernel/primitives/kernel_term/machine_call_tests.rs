@@ -967,3 +967,54 @@ fn root_formed_algebraic_variable_arguments_read_their_variable_without_export()
     );
     assert_eq!(AlgebraicArgument::from(nothing).variable(), None);
 }
+
+/// A root-formed algebraic call argument imports as its own root and gives
+/// its connection variables from that root, as its old form does, without
+/// exporting the argument.
+#[test]
+fn root_formed_algebraic_call_arguments_import_and_connect_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = keyed_maybe_type();
+    let variable = AlgebraicTerm {
+        algebraic_type: ty,
+        node: AlgebraicTermNode::Variable(Variable(995_931)),
+    };
+    let condition = |argument: AlgebraicArgument| {
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "maybe_tag".into(),
+            arguments: vec![PureFunctionArgument::Algebraic(argument)],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
+        Proposition::condition_is(
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                call,
+                OldMachineTerm::constant(0),
+            ),
+            true,
+        )
+    };
+    let connected = |proposition: &Proposition| {
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::variable_collection::collect_proposition_connection_variables(
+            proposition,
+            &mut variables,
+        );
+        variables
+    };
+    let root = KernelTermImport::for_exact_field_inputs().algebraic(&variable);
+    let formed = AlgebraicArgument::from_root(root.clone());
+    let before = crate::omt_census::conversion_count();
+    let imported =
+        KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(formed.clone()));
+    assert_eq!(imported.id(), root.id());
+    let from_root = connected(&condition(formed.clone()));
+    assert_eq!(crate::omt_census::conversion_count(), before);
+    assert!(formed.0.old_form.get().is_none());
+    assert!(from_root.contains(&Variable(995_931)));
+    assert_eq!(
+        from_root,
+        connected(&condition(AlgebraicArgument::from(variable)))
+    );
+}

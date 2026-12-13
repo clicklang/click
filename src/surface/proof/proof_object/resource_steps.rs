@@ -244,6 +244,7 @@ impl<'a> Proof<'a> {
                     (!goal.data.core.is_exceptional)
                         .then_some(FixedStateResult::Retained(&goal.data.core.result)),
                     before_facts.assumptions(),
+                    Some(context.spec_definitions),
                 )
             } else {
                 lower_resource_clause_at_state(clause, context.parameter_binding(), before)
@@ -432,6 +433,7 @@ impl<'a> Proof<'a> {
                 &goal.data.core.state,
                 result,
                 facts.assumptions(),
+                Some(context.spec_definitions),
             )?;
             let after = execution
                 .core
@@ -639,6 +641,7 @@ impl<'a> Proof<'a> {
                 before,
                 outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result)),
                 self.facts().assumptions(),
+                context.spec_definitions,
             )?;
             let ResourceFact::Own(Resource::Composite { name, arguments }, _) = lowered else {
                 return Err(self.step_error(format!(
@@ -2521,6 +2524,7 @@ impl<'a> Proof<'a> {
             view.fixed_state.state,
             view.fixed_state.result,
             self.facts().assumptions(),
+            view.spec_definitions,
         )?;
         let range = required
             .memory_range()
@@ -2935,6 +2939,7 @@ impl<'a> Proof<'a> {
             state,
             view.fixed_state.result,
             assumptions,
+            view.spec_definitions,
         )?;
         let Resource::Composite { arguments, .. } = requested.resource() else {
             return Ok(None);
@@ -3147,6 +3152,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 None,
                 self.facts().assumptions(),
+                context.spec_definitions,
             )?;
         let Resource::Composite {
             arguments: values, ..

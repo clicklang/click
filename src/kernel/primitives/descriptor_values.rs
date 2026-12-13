@@ -2233,6 +2233,32 @@ impl StoredAlgebraicTerm {
             StoredAlgebraic::Shared(root) => algebraic_for_root(root),
         }
     }
+    /// Whether this term is a pure function application, read from its top
+    /// node.
+    pub(in crate::kernel) fn is_function_application(&self) -> bool {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => {
+                matches!(
+                    value.term.node,
+                    AlgebraicTermNode::PureFunctionApplication { .. }
+                )
+            }
+            StoredAlgebraic::Shared(root) => {
+                matches!(root.node(), KernelTermNode::AlgebraicCall(_))
+            }
+        }
+    }
+
+    /// Whether this term is a variable, read from its top node.
+    pub(in crate::kernel) fn is_variable(&self) -> bool {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => {
+                matches!(value.term.node, AlgebraicTermNode::Variable(_))
+            }
+            StoredAlgebraic::Shared(root) => matches!(root.node(), KernelTermNode::Variable(_)),
+        }
+    }
+
     /// The variant this term constructs, read from its top node.
     pub(in crate::kernel) fn constructor_variant(&self) -> Option<&str> {
         match &self.0 {

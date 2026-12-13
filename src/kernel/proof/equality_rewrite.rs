@@ -1222,19 +1222,33 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
     }
     match equality {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => left == right,
-        _ if let Some((format, CompareRelation::Equal, [left, right], true)) =
-            equality.written_machine_comparison() =>
+        Proposition::ConditionIs(condition, true)
+            if let Some((format, CompareRelation::Equal, [left, right])) =
+                condition.producer_view().comparison() =>
         {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                    left == right || left.is_sign_cast32_of(right)
+                    left.same_predicate_operand(right)
+                        || view_is_sign_cast32_of(left, right)
+                        || view_is_sign_cast32_of(right, left)
                 }
-                MachineIntegerType::Int64 => left == right,
+                MachineIntegerType::Int64 => left.same_predicate_operand(right),
                 _ => false,
             }
         }
         _ => false,
     }
+}
+
+/// Whether `cast` is a generic σ of `operand`, read from the operand views
+/// as [`OldMachineTerm::is_sign_cast32_of`] reads written words.
+fn view_is_sign_cast32_of(cast: MachineOperandView<'_>, operand: MachineOperandView<'_>) -> bool {
+    cast.cast()
+        .is_some_and(|(encoding, source, destination, child)| {
+            encoding == MachineCastSpelling::Generic
+                && is_sign_cast32(source, destination)
+                && child.same_predicate_operand(operand)
+        })
 }
 
 /// `rewrite` looks through a load variable: the rewritten term may occur
