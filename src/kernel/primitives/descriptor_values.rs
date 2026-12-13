@@ -2238,7 +2238,10 @@ impl StoredAlgebraicTerm {
     pub(in crate::kernel) fn is_function_application(&self) -> bool {
         match &self.0 {
             StoredAlgebraic::Input(value) => {
-                matches!(value.term.node, AlgebraicTermNode::PureFunctionApplication { .. })
+                matches!(
+                    value.term.node,
+                    AlgebraicTermNode::PureFunctionApplication { .. }
+                )
             }
             StoredAlgebraic::Shared(root) => {
                 matches!(root.node(), KernelTermNode::AlgebraicCall(_))
@@ -5694,4 +5697,3 @@ mod stored_algebraic_order_tests {
         }
     }
 }
-

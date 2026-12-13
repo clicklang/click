@@ -438,9 +438,7 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
                 )
             } else {
                 let [left, right] = view.algebraic_equality_operands()?;
-                if !is_function_application_root(left)
-                    && !is_function_application_root(right)
-                {
+                if !is_function_application_root(left) && !is_function_application_root(right) {
                     return None;
                 }
                 CallPayloadKey::AlgebraicCondition(
