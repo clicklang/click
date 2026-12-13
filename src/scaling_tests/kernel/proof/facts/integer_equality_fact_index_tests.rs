@@ -3,6 +3,10 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{
+    click_call, int32_literal, int32_value, int32_var, int64_var, machine_arithmetic, read_word,
+    root_condition, uint64_literal, uint64_var,
+};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{
     IntegerComparisonOperator, KernelFold, KernelFoldIndex, KernelIntegerOperator, KernelTerm,
@@ -11,11 +15,11 @@ use crate::kernel::{
 
 #[test]
 fn wide_equality_decision_uses_only_its_indexed_component() {
-    let left = OldMachineTerm::var(Variable(211_000));
-    let middle = OldMachineTerm::var(Variable(211_001));
-    let equality = |a: OldMachineTerm, b: OldMachineTerm| {
+    let left = int64_var(Variable(211_000));
+    let middle = int64_var(Variable(211_001));
+    let equality = |a: KernelTerm, b: KernelTerm| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [&a, &b],
@@ -23,21 +27,16 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
             true,
         )
     };
-    let required = equality(left.clone(), OldMachineTerm::uint64_constant(7));
-    let wrong = equality(left.clone(), OldMachineTerm::uint64_constant(9));
+    let required = equality(left.clone(), uint64_literal(7));
+    let wrong = equality(left.clone(), uint64_literal(9));
     let mut work = Vec::new();
     for size in [8, 16, 32, 64] {
         let unrelated = (0..size)
-            .map(|index| {
-                equality(
-                    OldMachineTerm::var(Variable(212_000 + index)),
-                    OldMachineTerm::uint64_constant(index),
-                )
-            })
+            .map(|index| equality(int64_var(Variable(212_000 + index)), uint64_literal(index)))
             .collect::<Vec<_>>();
         let facts = PureFactStore::from_ordered(&unrelated)
             .with_kernel_checked_fact(equality(left.clone(), middle.clone()))
-            .with_kernel_checked_fact(equality(middle.clone(), OldMachineTerm::uint64_constant(7)));
+            .with_kernel_checked_fact(equality(middle.clone(), uint64_literal(7)));
         let (proved, measured) = crate::instrumentation::measure_deterministic_work(|| {
             facts.assumptions().proves_atomic_without_search(&required)
         });
@@ -57,30 +56,29 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
     should_panic(expected = "a variable used at another width")
 )]
 fn a_narrow_equality_does_not_decide_a_wide_one() {
-    let left = OldMachineTerm::var(Variable(211_000));
-    let middle = OldMachineTerm::var(Variable(211_001));
+    let [left, middle] = [211_000, 211_001].map(Variable);
     let required = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&left, &OldMachineTerm::uint64_constant(7)],
+            [&int64_var(left), &uint64_literal(7)],
         ),
         true,
     );
     let narrow = PureFactStore::from_ordered(&[
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &middle],
+                [&int32_var(left), &int32_var(middle)],
             ),
             true,
         ),
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
-                [&middle, &OldMachineTerm::uint64_constant(7)],
+                [&int64_var(middle), &uint64_literal(7)],
             ),
             true,
         ),
@@ -316,10 +314,10 @@ fn integer_alpha_index_keeps_one_source_for_renamed_fold_restatements() {
 #[test]
 fn proper_conjunct_index_walks_deep_conjunction_iteratively() {
     let leaf = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+            [&int32_literal(0), &int32_literal(0)],
         ),
         true,
     );
@@ -447,7 +445,7 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
             memories.push(crate::kernel::intern_memory(memory));
         }
         let load = |memory: &crate::kernel::SharedMemory| {
-            OldMachineTerm::read_named(
+            read_word(
                 ProgramPoint::at(memory),
                 Box::new(Address::new(
                     "same-bucket-facts".into(),
@@ -460,23 +458,20 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
             .iter()
             .map(|memory| {
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    root_condition::written_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [&load(memory), &OldMachineTerm::constant(0)],
+                        [&load(memory), &int32_literal(0)],
                     ),
                     true,
                 )
             })
             .collect::<Vec<_>>();
         let required = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            root_condition::written_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [
-                    &load(memories.last().unwrap()),
-                    &OldMachineTerm::constant(0),
-                ],
+                [&load(memories.last().unwrap()), &int32_literal(0)],
             ),
             true,
         );
@@ -502,12 +497,13 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
 #[test]
 fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
-    let sum = OldMachineTerm::uint64_add(
-        OldMachineTerm::var(Variable(992_801)),
-        OldMachineTerm::uint64_constant(1),
+    let sum = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        uint64_var(Variable(992_801)),
+        uint64_literal(1),
     );
-    let condition =
-        StoredConditionTerm::uint64_less_equal(sum, OldMachineTerm::uint64_constant(127));
+    let condition = root_condition::uint64_less_equal(sum, uint64_literal(127));
     let native = Proposition::condition_is(condition.clone(), true);
     let retained_condition = retained_arithmetic_comparison(condition.producer_view()).unwrap();
     let retained = Proposition::condition_is(retained_condition.clone(), true);
@@ -517,9 +513,9 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
         let unrelated: Vec<_> = (0..size)
             .map(|i| {
                 Proposition::condition_is(
-                    StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::var(Variable(993_000 + i)),
-                        OldMachineTerm::uint64_constant(i),
+                    root_condition::uint64_equal(
+                        uint64_var(Variable(993_000 + i)),
+                        uint64_literal(i),
                     ),
                     true,
                 )
@@ -556,21 +552,15 @@ fn retained_call_atom_keys_own_their_observation_identities() {
     for count in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let opaque = OldMachineTerm::ClickFunctionApplication {
-            name: "opaque_argument".into(),
-            arguments: Vec::new(),
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let root = KernelTerm::retained_native_machine_operand(format, &opaque);
-        let argument = PureFunctionArgument::SharedMachine(
-            SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+        let root = click_call(
+            "opaque_argument",
+            Vec::new(),
+            crate::kernel::DeclaredResultType::int32(),
         );
-        let term = OldMachineTerm::ClickFunctionApplication {
-            name: "outer_call".into(),
-            arguments: vec![argument],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let original = bitvector_equality_atom_key(&term).unwrap();
+        let arguments = [PureFunctionArgument::SharedMachine(
+            SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+        )];
+        let original = click_function_atom_key("outer_call", &arguments);
         let _noise: Vec<_> = (0..count)
             .map(|index| {
                 SharedPureApplication::intern(
@@ -582,7 +572,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
             })
             .collect();
         let (repeated, work) = crate::instrumentation::measure_deterministic_work(|| {
-            bitvector_equality_atom_key(&term).unwrap()
+            click_function_atom_key("outer_call", &arguments)
         });
         assert_eq!(original, repeated);
         assert!(work < 32, "unrelated calls {count}: {work}");
@@ -603,32 +593,25 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
                 [root.clone(), root],
             );
         }
-        let inner = OldMachineTerm::ClickFunctionApplication {
-            name: "inner_retained_call".into(),
-            arguments: vec![PureFunctionArgument::SharedMachine(
+        let inner = click_call(
+            "inner_retained_call",
+            vec![PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
             )],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let retained = SharedMachineIntegerTerm::from_shared(
-            format,
-            KernelTerm::retained_native_machine_operand(format, &inner),
-        )
-        .unwrap();
-        let call = |argument| OldMachineTerm::ClickFunctionApplication {
-            name: "outer_retained_call".into(),
-            arguments: vec![argument],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        };
-        let fact = |term| {
-            Proposition::condition_is(
-                StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(0)),
-                true,
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let retained = SharedMachineIntegerTerm::from_shared(format, inner.clone()).unwrap();
+        let call = |argument| {
+            click_call(
+                "outer_retained_call",
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
             )
         };
-        let source = fact(call(PureFunctionArgument::Value(crate::kernel::int32(
-            inner,
-        ))));
+        let fact = |term| {
+            Proposition::condition_is(root_condition::int32_equal(term, int32_literal(0)), true)
+        };
+        let source = fact(call(PureFunctionArgument::Value(int32_value(inner))));
         let requested = fact(call(PureFunctionArgument::SharedMachine(retained)));
         // A fact over either word argument form is the same fact.
         assert_eq!(source, requested);

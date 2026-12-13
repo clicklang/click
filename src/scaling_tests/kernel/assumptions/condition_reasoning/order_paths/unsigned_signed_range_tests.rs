@@ -1,4 +1,8 @@
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+use crate::kernel::test_terms::{
+    int32_literal, int32_operand_root, int32_var, machine_literal, machine_variable,
+    root_condition as conditions, view,
+};
 use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
 
 #[test]
@@ -9,21 +13,18 @@ fn signed_range_admission_ignores_unrelated_facts() {
         let mut parent = PureFactContext::new();
         for id in 0..size {
             parent = parent.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(740_000 + id)),
-                    OldMachineTerm::constant(7),
-                ),
+                conditions::int32_equal(int32_var(Variable(740_000 + id)), int32_literal(7)),
                 true,
             );
         }
-        let x = OldMachineTerm::var(Variable(750_000));
-        let query =
-            StoredConditionTerm::unsigned_less_equal(x.clone(), OldMachineTerm::constant(256));
+        let x = machine_variable(MachineIntegerType::UInt32, Variable(750_000));
+        let query = conditions::unsigned_less_equal(
+            x.clone(),
+            machine_literal(MachineIntegerType::UInt32, 256),
+        );
+        let signed = int32_operand_root(signed_uint32_operand(view(&x)).operand_view());
         let expected = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                signed_uint32_term(x),
-            ),
+            conditions::signed_less_equal(int32_literal(0), signed),
             true,
         );
         let (child, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -59,22 +60,20 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
                     [root.clone(), root],
                 );
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(770_000 + id)),
-                        OldMachineTerm::constant(7),
-                    ),
+                    conditions::int32_equal(int32_var(Variable(770_000 + id)), int32_literal(7)),
                     true,
                 );
             }
             let source = MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt32);
             let signed = source.checking_cast_operand(MachineIntegerType::Int32);
-            let zero = OldMachineTerm::constant(0);
-            let maximum = OldMachineTerm::constant(256);
+            let zero = int32_literal(0);
+            let maximum = machine_literal(MachineIntegerType::UInt32, 256);
+            let signed_maximum = int32_literal(256);
             facts = facts.assume_condition_field(
                 condition_for_operand_views(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
-                    [MachineOperandView::Old(&zero), signed.operand_view()],
+                    [MachineOperandView::Shared(&zero), signed.operand_view()],
                 ),
                 true,
             );
@@ -83,7 +82,10 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
                     condition_for_operand_views(
                         MachineIntegerType::Int32,
                         CompareRelation::LessEqual,
-                        [signed.operand_view(), MachineOperandView::Old(&maximum)],
+                        [
+                            signed.operand_view(),
+                            MachineOperandView::Shared(&signed_maximum),
+                        ],
                     ),
                     true,
                 );
@@ -91,7 +93,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
             let query = condition_for_operand_views(
                 MachineIntegerType::UInt32,
                 CompareRelation::LessEqual,
-                [source.operand_view(), MachineOperandView::Old(&maximum)],
+                [source.operand_view(), MachineOperandView::Shared(&maximum)],
             );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

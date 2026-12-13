@@ -50,10 +50,7 @@ fn resolves(context: &PureFactContext, load: &KernelTerm) -> bool {
 
 /// Whether two sums are proven equal addend by addend.
 fn add_terms_equal(context: &PureFactContext, left: &KernelTerm, right: &KernelTerm) -> bool {
-    let [left, right] = [left, right]
-        .map(|root| crate::kernel::StoredMachineTerm::from_root(root.clone()).expect("a sum"));
-    // TODO(M5-delete): needs root API `bitvector_add_terms_proven_equal` over views.
-    context.bitvector_add_terms_proven_equal(left.old_form(), right.old_form())
+    context.bitvector_add_terms_proven_equal(left, right)
 }
 
 fn unsigned_composition(value: KernelTerm) -> KernelTerm {

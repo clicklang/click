@@ -927,7 +927,9 @@ mod handle_tests {
         let substituted = super::super::reasoning::substitute_bitvector_variable_in_program_value(
             &value,
             super::super::Variable(42),
-            &super::super::OldMachineTerm::var(super::super::Variable(43)),
+            &crate::kernel::proof::term_rewrite::written_replacement_root(
+                &super::super::OldMachineTerm::var(super::super::Variable(43)),
+            ),
         );
         assert_eq!(substituted, value);
         assert_eq!(ThreadHandle::from_program_value(&substituted), Some(handle));

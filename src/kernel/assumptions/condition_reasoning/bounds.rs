@@ -519,6 +519,7 @@ impl PureFactContext {
             return Vec::new();
         }
         let canonical = match term {
+            // TODO(M5-delete): X; a written word is canonicalized as written.
             V::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
             V::Shared(_) => None,
         };
@@ -700,6 +701,7 @@ impl PureFactContext {
 
     fn constant_bounds_for_search_view(&self, term: V<'_>, upper: bool) -> Vec<(u32, bool)> {
         let canonical = match term {
+            // TODO(M5-delete): X; a written word is canonicalized as written.
             V::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
             V::Shared(_) => None,
         };

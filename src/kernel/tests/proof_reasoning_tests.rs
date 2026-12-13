@@ -524,7 +524,9 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         substitute_bitvector_variable_in_proposition(
             &Proposition::condition_is(condition.clone(), true),
             variable,
-            &old_word(&int32_literal(0)),
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(
+                &int32_literal(0),
+            )),
         )
     else {
         panic!("expected the substituted equality");
@@ -1439,7 +1441,7 @@ fn increment_upper_bound_uses_only_an_exact_direct_strict_edge() {
         );
     assert!(
         indirect
-            .exact_direct_order_step(&old_word(&value), &old_word(&upper), true)
+            .exact_direct_order_step(&value, &upper, true)
             .is_none()
     );
     assert!(
@@ -4420,8 +4422,11 @@ fn range_fold_substitution_renames_a_captured_binder() {
     );
     let term = int32_sum(int32_var(source), fold);
 
-    let substituted =
-        substitute_bitvector_variable(&old_word(&term), source, &old_word(&int32_var(item)));
+    let substituted = substitute_bitvector_variable(
+        &old_word(&term),
+        source,
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&int32_var(item))),
+    );
     let binary_term!(Int32, Add, left, fold) = &substituted else {
         panic!("substitution should preserve the outer addition");
     };
@@ -5734,10 +5739,10 @@ fn range_fold_alpha_identity_separates_a_bound_accumulator_from_a_free_variable(
 
     let assumptions = PureFactContext::new();
     assert!(
-        !assumptions.range_fold_terms_alpha_equivalent(&old_word(&left), &old_word(&right)),
+        !assumptions.range_fold_terms_alpha_equivalent(&left, &right),
         "a bound accumulator occurrence must not match a free variable of the same id"
     );
-    assert!(!assumptions.bitvector_terms_proven_equal(&old_word(&left), &old_word(&right)));
+    assert!(!assumptions.bitvector_terms_proven_equal(&left, &right));
     // Contract certification asks the same question of the same identity.
     assert_eq!(
         crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&left, &right),
@@ -5788,10 +5793,8 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
     let reading = nest(inner_accumulator, int32_var(outer_accumulator));
 
     let assumptions = PureFactContext::new();
-    assert!(
-        !assumptions.range_fold_terms_alpha_equivalent(&old_word(&shadowing), &old_word(&reading))
-    );
-    assert!(!assumptions.bitvector_terms_proven_equal(&old_word(&shadowing), &old_word(&reading)));
+    assert!(!assumptions.range_fold_terms_alpha_equivalent(&shadowing, &reading));
+    assert!(!assumptions.bitvector_terms_proven_equal(&shadowing, &reading));
 
     // Renaming every binder of either one keeps it equal to itself: the
     // distinction above is about binding, not about spelling.
@@ -5813,12 +5816,7 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
             int32_literal(1),
         ),
     );
-    assert!(
-        assumptions.range_fold_terms_alpha_equivalent(
-            &old_word(&shadowing),
-            &old_word(&renamed_shadowing)
-        )
-    );
+    assert!(assumptions.range_fold_terms_alpha_equivalent(&shadowing, &renamed_shadowing));
 
     let renamed_reading = int32_fold(
         start,
@@ -5838,14 +5836,8 @@ fn a_shadowing_fold_binder_differs_from_a_read_of_the_enclosing_accumulator() {
             int32_literal(1),
         ),
     );
-    assert!(
-        assumptions
-            .range_fold_terms_alpha_equivalent(&old_word(&reading), &old_word(&renamed_reading))
-    );
-    assert!(
-        !assumptions
-            .range_fold_terms_alpha_equivalent(&old_word(&shadowing), &old_word(&renamed_reading))
-    );
+    assert!(assumptions.range_fold_terms_alpha_equivalent(&reading, &renamed_reading));
+    assert!(!assumptions.range_fold_terms_alpha_equivalent(&shadowing, &renamed_reading));
 }
 
 #[test]
@@ -5872,8 +5864,8 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
     let right = summed(Variable(195), Variable(196));
 
     let assumptions = PureFactContext::new();
-    assert!(assumptions.range_fold_terms_alpha_equivalent(&old_word(&left), &old_word(&right)));
-    assert!(assumptions.bitvector_terms_proven_equal(&old_word(&left), &old_word(&right)));
+    assert!(assumptions.range_fold_terms_alpha_equivalent(&left, &right));
+    assert!(assumptions.bitvector_terms_proven_equal(&left, &right));
     assert_eq!(
         crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&left, &right),
         Some(true)
@@ -5884,9 +5876,11 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
     let other_free = crate::kernel::reasoning::substitute_bitvector_variable(
         &old_word(&other_free),
         free,
-        &old_word(&int32_var(Variable(197))),
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&old_word(&int32_var(
+            Variable(197),
+        ))),
     );
-    assert!(!assumptions.range_fold_terms_alpha_equivalent(&old_word(&left), &other_free));
+    assert!(!assumptions.range_fold_terms_alpha_equivalent(&left, &other_free));
 }
 
 #[test]
@@ -5921,8 +5915,8 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
     let right = nested(Variable(206), Variable(207), Variable(208), Variable(209));
 
     let assumptions = PureFactContext::new();
-    assert!(assumptions.range_fold_terms_alpha_equivalent(&old_word(&left), &old_word(&right)));
-    assert!(assumptions.bitvector_terms_proven_equal(&old_word(&left), &old_word(&right)));
+    assert!(assumptions.range_fold_terms_alpha_equivalent(&left, &right));
+    assert!(assumptions.bitvector_terms_proven_equal(&left, &right));
 
     // Reading the inner item binder instead of the outer one is a different
     // fold, and renaming cannot hide that either.
@@ -5944,10 +5938,7 @@ fn range_fold_alpha_identity_equates_nested_folds_under_renamed_binders() {
             ),
         ),
     );
-    assert!(
-        !assumptions
-            .range_fold_terms_alpha_equivalent(&old_word(&left), &old_word(&inner_item_instead))
-    );
+    assert!(!assumptions.range_fold_terms_alpha_equivalent(&left, &inner_item_instead));
 }
 
 /// A lower-bound search compares its term with the ambient order facts at

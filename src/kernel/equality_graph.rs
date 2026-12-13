@@ -4183,6 +4183,7 @@ fn prepare_machine_equality_input(
             );
         }
         // Unmigrated raw read kinds retain their existing preparation policy.
+        // TODO(M5-delete): X. A written raw read is canonicalized in its written form.
         return crate::kernel::canonical_term(term);
     }
     crate::kernel::eval::select_graph_scalar_reads(term, may_have_pointer)
