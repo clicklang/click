@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
@@ -2636,7 +2635,7 @@ fn describe_struct_place_range(
             continue;
         };
         if let Some(offset) = diagnostic_pointer_element_index_from_base(range.base(), base, 1)
-            .and_then(|offset| offset.as_const())
+            .and_then(|offset| root_const(&offset))
             && let Some(place) = describe_layout_place_range(
                 layout,
                 &crate::surface::surface_parameter_binding(parameter.binding_name()).to_string(),
@@ -2682,13 +2681,13 @@ fn describe_struct_array_field_range(
     if is_one_element(&start, &end) {
         return Some(format!(
             "{place}[{}]",
-            describe_bitvector_with_context(&start, parameter_binding)
+            describe_index_root(&start, parameter_binding)
         ));
     }
     Some(format!(
         "{place}[{}..{}]",
-        describe_bitvector_with_context(&start, parameter_binding),
-        describe_bitvector_with_context(&end, parameter_binding)
+        describe_index_root(&start, parameter_binding),
+        describe_index_root(&end, parameter_binding)
     ))
 }
 
@@ -2701,20 +2700,21 @@ fn struct_byte_bounds(
 ) -> Option<(
     String,
     crate::languages::interface::RecordLayout,
-    OldMachineTerm,
-    OldMachineTerm,
+    IndexRoot,
+    IndexRoot,
 )> {
     if range.kind() != crate::kernel::RangeIndexKind::Int32 {
         return None;
     }
-    let bounds = |offset: OldMachineTerm| {
-        let bytes = |index: &OldMachineTerm| {
-            Some(bitvector32_add(
+    let (range_start, range_end) = range_bound_roots(range);
+    let bounds = |offset: IndexRoot| {
+        let bytes = |index: &IndexRoot| {
+            Some(root32_add(
                 offset.clone(),
                 rescale_range_index(index, range.element_width(), 1)?,
             ))
         };
-        Some((bytes(range.start())?, bytes(range.end())?))
+        Some((bytes(&range_start)?, bytes(&range_end)?))
     };
     if let Some((parameter, layout, offset)) = parameter_binding
         .parameters
@@ -2758,22 +2758,20 @@ fn struct_byte_bounds(
 
 /// A pointer offset as a byte count: `i * 4 + 8` for `Int32Scaled(i, 4) +
 /// 8`. Display only; a 64-bit scaled index is not narrowed.
-fn pointer_offset_bytes(offset: &AddressOffset) -> Option<OldMachineTerm> {
+fn pointer_offset_bytes(offset: &AddressOffset) -> Option<IndexRoot> {
     match offset.view() {
-        OffsetView::Constant(bytes) => {
-            Some(OldMachineTerm::constant(i32::try_from(bytes).ok()? as u32))
-        }
+        OffsetView::Constant(bytes) => Some(root32_constant(i32::try_from(bytes).ok()? as u32)),
         OffsetView::Int32Scaled {
             index: value,
             byte_width,
-        } => Some(match byte_width {
-            1 => value.structural_value().clone(),
-            width => super::lowering::bitvector32_multiply(
-                value.structural_value().clone(),
-                OldMachineTerm::constant(i32::try_from(width).ok()? as u32),
-            ),
-        }),
-        OffsetView::Add(left, right) => Some(bitvector32_add(
+        } => {
+            let value = offset_index_root(&value);
+            Some(match byte_width {
+                1 => value,
+                width => root32_multiply(value, root32_constant(i32::try_from(width).ok()? as u32)),
+            })
+        }
+        OffsetView::Add(left, right) => Some(root32_add(
             pointer_offset_bytes(left)?,
             pointer_offset_bytes(right)?,
         )),
@@ -2787,9 +2785,9 @@ fn pointer_offset_bytes(offset: &AddressOffset) -> Option<OldMachineTerm> {
 /// inside it. `None` when the bounds are not whole elements of the field.
 fn scalar_array_field_indices<'a>(
     layout: &'a crate::languages::interface::RecordLayout,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-) -> Option<(&'a str, OldMachineTerm, OldMachineTerm)> {
+    start: &IndexRoot,
+    end: &IndexRoot,
+) -> Option<(&'a str, IndexRoot, IndexRoot)> {
     let anchor = constant_addend(start)?;
     layout.size().bytes()?;
     let (name, field) = layout.fields().iter().find(|(_, field)| {
@@ -2803,7 +2801,7 @@ fn scalar_array_field_indices<'a>(
     })?;
     let width = u32::try_from(scalar_element_width(field.interface_type())?).ok()?;
     let offset = field.offset_bytes();
-    let index = |bytes: &OldMachineTerm| {
+    let index = |bytes: &IndexRoot| {
         if offset.is_multiple_of(width) {
             subtract_constant(&exact_quotient(bytes, width)?, offset / width)
         } else {
@@ -2812,7 +2810,7 @@ fn scalar_array_field_indices<'a>(
     };
     let (start, end) = (index(start)?, index(end)?);
     let length = field.byte_width() / width;
-    if let (Some(low), Some(high)) = (start.as_const(), end.as_const())
+    if let (Some(low), Some(high)) = (root_const(&start), root_const(&end))
         && !(low as i32 >= 0 && low < high && high <= length)
     {
         return None;
@@ -2822,94 +2820,126 @@ fn scalar_array_field_indices<'a>(
 
 /// The constant summand of a byte offset: `8` in `8 + i * 4`, `0` in
 /// `i * 4`. Display only; it picks the field a symbolic offset starts in.
-fn constant_addend(term: &OldMachineTerm) -> Option<i64> {
-    if let Some(value) = term.as_const() {
+fn constant_addend(term: &IndexRoot) -> Option<i64> {
+    use crate::kernel::MachineBinaryOp::{Add, Multiply, Subtract};
+    if let Some(value) = root_const(term) {
         return Some(i64::from(value as i32));
     }
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            Some(i64::from(constant_u32(*value) as i32))
-        }
-        binary_term!(Int32, Add, left, right) => {
-            Some(constant_addend(left)? + constant_addend(right)?)
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            Some(constant_addend(left)? - constant_addend(right)?)
-        }
-        binary_term!(Int32, Multiply, left, right) => match (left.as_const(), right.as_const()) {
+    if let Some([left, right]) = root32_operands(term, Add) {
+        return Some(constant_addend(left)? + constant_addend(right)?);
+    }
+    if let Some([left, right]) = root32_operands(term, Subtract) {
+        return Some(constant_addend(left)? - constant_addend(right)?);
+    }
+    if let Some([left, right]) = root32_operands(term, Multiply) {
+        return match (root_const(left), root_const(right)) {
             (_, Some(factor)) => Some(constant_addend(left)? * i64::from(factor as i32)),
             (Some(factor), _) => Some(i64::from(factor as i32) * constant_addend(right)?),
             _ => Some(0),
-        },
-        OldMachineTerm::RetainedVariable(_) => Some(0),
-        _ => None,
+        };
     }
+    MachineOperandView::Shared(term).variable().map(|_| 0)
 }
 
 /// `term - amount`, folding the constant into a constant summand.
-fn subtract_constant(term: &OldMachineTerm, amount: u32) -> Option<OldMachineTerm> {
+fn subtract_constant(term: &IndexRoot, amount: u32) -> Option<IndexRoot> {
     if amount == 0 {
         return Some(term.clone());
     }
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => Some(
-            OldMachineTerm::constant(constant_u32(*value).wrapping_sub(amount)),
-        ),
-        binary_term!(Int32, Add, left, right) => {
-            if let Some(left) = left.as_const() {
-                return Some(bitvector32_add(
-                    OldMachineTerm::constant(left.wrapping_sub(amount)),
-                    right.as_ref().clone(),
-                ));
-            }
-            if let Some(right) = right.as_const() {
-                return Some(bitvector32_add(
-                    left.as_ref().clone(),
-                    OldMachineTerm::constant(right.wrapping_sub(amount)),
-                ));
-            }
-            None
-        }
-        _ => None,
+    if let Some(value) = root_const(term) {
+        return Some(root32_constant(value.wrapping_sub(amount)));
     }
+    let [left, right] = root32_operands(term, crate::kernel::MachineBinaryOp::Add)?;
+    if let Some(left) = root_const(left) {
+        return Some(root32_add(
+            root32_constant(left.wrapping_sub(amount)),
+            right.clone(),
+        ));
+    }
+    if let Some(right) = root_const(right) {
+        return Some(root32_add(
+            left.clone(),
+            root32_constant(right.wrapping_sub(amount)),
+        ));
+    }
+    None
 }
 
 /// `term / width` when the term is visibly a multiple of `width`: a
 /// constant multiple, a product by such a constant, or a sum or difference
 /// of those. Display only.
-fn exact_quotient(term: &OldMachineTerm, width: u32) -> Option<OldMachineTerm> {
+fn exact_quotient(term: &IndexRoot, width: u32) -> Option<IndexRoot> {
+    use crate::kernel::MachineBinaryOp::{Add, Multiply};
     if width == 1 {
         return Some(term.clone());
     }
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            let value = constant_u32(*value) as i32;
-            (value % width as i32 == 0)
-                .then(|| OldMachineTerm::constant((value / width as i32) as u32))
-        }
-        binary_term!(Int32, Multiply, left, right) => {
-            let (factor, constant) = match (left.as_const(), right.as_const()) {
-                (_, Some(constant)) => (left.as_ref(), constant),
-                (Some(constant), _) => (right.as_ref(), constant),
-                _ => return None,
-            };
-            if !constant.is_multiple_of(width) {
-                return None;
-            }
-            Some(match constant / width {
-                1 => factor.clone(),
-                multiple => super::lowering::bitvector32_multiply(
-                    factor.clone(),
-                    OldMachineTerm::constant(multiple),
-                ),
-            })
-        }
-        binary_term!(Int32, Add, left, right) => Some(bitvector32_add(
-            exact_quotient(left, width)?,
-            exact_quotient(right, width)?,
-        )),
-        _ => None,
+    if let Some(value) = root_const(term) {
+        let value = value as i32;
+        return (value % width as i32 == 0).then(|| root32_constant((value / width as i32) as u32));
     }
+    if let Some([left, right]) = root32_operands(term, Multiply) {
+        let (factor, constant) = match (root_const(left), root_const(right)) {
+            (_, Some(constant)) => (left, constant),
+            (Some(constant), _) => (right, constant),
+            _ => return None,
+        };
+        if !constant.is_multiple_of(width) {
+            return None;
+        }
+        return Some(match constant / width {
+            1 => factor.clone(),
+            multiple => root32_multiply(factor.clone(), root32_constant(multiple)),
+        });
+    }
+    let [left, right] = root32_operands(term, Add)?;
+    Some(root32_add(
+        exact_quotient(left, width)?,
+        exact_quotient(right, width)?,
+    ))
+}
+
+/// A diagnostic index operand as a retained root.
+type IndexRoot = crate::kernel::KernelTerm;
+
+/// The 32-bit constant an index root is, if it is one.
+fn root_const(term: &IndexRoot) -> Option<u32> {
+    MachineOperandView::Shared(term).word32_constant()
+}
+
+/// An index root spelled with `parameter_binding`'s names.
+fn describe_index_root(term: &IndexRoot, parameter_binding: ParameterBinding<'_>) -> String {
+    describe_machine_operand(MachineOperandView::Shared(term), parameter_binding)
+}
+
+/// An index operand as a retained root. A supplied written word is
+/// imported at its own format.
+fn diagnostic_index_root(view: MachineOperandView<'_>) -> IndexRoot {
+    match view {
+        MachineOperandView::Shared(root) => root.clone(),
+        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
+        MachineOperandView::Old(word) => crate::kernel::KernelTermImport::default().machine(
+            word.written_format_hint()
+                .unwrap_or(MachineIntegerType::Int32),
+            word,
+        ),
+    }
+}
+
+/// A scaled offset's index as a retained root.
+fn offset_index_root(index: &crate::kernel::SharedMachineIntegerTerm) -> IndexRoot {
+    match index.written_root() {
+        Some(root) => root.clone(),
+        None => diagnostic_index_root(index.operand_view()),
+    }
+}
+
+/// A range's two bounds as retained roots.
+fn range_bound_roots(range: &MemoryRange) -> (IndexRoot, IndexRoot) {
+    let (start, end) = range.retained_bounds();
+    (
+        diagnostic_index_root(start.operand_view()),
+        diagnostic_index_root(end.operand_view()),
+    )
 }
 
 pub(super) fn describe_memory_range(
@@ -2984,8 +3014,9 @@ pub(super) fn describe_memory_range(
                 })
                 .and_then(|width| u32::try_from(width).ok())
                 .unwrap_or(1);
-            let start = rescale_range_index(range.start(), range.element_width(), width);
-            let end = rescale_range_index(range.end(), range.element_width(), width);
+            let (range_start, range_end) = range_bound_roots(range);
+            let start = rescale_range_index(&range_start, range.element_width(), width);
+            let end = rescale_range_index(&range_end, range.element_width(), width);
             let (field, start, end) = match (start, end) {
                 (Some(start), Some(end))
                     if slot.is_some_and(|slot| slot.struct_name().is_none()) =>
@@ -2994,15 +3025,15 @@ pub(super) fn describe_memory_range(
                 }
                 _ => (
                     format!("((char *){field})"),
-                    rescale_range_index(range.start(), range.element_width(), 1)
+                    rescale_range_index(&range_start, range.element_width(), 1)
                         .expect("byte scale"),
-                    rescale_range_index(range.end(), range.element_width(), 1).expect("byte scale"),
+                    rescale_range_index(&range_end, range.element_width(), 1).expect("byte scale"),
                 ),
             };
             return format!(
                 "{field}[{}..{}]",
-                describe_bitvector_with_context(&start, parameter_binding),
-                describe_bitvector_with_context(&end, parameter_binding)
+                describe_index_root(&start, parameter_binding),
+                describe_index_root(&end, parameter_binding)
             );
         }
     }
@@ -3138,7 +3169,7 @@ pub(super) fn describe_parameter_relative_range(
             rescale_range_index(&end, from, 1)?,
         ),
     };
-    if let (Some(low), Some(high)) = (start.as_const(), end.as_const())
+    if let (Some(low), Some(high)) = (root_const(&start), root_const(&end))
         && low.checked_add(1) == Some(high)
     {
         // A whole element behind a reference parameter is its referent.
@@ -3157,38 +3188,39 @@ pub(super) fn describe_parameter_relative_range(
         return Some(format!(
             "{}[{}]",
             name,
-            describe_bitvector_with_context(&start, parameter_binding)
+            describe_index_root(&start, parameter_binding)
         ));
     }
     Some(format!(
         "{}[{}..{}]",
         name,
-        describe_bitvector_with_context(&start, parameter_binding),
-        describe_bitvector_with_context(&end, parameter_binding)
+        describe_index_root(&start, parameter_binding),
+        describe_index_root(&end, parameter_binding)
     ))
 }
 
 /// Whether `start..end` is one element: constants one apart, or `end`
 /// written as `start + 1`.
-fn is_one_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bool {
-    match (start.as_const(), end.as_const()) {
+fn is_one_element(start: &IndexRoot, end: &IndexRoot) -> bool {
+    match (root_const(start), root_const(end)) {
         (Some(start), Some(end)) => start.checked_add(1) == Some(end),
         _ => range_end_is_next_element(start, end),
     }
 }
 
 /// Whether `end` is written as `start + 1`, so the range is one element.
-fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bool {
-    let one =
-        |term: &OldMachineTerm| term.as_const() == Some(1) || term.uint64_as_const() == Some(1);
-    match end {
-        binary_term!(Int32, Add, left, right)
-        | OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::Int64 | MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left,
-            right,
-        } => (left.as_ref() == start && one(right)) || (right.as_ref() == start && one(left)),
+fn range_end_is_next_element(start: &IndexRoot, end: &IndexRoot) -> bool {
+    let one = |term: &IndexRoot| {
+        let view = MachineOperandView::Shared(term);
+        view.word32_constant() == Some(1) || view.uint64_constant() == Some(1)
+    };
+    match end.node() {
+        crate::kernel::KernelTermNode::MachineBinary {
+            format:
+                MachineIntegerType::Int32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+            operator: MachineBinaryOp::Add,
+            arguments: [left, right],
+        } => (left == start && one(right)) || (right == start && one(left)),
         _ => false,
     }
 }
@@ -3206,7 +3238,7 @@ fn parameter_relative_base<'a>(
     parameter_binding: ParameterBinding<'a>,
 ) -> Option<(
     &'a crate::languages::interface::ImportedParameter,
-    OldMachineTerm,
+    IndexRoot,
 )> {
     // A pointer a load read is no offset from a parameter.
     if loaded_pointer_split(range.base()).is_some() {
@@ -3228,32 +3260,30 @@ fn parameter_relative_base<'a>(
         })
 }
 
-fn rescale_range_index(index: &OldMachineTerm, from: u32, to: u32) -> Option<OldMachineTerm> {
+fn rescale_range_index(index: &IndexRoot, from: u32, to: u32) -> Option<IndexRoot> {
     if to == 0 {
         return None;
     }
     if from.is_multiple_of(to) {
-        return Some(super::lowering::bitvector32_multiply(
-            index.clone(),
-            OldMachineTerm::constant(from / to),
-        ));
+        return Some(root32_multiply(index.clone(), root32_constant(from / to)));
     }
-    let bytes = i64::from(index.as_const()? as i32) * i64::from(from);
-    (bytes % i64::from(to) == 0).then(|| OldMachineTerm::constant((bytes / i64::from(to)) as u32))
+    let bytes = i64::from(root_const(index)? as i32) * i64::from(from);
+    (bytes % i64::from(to) == 0).then(|| root32_constant((bytes / i64::from(to)) as u32))
 }
 
 fn parameter_relative_endpoints(
-    base_index: &OldMachineTerm,
+    base_index: &IndexRoot,
     range: &MemoryRange,
-) -> (OldMachineTerm, OldMachineTerm) {
+) -> (IndexRoot, IndexRoot) {
+    let (start, end) = range_bound_roots(range);
     // A wide range is shown by its own bounds: they are 64-bit terms, and
     // a 32-bit parameter offset is not added to them. Display only.
-    if let Some((start, end)) = range.wide_bounds() {
-        return (start.clone(), end.clone());
+    if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
+        return (start, end);
     }
     (
-        bitvector32_add(base_index.clone(), range.start().clone()),
-        bitvector32_add(base_index.clone(), range.end().clone()),
+        root32_add(base_index.clone(), start),
+        root32_add(base_index.clone(), end),
     )
 }
 
@@ -3395,12 +3425,9 @@ pub(super) fn describe_missing_range_end_note(
             match &required_parameter {
                 Some(_) => parameter_relative_base(held, parameter_binding)?.1,
                 None => {
-                    return Some((
-                        held.start().clone(),
-                        held.end().clone(),
-                        required.start().clone(),
-                        required.end().clone(),
-                    ));
+                    let (held_start, held_end) = range_bound_roots(held);
+                    let (required_start, required_end) = range_bound_roots(required);
+                    return Some((held_start, held_end, required_start, required_end));
                 }
             }
         } else {
@@ -3454,7 +3481,12 @@ pub(super) fn describe_missing_range_end_note(
                 return true;
             }
             comparable(held).is_some_and(|(hs, he, rs, re)| {
-                match (hs.as_const(), he.as_const(), rs.as_const(), re.as_const()) {
+                match (
+                    root_const(&hs),
+                    root_const(&he),
+                    root_const(&rs),
+                    root_const(&re),
+                ) {
                     (Some(hs), Some(he), Some(rs), Some(re)) => {
                         (hs as i32) <= rs as i32 && (re as i32) <= he as i32
                     }
@@ -3531,8 +3563,8 @@ pub(super) fn describe_missing_range_end_note(
         };
         return access_note + &range_note;
     };
-    let decided = |lower: &OldMachineTerm, upper: &OldMachineTerm| {
-        Some(lower.as_const()? as i32 <= upper.as_const()? as i32)
+    let decided = |lower: &IndexRoot, upper: &IndexRoot| {
+        Some(root_const(lower)? as i32 <= root_const(upper)? as i32)
     };
     if sides
         .iter()
@@ -3546,8 +3578,8 @@ pub(super) fn describe_missing_range_end_note(
             "{access_note}\n  note: {reserved_prefix}held `{}` does not cover `{}`: `{} <= {}` is false{coordinate_note}",
             render_resource_fact_diagnostic(held_fact, parameter_binding),
             describe_memory_range(required, parameter_binding),
-            describe_bitvector_with_context(lower, parameter_binding),
-            describe_bitvector_with_context(upper, parameter_binding),
+            describe_index_root(lower, parameter_binding),
+            describe_index_root(upper, parameter_binding),
         );
     }
     let conditions = sides
@@ -3556,8 +3588,8 @@ pub(super) fn describe_missing_range_end_note(
         .map(|(lower, upper)| {
             format!(
                 "`{} <= {}`",
-                describe_bitvector_with_context(lower, parameter_binding),
-                describe_bitvector_with_context(upper, parameter_binding),
+                describe_index_root(lower, parameter_binding),
+                describe_index_root(upper, parameter_binding),
             )
         })
         .collect::<Vec<_>>();
@@ -4988,7 +5020,7 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
             continue;
         };
         let Some(offset) = diagnostic_pointer_element_index_from_base(pointer, base.address(), 1)
-            .and_then(|offset| offset.as_const())
+            .and_then(|offset| root_const(&offset))
         else {
             continue;
         };
@@ -5700,7 +5732,7 @@ fn describe_source_range(
             spelled(lower.operand_view()) && spelled(upper.operand_view())
         } else {
             let (start, end) = parameter_relative_endpoints(&base_index, range);
-            spelled(MachineOperandView::Old(&start)) && spelled(MachineOperandView::Old(&end))
+            spelled(MachineOperandView::Shared(&start)) && spelled(MachineOperandView::Shared(&end))
         };
         if both_named {
             return Some(describe_memory_range(range, parameter_binding));
@@ -5804,7 +5836,7 @@ pub(in crate::surface) fn describe_mutex_pointer(
             continue;
         };
         let Some(offset) = diagnostic_pointer_element_index_from_base(pointer, base, 1)
-            .and_then(|offset| offset.as_const())
+            .and_then(|offset| root_const(&offset))
         else {
             continue;
         };
@@ -6410,8 +6442,8 @@ fn diagnostic_pointer_element_index_from_base(
     pointer: &Address,
     base: &Address,
     byte_width: i64,
-) -> Option<OldMachineTerm> {
-    with_diagnostic_pointer_index(pointer, base, byte_width, written_diagnostic_index)
+) -> Option<IndexRoot> {
+    with_diagnostic_pointer_index(pointer, base, byte_width, diagnostic_index_root)
 }
 
 fn with_diagnostic_pointer_index<R>(
@@ -6424,7 +6456,7 @@ fn with_diagnostic_pointer_index<R>(
         return None;
     }
     if pointer.offset == base.offset {
-        return Some(use_index((&OldMachineTerm::constant(0)).into()));
+        return Some(use_index(MachineOperandView::Shared(&root32_constant(0))));
     }
     let displacement = match pointer.offset.view() {
         _ if matches!(base.offset.view(), OffsetView::Constant(0)) => Some(&pointer.offset),
@@ -6443,23 +6475,12 @@ fn with_diagnostic_pointer_index<R>(
         return Some(use_index(index.operand_view()));
     }
     let pointer_index =
-        with_diagnostic_offset_index(&pointer.offset, byte_width, written_diagnostic_index)?;
-    let base_index =
-        with_diagnostic_offset_index(&base.offset, byte_width, written_diagnostic_index)?;
-    Some(use_index(
-        (&bitvector32_subtract(pointer_index, base_index)).into(),
-    ))
-}
-
-/// Native input for the range arithmetic and stated-index fact readers.
-fn written_diagnostic_index(view: MachineOperandView<'_>) -> OldMachineTerm {
-    match view {
-        MachineOperandView::Old(word) => word.clone(),
-        MachineOperandView::Shared(root) => root.retained_machine_leaf().unwrap_or_else(|| {
-            crate::kernel::KernelTermExport::machine(root)
-                .expect("written diagnostic address index")
-        }),
-    }
+        with_diagnostic_offset_index(&pointer.offset, byte_width, diagnostic_index_root)?;
+    let base_index = with_diagnostic_offset_index(&base.offset, byte_width, diagnostic_index_root)?;
+    Some(use_index(MachineOperandView::Shared(&root32_subtract(
+        pointer_index,
+        base_index,
+    ))))
 }
 
 fn with_diagnostic_offset_index<R>(
@@ -6480,7 +6501,9 @@ fn with_diagnostic_offset_index<R>(
         } if width == byte_width => (index, true),
         OffsetView::Constant(bytes) if byte_width != 0 && bytes % byte_width == 0 => {
             let index = i32::try_from(bytes / byte_width).ok()?;
-            return Some(use_index((&OldMachineTerm::constant(index as u32)).into()));
+            return Some(use_index(MachineOperandView::Shared(&root32_constant(
+                index as u32,
+            ))));
         }
         OffsetView::Add(left, right) if matches!(left.view(), OffsetView::Constant(0)) => {
             return with_diagnostic_offset_index(right, byte_width, use_index);
@@ -6489,15 +6512,17 @@ fn with_diagnostic_offset_index<R>(
             return with_diagnostic_offset_index(left, byte_width, use_index);
         }
         OffsetView::Add(left, right) => {
-            let left = with_diagnostic_offset_index(left, byte_width, written_diagnostic_index)?;
-            let right = with_diagnostic_offset_index(right, byte_width, written_diagnostic_index)?;
-            return Some(use_index((&bitvector32_add(left, right)).into()));
+            let left = with_diagnostic_offset_index(left, byte_width, diagnostic_index_root)?;
+            let right = with_diagnostic_offset_index(right, byte_width, diagnostic_index_root)?;
+            return Some(use_index(MachineOperandView::Shared(&root32_add(
+                left, right,
+            ))));
         }
         _ => return None,
     };
     let view = match index.written_root() {
         Some(root) => MachineOperandView::Shared(root),
-        None => MachineOperandView::Old(index.structural_value()),
+        None => index.operand_view(),
     };
     if wide
         && let Some((S::Int64From32 | S::UInt64From32 | S::Int64FromUInt32, _, _, narrow)) =
@@ -7836,7 +7861,7 @@ fn describe_struct_field_load(
             continue;
         };
         let Some(offset) = diagnostic_pointer_element_index_from_base(pointer, base.address(), 1)
-            .and_then(|offset| offset.as_const())
+            .and_then(|offset| root_const(&offset))
         else {
             continue;
         };
@@ -7868,12 +7893,12 @@ fn describe_struct_field_load(
 /// `(a, c)` for the address `c` bytes past the pointer a load of `a` read.
 fn loaded_pointer_base(address: &Address) -> Option<(Address, u64)> {
     let (loaded_from, bytes) = loaded_pointer_split(address)?;
-    Some((loaded_from, u64::from(bytes.as_const()?)))
+    Some((loaded_from, u64::from(root_const(&bytes)?)))
 }
 
 /// `(a, bytes)` for an address past the pointer a load of `a` read, with
 /// the rest of its offset as a byte count, which may be symbolic.
-fn loaded_pointer_split(address: &Address) -> Option<(Address, OldMachineTerm)> {
+fn loaded_pointer_split(address: &Address) -> Option<(Address, IndexRoot)> {
     if let Some(read) = address.as_loaded_value() {
         return Some((
             read.defining_address,
@@ -7907,9 +7932,9 @@ fn loaded_pointer_split(address: &Address) -> Option<(Address, OldMachineTerm)> 
     let (Some(variable), None) = (variables.next(), variables.next()) else {
         return None;
     };
-    let mut bytes = OldMachineTerm::constant(0);
+    let mut bytes = root32_constant(0);
     for summand in summands.iter().filter(|summand| loaded(summand).is_none()) {
-        bytes = bitvector32_add(bytes, pointer_offset_bytes(summand)?);
+        bytes = root32_add(bytes, pointer_offset_bytes(summand)?);
     }
     Some((
         crate::kernel::registered_load_for_variable(&variable)?.1,
@@ -7960,7 +7985,7 @@ fn pointee_struct_at_depth(
             continue;
         };
         if let Some(offset) = diagnostic_pointer_element_index_from_base(address, base.address(), 1)
-            .and_then(|offset| offset.as_const())
+            .and_then(|offset| root_const(&offset))
         {
             return field_at(layout, u64::from(offset));
         }
@@ -8012,18 +8037,19 @@ fn describe_loaded_pointer_range(
     if !is_place_spelling(&name) {
         return None;
     }
-    let start = bitvector32_add(shift.clone(), range.start().clone());
-    let end = bitvector32_add(shift, range.end().clone());
+    let (range_start, range_end) = range_bound_roots(range);
+    let start = root32_add(shift.clone(), range_start);
+    let end = root32_add(shift, range_end);
     if is_one_element(&start, &end) {
         return Some(format!(
             "{name}[{}]",
-            describe_bitvector_with_context(&start, parameter_binding)
+            describe_index_root(&start, parameter_binding)
         ));
     }
     Some(format!(
         "{name}[{}..{}]",
-        describe_bitvector_with_context(&start, parameter_binding),
-        describe_bitvector_with_context(&end, parameter_binding)
+        describe_index_root(&start, parameter_binding),
+        describe_index_root(&end, parameter_binding)
     ))
 }
 
@@ -10701,7 +10727,6 @@ mod wide_pointer_description_tests {
             );
             let cast =
                 KernelTerm::machine_cast_shared(spelling, source, destination, input.clone());
-            let expected = KernelTermExport::machine(if peel { &input } else { &cast }).unwrap();
             let observed =
                 SharedMachineIntegerTerm::from_shared(destination, cast.clone()).unwrap();
             let offset = AddressOffset::int64_scaled(observed.clone(), 4, destination == M::UInt64);
@@ -10718,8 +10743,8 @@ mod wide_pointer_description_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!observed.has_boxed_operand());
             assert_eq!(
-                with_diagnostic_offset_index(&offset, 4, written_diagnostic_index),
-                Some(expected)
+                with_diagnostic_offset_index(&offset, 4, diagnostic_index_root),
+                Some(selected.clone())
             );
             if peel {
                 assert!(!observed.has_boxed_operand(), "{spelling:?}");
