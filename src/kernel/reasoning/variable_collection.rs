@@ -879,21 +879,23 @@ pub(crate) fn collect_proposition_connection_variables(
     collect_proposition_bitvector_variables(proposition, variables);
 }
 
+/// Whether `left` and `right` are one base plus two different `int32`
+/// constant addends (an absent addend is zero), so they cannot be equal.
 pub(in crate::kernel) fn bitvector_same_base_nonzero_const_offset(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
-    if let Some((left_base, left_addend)) = left.add_const_parts() {
-        if &left_base == right {
+    if let Some((left_base, left_addend)) = left.int32_add_const_parts() {
+        if left_base.same_predicate_operand(right) {
             return left_addend != 0;
         }
-        if let Some((right_base, right_addend)) = right.add_const_parts() {
-            return left_base == right_base && left_addend != right_addend;
+        if let Some((right_base, right_addend)) = right.int32_add_const_parts() {
+            return left_base.same_predicate_operand(right_base) && left_addend != right_addend;
         }
     }
 
-    if let Some((right_base, right_addend)) = right.add_const_parts() {
-        return &right_base == left && right_addend != 0;
+    if let Some((right_base, right_addend)) = right.int32_add_const_parts() {
+        return right_base.same_predicate_operand(left) && right_addend != 0;
     }
 
     false
@@ -5495,8 +5497,8 @@ impl RetainedIntegerScopeSummaries {
                     {
                         collect_machine_scope_summary(&machine, &mut self.native)
                     } else {
-                        collect_bitvector_scope_summary(
-                            &KernelTermExport::machine(operand).ok()?,
+                        collect_machine_operand_scope_summary(
+                            MachineOperandView::Shared(operand),
                             &mut self.native,
                         )
                     }

@@ -2619,7 +2619,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        rewritten.each_ref(),
+                        rewritten
+                            .each_ref()
+                            .map(crate::kernel::MachineOperandView::Old),
                     ),
                     *expected,
                 )
@@ -2958,7 +2960,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        rewritten.each_ref(),
+                        rewritten
+                            .each_ref()
+                            .map(crate::kernel::MachineOperandView::Old),
                     ),
                     *expected,
                 )
@@ -3541,43 +3545,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
             bytes: rewrite_byte_count(bytes, *wide, operands.0, operands.1),
             wide: *wide,
         },
-        Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
-            let [left, right] = written_pair();
-            // A folded literal in a constructor field or call argument can
-            // recover a widening just as in a word equality. Keep the cited
-            // word's format so a signed replacement is converted before
-            // zero extension, including inside retained machine arguments.
-            let rewrite_term =
-                |term: &OldMachineTerm| rewrite_term_as(term, None, left, right, Some(format));
-            let rewrite_leaf = |term: &OldMachineTerm, leaf_format| {
-                rewrite_term_as(term, Some(leaf_format), left, right, Some(format))
-            };
-            let rewrite_pointer = |pointer: &Address| {
-                pointer.with_offset(rewrite_offset_term(&pointer.offset, operands))
-            };
-            let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                rewrite_machine_argument(value, operands.0, operands.1, rewrite_leaf)
-            };
-            Proposition::Equal(
-                Term::Algebraic(
-                    rewrite_algebraic(
-                        goal_left.old_form(),
-                        &rewrite_term,
-                        &rewrite_pointer,
-                        &rewrite_shared,
-                    )
-                    .into(),
-                ),
-                Term::Algebraic(
-                    rewrite_algebraic(
-                        goal_right.old_form(),
-                        &rewrite_term,
-                        &rewrite_pointer,
-                        &rewrite_shared,
-                    )
-                    .into(),
-                ),
-            )
+        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_)) => {
+            // Each side's roots are rewritten by the shared walker.
+            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
+            let result = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "`rewrite` cannot substitute this equality in the algebraic value".into(),
+                ));
+            }
+            result
         }
         _ => {
             return Err(AtomicRewriteRefusal::Absent(
@@ -4262,47 +4239,71 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             }
             (Int64 | UInt64, 0) => {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             }
             (Int32, 1) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             (Int64, 1) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::LessEqual,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             (UInt32, 1) => StoredConditionTerm::unsigned_less_equal(left, right),
             (UInt64, 1) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             (Int32, 2) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             (Int64, 2) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int64,
                 CompareRelation::LessThan,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             (UInt32, 2) => StoredConditionTerm::unsigned_less_than(left, right),
             (UInt64, 2) => crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             _ => unreachable!(),
         }
@@ -4547,7 +4548,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             true,
         )
@@ -4576,7 +4580,12 @@ mod tests {
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::signed_byte(operand.clone()), &literal],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::signed_byte(
+                        operand.clone(),
+                    )),
+                    crate::kernel::MachineOperandView::Old(&literal),
+                ],
             );
             let byte = match &operand {
                 OldMachineTerm::RetainedVariable(var) => {
@@ -5029,7 +5038,10 @@ mod tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::UInt64,
                         CompareRelation::LessThan,
-                        [&value, &bound],
+                        [
+                            crate::kernel::MachineOperandView::Old(&value),
+                            crate::kernel::MachineOperandView::Old(&bound),
+                        ],
                     ),
                     true,
                 )
@@ -5053,7 +5065,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt64,
                     CompareRelation::LessThan,
-                    [&value, &bound],
+                    [
+                        crate::kernel::MachineOperandView::Old(&value),
+                        crate::kernel::MachineOperandView::Old(&bound),
+                    ],
                 ),
                 true,
             );
@@ -5674,7 +5689,10 @@ mod tests {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
-                            [&a, &b],
+                            [
+                                crate::kernel::MachineOperandView::Old(&a),
+                                crate::kernel::MachineOperandView::Old(&b),
+                            ],
                         )
                     } else {
                         StoredConditionTerm::int32_equal(a, b)
@@ -5796,7 +5814,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&a, &OldMachineTerm::uint64_constant(1)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
+                    ],
                 ),
                 true,
             )
@@ -5847,7 +5868,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&a, &b],
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&b),
+                    ],
                 ),
                 true,
             )
@@ -5995,7 +6019,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&left, &right],
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             )
@@ -6149,7 +6176,10 @@ mod wide_bound_equality_reader_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&end, &0u32.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&end),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                ],
             ),
             true,
         );

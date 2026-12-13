@@ -277,7 +277,7 @@ mod tests {
         ));
         let selected = byte_view.with_bounds(Some(SubobjectBounds::new(
             input.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let selected_resources = ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_memory(MemoryRange::from_pointer_value(
@@ -317,7 +317,7 @@ mod tests {
         let parent = value(824_001);
         let member = parent.clone().with_bounds(Some(SubobjectBounds::new(
             parent.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let retained_state = crate::kernel::intern_memory(SymbolicMemory::new());
         let cell = Address::symbolic(Variable(824_002));

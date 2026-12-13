@@ -67,18 +67,18 @@ mod tests {
                     MachineIntegerType::Int64,
                     CompareRelation::LessThan,
                     [
-                        &OldMachineTerm::cast_node(
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::cast_node(
                             MachineCastSpelling::Int64FromUInt32,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
                             shifted.clone(),
-                        ),
-                        &OldMachineTerm::cast_node(
+                        )),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::cast_node(
                             MachineCastSpelling::Generic,
                             MachineIntegerType::UInt32,
                             MachineIntegerType::Int64,
                             shifted.clone(),
-                        ),
+                        )),
                     ],
                 ),
                 right.clone(),
@@ -87,7 +87,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&shifted, &inverted],
+                    [
+                        crate::kernel::MachineOperandView::Old(&shifted),
+                        crate::kernel::MachineOperandView::Old(&inverted),
+                    ],
                 ),
                 right.clone(),
             ),
@@ -103,7 +106,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&word, &limit],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word),
+                        crate::kernel::MachineOperandView::Old(&limit),
+                    ],
                 ),
                 right.clone(),
             ),

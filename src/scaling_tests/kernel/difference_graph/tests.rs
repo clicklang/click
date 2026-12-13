@@ -247,7 +247,10 @@ fn written_order_queries_are_flat_beside_a_high_degree_bound() {
             } else {
                 CompareRelation::LessEqual
             },
-            [left, right],
+            [
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            ],
         )
     };
     for domain in [Domain::Int32, Domain::Int64, Domain::UInt64, Domain::UInt32] {
@@ -304,7 +307,10 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::LessEqual,
-            [&left, &n],
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&n),
+            ],
         )
     };
     let mut samples = Vec::new();
@@ -360,7 +366,10 @@ fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::LessThan,
-            [&i, &right],
+            [
+                crate::kernel::MachineOperandView::Old(&i),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
         )
     };
     let mut samples = Vec::new();

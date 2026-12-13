@@ -1160,8 +1160,8 @@ mod unsigned_index_membership_tests {
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                &OldMachineTerm::var(index),
-                &OldMachineTerm::uint64_constant(end),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
             ],
         )
     }
@@ -1211,7 +1211,10 @@ mod unsigned_index_membership_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
-                [&OldMachineTerm::var(k), &OldMachineTerm::uint64_constant(3)],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(k)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(3)),
+                ],
             ),
             true,
         );

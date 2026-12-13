@@ -1,6 +1,5 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::proof::fact_reasoning::{
     ForallInstantiationError, InstanceArgument, check_forall_instantiation, instantiate_universal,

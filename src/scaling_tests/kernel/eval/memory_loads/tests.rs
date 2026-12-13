@@ -1447,8 +1447,9 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         if size == 16 {
             // A full pointer premise still supplies the selected member bounds.
             let root = Address::symbolic(Variable(989_704));
-            let bounded = Pointer::new(root.clone(), ProgramType::Int32Pointer)
-                .with_bounds(Some(SubobjectBounds::new(root, 4u32.into())));
+            let bounded = Pointer::new(root.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+                SubobjectBounds::new(root, crate::kernel::MachineOperandView::Old(&4u32.into())),
+            ));
             let related = context.assume_condition_field(
                 StoredConditionTerm::reduced_pointer_equal(&pointer.clone(), &bounded.clone()),
                 true,
@@ -1532,8 +1533,9 @@ fn complete_pointer_read_definitions_scale_with_selected_reads() {
         for i in 0..selected {
             let slot = Address::symbolic(Variable(983_000 + i));
             let target = Address::symbolic(Variable(984_000 + i));
-            let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
-                .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())));
+            let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+                SubobjectBounds::new(target, crate::kernel::MachineOperandView::Old(&4u32.into())),
+            ));
             let state = ExecutionState::new().with_memory(
                 SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
             );

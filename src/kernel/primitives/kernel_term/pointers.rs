@@ -618,7 +618,7 @@ mod tests {
                 true,
                 Some(SubobjectBounds::new(
                     Address::symbolic(Variable(1000004)),
-                    OldMachineTerm::var(Variable(1000005)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(1000005))),
                 )),
                 Some(Address::symbolic(Variable(1000003))),
             ),
@@ -766,6 +766,43 @@ mod tests {
         assert!(!qualifiers.object_type_evidence.as_ref().unwrap().checked);
         assert_eq!(shared.clone(), shared);
     }
+    /// A bounds width is its `int32` root whichever view built it: a written
+    /// word and the root it imports to make one bounds, equal and hashing
+    /// alike, and a different width makes a different one.
+    #[test]
+    fn subobject_bounds_from_a_word_and_its_root_are_one_bounds() {
+        use std::hash::{Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let hash = |bounds: &crate::kernel::SubobjectBounds| {
+            let mut state = std::collections::hash_map::DefaultHasher::new();
+            bounds.hash(&mut state);
+            state.finish()
+        };
+        let start = Address::symbolic(Variable(1_000_300));
+        for word in [
+            OldMachineTerm::constant(4),
+            OldMachineTerm::var(Variable(1_000_301)),
+        ] {
+            let root = KernelTerm::retained_machine_operand(
+                MachineIntegerType::Int32,
+                MachineOperandView::Old(&word),
+            );
+            let written =
+                crate::kernel::SubobjectBounds::new(start.clone(), MachineOperandView::Old(&word));
+            let shared = crate::kernel::SubobjectBounds::new(
+                start.clone(),
+                MachineOperandView::Shared(&root),
+            );
+            assert_eq!(written, shared);
+            assert_eq!(written.cmp(&shared), std::cmp::Ordering::Equal);
+            assert_eq!(hash(&written), hash(&shared));
+            assert_eq!(written.width(), &root);
+        }
+        let four = crate::kernel::SubobjectBounds::constant(start.clone(), 4);
+        let eight = crate::kernel::SubobjectBounds::constant(start, 8);
+        assert_ne!(four, eight);
+        assert_ne!(four.cmp(&eight), std::cmp::Ordering::Equal);
+    }
     /// A kernel-built handle with a kernel width exports its written width.
     #[test]
     fn kernel_bounds_export_their_written_width() {
@@ -788,7 +825,7 @@ mod tests {
         assert_eq!(written.shared(), &built);
         assert_eq!(
             written.bounds().unwrap().width(),
-            &OldMachineTerm::constant(4)
+            &KernelTerm::written_machine_literal(MachineIntegerType::Int32, 4)
         );
         assert_eq!(
             written,

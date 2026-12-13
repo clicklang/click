@@ -201,7 +201,10 @@ mod tests {
                     crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        [&source, &literal(1)],
+                        [
+                            crate::kernel::MachineOperandView::Old(&source),
+                            crate::kernel::MachineOperandView::Old(&literal(1)),
+                        ],
                     ),
                 );
             }
@@ -330,7 +333,10 @@ mod tests {
             let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(from), &zero],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(from)),
+                    crate::kernel::MachineOperandView::Old(&zero),
+                ],
             );
             let conditional = IntegerTerm::If {
                 condition: predicate.clone(),
@@ -393,7 +399,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&word, &OldMachineTerm::constant(0)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    ],
                 ),
                 true,
             ),
@@ -401,7 +410,10 @@ mod tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&word, &OldMachineTerm::int64_constant(0)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                    ],
                 ),
                 false,
             ),
@@ -483,14 +495,20 @@ mod tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(998180)),
-                &OldMachineTerm::constant(0),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998180))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             ],
         );
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
         let (format, relation, [left, right]) = input.written_comparison_operands().unwrap();
-        let reversed =
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [right, left]);
+        let reversed = StoredConditionTerm::from_written_machine_comparison(
+            format,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(right),
+                crate::kernel::MachineOperandView::Old(left),
+            ],
+        );
         let facts = ConditionFacts::default()
             .with_inserted(input.clone(), true)
             .with_inserted(reversed, false);

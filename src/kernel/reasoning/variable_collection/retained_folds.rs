@@ -104,19 +104,11 @@ pub(crate) fn collect_boolean_variables(
         if mode == FoldVariableRead::IntegerFree {
             return;
         }
-        if let [Some(left), Some(right)] = arguments.each_ref().map(|operand| {
-            operand
-                .retained_machine_input()
-                .or_else(|| operand.machine_read_leaf())
-                .map(std::borrow::Cow::Borrowed)
-                .or_else(|| operand.written_machine_atom().map(std::borrow::Cow::Owned))
-        }) {
-            let mut seen = SeenTerms::default();
-            for word in [left, right] {
-                collect_machine_leaf(&word, mode, variables, &mut seen);
-            }
-            return;
+        let mut seen = SeenTerms::default();
+        for operand in arguments {
+            collect_machine_operand_leaf(operand, mode, variables, &mut seen);
         }
+        return;
     }
     variables.extend(
         common_variables(root, mode, &mut Default::default())
@@ -453,12 +445,17 @@ pub(super) fn common_variables(
                 // addresses. The expression reader also follows memory history
                 // and stored-load connections through its existing adapter.
                 FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {}
-                FoldVariableRead::ExpressionFree => collect_machine_leaf(
-                    term.machine_read_leaf().expect("read node"),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                ),
+                FoldVariableRead::ExpressionFree => {
+                    let (point, pointer, kind) = MachineOperandView::Shared(term)
+                        .written_read_parts()
+                        .expect("read node");
+                    super::collect_machine_read_variables(
+                        point,
+                        pointer,
+                        kind,
+                        &mut leaf_variables,
+                    );
+                }
             },
             KernelTermNode::Variable(variable) => match term.ty() {
                 KernelType::Integer => {
@@ -553,6 +550,33 @@ pub(super) fn common_variables(
         summaries.insert(term.id(), result);
     }
     summaries[&root.id()].clone()
+}
+
+/// The root-path counterpart of [`collect_machine_leaf`] for one retained
+/// machine operand, in each fold variable reading.
+fn collect_machine_operand_leaf(
+    root: &KernelTerm,
+    mode: FoldVariableRead,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    let operand = MachineOperandView::Shared(root);
+    match mode {
+        FoldVariableRead::IntegerFree => {
+            super::collect_operand_integer_variables_seen(operand, variables, seen)
+        }
+        FoldVariableRead::ExpressionFree => {
+            super::collect_machine_term_variables(operand, false, variables)
+        }
+        FoldVariableRead::MachineCapture => {
+            super::collect_machine_capture_variables_seen(operand, variables, seen)
+        }
+        FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => variables.extend(
+            common_variables(root, mode, &mut Default::default())
+                .iter()
+                .copied(),
+        ),
+    }
 }
 
 pub(super) fn collect_machine_leaf(
@@ -823,7 +847,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &0.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                ],
             )
         });
         let stored = native.each_ref().map(|field| {
@@ -1443,9 +1470,9 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    crate::kernel::test_terms::old_word(&crate::kernel::test_terms::int32_var(
-                        Variable(970_012),
-                    )),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::int32_var(Variable(970_012)),
+                    ),
                 )))
                 .with_element_count_variable(Variable(970_013)),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),

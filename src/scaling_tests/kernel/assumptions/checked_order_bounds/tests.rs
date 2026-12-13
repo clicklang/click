@@ -123,7 +123,10 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
             let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::LessEqual,
-                [&literal, &endpoint],
+                [
+                    crate::kernel::MachineOperandView::Old(&literal),
+                    crate::kernel::MachineOperandView::Old(&endpoint),
+                ],
             );
             let mut index = CheckedOrderBounds::default();
             index.adjust(&fact.clone(), truth);

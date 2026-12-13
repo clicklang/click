@@ -144,11 +144,14 @@ fn address_view(address: &SharedAddress) -> &Address {
 pub struct SubobjectBounds(KernelSubobjectBounds);
 
 impl SubobjectBounds {
-    pub(crate) fn new(start: Address, width: OldMachineTerm) -> Self {
-        Self(KernelSubobjectBounds {
-            start: start.into_shared(),
-            width: MachineComponent::written(MachineIntegerType::Int32, width),
-        })
+    /// Bounds of `width` bytes from `start`. The width is held as its
+    /// `int32` root: a written word is imported once, here, by the importer
+    /// a written component used, so a word and its root build one bounds.
+    pub(crate) fn new(start: Address, width: MachineOperandView<'_>) -> Self {
+        Self(KernelSubobjectBounds::new(
+            start.into_shared(),
+            KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width),
+        ))
     }
 
     fn from_kernel(bounds: &KernelSubobjectBounds) -> &Self {
@@ -160,15 +163,16 @@ impl SubobjectBounds {
         address_view(&self.0.start)
     }
 
-    pub(crate) fn width(&self) -> &OldMachineTerm {
-        self.0.width.written_term()
+    /// The width's `int32` root.
+    pub(crate) fn width(&self) -> &KernelTerm {
+        self.0.width()
     }
 
     pub(crate) fn width_operand(&self) -> MachineOperandView<'_> {
-        self.0.written_width()
+        MachineOperandView::Shared(self.width())
     }
 
-    fn key(&self) -> (&Address, &OldMachineTerm) {
+    fn key(&self) -> (&Address, &KernelTerm) {
         (self.start(), self.width())
     }
 }
@@ -193,8 +197,19 @@ impl PartialOrd for SubobjectBounds {
     }
 }
 impl Ord for SubobjectBounds {
+    /// The start, then the width in its storage key's order, the order a
+    /// stored pointer's key gives it; the interned id decides only between
+    /// distinct widths of one key.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.key().cmp(&other.key())
+        let (left, right) = (self.width(), other.width());
+        self.start().cmp(other.start()).then_with(|| {
+            if left == right {
+                return Ordering::Equal;
+            }
+            left.scalar_storage_key()
+                .cmp(&right.scalar_storage_key())
+                .then_with(|| left.id().cmp(&right.id()))
+        })
     }
 }
 impl Hash for SubobjectBounds {
@@ -959,7 +974,6 @@ impl SharedPointer {
             KernelArrayObject::Member(member) => {
                 if let Some(bounds) = &member.bounds {
                     address(&bounds.start)?;
-                    bounds.width.try_written()?;
                 }
                 if let Some(within) = &member.within {
                     address(within)?;
@@ -1014,7 +1028,6 @@ impl SharedPointer {
                 let bounds = match &member.bounds {
                     Some(bounds) => {
                         let start = address(&bounds.start)?;
-                        bounds.width.try_written()?;
                         Some(KernelSubobjectBounds {
                             start,
                             width: bounds.width.clone(),

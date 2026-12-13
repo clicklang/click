@@ -128,7 +128,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         self.written.get_or_init(|| self.root.scalar_storage_key())
     }
 
-    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+    pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                 || root.selected_read_load().is_some())
@@ -2983,13 +2983,24 @@ impl StoredConditionTerm {
         )
     }
 
-    /// Store an exact comparison without folding, retaining structure when the
-    /// arithmetic importer can round-trip both operands.
-    pub fn from_written_machine_comparison(
+    /// Store an exact comparison without folding. Two written words keep
+    /// their structure when the arithmetic importer can round-trip both; any
+    /// root operand is the comparison's own operand
+    /// ([`Self::written_machine_comparison`]).
+    pub(crate) fn from_written_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Self {
+        // TODO(M5-delete): the written-word arm, once callers pass roots.
+        let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+        else {
+            return Self::written_machine_comparison(format, relation, operands);
+        };
+        let operands = [left, right];
         written_machine_comparison(
             format,
             relation,
@@ -3075,13 +3086,8 @@ impl StoredConditionTerm {
         let operands = if format == MachineIntegerType::Int32 {
             Self::machine_predicate_operands(format, [&left, &right].map(MachineOperandView::Old))
         } else {
-            // TODO(M5-delete): S — one importer for written arithmetic; the
-            // arithmetic walk declines opaque payloads, which `machine` imports.
             let mut import = KernelTermImport::for_exact_field_inputs();
-            [&left, &right].map(|word| {
-                written_arithmetic_operand(format, word, &mut import, false)
-                    .unwrap_or_else(|| import.machine(format, word))
-            })
+            [&left, &right].map(|word| import.machine(format, word))
         };
         Self(KernelTerm::boolean_comparison(format, relation, operands))
     }
@@ -3834,8 +3840,8 @@ mod protocol_value_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::var(Variable(10993643)),
-                &OldMachineTerm::constant(1),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(10993643))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             ],
         );
         let binder = StoredConditionTerm::variable(Variable(10993642));
@@ -3855,8 +3861,10 @@ mod protocol_value_tests {
                 MachineIntegerType::UInt32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::var(Variable(10993644)),
-                    &OldMachineTerm::uint32_constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        10993644,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint32_constant(1)),
                 ],
             ),
             crate::kernel::StoredConditionTerm::constant(false),
@@ -3987,7 +3995,10 @@ mod protocol_value_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         };
         let stated = comparison(
@@ -4230,7 +4241,10 @@ mod protocol_value_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                [&left, &OldMachineTerm::constant(8)],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
+                ],
             )
         };
         let nested = |condition: &StoredConditionTerm| {
@@ -4294,7 +4308,10 @@ mod protocol_value_tests {
             let comparison = StoredConditionTerm::from_written_machine_comparison(
                 word,
                 CompareRelation::LessThan,
-                [&shift, &variable],
+                [
+                    crate::kernel::MachineOperandView::Old(&shift),
+                    crate::kernel::MachineOperandView::Old(&variable),
+                ],
             );
             let root = comparison.kernel_operand();
             let retained = &root.children()[0];
@@ -4364,7 +4381,10 @@ mod protocol_value_tests {
                 let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     unsigned,
                     relation,
-                    [left, right],
+                    [
+                        crate::kernel::MachineOperandView::Old(left),
+                        crate::kernel::MachineOperandView::Old(right),
+                    ],
                 );
                 assert_eq!(
                     written.written_comparison_operands(),
@@ -4399,7 +4419,10 @@ mod protocol_value_tests {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     T::Int64,
                     CompareRelation::Equal,
-                    [&value, &OldMachineTerm::int64_constant(3)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&value),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(3)),
+                    ],
                 )
             };
             for value in [
@@ -4462,7 +4485,12 @@ mod protocol_value_tests {
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
-                [&operand, &OldMachineTerm::var(Variable(10994001))],
+                [
+                    crate::kernel::MachineOperandView::Old(&operand),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        10994001,
+                    ))),
+                ],
             );
             let stored = written.clone();
             let _root = stored.root().expect("shared equality");
@@ -4535,7 +4563,10 @@ mod protocol_value_tests {
             let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 relation,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             );
             let fresh = StoredConditionTerm::written_machine_comparison(
                 format,
@@ -4566,7 +4597,10 @@ mod protocol_value_tests {
         let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [&value, &OldMachineTerm::constant(9)],
+            [
+                crate::kernel::MachineOperandView::Old(&value),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(9)),
+            ],
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, relation, [left, right]) = native.written_comparison_operands().unwrap();
@@ -4587,8 +4621,10 @@ mod protocol_value_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    &OldMachineTerm::var(Variable(10993712)),
-                    &OldMachineTerm::constant(9),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        10993712,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(9)),
                 ],
             ),
             StoredConditionTerm::variable(Variable(10993711)),
@@ -4620,7 +4656,10 @@ mod protocol_value_tests {
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&OldMachineTerm::var(variable), &OldMachineTerm::constant(3)],
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
+            ],
         );
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&condition);
         let native = Proposition::condition_is(condition, false);
@@ -5573,7 +5612,14 @@ mod leaf_identity_tests {
             (Ty::UInt32, Rel::GreaterEqual, y(), x()),
         ];
         let conditions = samples.map(|(format, relation, left, right)| {
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [&left, &right])
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
+            )
         });
         let hash = |condition: &StoredConditionTerm| {
             let mut state = DefaultHasher::new();
@@ -5643,7 +5689,10 @@ mod leaf_identity_tests {
             StoredConditionTerm::from_written_machine_comparison(
                 Ty::Int32,
                 relation,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         });
         let hash = |condition: &StoredConditionTerm| {

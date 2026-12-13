@@ -647,8 +647,8 @@ int32 g(int32 x) {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(7)),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             ),
             true,
@@ -684,8 +684,8 @@ int32 g(int32 x) {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(7)),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             ),
             true,
