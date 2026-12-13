@@ -84,7 +84,31 @@ fn checked_path_extension_preserves_facts_and_uses_the_destination_policy() {
         assert!(path_context_extended_by(&extended, &next, previous, 1).is_none());
     }
     let written = prepared.clone().retaining_written_statement_domains();
-    assert!(path_context_extended_by(&prepared, &prepared, &written, 0).is_none());
+    for (previous, next) in [(&prepared, &written), (&written, &prepared)] {
+        let extended = path_context_extended_by(previous, previous, next, 0).unwrap();
+        assert_eq!(extended.reasoning_policy, next.reasoning_policy);
+    }
+    let owned = prepared.clone().require_owned_expression_loads();
+    assert!(path_context_extended_by(&prepared, &prepared, &owned, 0).is_none());
+}
+
+#[test]
+fn checked_path_extension_accounts_for_compositions_outside_the_projection() {
+    let base = PureFactContext::new();
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(
+            crate::kernel::Address::symbolic(Variable(42)),
+            0,
+            1,
+        ),
+    ));
+    let next = base
+        .clone()
+        .assume_proposition(Proposition::ResourceComposition(resources.clone()));
+    assert!(path_context_extended_by(&base, &base, &next, 0).is_none());
+    let built = path_context_extended_by(&base, &base, &next, 1).unwrap();
+    assert!(built.resource_compositions.contains(&resources));
+    assert!(path_context_extended_by(&built, &next, &base, 1).is_none());
 }
 
 use crate::kernel::StoredConditionTerm;

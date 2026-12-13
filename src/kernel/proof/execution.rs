@@ -316,17 +316,16 @@ fn path_context_extended_by(
     // These choices govern evaluation of a new statement. They do not
     // change the facts already checked about particular values and states.
     // Install the destination policy below before admitting its new facts.
+    // Written statement domains likewise change which obligations the
+    // driver must present. The destination still owns that choice.
     let evaluation_choices = ReasoningPolicy::RETAIN_REQUIRED_OBLIGATIONS.fingerprint()
+        | ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS.fingerprint()
         | ReasoningPolicy::DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS.fingerprint()
         | ReasoningPolicy::DEFER_NON_EXACT_CONDITION_REASONING.fingerprint()
         | ReasoningPolicy::PREFER_SYMBOLIC_EXTERNAL_LOADS.fingerprint();
     let policy_delta =
         previous.reasoning_policy.fingerprint() ^ next.reasoning_policy.fingerprint();
-    if policy_delta & !evaluation_choices != 0
-        || !previous
-            .resource_compositions
-            .shares_root_with(&next.resource_compositions)
-    {
+    if policy_delta & !evaluation_choices != 0 {
         return None;
     }
     // A walk that gives up has visited at most `budget` changes, which the
@@ -344,10 +343,26 @@ fn path_context_extended_by(
         }
         added.push(fact);
     }
-    crate::instrumentation::record_deterministic_work(added.len());
+    // Calls can add resource compositions outside the pure projection.
+    // Only extend across additions. A removed composition must not leak
+    // into the successor, even if all ordinary facts still agree.
+    let mut compositions = Vec::new();
+    for (composition, removed) in previous
+        .resource_compositions
+        .diff(&next.resource_compositions)
+    {
+        if removed || added.len() + compositions.len() == budget {
+            return None;
+        }
+        compositions.push(composition);
+    }
+    crate::instrumentation::record_deterministic_work(added.len() + compositions.len());
     let mut facts = facts.clone().with_reasoning_policy_of(next);
     for fact in added {
         facts = facts.assume_execution_pure_fact(fact);
+    }
+    for composition in compositions {
+        facts = facts.assume_proposition(Proposition::ResourceComposition(composition.clone()));
     }
     Some(facts)
 }
