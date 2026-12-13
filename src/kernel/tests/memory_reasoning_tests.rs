@@ -424,12 +424,17 @@ fn element_index_and_count_support_nonlegacy_widths() {
         let index_term = OldMachineTerm::var(Variable(93_600 + u64::from(element_width)));
         let offset = AddressOffset::scaled_int32_node(index_term.clone(), i64::from(element_width));
         assert_eq!(
-            element_index_from_offset(&offset.clone(), element_width),
+            shared_written_index(&offset.clone(), element_width),
             Some(index_term)
         );
         assert_eq!(
-            element_count_from_bytes(&OldMachineTerm::constant(byte_count), element_width),
-            Some(OldMachineTerm::constant(index))
+            crate::kernel::reasoning::element_count_from_byte_operand(
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::KernelTerm::int32_literal(byte_count)
+                ),
+                element_width
+            ),
+            Some(crate::kernel::KernelTerm::int32_literal(index))
         );
     }
 }
@@ -447,17 +452,17 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
     let empty = PureFactContext::new();
     // The 32-bit index of the same width still answers, with and without facts.
     assert_eq!(
-        element_index_from_offset(&narrow.clone(), 8),
+        shared_written_index(&narrow.clone(), 8),
         Some(value.clone())
     );
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(&narrow.clone(), 8, &empty),
+        shared_written_index_with_facts(&narrow.clone(), 8, &empty),
         Some(value.clone())
     );
     // The 64-bit one does not, and nothing but a fact can make it.
-    assert_eq!(element_index_from_offset(&wide.clone(), 8), None);
+    assert_eq!(shared_written_index(&wide.clone(), 8), None);
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(&wide.clone(), 8, &empty),
+        shared_written_index_with_facts(&wide.clone(), 8, &empty),
         None
     );
 
@@ -473,7 +478,7 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
     };
     // Pinned to a number an `int32` holds, that number *is* the index.
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(
+        shared_written_index_with_facts(
             &wide.clone(),
             8,
             &pinned(OldMachineTerm::int64_constant(1)),
@@ -481,7 +486,7 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
         Some(OldMachineTerm::constant(1))
     );
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(
+        shared_written_index_with_facts(
             &wide.clone(),
             8,
             &pinned(OldMachineTerm::int64_constant(-2)),
@@ -491,7 +496,7 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
     // Pinned outside it, there is no 32-bit index to answer with: element
     // `2^32 + 1` is not element `1`.
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(
+        shared_written_index_with_facts(
             &wide.clone(),
             8,
             &pinned(OldMachineTerm::int64_constant(4_294_967_297)),
@@ -499,7 +504,7 @@ fn a_sixty_four_bit_index_is_an_element_index_only_where_it_is_pinned() {
         None
     );
     assert_eq!(
-        crate::kernel::reasoning::element_index_from_offset_with_facts(
+        shared_written_index_with_facts(
             &wide.clone(),
             8,
             &pinned(OldMachineTerm::int64_constant(i64::from(i32::MAX) + 1)),
@@ -7185,4 +7190,32 @@ fn constant_byte_containment_checks_the_complete_child_span() {
             "{goal:?}",
         );
     }
+}
+
+/// TODO(M5-delete): C — these assertions compare written words.
+#[allow(dead_code)]
+fn shared_written_index(
+    offset: &crate::kernel::AddressOffset,
+    width: u32,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_element_index_from_offset(offset, width)
+        .map(|index| index.structural_value().clone())
+}
+
+#[allow(dead_code)]
+fn shared_written_index_with_facts(
+    offset: &crate::kernel::AddressOffset,
+    width: u32,
+    facts: &crate::kernel::PureFactContext,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(offset, width, facts)
+        .map(|index| index.structural_value().clone())
+}
+
+#[allow(dead_code)]
+fn shared_written_byte_offset(
+    offset: &crate::kernel::AddressOffset,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
+        .map(|index| index.structural_value().clone())
 }

@@ -2897,7 +2897,7 @@ fn pointer_addition_rejects_an_int32_index_beyond_the_object() {
 fn uint64_pointer_index_bounds_use_the_full_value() {
     let index = OldMachineTerm::var(Variable(93_815));
     let offset = AddressOffset::scaled_int64_node(index.clone(), 1, true);
-    assert_eq!(byte_offset_from_pointer_offset(&offset.clone()), None);
+    assert_eq!(shared_written_byte_offset(&offset.clone()), None);
 
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
     let mut state = ExecutionState::new()
@@ -5419,4 +5419,32 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
             );
         }
     }
+}
+
+/// TODO(M5-delete): C — these assertions compare written words.
+#[allow(dead_code)]
+fn shared_written_index(
+    offset: &crate::kernel::AddressOffset,
+    width: u32,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_element_index_from_offset(offset, width)
+        .map(|index| index.structural_value().clone())
+}
+
+#[allow(dead_code)]
+fn shared_written_index_with_facts(
+    offset: &crate::kernel::AddressOffset,
+    width: u32,
+    facts: &crate::kernel::PureFactContext,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_element_index_from_offset_with_facts(offset, width, facts)
+        .map(|index| index.structural_value().clone())
+}
+
+#[allow(dead_code)]
+fn shared_written_byte_offset(
+    offset: &crate::kernel::AddressOffset,
+) -> Option<crate::kernel::OldMachineTerm> {
+    crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
+        .map(|index| index.structural_value().clone())
 }

@@ -4282,9 +4282,16 @@ fn collect_stated_loadable_span_guards(
             let Some(element_width) = stated_span_element_width(bytes.old_form()) else {
                 return;
             };
-            let Some(element_count) =
-                crate::kernel::reasoning::element_count_from_bytes(bytes.old_form(), element_width)
-            else {
+            // TODO(M5-delete): B — the byte-count guards below take written words.
+            let Some(element_count) = crate::kernel::reasoning::element_count_from_byte_operand(
+                bytes.operand_view(),
+                element_width,
+            )
+            .map(|count| {
+                crate::kernel::MachineOperandView::Shared(&count)
+                    .written_predicate_operand()
+                    .into_owned()
+            }) else {
                 return;
             };
             let endpoints = if every_spelling {

@@ -10565,26 +10565,6 @@ impl AllocationSize {
         }
     }
 
-    /// The number of `element_width`-byte elements this size holds, in its
-    /// format, when its byte count spells it: an `int32` count through
-    /// [`crate::kernel::reasoning::element_count_from_bytes`], a `uint64` one
-    /// through [`crate::kernel::reasoning::uint64_element_count_from_bytes`].
-    #[cfg(test)]
-    pub(crate) fn element_count(&self, element_width: u32) -> Option<OldMachineTerm> {
-        match self.kind {
-            AllocationSizeKind::Int32 => crate::kernel::reasoning::element_count_from_bytes(
-                self.bytes.old_form(),
-                element_width,
-            ),
-            AllocationSizeKind::UInt64 => {
-                crate::kernel::reasoning::uint64_element_count_from_bytes(
-                    self.bytes.old_form(),
-                    element_width,
-                )
-            }
-        }
-    }
-
     /// Retain the written count when this size spells a whole number of elements.
     pub(crate) fn stored_element_count(&self, element_width: u32) -> Option<StoredMachineTerm> {
         use crate::kernel::reasoning::path_facts::{

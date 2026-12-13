@@ -1,7 +1,6 @@
 //! Admission of calls whose contracts touch populations, mutexes and authority resources: which assumed contracts may update an authority population, and the member, quantity and control effects a verified or preserving contract may have.
 
 use super::*;
-use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// Whether any resource the contract moves can touch a population: a
