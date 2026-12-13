@@ -607,9 +607,7 @@ impl PureFactContext {
                 if self.uint64_values_known_equal(left, right) {
                     return Some(true);
                 }
-                if let Some(pointer_condition) =
-                    StoredConditionTerm::address_equality_as_pointer_equality(left, right)
-                {
+                if let Some(pointer_condition) = address_equality_as_pointer_equality(operands) {
                     return self.decide_boolean_operand(pointer_condition.producer_view());
                 }
                 if let Some((pointer, alignment)) =
@@ -2085,8 +2083,8 @@ impl PureFactContext {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let decided = if let (Some(left), Some(right)) = (left.read_source(), right.read_source()) {
-            self.decide_pointer_word_equality_citing(&left, &right, used)
+        let decided = if left.read_source().is_some() && right.read_source().is_some() {
+            self.decide_pointer_word_equality_citing(left, right, used)
         } else {
             self.decide_uint64_equality_extras_views(left, right, used)
         }?;
@@ -2096,21 +2094,17 @@ impl PureFactContext {
     /// The complete pointer-word decision for a 64-bit equality, citing the
     /// exact facts used: the address rule, the alignment rule, and the tag
     /// extras, in that order.
-    // TODO(M5-delete): callers in eval::pointer_tags and assumptions.rs pass
-    // native read sources.
     pub(in crate::kernel) fn decide_pointer_word_equality_citing(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         used: &mut crate::kernel::eval::pointer_tags::UsedFacts,
     ) -> Option<bool> {
-        if let Some(pointer_condition) =
-            StoredConditionTerm::address_equality_as_pointer_equality(left, right)
-        {
+        if let Some(pointer_condition) = address_equality_as_pointer_equality([left, right]) {
             return self.decide_citing(&pointer_condition, used);
         }
         if let Some((pointer, alignment)) =
-            crate::kernel::primitives::word64_alignment([left, right].map(MachineOperandView::Old))
+            crate::kernel::primitives::word64_alignment([left, right])
         {
             let (aligned, premise) =
                 self.pointer_alignment_certificate_decision(pointer, alignment)?;
@@ -2119,11 +2113,7 @@ impl PureFactContext {
             }
             return Some(aligned);
         }
-        self.decide_uint64_equality_extras_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-            used,
-        )
+        self.decide_uint64_equality_extras_views(left, right, used)
     }
 
     pub(in crate::kernel) fn decide_uint64_equality_extras_views(
@@ -2389,6 +2379,32 @@ fn signed_uint32_reading(operand: MachineOperandView<'_>) -> SignedUint32Reading
             source,
         )) => SignedUint32Reading::Existing(source),
         _ => SignedUint32Reading::Convert(operand),
+    }
+}
+
+/// Numeric address words compare as their pointers; a numeric address
+/// compares with the literal zero as its pointer with null.
+pub(super) fn address_equality_as_pointer_equality(
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> Option<StoredConditionTerm> {
+    match (left.integer_address(), right.integer_address()) {
+        (Some(left), Some(right)) => Some(StoredConditionTerm::shared_address_equal([
+            left.clone(),
+            right.clone(),
+        ])),
+        (Some(pointer), None) if right.uint64_constant() == Some(0) => {
+            Some(StoredConditionTerm::shared_address_equal([
+                pointer.clone(),
+                Address::null().shared().clone(),
+            ]))
+        }
+        (None, Some(pointer)) if left.uint64_constant() == Some(0) => {
+            Some(StoredConditionTerm::shared_address_equal([
+                pointer.clone(),
+                Address::null().shared().clone(),
+            ]))
+        }
+        _ => None,
     }
 }
 

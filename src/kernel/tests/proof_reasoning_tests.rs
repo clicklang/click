@@ -5371,7 +5371,7 @@ fn constant_normalization_follows_equality_chains_of_any_length() {
                 .assume_condition_field(conditions::int32_equal(variable(index), next), true);
         }
         assert_eq!(
-            assumptions.signed_constant_after_equality_normalization(&old_word(&variable(0))),
+            assumptions.signed_constant_after_equality_normalization(view(&variable(0))),
             Some(length as i64),
             "a chain of {length} equalities resolves to its constant"
         );
@@ -6012,13 +6012,13 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
         chain = chain.assume_condition_field(successor(index), true);
     }
     assert_eq!(
-        chain.known_signed_constant_after_normalization(&old_word(&counter(4))),
+        chain.known_signed_constant_after_normalization_view(view(&counter(4))),
         None
     );
     let chain = chain.assume_condition_field(start, true);
     for index in 0..=4 {
         assert_eq!(
-            chain.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            chain.known_signed_constant_after_normalization_view(view(&counter(index))),
             Some(index as i64),
         );
     }
@@ -6027,14 +6027,14 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
     let ambiguous = chain.assume_condition_field(conflict.clone(), true);
     for index in 2..=4 {
         assert_eq!(
-            ambiguous.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            ambiguous.known_signed_constant_after_normalization_view(view(&counter(index))),
             None,
             "counter {index} is 2 through the chain and 7 through the conflict"
         );
     }
     for index in 0..=1 {
         assert_eq!(
-            ambiguous.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            ambiguous.known_signed_constant_after_normalization_view(view(&counter(index))),
             Some(index as i64),
             "the conflict does not reach counter {index}, which only feeds it"
         );
@@ -6045,14 +6045,14 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
         .clone()
         .assume_condition_field(conditions::int32_equal(alias.clone(), counter(4)), true);
     assert_eq!(
-        joined.known_signed_constant_after_normalization(&old_word(&alias)),
+        joined.known_signed_constant_after_normalization_view(view(&alias)),
         None
     );
 
     let replaced = ambiguous.clone().assume_condition_field(conflict, false);
     assert!(replaced.is_inconsistent());
     assert_eq!(
-        replaced.known_signed_constant_after_normalization(&old_word(&counter(4))),
+        replaced.known_signed_constant_after_normalization_view(view(&counter(4))),
         None,
         "opposite assumptions do not erase the conflicting constant"
     );

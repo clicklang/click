@@ -3739,35 +3739,6 @@ impl StoredConditionTerm {
 }
 
 impl StoredConditionTerm {
-    /// The pointer condition that decides an address comparison. Equal
-    /// pointers have equal addresses, and an address is zero exactly when its
-    /// pointer is null. Equal addresses do not make equal pointers (a pointer
-    /// one past an object may have the next object's address), so this only
-    /// decides the comparison and never replaces it as a fact
-    /// (`StoredConditionTerm::int64_equal`). Any other address-versus-integer
-    /// comparison stays undecided: an integer with no pointer origin never
-    /// proves or refutes identity with an allocation.
-    pub(crate) fn address_equality_as_pointer_equality(
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<StoredConditionTerm> {
-        match (left, right) {
-            (OldMachineTerm::IntegerAddress(left, _), OldMachineTerm::IntegerAddress(right, _)) => {
-                Some(StoredConditionTerm::address_equal(left, right))
-            }
-            (OldMachineTerm::IntegerAddress(pointer, _), other)
-            | (other, OldMachineTerm::IntegerAddress(pointer, _))
-                if other.uint64_as_const() == Some(0) =>
-            {
-                Some(StoredConditionTerm::address_equal(
-                    pointer,
-                    &Address::null(),
-                ))
-            }
-            _ => None,
-        }
-    }
-
     /// `address(pointer) & (alignment - 1) == 0`: the low address bits are
     /// zero. This is the kernel form of the spec proposition
     /// `aligned(pointer, alignment)`; `alignment` must be a power of two.

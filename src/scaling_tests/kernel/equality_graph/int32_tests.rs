@@ -457,7 +457,9 @@ fn shared_constant_discovery_scales_with_the_admitted_chain() {
                 .clone()
                 .assume_condition_field(eq(&var(size), &OldMachineTerm::constant(37)), true);
             assert_eq!(
-                context.known_signed_constant_after_normalization(&var(0)),
+                context.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&var(0))
+                ),
                 Some(37)
             );
         });
@@ -732,21 +734,27 @@ fn constant_queries_ignore_other_state_candidates() {
                 }
             }
             let (answer, miss_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.known_signed_constant_after_normalization(&query)
+                context.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&query),
+                )
             });
             assert_eq!(answer, None, "havocs separate the states");
             // Distinct queries, not repeated hits in one query's memo.
             let ((), repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for load in &unknown_reads {
                     assert_eq!(
-                        context.known_signed_constant_after_normalization(load),
+                        context.known_signed_constant_after_normalization_view(
+                            crate::kernel::MachineOperandView::Old(load)
+                        ),
                         None
                     );
                 }
             });
             let explicit = context.assume_condition_field(eq(&query, &37u32.into()), true);
             let (answer, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
-                explicit.known_signed_constant_after_normalization(&query)
+                explicit.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&query),
+                )
             });
             assert_eq!(
                 answer,
