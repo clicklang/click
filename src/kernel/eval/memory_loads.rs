@@ -4515,11 +4515,11 @@ pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition)
 struct RegisteredLoad {
     /// Retain prepared components from admission, so a later query never pays
     /// for their re-insertion after unrelated weak-arena cleanup.
-    address: Option<crate::kernel::SharedAddress>,
+    address: crate::kernel::SharedAddress,
     /// Shared structural forms of this immutable descriptor. Capture/restore
     /// keeps them with the entry they describe; origins and widths do not
-    /// change the value. None records an unmigrated native address payload.
-    terms: std::collections::HashMap<MachineIntegerType, Option<crate::kernel::KernelTerm>>,
+    /// change the value.
+    terms: std::collections::HashMap<MachineIntegerType, crate::kernel::KernelTerm>,
     /// The version point, address and kind: the load itself.
     point: ProgramPoint,
     pointer: Address,
@@ -5895,22 +5895,18 @@ pub(crate) fn registered_scalar_read_term(
             .terms
             .entry(format)
             .or_insert_with(|| {
-                read.address.as_ref().map(|address| {
-                    crate::kernel::KernelTerm::shared_scalar_read_descriptor(
-                        format,
-                        &read.point,
-                        address,
-                        read.kind,
-                    )
-                })
+                crate::kernel::KernelTerm::shared_scalar_read_descriptor(
+                    format,
+                    &read.point,
+                    &read.address,
+                    read.kind,
+                )
             })
             .clone();
         Some((term, read.observation))
     })?;
-    if let Some(term) = &term {
-        read_observations::remember_term(term, observation);
-    }
-    term
+    read_observations::remember_term(&term, observation);
+    Some(term)
 }
 
 /// A selected read's observation data, distinct from its immutable value.
@@ -6611,10 +6607,10 @@ fn selected_canonical_word_memo_keeps_exact_read_cold() {
     assert_eq!(canonical_term(&legacy), legacy);
 }
 
-/// The canonical form for a pointer offset. Shared scaled indices retain
-/// their structure; legacy indices take their [`canonical_term`] form.
+/// The canonical form for a pointer offset: every scaled index is a machine
+/// root and retains its structure.
 pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
-    crate::kernel::memory_history::map_written_offset_indices(offset, canonical_term)
+    crate::kernel::memory_history::map_written_offset_indices(offset)
 }
 
 /// Keep an index's read structure at the producer boundary.
@@ -7371,40 +7367,10 @@ fn select_scalar_reads_impl(
                     tasks.push(Task::VisitOffset(right));
                     tasks.push(Task::VisitOffset(left));
                 }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
                     // This child was constructed already. Reopening its read
                     // would change its identity and repeatedly walk its prefix.
                     offset_results.push(offset.clone());
-                }
-                // The view owns the index, so its written operand is walked
-                // by a nested walk, at the point the operand's task would be
-                // popped. Nesting follows the source: a nested walk needs an
-                // address comparison written inside an index.
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    let value = select_scalar_reads_impl(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                        retain_selected,
-                        may_have_pointer,
-                    );
-                    offset_results.push(AddressOffset::scale_int32(value, byte_width));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => {
-                    let value = select_scalar_reads_impl(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                        retain_selected,
-                        may_have_pointer,
-                    );
-                    offset_results.push(AddressOffset::scale_int64(value, byte_width, unsigned));
                 }
             },
             // Integer operators and conversions are rebuilt as bare nodes;

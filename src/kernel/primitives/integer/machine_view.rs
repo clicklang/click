@@ -1077,9 +1077,6 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
                 Some(slot.match_scrutinee()?.old_form())
             }
-            Self::Shared(root) if let KernelTermNode::WrittenMachine(input) = root.node() => root
-                .retained_address_index(input.format())?
-                .match_scrutinee(),
             Self::Shared(root)
                 if let KernelTermNode::MachineObservationInput { observation, .. } =
                     root.node() =>

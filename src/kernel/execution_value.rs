@@ -1345,7 +1345,7 @@ impl StoredKey {
         };
         let root = match written {
             WrittenMachineProducer::Word(slot) => match slot.as_ref() {
-                WrittenWordSlot::Read(read, _) => read.producer(*carrier),
+                WrittenWordSlot::Read(read, _) => Some(read.producer(*carrier)),
                 WrittenWordSlot::Count(application, _) => Some(
                     KernelTerm::application_count(application)
                         .with_machine_observation_type(*carrier),
@@ -3061,7 +3061,7 @@ impl RetainedProgramValue {
         {
             match written {
                 WrittenMachineProducer::Read { read, root } => {
-                    return root.get_or_init(|| read.producer(*carrier)).as_ref();
+                    return root.get_or_init(|| Some(read.producer(*carrier))).as_ref();
                 }
                 WrittenMachineProducer::Word(slot)
                     if let WrittenWordSlot::Produced(operand) = slot.as_ref() =>

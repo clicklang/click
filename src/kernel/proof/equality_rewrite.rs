@@ -1514,7 +1514,7 @@ fn rewrite_shared_pointer_reads(
 
             let readback = crate::kernel::eval::written_read_observation(&read);
             let rewritten = rewrite_pointer(&readback.pointer);
-            let address = KernelTerm::scalar_read_address(&rewritten)?;
+            let address = KernelTerm::scalar_read_address(&rewritten);
             let selected = crate::kernel::eval::select_exact_scalar_cell(
                 &readback.point,
                 &rewritten,

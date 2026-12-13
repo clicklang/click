@@ -213,9 +213,10 @@ fn pointer_spelling_probes_its_derivation_without_trying_other_locals() {
                 // Locals into the same block whose offsets the pointer does
                 // not contain: none is its derivation, and raising one's
                 // displacement would recurse through the pointer itself.
-                let cyclic = pointer.with_offset(AddressOffset::scaled_int32_node(
-                    OldMachineTerm::integer_address(pointer.clone()),
+                let cyclic = pointer.with_offset(crate::kernel::test_terms::scaled_int64_root(
+                    crate::kernel::test_terms::integer_address_root(&pointer),
                     4,
+                    true,
                 ));
                 let mut state = ExecutionState::new();
                 for index in 0..size {

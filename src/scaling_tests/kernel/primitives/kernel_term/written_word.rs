@@ -20,10 +20,8 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
         );
         let root =
             KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
-        let KernelTermNode::WrittenMachine(KernelWrittenMachine {
-            source: WrittenMachineSource::Expression(value),
-            ..
-        }) = root.node()
+        let KernelTermNode::WrittenMachine(KernelWrittenMachine { source: value, .. }) =
+            root.node()
         else {
             panic!("written f")
         };

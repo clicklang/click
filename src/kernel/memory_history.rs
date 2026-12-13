@@ -655,23 +655,10 @@ fn root_guard_plan(guard: &KernelTerm) -> GuardPlan {
             GuardPlan::Walked
         }
         KernelTermNode::AddressEqual { .. } => match view.written_address_operands() {
-            Some([left, right])
-                if offset_has_legacy_index(&left.offset)
-                    || offset_has_legacy_index(&right.offset) =>
-            {
-                // TODO(M5-delete): X root node for a written (unshared) scaled offset index
-                GuardPlan::Compatibility("a written (unshared) scaled offset index")
-            }
             Some(_) => GuardPlan::Walked,
             None => GuardPlan::Kept,
         },
         KernelTermNode::AddressOffsetEqual { .. } => match view.written_offset_operands() {
-            Some([left, right])
-                if offset_has_legacy_index(left) || offset_has_legacy_index(right) =>
-            {
-                // TODO(M5-delete): X root node for a written (unshared) scaled offset index
-                GuardPlan::Compatibility("a written (unshared) scaled offset index")
-            }
             Some(_) => GuardPlan::Walked,
             None => GuardPlan::Kept,
         },
@@ -784,27 +771,6 @@ fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
         // application counts and address observations as built.
         _ => RootPlan::Keep,
     }
-}
-
-/// Whether a written offset holds a scaled index that is not a retained
-/// root: the written passes walk that index as a written word.
-fn offset_has_legacy_index(offset: &AddressOffset) -> bool {
-    let mut pending = vec![offset];
-    while let Some(offset) = pending.pop() {
-        match offset.view() {
-            OffsetView::Constant(_) | OffsetView::Variable(_) => {}
-            OffsetView::Add(left, right) => {
-                pending.push(right);
-                pending.push(left);
-            }
-            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                if index.shared_operand().is_none() {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 /// A displacement whose scaled indices are retained roots, re-added as the
@@ -1294,7 +1260,7 @@ pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
                     }
                     // Project just the numeric observation. The exact selected
                     // load remains in the memo and in the written fact.
-                    let operand = StoredMachineTerm::from_root(selected.producer(carrier)?)?;
+                    let operand = StoredMachineTerm::from_root(selected.producer(carrier))?;
                     Some(CanonicalReadValue::RetainedOperand(operand))
                 }
                 CanonicalReadValue::Written(_) => None,
@@ -6982,35 +6948,10 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
                     tasks.push(AtomicCanonicalizationTask::VisitOffset(left));
                 }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
                     // A shared index retains its chosen read states. Its
                     // stored values are comparison evidence, not address syntax.
                     offset_results.push(offset.clone());
-                }
-                // The view owns the index, so its written operand is
-                // canonicalized by a nested walk, at the point the operand's
-                // task would be popped.
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    let value = canonicalize_atomic_loads_deep(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                    );
-                    offset_results.push(AddressOffset::scale_int32(value, byte_width));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => {
-                    let value = canonicalize_atomic_loads_deep(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                    );
-                    offset_results.push(AddressOffset::scale_int64(value, byte_width, unsigned));
                 }
             },
             // Integer operators and conversions are rebuilt as bare nodes;
@@ -7118,19 +7059,13 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
     results.pop().unwrap()
 }
 
-/// Canonicalizes legacy offset operands while retaining shared index children.
+/// Rebuilds the offset's sums; every scaled index is a machine root and is kept.
 pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
-    pointer.with_offset(map_written_offset_indices(
-        &pointer.offset,
-        canonicalize_atomic_loads_deep,
-    ))
+    pointer.with_offset(map_written_offset_indices(&pointer.offset))
 }
 
 /// Rebuild sums iteratively without reopening shared indices or changing their read states.
-pub(super) fn map_written_offset_indices(
-    offset: &AddressOffset,
-    canonicalize: fn(&OldMachineTerm) -> OldMachineTerm,
-) -> AddressOffset {
+pub(super) fn map_written_offset_indices(offset: &AddressOffset) -> AddressOffset {
     enum Task<'a> {
         Visit(&'a AddressOffset),
         RebuildAdd,
@@ -7146,36 +7081,11 @@ pub(super) fn map_written_offset_indices(
                     tasks.push(Task::Visit(right));
                     tasks.push(Task::Visit(left));
                 }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
-                    // This child was constructed already. Reopening its read
-                    // would change its identity and repeatedly walk its prefix.
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. } => {
+                    // A shared index retains its chosen read states. Its
+                    // stored values are comparison evidence, not address syntax.
                     results.push(offset.clone());
                 }
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    results.push(AddressOffset::scale_int32(
-                        canonicalize(
-                            index
-                                .retained_written_operand()
-                                .expect("shared indices handled above"),
-                        ),
-                        byte_width,
-                    ));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => results.push(AddressOffset::scale_int64(
-                    canonicalize(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                    ),
-                    byte_width,
-                    unsigned,
-                )),
             },
             Task::RebuildAdd => {
                 let right = results.pop().expect("visited right offset");
