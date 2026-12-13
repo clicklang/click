@@ -63,3 +63,12 @@ pub(crate) fn scale_int64_root(
         None => scaled_int64_root(value, byte_width, unsigned),
     }
 }
+
+/// The `uint64` observation of `address`, as a written `(uint64)p` builds it.
+pub(crate) fn integer_address_root(address: &crate::kernel::Address) -> KernelTerm {
+    KernelTerm::numeric_address_term(
+        MachineIntegerType::UInt64,
+        address,
+        crate::kernel::AddressObjectClass::NONE,
+    )
+}

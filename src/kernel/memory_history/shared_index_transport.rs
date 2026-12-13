@@ -1148,10 +1148,15 @@ mod tests {
         );
     }
 
+    /// Arithmetic over the null integer address holds no read: normalization
+    /// and framed transport agree with the bitvector transport, and the
+    /// transported value scales as that transport's value does.
     #[test]
     fn framed_index_transport_keeps_opaque_constant_readings() {
         let _session = VerificationSession::enter();
         let after = SymbolicMemory::new();
+        let point = crate::kernel::ProgramPoint::of_memory(&after);
+        let facts = PureFactContext::new();
         let null = OldMachineTerm::IntegerAddress(
             Box::new(Address::null()),
             crate::kernel::AddressObjectClass::NONE,
@@ -1168,18 +1173,13 @@ mod tests {
             } else {
                 OldMachineTerm::uint64_constant(0)
             };
-            parity(
-                ty,
-                &OldMachineTerm::written_unary(
-                    ty,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                    null.clone(),
-                ),
-                &after,
-                None,
-            );
             let compound =
                 OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, x.clone(), x.clone());
+            let mut terms = vec![OldMachineTerm::written_unary(
+                ty,
+                crate::kernel::MachineUnaryOp::BitwiseNot,
+                null.clone(),
+            )];
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -1188,18 +1188,69 @@ mod tests {
                 MachineBinaryOp::BitwiseOr,
             ] {
                 for other in [zero.clone(), one.clone(), compound.clone()] {
-                    parity(
+                    terms.push(OldMachineTerm::written_binary(
                         ty,
-                        &OldMachineTerm::written_binary(ty, op, null.clone(), other.clone()),
-                        &after,
-                        None,
-                    );
-                    parity(
-                        ty,
-                        &OldMachineTerm::written_binary(ty, op, other, null.clone()),
-                        &after,
-                        None,
-                    );
+                        op,
+                        null.clone(),
+                        other.clone(),
+                    ));
+                    terms.push(OldMachineTerm::written_binary(ty, op, other, null.clone()));
+                }
+            }
+            let unsigned = ty == MachineIntegerType::UInt64;
+            for term in &terms {
+                let value = retained(ty, term);
+                let exports = KernelTermExport::machine_export_count();
+                let normalized = normalize_exact_index(&value, &facts).unwrap();
+                let transported = transport_framed_index(&value, &point, None).unwrap();
+                assert_eq!(exports, KernelTermExport::machine_export_count());
+                let expected =
+                    normalize_exact_memory_loads_in_bitvector(value.structural_value(), &facts);
+                assert_eq!(
+                    normalized.structural_value(),
+                    retained(ty, &expected).structural_value(),
+                    "{term:?}"
+                );
+                let expected =
+                    transport_framed_atomic_bitvector(value.structural_value(), &point, None)
+                        .unwrap();
+                let expected = retained(ty, &expected);
+                assert_eq!(
+                    transported.structural_value(),
+                    expected.structural_value(),
+                    "{term:?}"
+                );
+                for width in [-4, 0, 1, 4] {
+                    let offset =
+                        transported_scaled_index(transported.clone(), width, Some(unsigned));
+                    // The null integer address scales as the displacement 0.
+                    let expected_offset = if expected.structural_value() == &null {
+                        AddressOffset::constant(0)
+                    } else {
+                        crate::kernel::test_terms::scale_int64_root(
+                            expected.written_root().unwrap().clone(),
+                            width,
+                            unsigned,
+                        )
+                    };
+                    match (offset.view(), expected_offset.view()) {
+                        (
+                            OffsetView::Int64Scaled {
+                                index: a,
+                                byte_width: aw,
+                                unsigned: au,
+                            },
+                            OffsetView::Int64Scaled {
+                                index: b,
+                                byte_width: bw,
+                                unsigned: bu,
+                            },
+                        ) => {
+                            assert_eq!((aw, au), (bw, bu));
+                            assert_eq!(a.structural_value(), b.structural_value(), "{term:?}");
+                        }
+                        _ => assert_eq!(offset, expected_offset, "{term:?}, stride {width}"),
+                    }
                 }
             }
         }

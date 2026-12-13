@@ -579,41 +579,6 @@ fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
 }
 
 #[test]
-fn address_index_fingerprints_do_not_depend_on_index_addresses() {
-    let build = || {
-        let index = SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(995_807)),
-        );
-        // The node an offset retains for an index without a shared root.
-        let root = KernelTerm::intern(
-            KernelType::Program(ProgramType::Int32),
-            KernelTermNode::WrittenMachine(KernelWrittenMachine {
-                format: MachineIntegerType::Int32,
-                source: WrittenMachineSource::AddressIndex(index),
-            }),
-        );
-        root.fingerprint()
-    };
-    let first = {
-        let _session = crate::kernel::VerificationSession::enter();
-        build()
-    };
-    // The first index is gone; hold unrelated allocations so the same
-    // content is interned again at another address.
-    let _session = crate::kernel::VerificationSession::enter();
-    let ballast = (0..4096u64)
-        .map(|value| (Arc::new([value; 4]), Arc::new([value; 16]), Arc::new([value; 64])))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        first,
-        build(),
-        "a fingerprint depends on content, never on an address"
-    );
-    drop(ballast);
-}
-
-#[test]
 fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
     let build = || {
         let import = KernelTerm::owned_imported_scalar(

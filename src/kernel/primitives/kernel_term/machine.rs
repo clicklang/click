@@ -1617,12 +1617,11 @@ impl KernelTermImport {
             Old::IntegerAddress(..) => {
                 unreachable!("integer address observed at machine format {result:?}")
             }
-            // TODO(M5-delete): index roots (scale_int32/scaled_int32_node/
-            // SharedMachineIntegerTerm::index). A read whose scaled index has
-            // no root is not admitted by `scalar_read`; once every index is a
-            // root, every read address is exact.
+            // Every offset index is a machine root
+            // (`SharedMachineIntegerTerm::index`), so `scalar_read` admits
+            // every read above.
             Old::MemoryLoad(..) => {
-                return KernelTerm::imported_scalar(result.program_type(), term);
+                unreachable!("read not admitted at machine format {result:?}")
             }
         };
         KernelTerm::intern(KernelType::Program(result.program_type()), node)
