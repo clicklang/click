@@ -17889,7 +17889,8 @@ pub(crate) enum PropositionDerivationRule {
     /// Prove an existential by selecting a free witness term and checking the
     /// substituted body against the current context.
     ExistsFromWitness {
-        witness: OldMachineTerm,
+        /// The `int32` witness, as its typed root.
+        witness: KernelTerm,
         body: Box<PropositionDerivation>,
     },
     /// Prove an in-range one-byte loadability universal from one exact wider

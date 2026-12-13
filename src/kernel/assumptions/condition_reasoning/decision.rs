@@ -4700,7 +4700,7 @@ mod shared_singleton_bound_evidence_tests {
             right: SignedConstantEvidence::Constant,
         };
         let seven = OldMachineTerm::constant(7);
-        assert!(certificate.checks(&x, &seven, &facts));
+        assert!(certificate.checks_views((&x).into(), (&seven).into(), &facts));
         for premises in [
             vec![lower.clone(), upper.clone()],
             vec![lower, pin.clone()],
@@ -4711,7 +4711,7 @@ mod shared_singleton_bound_evidence_tests {
                 .fold(PureFactContext::new(), |facts, premise| {
                     facts.assume_proposition(premise)
                 });
-            assert!(!certificate.checks(&x, &seven, &incomplete));
+            assert!(!certificate.checks_views((&x).into(), (&seven).into(), &incomplete));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!observation.has_boxed_operand());

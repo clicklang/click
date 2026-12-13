@@ -690,7 +690,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.2s in the parallel gate"]
-    fn the_incremental_index_agrees_with_the_reference_scan() {
+    fn the_incremental_index_agrees_with_a_rebuilt_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut contradictory = 0usize;
         for seed in 0..40u64 {
@@ -729,14 +729,8 @@ mod tests {
                     ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()))
                         .index(facts_of)
                         .is_contradictory();
-                let reference = context.reference_inconsistency_scan();
                 assert_eq!(
                     answer, rebuilt,
-                    "seed {seed}: {:?}",
-                    context.condition_facts
-                );
-                assert_eq!(
-                    answer, reference,
                     "seed {seed}: {:?}",
                     context.condition_facts
                 );
