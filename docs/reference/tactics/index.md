@@ -1278,10 +1278,11 @@ Any other tactic after closure names the tactic that discharged the goal
 (`mdtests/tactic_after_closed_goal_is_named.md`).
 
 Scalar `induct` is available only in a pure theorem and may follow earlier
-proof steps while the original theorem goal remains focused. Its hypothesis
-is introduced at that step. The algebraic form is the enclosing control
-tactic and therefore the only top-level tactic; its constructor arms contain
-the proof steps. It is never inserted by `close()` or the implicit closer.
+proof steps while the original theorem goal remains focused. Both scalar
+and structural induction introduce a hypothesis at the declaration.
+A later `match` on the inducted datatype value makes the hypothesis
+available for immediate recursive fields. Neither form is inserted by
+`close()` or the implicit closer.
 
 The algebraic hypothesis takes the theorem's complete parameter list in
 declaration order. Only the inducted position is restricted: it must name a
@@ -2954,8 +2955,9 @@ hypothesis; a path cannot introduce that hypothesis twice. The declaration
 may be in a proof block when that block is proving the original theorem goal.
 Expansion can therefore copy a shared declaration into earlier branches.
 Each match arm is checked by the ordinary proposition-proof match driver.
-Structural induction matches prove the theorem in each arm and do not take
-an `ensuring` interface. Expansion preserves the declaration and checked
+As with any proposition `match`, an `ensuring` clause states the facts
+each continuing arm must prove. An arm can use `finish()` to prove the
+enclosing goal instead. Expansion preserves the declaration and checked
 match structure and expands its helper proofs and continuations. The retired
 `induct(xs) as ih { ... }` spelling is refused.
 
@@ -2967,7 +2969,7 @@ a parameter list of the wrong length, and an instantiation whose substituted
 requirements are unavailable. Click checks every arm; expansion recurses through
 the arm certificates.
 
-**Checked examples:** [`structural_induction_surrounding_helpers.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_surrounding_helpers.md), [`structural_induction_continuation.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_continuation.md), [`algebraic_structural_induction.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction.md), [`algebraic_structural_induction_generalizes_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction_generalizes_parameters.md)
+**Checked examples:** [`structural_induction_match_ensuring.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_match_ensuring.md), [`structural_induction_surrounding_helpers.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_surrounding_helpers.md), [`structural_induction_continuation.md`](https://github.com/clicklang/click/blob/master/mdtests/structural_induction_continuation.md), [`algebraic_structural_induction.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction.md), [`algebraic_structural_induction_generalizes_parameters.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_structural_induction_generalizes_parameters.md)
 
 ### Induction hypothesis application
 
@@ -3618,8 +3620,10 @@ freeing memory. Expansion records each operation explicitly.
 You can create or destroy a member before or after a normal return. The
 same checks apply to named members and field-free members. After return,
 use the resources still held on that path. You can refer to `result`,
-for example in `create(slot(pool, result));`. Establish or retire the
-authority itself before function exit.
+for example in `create(slot(pool, result));`. Establish authority before
+function exit. You can retire it before or after a normal return if the
+path still owns the authority, the count is zero and no member custody
+remains outstanding.
 
 - `create(authority(slot(pool, _)))` establishes an empty population at an
   eligible storage anchor. `destroy(authority(slot(pool, _)))` retires it at
@@ -3638,7 +3642,7 @@ authority itself before function exit.
 - For a field-free family with an empty body, `create(3 of token(p));` and
   `destroy(3 of token(p));` change the population by three.
 
-**Checked examples:** [Member exchanges after return](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md), [batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
+**Checked examples:** [Retiring an authority after return](https://github.com/clicklang/click/blob/master/mdtests/authority_retirement_after_return.md), [Member exchanges after return](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md), [batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
 
 ### Creating abstract tokens
 

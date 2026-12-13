@@ -3748,6 +3748,7 @@ impl Printer<'_> {
         {
             return Some(atom(text));
         }
+        let name = crate::surface::lambdas::callback_source_name(name).unwrap_or(name);
         let text = format!("{name}({})", spelled_arguments.join(", "));
         (text.len() <= 2048 || self.source_mode()).then(|| atom(text))
     }
