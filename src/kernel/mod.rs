@@ -60,7 +60,8 @@ pub(crate) use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::{
-    InstantiatedCompositeResourceFacts, instantiate_composite_resource_facts_at,
+    ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
+    composite_resource_contained_value_domains, instantiate_composite_resource_facts_at,
     instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
     lower_composite_resource_condition, lower_composite_resource_contained,
     lower_composite_resource_required_facts,

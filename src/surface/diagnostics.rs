@@ -1044,6 +1044,45 @@ pub(super) fn describe_missing_resource_fact(
     parameter_binding: ParameterBinding<'_>,
     execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
 ) -> String {
+    describe_missing_resource_fact_spelled(
+        required,
+        None,
+        pure_facts,
+        resource_facts,
+        parameter_binding,
+        execution_pure_facts,
+    )
+}
+
+/// [`describe_missing_resource_fact`] for a required fact the proof wrote:
+/// a resource body's clause at the instance's arguments is named as the
+/// instance writes it, not as its evaluated value raises.
+pub(super) fn describe_missing_written_resource_fact(
+    required: &ResourceFact,
+    written: &crate::surface::ResourceClause,
+    pure_facts: &(impl crate::kernel::proof::PropositionSource + ?Sized),
+    resource_facts: &[ResourceFact],
+    parameter_binding: ParameterBinding<'_>,
+    execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
+) -> String {
+    describe_missing_resource_fact_spelled(
+        required,
+        Some(describe_resource_clause(written)),
+        pure_facts,
+        resource_facts,
+        parameter_binding,
+        execution_pure_facts,
+    )
+}
+
+fn describe_missing_resource_fact_spelled(
+    required: &ResourceFact,
+    written: Option<String>,
+    pure_facts: &(impl crate::kernel::proof::PropositionSource + ?Sized),
+    resource_facts: &[ResourceFact],
+    parameter_binding: ParameterBinding<'_>,
+    execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
+) -> String {
     let mut note = String::new();
     if let Resource::Iterated(required_iterated) = required.resource()
         && let Some(held) = resource_facts
@@ -1078,10 +1117,12 @@ pub(super) fn describe_missing_resource_fact(
     // memory wherever it appears and the legend defines it once.
     let mut labels =
         crate::surface::proof_diagnostics::render::MemoryStateLabels::naming(parameter_binding);
-    let required = crate::surface::proof_diagnostics::render::render_resource_fact_spelled(
-        required,
-        &mut labels,
-    );
+    let required = written.unwrap_or_else(|| {
+        crate::surface::proof_diagnostics::render::render_resource_fact_spelled(
+            required,
+            &mut labels,
+        )
+    });
     let available = describe_available_facts_labeled(
         pure_facts,
         resource_facts,
