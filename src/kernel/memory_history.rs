@@ -565,53 +565,336 @@ pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
     result
 }
 
-/// Compatibility input to the native canonical walker. A registered read
-/// supplies the exact selected point and address without opening its output.
-fn word64_for_canonicalization<const SIGNED: bool>(
-    word: &RetainedWord64<SIGNED>,
-) -> Option<OldMachineTerm> {
-    match word.written_read() {
-        Some(read) => Some(read.clone().into_word()),
-        None => KernelTermExport::machine(word.operand_root()).ok(),
-    }
-}
-
 /// Rebuild the retained integer arithmetic fragment after following its exact
 /// registered reads. Other constructors still use the compatibility walker.
 pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     root: &KernelTerm,
-    resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
+    mut resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
 ) -> Option<KernelTerm> {
-    canonicalize_retained_tree(root, resolve_read, false)
+    canonicalize_retained_tree(
+        root,
+        |read, carrier, _| resolve_read(read, carrier),
+        RetainedTreeMode::Arithmetic,
+    )
+}
+
+/// Which pass of the comparison form ([`crate::kernel::canonical_term`]) a
+/// root walk performs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(in crate::kernel) enum RootStage {
+    /// Read-over-write only, as [`canonicalize_atomic_loads`] rewrites.
+    Structural,
+    /// Read selection of a root the structural pass already rewrote.
+    Selection,
+    /// Both passes, fused: each read takes its selected structural value.
+    /// A range fold's operands take only the structural pass; selection
+    /// keeps a fold as built.
+    Fused,
+}
+
+/// The comparison form's walk of a retained machine-integer root at `stage`,
+/// each node once by its identity. It rewrites exactly the nodes the written
+/// passes rewrite, at every node kind, and keeps the rest as built. A read
+/// takes `resolve_read`'s value for the stage it is met at. Total over
+/// machine-integer roots.
+pub(in crate::kernel) fn canonicalize_root_at_stage(
+    root: &KernelTerm,
+    stage: RootStage,
+    resolve_read: impl FnMut(
+        &WrittenMachineRead,
+        MachineIntegerType,
+        RootStage,
+    ) -> Option<CanonicalReadValue>,
+) -> KernelTerm {
+    canonicalize_retained_tree(root, resolve_read, RetainedTreeMode::Root(stage))
+        .expect("the root walk covers every machine-integer root")
+}
+
+/// Which nodes [`canonicalize_retained_tree`] walks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetainedTreeMode {
+    /// Machine binary, unary and cast nodes and `If` with a checked guard.
+    Arithmetic,
+    /// Binary and unary nodes only; a plain child is canonical only at depth one.
+    StoredArithmetic,
+    /// Every node kind of a machine-integer root, at a pass of the
+    /// comparison form. A plain child is canonical only at depth one: the
+    /// written passes rebuild every operator of a term they open.
+    Root(RootStage),
+}
+
+/// What the root walk does at one node.
+enum RootPlan<'a> {
+    /// Both passes keep the node as built.
+    Keep,
+    /// Selection names a registered load variable by its read.
+    Rename,
+    /// An admitted exact read, resolved by the stage's query.
+    Read(WrittenMachineRead),
+    /// Rebuild from the operands, each walked at the given stage.
+    Children(&'a [KernelTerm], RootStage),
+    /// An address or offset equality guard: the passes rebuild it from
+    /// its re-added displacements.
+    PointerGuard,
+    /// A node whose payload is still a written word, of the named kind:
+    /// the written pass rewrites it.
+    Compatibility(&'static str),
+}
+
+/// How the walk treats an `If` guard or a Boolean cast operand.
+enum GuardPlan {
+    Kept,
+    Walked,
+    Compatibility(&'static str),
+}
+
+fn root_guard_plan(guard: &KernelTerm) -> GuardPlan {
+    let view = BooleanOperandView::Shared(guard);
+    match guard.node() {
+        KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
+            GuardPlan::Walked
+        }
+        KernelTermNode::AddressEqual { .. } => match view.written_address_operands() {
+            Some([left, right])
+                if offset_has_legacy_index(&left.offset)
+                    || offset_has_legacy_index(&right.offset) =>
+            {
+                // TODO(M5-delete): X root node for a written (unshared) scaled offset index
+                GuardPlan::Compatibility("a written (unshared) scaled offset index")
+            }
+            Some(_) => GuardPlan::Walked,
+            None => GuardPlan::Kept,
+        },
+        KernelTermNode::AddressOffsetEqual { .. } => match view.written_offset_operands() {
+            Some([left, right])
+                if offset_has_legacy_index(left) || offset_has_legacy_index(right) =>
+            {
+                // TODO(M5-delete): X root node for a written (unshared) scaled offset index
+                GuardPlan::Compatibility("a written (unshared) scaled offset index")
+            }
+            Some(_) => GuardPlan::Walked,
+            None => GuardPlan::Kept,
+        },
+        // TODO(M5-delete): X root node for float arithmetic (a float predicate guard)
+        _ if view.float_predicate().is_some() => {
+            GuardPlan::Compatibility("float arithmetic (a float predicate guard)")
+        }
+        // The structural pass keeps every other guard; selection keeps the
+        // guards it can meet.
+        _ => GuardPlan::Kept,
+    }
+}
+
+fn root_plan(term: &KernelTerm, stage: RootStage) -> RootPlan<'_> {
+    use KernelTermNode as Node;
+    if term.plain_word_depth() == Some(1) {
+        return RootPlan::Keep;
+    }
+    let read = match term.node() {
+        Node::ImportedScalar(input) => input.exact_machine_read().map(|(_, read)| read.clone()),
+        _ => term
+            .held_written_machine_read()
+            .map(std::borrow::Cow::into_owned),
+    };
+    if let Some(read) = read {
+        let (point, _, kind) = read.written_read_parts();
+        if read.is_registered()
+            && point.read_version_id().is_some()
+            && kind.written_integer_format().is_some()
+        {
+            return RootPlan::Read(read);
+        }
+        // TODO(M5-delete): X root node for an unadmitted MemoryLoad
+        return RootPlan::Compatibility("an unadmitted MemoryLoad");
+    }
+    match term.node() {
+        Node::Variable(_) if stage == RootStage::Structural => RootPlan::Keep,
+        Node::Variable(_) => RootPlan::Rename,
+        Node::MachineBinary { arguments, .. } => RootPlan::Children(arguments, stage),
+        Node::MachineUnary { operand, .. } => {
+            RootPlan::Children(std::slice::from_ref(operand), stage)
+        }
+        Node::MachineCast {
+            encoding, operand, ..
+        } if *encoding != MachineCastSpelling::Generic || operand.is_shared_machine_operand() => {
+            RootPlan::Children(std::slice::from_ref(operand), stage)
+        }
+        // TODO(M5-delete): X root node for a generic cast of a written payload
+        Node::MachineCast { .. } => RootPlan::Compatibility("a generic cast of a written payload"),
+        Node::If { arguments } => match root_guard_plan(&arguments[0]) {
+            GuardPlan::Kept => RootPlan::Children(&arguments[1..], stage),
+            GuardPlan::Walked => RootPlan::Children(arguments, stage),
+            GuardPlan::Compatibility(kind) => RootPlan::Compatibility(kind),
+        },
+        // The structural pass keeps a cast as built; selection keeps a value
+        // operand and walks a predicate.
+        Node::BoolCast { operand, .. }
+            if stage == RootStage::Structural
+                || BooleanOperandView::Shared(operand).is_bool_value_form() =>
+        {
+            RootPlan::Keep
+        }
+        // The structural pass left the predicate as built: only selection
+        // rewrites it.
+        Node::BoolCast { operand, .. } => match root_guard_plan(operand) {
+            GuardPlan::Kept => RootPlan::Keep,
+            GuardPlan::Walked => {
+                RootPlan::Children(std::slice::from_ref(operand), RootStage::Selection)
+            }
+            GuardPlan::Compatibility(kind) => RootPlan::Compatibility(kind),
+        },
+        // Selection keeps a fold, whose body is under its binders; the
+        // structural pass rewrites all four operands.
+        Node::Fold(_) if stage == RootStage::Selection => RootPlan::Keep,
+        Node::Fold(fold) => RootPlan::Children(&fold.arguments, RootStage::Structural),
+        Node::MachineWordCall { arguments, .. }
+            if arguments.iter().all(|argument| {
+                matches!(argument.ty(), KernelType::Program(ty)
+                    if MachineIntegerType::from_program_type(*ty).is_some())
+            }) =>
+        {
+            RootPlan::Children(arguments, stage)
+        }
+        // TODO(M5-delete): X root node for an unrecognized PureFunctionApplication
+        Node::MachineWordCall { .. } => {
+            RootPlan::Compatibility("an unrecognized PureFunctionApplication")
+        }
+        // TODO(M5-delete): X root node for a WrittenMachine payload
+        Node::WrittenMachine(_) => RootPlan::Compatibility("a WrittenMachine payload"),
+        // TODO(M5-delete): X root node for an ImportedScalar payload
+        Node::ImportedScalar(_) => RootPlan::Compatibility("an ImportedScalar payload"),
+        // TODO(M5-delete): X root node for a MachineObservationInput payload
+        Node::MachineObservationInput { .. } => {
+            RootPlan::Compatibility("a MachineObservationInput payload")
+        }
+        // TODO(M5-delete): X root node for an ObservedArgument or CallArgument payload
+        Node::ObservedArgument(_) | Node::CallArgument(_) => {
+            RootPlan::Compatibility("an ObservedArgument or CallArgument payload")
+        }
+        // TODO(M5-delete): X root node for float arithmetic (a float-to-integer conversion)
+        Node::FloatConvert { .. } => {
+            RootPlan::Compatibility("float arithmetic (a float-to-integer conversion)")
+        }
+        // Guard operands a walked guard holds.
+        Node::BoolCompare { arguments, .. } | Node::BoolOverflow { arguments, .. } => {
+            RootPlan::Children(arguments, stage)
+        }
+        Node::AddressEqual { .. } | Node::AddressOffsetEqual { .. } => RootPlan::PointerGuard,
+        // Both passes keep integer conversions, Click calls, matches,
+        // application counts and address observations as built.
+        _ => RootPlan::Keep,
+    }
+}
+
+/// Whether a written offset holds a scaled index that is not a retained
+/// root: the written passes walk that index as a written word.
+fn offset_has_legacy_index(offset: &AddressOffset) -> bool {
+    let mut pending = vec![offset];
+    while let Some(offset) = pending.pop() {
+        match offset.view() {
+            OffsetView::Constant(_) | OffsetView::Variable(_) => {}
+            OffsetView::Add(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                if index.shared_operand().is_none() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// A displacement whose scaled indices are retained roots, re-added as the
+/// written passes rebuild it: they keep a shared index as built, so the
+/// only rewrite is the folding sum.
+fn readded_offset(offset: &AddressOffset) -> AddressOffset {
+    enum Task<'a> {
+        Visit(&'a AddressOffset),
+        Add,
+    }
+    let mut tasks = vec![Task::Visit(offset)];
+    let mut results = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Visit(offset) => match offset.view() {
+                OffsetView::Add(left, right) => {
+                    tasks.push(Task::Add);
+                    tasks.push(Task::Visit(right));
+                    tasks.push(Task::Visit(left));
+                }
+                _ => results.push(offset.clone()),
+            },
+            Task::Add => {
+                let right = results.pop().expect("visited right offset");
+                let left = results.pop().expect("visited left offset");
+                results.push(AddressOffset::add(left, right));
+            }
+        }
+    }
+    results.pop().expect("one offset")
+}
+
+/// The written pass's rewrite of a node whose payload is still a written
+/// word, at `stage`.
+fn compatibility_root(
+    term: &KernelTerm,
+    carrier: MachineIntegerType,
+    stage: RootStage,
+    kind: &'static str,
+) -> KernelTerm {
+    #[cfg(test)]
+    eprintln!("canonical root compatibility arm: {kind}");
+    #[cfg(not(test))]
+    let _ = kind;
+    let written = MachineOperandView::Shared(term).written_predicate_operand();
+    let word = match stage {
+        RootStage::Structural => canonicalize_atomic_loads_deep(&written),
+        RootStage::Selection => crate::kernel::eval::select_scalar_reads(&written),
+        RootStage::Fused => crate::kernel::eval::canonical_term(&written),
+    };
+    KernelTerm::owned_written_machine_operand(carrier, word)
 }
 
 fn canonicalize_retained_tree(
     root: &KernelTerm,
-    mut resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
-    stored_arithmetic: bool,
+    mut resolve_read: impl FnMut(
+        &WrittenMachineRead,
+        MachineIntegerType,
+        RootStage,
+    ) -> Option<CanonicalReadValue>,
+    mode: RetainedTreeMode,
 ) -> Option<KernelTerm> {
     enum Step<'a> {
-        Visit(&'a KernelTerm),
-        Ready(&'a KernelTerm),
+        Visit(&'a KernelTerm, RootStage),
+        Ready(&'a KernelTerm, RootStage),
     }
 
+    let stored_arithmetic = mode == RetainedTreeMode::StoredArithmetic;
+    let root_stage = match mode {
+        RetainedTreeMode::Root(stage) => Some(stage),
+        _ => None,
+    };
     let plain_is_identity = |term: &KernelTerm| {
         term.plain_word_depth()
-            .is_some_and(|depth| !stored_arithmetic || depth == 1)
+            .is_some_and(|depth| !(stored_arithmetic || root_stage.is_some()) || depth == 1)
     };
-    if plain_is_identity(root) {
+    // A plain root is canonical whatever the mode.
+    if root.plain_word_depth().is_some() && (root_stage.is_some() || plain_is_identity(root)) {
         return Some(root.clone());
     }
-    let children = |term| retained_canonical_children(term, stored_arithmetic);
+    let children = |term| retained_canonical_children(term, mode);
 
     fn retained_canonical_children(
         term: &KernelTerm,
-        stored_arithmetic: bool,
+        mode: RetainedTreeMode,
     ) -> Option<&[KernelTerm]> {
         match term.node() {
             KernelTermNode::MachineBinary { arguments, .. } => Some(arguments),
             KernelTermNode::MachineUnary { operand, .. } => Some(std::slice::from_ref(operand)),
-            _ if stored_arithmetic => None,
+            _ if mode == RetainedTreeMode::StoredArithmetic => None,
             KernelTermNode::MachineCast {
                 encoding, operand, ..
             } if *encoding != MachineCastSpelling::Generic
@@ -639,18 +922,37 @@ fn canonicalize_retained_tree(
         }
     }
 
-    children(root)?;
+    // The arithmetic modes leave a bare read to their callers.
+    if root_stage.is_none() {
+        children(root)?;
+    }
 
     // Check the complete fragment before performing any read queries. A mixed
     // tree uses the compatibility walk with its original memo and work charges.
-    let mut pending = vec![Step::Visit(root)];
+    let start = root_stage.unwrap_or(RootStage::Fused);
+    let mut pending = vec![Step::Visit(root, start)];
     let mut seen = std::collections::HashSet::new();
     let mut order = Vec::new();
     while let Some(step) = pending.pop() {
         match step {
-            Step::Visit(term) if seen.insert(term.id()) => {
+            Step::Visit(term, stage) if seen.insert((term.id(), stage)) => {
+                if root_stage.is_some() {
+                    let plan = root_plan(term, stage);
+                    if let RootPlan::Children(operands, operand_stage) = plan {
+                        pending.push(Step::Ready(term, stage));
+                        pending.extend(
+                            operands
+                                .iter()
+                                .rev()
+                                .map(|operand| Step::Visit(operand, operand_stage)),
+                        );
+                    } else {
+                        order.push((term, stage, plan));
+                    }
+                    continue;
+                }
                 if plain_is_identity(term) {
-                    order.push((term, None));
+                    order.push((term, stage, RootPlan::Keep));
                     continue;
                 }
                 let read = match term.node() {
@@ -669,14 +971,19 @@ fn canonicalize_retained_tree(
                     {
                         return None;
                     }
-                    order.push((term, Some(read)));
+                    order.push((term, stage, RootPlan::Read(read)));
                     continue;
                 }
-                pending.push(Step::Ready(term));
-                pending.extend(children(term)?.iter().rev().map(Step::Visit));
+                pending.push(Step::Ready(term, stage));
+                pending.extend(
+                    children(term)?
+                        .iter()
+                        .rev()
+                        .map(|child| Step::Visit(child, stage)),
+                );
             }
-            Step::Visit(_) => {}
-            Step::Ready(term) => order.push((term, None)),
+            Step::Visit(..) => {}
+            Step::Ready(term, stage) => order.push((term, stage, RootPlan::Children(&[], stage))),
         }
     }
 
@@ -689,13 +996,64 @@ fn canonicalize_retained_tree(
             _ => term.clone(),
         }
     };
-    let mut results = std::collections::HashMap::<u64, KernelTerm>::new();
-    for (term, read) in order {
+    let mut results = std::collections::HashMap::<(u64, RootStage), KernelTerm>::new();
+    for (term, stage, plan) in order {
         crate::instrumentation::record_deterministic_work(1);
+        // The stage a node's operands were walked at (see `root_plan`).
+        let operand_stage = match term.node() {
+            KernelTermNode::Fold(_) if root_stage.is_some() => RootStage::Structural,
+            KernelTermNode::BoolCast { .. } if root_stage.is_some() => RootStage::Selection,
+            _ => stage,
+        };
+        let result = |child: &KernelTerm| &results[&(child.id(), operand_stage)];
+        match plan {
+            RootPlan::Keep => {
+                results.insert((term.id(), stage), term.clone());
+                continue;
+            }
+            RootPlan::Rename => {
+                // Selection names a registered load variable by its read, as
+                // written; any other variable is kept.
+                let rebuilt = match (term.node(), term.ty()) {
+                    (KernelTermNode::Variable(variable), KernelType::Program(ty))
+                        if let Some(carrier) = MachineIntegerType::from_program_type(*ty)
+                            && let Some(read) =
+                                crate::kernel::eval::registered_load_read_for_variable(
+                                    variable,
+                                ) =>
+                    {
+                        KernelTerm::from_owned_machine_read(carrier, read)
+                    }
+                    _ => term.clone(),
+                };
+                results.insert((term.id(), stage), rebuilt);
+                continue;
+            }
+            RootPlan::PointerGuard => {
+                let view = BooleanOperandView::Shared(term);
+                let guard = if let Some([left, right]) = view.written_address_operands() {
+                    StoredConditionTerm::written_address_equal(
+                        &Address::new(left.base.clone(), readded_offset(&left.offset)),
+                        &Address::new(right.base.clone(), readded_offset(&right.offset)),
+                    )
+                } else {
+                    let [left, right] = view
+                        .written_offset_operands()
+                        .expect("a walked offset equality");
+                    StoredConditionTerm::written_offset_equal(
+                        &readded_offset(left),
+                        &readded_offset(right),
+                    )
+                };
+                results.insert((term.id(), stage), guard.kernel_operand());
+                continue;
+            }
+            RootPlan::Read(_) | RootPlan::Compatibility(_) | RootPlan::Children(..) => {}
+        }
         if let KernelTermNode::BoolCompare { arguments, .. }
         | KernelTermNode::BoolOverflow { arguments, .. } = term.node()
         {
-            let [left, right] = arguments.each_ref().map(|child| &results[&child.id()]);
+            let [left, right] = arguments.each_ref().map(result);
             let guard = if left == &arguments[0] && right == &arguments[1] {
                 term.clone()
             } else {
@@ -704,42 +1062,42 @@ fn canonicalize_retained_tree(
                     .build_written([left, right].map(MachineOperandView::Shared))
                     .kernel_operand()
             };
-            results.insert(term.id(), guard);
+            results.insert((term.id(), stage), guard);
             continue;
         }
         let KernelType::Program(ty) = term.ty() else {
             return None;
         };
         let carrier = MachineIntegerType::from_program_type(*ty)?;
-        let rebuilt = if let Some(read) = &read {
-            let key = canonical_written_read_key(read);
-            match resolve_read(read, carrier)? {
-                CanonicalReadValue::RetainedRead(_, selected)
-                    if canonical_written_read_key(&selected) == key =>
-                {
-                    term.clone()
-                }
-                CanonicalReadValue::RetainedRead(_, selected) => {
-                    KernelTerm::from_owned_machine_read(carrier, selected)
-                }
-                CanonicalReadValue::RetainedOperand(value) => {
-                    KernelTerm::written_machine_operand_view(carrier, value.operand_view())
-                }
-                CanonicalReadValue::Written(word) => {
-                    KernelTerm::owned_written_machine_operand(carrier, word)
+        let rebuilt = match plan {
+            RootPlan::Compatibility(kind) => compatibility_root(term, carrier, stage, kind),
+            RootPlan::Read(read) => {
+                let key = canonical_written_read_key(&read);
+                match resolve_read(&read, carrier, stage)? {
+                    CanonicalReadValue::RetainedRead(_, selected)
+                        if canonical_written_read_key(&selected) == key =>
+                    {
+                        term.clone()
+                    }
+                    CanonicalReadValue::RetainedRead(_, selected) => {
+                        KernelTerm::from_owned_machine_read(carrier, selected)
+                    }
+                    CanonicalReadValue::RetainedOperand(value) => {
+                        KernelTerm::written_machine_operand_view(carrier, value.operand_view())
+                    }
+                    CanonicalReadValue::Written(word) => {
+                        KernelTerm::owned_written_machine_operand(carrier, word)
+                    }
                 }
             }
-        } else if plain_is_identity(term) {
-            term.clone()
-        } else {
-            match term.node() {
+            _ => match term.node() {
                 KernelTermNode::MachineBinary {
                     format,
                     operator,
                     arguments,
                 } => {
                     let rebuilt = arguments.each_ref().map(|child| {
-                        let child = &results[&child.id()];
+                        let child = result(child);
                         if matches!(
                             format,
                             MachineIntegerType::Int32 | MachineIntegerType::UInt32
@@ -760,7 +1118,7 @@ fn canonicalize_retained_tree(
                     operator,
                     operand,
                 } => {
-                    let child = &results[&operand.id()];
+                    let child = result(operand);
                     let child = if matches!(
                         format,
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32
@@ -782,42 +1140,55 @@ fn canonicalize_retained_tree(
                     destination,
                     operand,
                 } => {
-                    let child = &results[&operand.id()];
+                    let child = result(operand);
                     if *encoding == MachineCastSpelling::Generic {
-                        if !child.is_shared_machine_operand() {
-                            return None;
-                        }
-                        results.insert(
-                            term.id(),
+                        if child.is_shared_machine_operand() {
                             child
                                 .checking_machine_cast_preserving_sign_pairs(*source, *destination)
-                                .with_machine_observation_type(carrier),
-                        );
-                        continue;
-                    }
-                    let child = if matches!(
-                        encoding,
-                        MachineCastSpelling::Int64From32
-                            | MachineCastSpelling::UInt64From32
-                            | MachineCastSpelling::Int64FromUInt32
-                            | MachineCastSpelling::UInt64FromInt32
-                    ) {
-                        constant_in32(child, MachineIntegerType::Int32)
+                                .with_machine_observation_type(carrier)
+                        } else if root_stage.is_some() {
+                            // TODO(M5-delete): X root node for a generic cast of a written payload
+                            #[cfg(test)]
+                            eprintln!(
+                                "canonical root compatibility arm: a generic cast of a written payload"
+                            );
+                            let written = MachineOperandView::Shared(child)
+                                .written_predicate_operand()
+                                .into_owned();
+                            let cast = BitvectorUnaryOp::Cast {
+                                spelling: MachineCastSpelling::Generic,
+                                from: *source,
+                                to: *destination,
+                            };
+                            KernelTerm::owned_written_machine_operand(carrier, cast.build(written))
+                        } else {
+                            return None;
+                        }
                     } else {
-                        child.clone()
-                    };
-                    if &child == operand {
-                        term.clone()
-                    } else {
-                        KernelTerm::machine_cast_shared(*encoding, *source, *destination, child)
-                            .with_machine_observation_type(carrier)
+                        let child = if matches!(
+                            encoding,
+                            MachineCastSpelling::Int64From32
+                                | MachineCastSpelling::UInt64From32
+                                | MachineCastSpelling::Int64FromUInt32
+                                | MachineCastSpelling::UInt64FromInt32
+                        ) {
+                            constant_in32(child, MachineIntegerType::Int32)
+                        } else {
+                            child.clone()
+                        };
+                        if &child == operand {
+                            term.clone()
+                        } else {
+                            KernelTerm::machine_cast_shared(*encoding, *source, *destination, child)
+                                .with_machine_observation_type(carrier)
+                        }
                     }
                 }
                 KernelTermNode::If {
                     arguments: [guard, yes, no],
                 } => {
-                    let [left, right] = [yes, no].map(|arm| &results[&arm.id()]);
-                    let resolved_guard = results.get(&guard.id()).unwrap_or(guard);
+                    let [left, right] = [yes, no].map(result);
+                    let resolved_guard = results.get(&(guard.id(), stage)).unwrap_or(guard);
                     if left == yes && right == no && resolved_guard == guard {
                         term.clone()
                     } else {
@@ -827,23 +1198,64 @@ fn canonicalize_retained_tree(
                         )
                     }
                 }
+                KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } => {
+                    let guard = result(operand);
+                    if guard == operand {
+                        term.clone()
+                    } else {
+                        KernelTerm::bool_cast(*destination, guard.clone()).ok()?
+                    }
+                }
+                KernelTermNode::Fold(fold) => {
+                    let operands = fold
+                        .arguments
+                        .each_ref()
+                        .map(|operand| result(operand).clone());
+                    if operands == fold.arguments {
+                        term.clone()
+                    } else {
+                        KernelFold::new(fold.index, fold.accumulator, fold.item, operands)
+                            .ok()?
+                            .with_names(fold.names.clone())
+                            .into_term()
+                    }
+                }
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let operands: Vec<_> = arguments
+                        .iter()
+                        .map(|operand| result(operand).clone())
+                        .collect();
+                    // The written rebuild folds a literal numeric conversion.
+                    if let [operand] = operands.as_slice()
+                        && let Some(folded) =
+                            crate::kernel::primitives::float_conversion::fold_literal_conversion_root(name, operand)
+                    {
+                        folded.with_machine_observation_type(carrier)
+                    } else if &operands == arguments {
+                        term.clone()
+                    } else {
+                        KernelTerm::machine_word_call(carrier, name.clone(), operands)
+                    }
+                }
                 _ => unreachable!("only checked expressions have a rebuild step"),
-            }
+            },
         };
-        results.insert(term.id(), rebuilt);
+        results.insert((term.id(), stage), rebuilt);
     }
-    results.remove(&root.id())
+    results.remove(&(root.id(), start))
 }
 
 fn structural_arithmetic_read(
     read: &WrittenMachineRead,
     carrier: MachineIntegerType,
 ) -> Option<CanonicalReadValue> {
-    Some(canonicalize_atomic_written_read(
-        read,
-        &canonical_written_read_key(read),
-        carrier,
-    ))
+    Some(
+        canonicalize_atomic_written_read(read, &canonical_written_read_key(read), carrier)
+            .into_canonical(),
+    )
 }
 
 /// Canonical arithmetic for order keys whose reads resolve or have a checked
@@ -853,7 +1265,7 @@ pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
 ) -> Option<KernelTerm> {
     let resolved = canonicalize_retained_tree(
         root,
-        |read, carrier| {
+        |read, carrier, _| {
             let result = structural_arithmetic_read(read, carrier)?;
             match &result {
                 CanonicalReadValue::RetainedOperand(value) => {
@@ -888,7 +1300,7 @@ pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
                 CanonicalReadValue::Written(_) => None,
             }
         },
-        true,
+        RetainedTreeMode::StoredArithmetic,
     )?;
     if resolved.plain_word_depth().is_none() {
         // The legacy importer interprets each child at its written operator's
@@ -940,11 +1352,23 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
     {
         return retained;
     }
-    let Some(written) = word64_for_canonicalization(word) else {
-        return word.clone();
-    };
-    let canonical = canonicalize_atomic_loads(&written);
-    RetainedWord64::from_exact_word(canonical).unwrap_or_else(|| word.clone())
+    let canonical = structural_root(word.operand_root());
+    RetainedWord64::from_exact_root(&canonical)
+        .or_else(|| {
+            RetainedWord64::from_exact_word(
+                MachineOperandView::Shared(&canonical)
+                    .written_predicate_operand()
+                    .into_owned(),
+            )
+        })
+        .unwrap_or_else(|| word.clone())
+}
+
+/// The structural pass of the root walk over a stored root.
+fn structural_root(root: &KernelTerm) -> KernelTerm {
+    canonicalize_root_at_stage(root, RootStage::Structural, |read, carrier, _| {
+        structural_arithmetic_read(read, carrier)
+    })
 }
 
 fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
@@ -962,9 +1386,14 @@ fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     {
         return retained;
     }
-    let written = view.written_predicate_operand();
-    let canonical = canonicalize_atomic_loads(&written);
-    RetainedWrittenInteger::from_written_word(canonical)
+    let canonical = structural_root(word.operand_root());
+    RetainedWrittenInteger::from_exact_root(&canonical).unwrap_or_else(|| {
+        RetainedWrittenInteger::from_written_word(
+            MachineOperandView::Shared(&canonical)
+                .written_predicate_operand()
+                .into_owned(),
+        )
+    })
 }
 
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
@@ -4496,7 +4925,10 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
                         *kind,
                         cell.load(),
                     )
-                    .unwrap_or_else(|| CanonicalReadValue::Written(term.clone()));
+                    .map_or_else(
+                        || CanonicalReadValue::Written(term.clone()),
+                        RootReadValue::into_canonical,
+                    );
                 }
                 CanonicalReadValue::Written(canonicalize_atomic_loads_deep(term))
             },
@@ -4523,14 +4955,15 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
 }
 
 /// Use the existing atomic memo while keeping a read result in its descriptor.
+/// A read key's slot is always root-shaped ([`CanonicalWordMemo::root_read_value`]).
 pub(in crate::kernel) fn canonicalize_atomic_written_read(
     read: &WrittenMachineRead,
     key: &CanonicalWordKey,
     carrier: MachineIntegerType,
-) -> CanonicalReadValue {
+) -> RootReadValue {
     use crate::instrumentation::{MemoCharge, without_charging};
 
-    if let Some(hit) = atomic_load_memo_hit(key, CanonicalWordMemo::value) {
+    if let Some(hit) = atomic_load_memo_hit(key, CanonicalWordMemo::root_read_value) {
         return hit;
     }
     let ((result, slot), charge) = MemoCharge::compute([], || {
@@ -4546,11 +4979,13 @@ pub(in crate::kernel) fn canonicalize_atomic_written_read(
                     canonicalize_root_read(point, address, kind, read.borrowed_identity().0)
                 {
                     let slot = result.atomic_memo_slot();
-                    (result.retain_read(), slot)
-                } else {
-                    let result = CanonicalReadValue::RetainedRead(carrier, read.clone());
-                    let slot = result.selected_memo_slot();
                     (result, slot)
+                } else {
+                    let slot = CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
+                        read.clone(),
+                        std::sync::OnceLock::new(),
+                    ));
+                    (RootReadValue::Read(carrier, read.clone()), slot)
                 }
             },
         )
@@ -4721,6 +5156,11 @@ pub(in crate::kernel) enum CanonicalWordKey {
     Atom(ScalarAtom),
     SelectedAtom(ScalarAtom, CanonicalSource),
     Syntax(ScalarStorageKey, Vec<CanonicalSource>),
+    /// A compound retained root canonicalized without export, by its
+    /// identity. Its `Syntax` sources would need the compatibility word's
+    /// shape, so it does not share the written word's slot; a read inside it
+    /// still shares its read's slot.
+    Root(CanonicalSource),
 }
 
 #[derive(Clone)]
@@ -5161,17 +5601,118 @@ impl CanonicalWordMemo {
             Self::Retained(value) => value.old_form(),
         }
     }
+}
 
-    pub(in crate::kernel) fn value(&self) -> CanonicalReadValue {
+impl CanonicalWordMemo {
+    /// The value an integer read key's slot holds, in either memo. In the
+    /// structural memo only a read's own structural pass writes under a read
+    /// key: the written path keys a rewritten word by its syntax, and a bare
+    /// written read resolves through [`canonicalize_root_read`], whose
+    /// values are roots. In the selection memo only
+    /// [`crate::kernel::eval::canonical_selected_read_value`] writes a
+    /// versioned read's key. So the slot is a retained root or a read.
+    pub(in crate::kernel) fn root_read_value(&self) -> RootReadValue {
+        use crate::kernel::WrittenWordSlot;
+        let read = |read: &WrittenMachineRead| {
+            let carrier = read
+                .borrowed_identity()
+                .1
+                .written_integer_format()
+                .expect("an integer read key");
+            RootReadValue::Read(carrier, read.clone())
+        };
         match self {
-            Self::Word(slot) => CanonicalReadValue::from_slot(slot),
-            Self::Retained(value) => CanonicalReadValue::RetainedOperand(value.clone()),
+            Self::Retained(value) => RootReadValue::Operand(
+                value
+                    .root()
+                    .cloned()
+                    .expect("a read key's retained value is a root"),
+            ),
+            Self::Word(WrittenWordSlot::Read(selected, _)) => read(selected),
+            Self::Word(WrittenWordSlot::Produced(producer)) => {
+                let (carrier, selected) = producer
+                    .exact_written_read()
+                    .expect("a read key's produced value is a read");
+                RootReadValue::Produced(carrier, selected.into_owned())
+            }
+            Self::Word(_) => unreachable!("a read key holds a root or a read"),
         }
     }
 }
 
+/// A read's value after the structural pass: a retained machine-integer
+/// root, or the read it selects (itself when nothing resolves it).
+pub(in crate::kernel) enum RootReadValue {
+    Operand(KernelTerm),
+    /// A read the chain followed to, memoized as a bare read slot.
+    Read(MachineIntegerType, WrittenMachineRead),
+    /// A stored cell's checked wide or count producer's read, memoized as
+    /// that producer.
+    Produced(MachineIntegerType, WrittenMachineRead),
+}
+
+impl RootReadValue {
+    fn operand(value: StoredMachineTerm) -> Self {
+        Self::Operand(
+            value
+                .root()
+                .cloned()
+                .expect("a retained stored value is a root"),
+        )
+    }
+
+    /// The written path's value for the same read.
+    pub(in crate::kernel) fn into_canonical(self) -> CanonicalReadValue {
+        match self {
+            Self::Operand(root) => CanonicalReadValue::RetainedOperand(
+                StoredMachineTerm::from_root(root).expect("a machine-integer root"),
+            ),
+            Self::Read(carrier, read) | Self::Produced(carrier, read) => {
+                CanonicalReadValue::RetainedRead(carrier, read)
+            }
+        }
+    }
+
+    /// The selection memo's slot for this value.
+    pub(in crate::kernel) fn selected_memo_slot(&self) -> CanonicalWordMemo {
+        match self {
+            Self::Operand(root) => CanonicalWordMemo::Retained(
+                StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
+            ),
+            Self::Read(_, read) | Self::Produced(_, read) => CanonicalWordMemo::Word(
+                crate::kernel::WrittenWordSlot::Read(read.clone(), std::sync::OnceLock::new()),
+            ),
+        }
+    }
+
+    fn atomic_memo_slot(&self) -> CanonicalWordMemo {
+        match self {
+            Self::Operand(root) => CanonicalWordMemo::Retained(
+                StoredMachineTerm::from_root(root.clone()).expect("a machine-integer root"),
+            ),
+            // A followed read keeps the bare read slot a narrow union view
+            // takes from the memo; a checked producer keeps its producer.
+            Self::Read(_, read) => CanonicalWordMemo::Word(crate::kernel::WrittenWordSlot::Read(
+                read.clone(),
+                std::sync::OnceLock::new(),
+            )),
+            Self::Produced(carrier, read) => CanonicalWordMemo::Word(
+                StoredMachineTerm::from_written_read(*carrier, read.clone()).into(),
+            ),
+        }
+    }
+
+    fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind, Load)> {
+        let (Self::Read(_, read) | Self::Produced(_, read)) = self else {
+            return None;
+        };
+        let (point, address, kind) = read.written_read_parts();
+        Some((point, address, kind, read.identity().0))
+    }
+}
+
 impl CanonicalReadValue {
-    fn into_word(self) -> OldMachineTerm {
+    pub(in crate::kernel) fn into_word(self) -> OldMachineTerm {
         match self {
             Self::Written(word) => word,
             Self::RetainedOperand(value) => value.old_form().clone(),
@@ -5179,57 +5720,11 @@ impl CanonicalReadValue {
         }
     }
 
-    pub(in crate::kernel) fn retain_read(self) -> Self {
-        match self {
-            Self::Written(word @ OldMachineTerm::MemoryLoad(_, _, kind)) => {
-                let Some(carrier) = kind.written_integer_format() else {
-                    return Self::Written(word);
-                };
-                Self::RetainedRead(carrier, WrittenMachineRead::from_word(word).expect("read"))
-            }
-            value => value,
-        }
-    }
-
-    pub(in crate::kernel) fn from_slot(slot: &crate::kernel::WrittenWordSlot) -> Self {
-        use crate::kernel::WrittenWordSlot;
-        match slot {
-            WrittenWordSlot::Read(read, _) => {
-                if let Some(carrier) = read.borrowed_identity().1.written_integer_format() {
-                    return Self::RetainedRead(carrier, read.clone());
-                }
-            }
-            WrittenWordSlot::Produced(producer) => {
-                if let Some((carrier, read)) = producer.exact_written_read() {
-                    return Self::RetainedRead(carrier, read.into_owned());
-                }
-                if producer
-                    .root()
-                    .is_some_and(|root| root.plain_word_depth().is_some())
-                {
-                    return Self::RetainedOperand(producer.clone());
-                }
-            }
-            _ => {}
-        }
-        Self::Written(slot.written().clone()).retain_read()
-    }
-
     fn atomic_memo_slot(&self) -> CanonicalWordMemo {
         match self {
             Self::RetainedOperand(value) => CanonicalWordMemo::Retained(value.clone()),
             Self::RetainedRead(carrier, read) => CanonicalWordMemo::Word(
                 StoredMachineTerm::from_written_read(*carrier, read.clone()).into(),
-            ),
-            Self::Written(word) => CanonicalWordMemo::Word(word.clone().into()),
-        }
-    }
-
-    pub(in crate::kernel) fn selected_memo_slot(&self) -> CanonicalWordMemo {
-        match self {
-            Self::RetainedOperand(value) => CanonicalWordMemo::Retained(value.clone()),
-            Self::RetainedRead(_, read) => CanonicalWordMemo::Word(
-                crate::kernel::WrittenWordSlot::Read(read.clone(), std::sync::OnceLock::new()),
             ),
             Self::Written(word) => CanonicalWordMemo::Word(word.clone().into()),
         }
@@ -5247,19 +5742,6 @@ impl CanonicalReadValue {
                 .operand_view()
                 .same_predicate_operand(MachineOperandView::Old(written)),
             _ => false,
-        }
-    }
-
-    fn read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind, Load)> {
-        match self {
-            Self::Written(OldMachineTerm::MemoryLoad(point, cell, kind)) => {
-                Some((point.point(), cell.address(), *kind, cell.load().clone()))
-            }
-            Self::RetainedRead(_, read) => {
-                let (point, address, kind) = read.written_read_parts();
-                Some((point, address, kind, read.identity().0))
-            }
-            Self::Written(_) | Self::RetainedOperand(_) => None,
         }
     }
 }
@@ -5307,7 +5789,8 @@ fn plain_canonical_read_operand(
     root.plain_word_depth()?;
     // A stored expression takes the structural pass once even without
     // reads: the legacy decoder normalizes literals at every written parent.
-    let canonical = canonicalize_retained_tree(root, |_, _| None, true)?;
+    let canonical =
+        canonicalize_retained_tree(root, |_, _, _| None, RetainedTreeMode::StoredArithmetic)?;
     StoredMachineTerm::from_root(canonical)
 }
 
@@ -5323,7 +5806,7 @@ fn canonicalize_stored_integer_expression(
     if carrier.format().bits() > 64 || !root.has_machine_reads() {
         return None;
     }
-    let resolve = |read: &WrittenMachineRead, carrier| {
+    let resolve = |read: &WrittenMachineRead, carrier, _| {
         let (point, address, kind) = read.written_read_parts();
         // Only inspect a cell where the structural pass leaves the address
         // alone. Scaled legacy indices can require their own read walk.
@@ -5349,20 +5832,39 @@ fn canonicalize_stored_integer_expression(
         let value = plain_canonical_read_operand(cell.value().written_machine())?;
         (value.format() == carrier).then_some(CanonicalReadValue::RetainedOperand(value))
     };
-    StoredMachineTerm::from_root(canonicalize_retained_tree(root, resolve, true)?)
+    StoredMachineTerm::from_root(canonicalize_retained_tree(
+        root,
+        resolve,
+        RetainedTreeMode::StoredArithmetic,
+    )?)
 }
 
-/// Select surviving reads after the structural pass, preserving the typed
-/// arithmetic and using the same selection policy as a standalone read.
+/// Select surviving reads after the structural pass: the selection pass of
+/// the root walk, using the same selection policy as a standalone read.
 pub(in crate::kernel) fn select_stored_integer_expression(
-    value: &StoredMachineTerm,
-    select: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
-) -> Option<StoredMachineTerm> {
-    let root = value.root()?;
+    root: &KernelTerm,
+    select: impl FnMut(&WrittenMachineRead, MachineIntegerType, RootStage) -> Option<CanonicalReadValue>,
+) -> KernelTerm {
     if root.plain_word_depth().is_some() {
-        return Some(value.clone());
+        return root.clone();
     }
-    StoredMachineTerm::from_root(canonicalize_retained_tree(root, select, true)?)
+    canonicalize_root_at_stage(root, RootStage::Selection, select)
+}
+
+/// A stored cell's retained value after the structural pass: a bare read
+/// stays a read, for the caller to follow; any other root takes the root
+/// walk's structural pass.
+fn structural_cell_root(root: &KernelTerm) -> RootReadValue {
+    let read_value = |term: &KernelTerm| {
+        let read = term.held_written_machine_read()?;
+        let carrier = read.borrowed_identity().1.written_integer_format()?;
+        Some(RootReadValue::Read(carrier, read.into_owned()))
+    };
+    if let Some(read) = read_value(root) {
+        return read;
+    }
+    let walked = structural_root(root);
+    read_value(&walked).unwrap_or(RootReadValue::Operand(walked))
 }
 
 /// Decode the cell at the selected address. A checked read producer can
@@ -5371,14 +5873,11 @@ fn canonical_read_cell_value(
     memory: &SymbolicMemory,
     pointer: &Address,
     kind: LoadKind,
-) -> Option<CanonicalReadValue> {
+) -> Option<RootReadValue> {
     if let Some(stored) = memory.cells.concrete().get(pointer) {
         if kind == LoadKind::SliceCount {
             if let Some(read) = exact_stored_slice_count(stored) {
-                return Some(CanonicalReadValue::RetainedRead(
-                    MachineIntegerType::UInt64,
-                    read,
-                ));
+                return Some(RootReadValue::Produced(MachineIntegerType::UInt64, read));
             }
         } else if let Some(carrier @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
             MachineIntegerType::from_program_type(stored.program_type())
@@ -5387,7 +5886,7 @@ fn canonical_read_cell_value(
         {
             let (point, _, read_kind) = read.written_read_parts();
             if read_kind == kind && point.read_version_id().is_some() {
-                return Some(CanonicalReadValue::RetainedRead(carrier, read.clone()));
+                return Some(RootReadValue::Produced(carrier, read.clone()));
             }
         }
     }
@@ -5397,28 +5896,26 @@ fn canonical_read_cell_value(
         && let Some(value) = plain_canonical_read_operand(cell.written_machine())
             .or_else(|| canonicalize_stored_integer_expression(cell.written_machine()))
     {
-        return Some(CanonicalReadValue::RetainedOperand(value));
+        return Some(RootReadValue::operand(value));
     }
     // A character read of a one-byte cell of the other signedness reads
     // the same bits (`LoadKind::read_cell`).
     let cell = kind.read_cell(&cell.into_native())?;
     if let Some(value) = plain_canonical_read_operand(cell.written_integer_operand()) {
-        return Some(CanonicalReadValue::RetainedOperand(value));
+        return Some(RootReadValue::operand(value));
     }
-    match cell {
-        ProgramValue::Int64(word) => {
-            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
-        }
-        ProgramValue::UInt64(word) => {
-            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
-        }
-        cell => {
-            let (carrier, operand) = cell.written_integer_operand()?;
-            (carrier.format().bits() <= 32).then(|| {
-                CanonicalReadValue::Written(operand.written_predicate_operand().into_owned())
-            })
-        }
-    }
+    let root = match &cell {
+        ProgramValue::Int64(word) => word.operand_root(),
+        ProgramValue::UInt64(word) => word.operand_root(),
+        ProgramValue::Int32(word) => word.operand_root(),
+        ProgramValue::UInt32(word) => word.operand_root(),
+        ProgramValue::Int16(word) => word.operand_root(),
+        ProgramValue::UInt16(word) => word.operand_root(),
+        ProgramValue::Int8(word) => word.operand_root(),
+        ProgramValue::UInt8(word) => word.operand_root(),
+        _ => return None,
+    };
+    Some(structural_cell_root(root))
 }
 
 fn canonicalize_root_read(
@@ -5426,7 +5923,7 @@ fn canonicalize_root_read(
     address: &Address,
     kind: LoadKind,
     load: &Load,
-) -> Option<CanonicalReadValue> {
+) -> Option<RootReadValue> {
     let resolve = |point: &ProgramPoint, address: &Address, kind, load: &Load| {
         if point.is_entry_read() {
             return None;
@@ -5447,12 +5944,7 @@ fn canonicalize_root_read(
     let mut value = resolve(point, address, kind, load)?;
     loop {
         let Some((point, address, kind, load)) = value.read_parts() else {
-            return Some(match value {
-                CanonicalReadValue::RetainedOperand(_) => value,
-                value => {
-                    CanonicalReadValue::Written(canonicalize_atomic_loads_deep(&value.into_word()))
-                }
-            });
+            return Some(value);
         };
         let Some(next) = resolve(point, address, kind, &load) else {
             return Some(value);
@@ -5510,8 +6002,8 @@ fn decoded_canonical_integer_atoms_stay_retained_in_both_memos() {
         let key = canonical_written_read_key(&read);
         let exports = KernelTermExport::machine_export_count();
         for actual in [
-            canonicalize_atomic_written_read(&read, &key, format),
-            canonicalize_atomic_written_read(&read, &key, format),
+            canonicalize_atomic_written_read(&read, &key, format).into_canonical(),
+            canonicalize_atomic_written_read(&read, &key, format).into_canonical(),
             crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
             crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
         ] {
@@ -5561,8 +6053,8 @@ fn decoded_canonical_integer_expression_stays_retained_in_both_memos() {
     let key = canonical_written_read_key(&read);
     let exports = KernelTermExport::machine_export_count();
     let actual = [
-        canonicalize_atomic_written_read(&read, &key, format),
-        canonicalize_atomic_written_read(&read, &key, format),
+        canonicalize_atomic_written_read(&read, &key, format).into_canonical(),
+        canonicalize_atomic_written_read(&read, &key, format).into_canonical(),
         crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
         crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
     ];
@@ -5625,8 +6117,8 @@ fn stored_integer_expression_resolves_selected_inputs_without_export() {
     let key = canonical_written_read_key(&outer);
     let exports = KernelTermExport::machine_export_count();
     let results = [
-        canonicalize_atomic_written_read(&outer, &key, format),
-        canonicalize_atomic_written_read(&outer, &key, format),
+        canonicalize_atomic_written_read(&outer, &key, format).into_canonical(),
+        canonicalize_atomic_written_read(&outer, &key, format).into_canonical(),
         crate::kernel::eval::canonical_selected_read_value(&outer).unwrap(),
         crate::kernel::eval::canonical_selected_read_value(&outer).unwrap(),
     ];
@@ -5658,7 +6150,8 @@ fn stored_integer_expression_resolves_selected_inputs_without_export() {
     let outer = read(&stored, &target);
     let key = canonical_written_read_key(&outer);
     let exports = KernelTermExport::machine_export_count();
-    let atomic = [(); 2].map(|_| canonicalize_atomic_written_read(&outer, &key, format));
+    let atomic =
+        [(); 2].map(|_| canonicalize_atomic_written_read(&outer, &key, format).into_canonical());
     let selected =
         [(); 2].map(|_| crate::kernel::eval::canonical_selected_read_value(&outer).unwrap());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -6353,7 +6846,10 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 if let OldMachineTerm::MemoryLoad(point, cell, kind) = term {
                     let word =
                         canonicalize_root_read(point.point(), cell.address(), *kind, cell.load())
-                            .map_or_else(|| term.clone(), CanonicalReadValue::into_word);
+                            .map_or_else(
+                                || term.clone(),
+                                |value| value.into_canonical().into_word(),
+                            );
                     results.push(word);
                     continue;
                 }

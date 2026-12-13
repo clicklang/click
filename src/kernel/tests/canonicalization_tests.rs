@@ -730,17 +730,19 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
     );
 
     let without_index_fact = PureFactContext::new();
-    assert!(
-        !without_index_fact.int32_values_known_equal(&indexed_load_variable, &first_load_variable)
-    );
+    assert!(!without_index_fact.int32_values_known_equal_views(
+        crate::kernel::MachineOperandView::Old(&indexed_load_variable),
+        crate::kernel::MachineOperandView::Old(&first_load_variable)
+    ));
 
     let with_index_fact = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(0)),
         true,
     );
-    assert!(
-        !with_index_fact.int32_values_known_equal(&indexed_load_variable, &first_load_variable)
-    );
+    assert!(!with_index_fact.int32_values_known_equal_views(
+        crate::kernel::MachineOperandView::Old(&indexed_load_variable),
+        crate::kernel::MachineOperandView::Old(&first_load_variable)
+    ));
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
             indexed_load_variable.clone(),
