@@ -10562,8 +10562,8 @@ mod retained_boolean_dependency_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&read(ProgramPoint::at(&first))),
-                crate::kernel::MachineOperandView::Old(&read(ProgramPoint::at(&second))),
+                &read(ProgramPoint::at(&first)),
+                &read(ProgramPoint::at(&second)),
             ],
         );
         let call = crate::kernel::SharedPureApplication::intern(
