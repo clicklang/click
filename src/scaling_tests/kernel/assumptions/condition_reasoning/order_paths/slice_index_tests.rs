@@ -382,79 +382,6 @@ fn shared_wide_order_walks_scale_with_selected_chain() {
     }
 }
 
-// TODO(M5-delete): compares the native answers of written-word operand views
-// (`MachineOperandView::Old`) with their retained roots; delete with the
-// written views.
-#[test]
-fn signed_order_views_preserve_native_answers_without_exporting() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm};
-    let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(996701));
-    let y = OldMachineTerm::var(Variable(996702));
-    let contexts = [
-        PureFactContext::new(),
-        PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0.into(), x.clone()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(x.clone(), 10.into()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
-                true,
-            ),
-    ];
-    let values = [
-        x.clone(),
-        y,
-        OldMachineTerm::add(x.clone(), 1.into()),
-        OldMachineTerm::subtract(x, 1.into()),
-        0.into(),
-        12.into(),
-    ];
-    let shared: Vec<_> = values
-        .iter()
-        .map(|term| {
-            SharedMachineIntegerTerm::from_shared(
-                MachineIntegerType::Int32,
-                KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::Int32, term)
-                    .unwrap(),
-            )
-            .unwrap()
-        })
-        .collect();
-    for facts in contexts {
-        for (i, left) in values.iter().enumerate() {
-            for (j, right) in values.iter().enumerate() {
-                for relation in [
-                    CompareRelation::LessThan,
-                    CompareRelation::LessEqual,
-                    CompareRelation::GreaterThan,
-                    CompareRelation::GreaterEqual,
-                ] {
-                    let native = facts.decide_signed_order_views(
-                        relation,
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
-                    );
-                    let exports = KernelTermExport::machine_export_count();
-                    let retained = facts.decide_signed_order_views(
-                        relation,
-                        shared[i].operand_view(),
-                        shared[j].operand_view(),
-                    );
-                    assert_eq!(native, retained, "{relation:?}: {left:?}, {right:?}");
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                }
-            }
-        }
-    }
-}
-
 #[test]
 fn signed_order_rules_keep_growing_shared_prefixes() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, SharedMachineIntegerTerm};
@@ -510,59 +437,6 @@ fn signed_order_rules_keep_growing_shared_prefixes() {
             unreachable!()
         };
         assert!(lw * small * 4 <= sw * large * 5, "{samples:?}");
-    }
-}
-
-// TODO(M5-delete): compares the native answers of written-word operand views
-// (`MachineOperandView::Old`) with their retained roots; delete with the
-// written views.
-#[test]
-fn unsigned_order_views_preserve_native_answers_and_polarity() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm};
-    let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(996761));
-    let y = OldMachineTerm::var(Variable(996762));
-    let sum = OldMachineTerm::add_at(MachineIntegerType::UInt32, x.clone(), 1.into());
-    let facts = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::unsigned_greater_than(y.clone(), sum.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::unsigned_greater_than(x.clone(), y.clone()),
-            false,
-        );
-    let values = [x, sum, y, 0.into(), OldMachineTerm::constant(u32::MAX)];
-    let shared: Vec<_> = values
-        .iter()
-        .map(|term| {
-            SharedMachineIntegerTerm::from_shared(
-                MachineIntegerType::UInt32,
-                KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::UInt32, term)
-                    .unwrap(),
-            )
-            .unwrap()
-        })
-        .collect();
-    for (i, left) in values.iter().enumerate() {
-        for (j, right) in values.iter().enumerate() {
-            for strict in [true, false] {
-                let native = facts.decide_unsigned32_order_views(
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                    strict,
-                );
-                let exports = KernelTermExport::machine_export_count();
-                let retained = facts.decide_unsigned32_order_views(
-                    shared[i].operand_view(),
-                    shared[j].operand_view(),
-                    strict,
-                );
-                assert_eq!(native, retained, "{left:?}, {right:?}, strict={strict}");
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-            }
-        }
     }
 }
 
