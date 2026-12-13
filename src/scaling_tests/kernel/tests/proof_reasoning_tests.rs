@@ -2265,6 +2265,10 @@ fn direct_compound_interval_ignores_unrelated_facts() {
     let x = OldMachineTerm::multiply(variable(0), variable(2));
     let mut visited = Vec::new();
     for size in [16u64, 64, 256] {
+        // A fresh session per size: every measured lookup pays the same
+        // one-time imports, so a cost that grows with the facts cannot hide
+        // behind a warm cache.
+        let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(x.clone(), variable(1)),

@@ -106,6 +106,16 @@ pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {
     arithmetic_depth(MachineOperandView::Old(word), false)
 }
 
+pub(super) fn read_free_root_depth(root: &KernelTerm) -> Option<usize> {
+    if !matches!(
+        root.node(),
+        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+    ) {
+        return None;
+    }
+    arithmetic_depth(MachineOperandView::Shared(root), false)
+}
+
 /// Count the longest written path. A shared prefix contributes its height at
 /// every incoming edge, while its leaves are inspected only once in this query.
 fn arithmetic_depth(root: MachineOperandView<'_>, allow_casts: bool) -> Option<usize> {

@@ -1451,6 +1451,11 @@ impl SharedMachineIntegerTerm {
         arithmetic_imports::read_free_depth(word)
     }
 
+    /// [`Self::read_free_arithmetic_depth`] of a typed root.
+    pub(in crate::kernel) fn read_free_root_depth(root: &KernelTerm) -> Option<usize> {
+        arithmetic_imports::read_free_root_depth(root)
+    }
+
     /// Exact retained carrier allocation, distinct from numeric equality.
     pub(super) fn payload_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
