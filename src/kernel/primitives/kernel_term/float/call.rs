@@ -77,8 +77,8 @@ mod tests {
                     name: "float_result".into(),
                     arguments: vec![
                         argument,
-                        PureFunctionArgument::Value(
-                            format.value(OldMachineTerm::ClickFunctionApplication {
+                        PureFunctionArgument::Value(format.value(
+                            OldMachineTerm::ClickFunctionApplication {
                                 name: "float_seed".into(),
                                 arguments: vec![
                                     PureFunctionArgument::Value(
@@ -92,8 +92,8 @@ mod tests {
                                     ),
                                 ],
                                 declared: crate::kernel::DeclaredResultType::int32(),
-                            }),
-                        ),
+                            },
+                        )),
                     ],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 };
