@@ -1458,8 +1458,8 @@ impl StoredMachineTerm {
     pub(in crate::kernel) fn exact_written_read(
         &self,
     ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
-        let (carrier, read) = if let Some((carrier, read)) = self.0.written_machine_read() {
-            (carrier, std::borrow::Cow::Borrowed(read))
+        let (carrier, read) = if let Some(written) = self.0.written_machine_read() {
+            written
         } else {
             (self.format(), self.root()?.owned_integer_read()?)
         };

@@ -8048,7 +8048,7 @@ impl<'a> TermRewrite<'a> {
                     if let Some((MachineIntegerType::UInt64, read)) =
                         word.and_then(RetainedProgramValue::written_machine_read)
                     {
-                        let Ok(bits) = RetainedUInt64::from_read(read.clone()) else {
+                        let Ok(bits) = RetainedUInt64::from_read(read.clone().into_owned()) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
                         };
@@ -11953,53 +11953,6 @@ mod tests {
             }
             assert_eq!(seen.len(), depth + 1);
             assert!(rewrite.visits <= depth + 4);
-        }
-    }
-
-    #[test]
-    fn rootless_integer_conversions_rewrite_from_their_producer_roots() {
-        let _session = VerificationSession::enter();
-        let from = OldMachineTerm::var(Variable(882));
-        let to = OldMachineTerm::var(Variable(883));
-        for destination in [
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
-            MachineIntegerType::UInt64,
-            MachineIntegerType::Int128,
-        ] {
-            let payload = SharedIntegerTerm::from(IntegerTerm::Machine(
-                crate::kernel::SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    from.clone(),
-                ),
-            ));
-            let word = StoredMachineTerm::from_written_word(
-                destination,
-                OldMachineTerm::IntegerToMachine {
-                    value: payload,
-                    destination,
-                },
-            );
-            assert!(word.root().is_none(), "{destination:?}");
-            assert!(word.rewrite_root().is_some(), "{destination:?}");
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-            let expected = StoredMachineTerm::from_written_word(
-                destination,
-                TermRewrite::for_bits(&from_root, &to_replacement).bits(word.old_form()),
-            );
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-            let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
-            let actual = rewrite.stored_machine_word(&word, destination);
-            assert!(rewrite.changed, "{destination:?}");
-            assert_eq!(actual, expected, "{destination:?}");
-            assert_eq!(
-                actual.storage_key(),
-                expected.storage_key(),
-                "{destination:?}"
-            );
         }
     }
 

@@ -851,19 +851,6 @@ impl StoredMemoryValue {
     }
     pub(in crate::kernel) fn keeps_written_machine_producer(&self) -> bool {
         match &self.0.value {
-            StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Word(word),
-                ..
-            } => word.has_written_source(),
-            StoredProgramPayload::Machine { written, .. } => {
-                matches!(
-                    written,
-                    WrittenMachineProducer::Read { .. }
-                        | WrittenMachineProducer::Address(..)
-                        | WrittenMachineProducer::MixedCall(_)
-                        | WrittenMachineProducer::IntegerConversion(..)
-                )
-            }
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 root.retains_written_arithmetic_source()
                     || root.has_machine_reads()
@@ -906,14 +893,10 @@ impl StoredMemoryValue {
         Self::labeled(self.into_value(), observed)
     }
     /// The cell owns the defining load and the selected read spelling.
-    pub(in crate::kernel) fn written_machine_read(&self) -> Option<&WrittenMachineRead> {
-        match &self.0.value {
-            StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read { read, .. },
-                ..
-            } => Some(read),
-            _ => None,
-        }
+    pub(in crate::kernel) fn written_machine_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        self.0.value.written_machine_read().map(|(_, read)| read)
     }
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn native(&self) -> &ProgramValue {
@@ -942,29 +925,19 @@ impl StoredMemoryValue {
         }
         Some(Self(std::sync::Arc::new(StoredMemoryData {
             word_output: Default::default(),
-            value: StoredProgramPayload::Machine {
-                carrier,
-                written: WrittenMachineProducer::Read {
-                    read: read.into_owned(),
-                    root: std::sync::OnceLock::from(Some(root.clone())),
-                },
-                output: Default::default(),
-            },
+            value: StoredProgramPayload::Value(root.clone().into()),
             key: Default::default(),
             observed: false,
         })))
     }
 
     pub(in crate::kernel) fn registered_signed_read_root(&self) -> Option<&KernelTerm> {
-        let StoredProgramPayload::Machine {
-            carrier: MachineIntegerType::Int64,
-            written: WrittenMachineProducer::Read { root, .. },
-            ..
-        } = &self.0.value
-        else {
-            return None;
-        };
-        root.get()?.as_ref()
+        let root = self.0.value.root()?;
+        (root.ty() == &KernelType::Program(ProgramType::Int64)
+            && root
+                .owned_integer_read()
+                .is_some_and(|read| read.is_registered_at_format(MachineIntegerType::Int64)))
+        .then_some(root)
     }
 
     pub(in crate::kernel) fn with_checked_machine_read(
@@ -1008,12 +981,22 @@ impl StoredMemoryValue {
     /// The registered read this cell already holds, keeping its selected
     /// point and load kind. A descriptor supplies one only as an owned read
     /// ([`KernelTerm::owned_integer_read`]); complete pointer words do not.
+    /// Whether this cell holds an owned integer read, registered or not.
+    pub(in crate::kernel) fn holds_owned_read(&self) -> bool {
+        self.written_machine_read().is_some()
+            || self
+                .0
+                .value
+                .root()
+                .is_some_and(|root| root.integer_read_form().is_some())
+    }
+
     pub(in crate::kernel) fn exact_written_read(
         &self,
     ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         use std::borrow::Cow;
         let (carrier, read) = match self.0.value.written_machine_read() {
-            Some((carrier, read)) => (carrier, Cow::Borrowed(read)),
+            Some((carrier, read)) => (carrier, read),
             None => {
                 let root = self.0.value.root()?;
                 match root.node() {
@@ -1072,10 +1055,11 @@ impl StoredMemoryValue {
     /// Compound terms and mismatches still go through the full width checker.
     pub(in crate::kernel) fn store_width_mismatch(&self) -> Option<String> {
         let width = match &self.0.value {
-            StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read { read, .. },
-                ..
-            } => Some(CarrierWidth::of_load(read.written_read_parts().2)),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root))
+                if let Some(read) = root.owned_integer_read() =>
+            {
+                Some(CarrierWidth::of_load(read.written_read_parts().2))
+            }
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 match root.retained_observation_producer().node() {
                     KernelTermNode::Match(_) => return None,
@@ -1124,7 +1108,6 @@ impl StoredMemoryValue {
         match &self.0.value {
             StoredProgramPayload::PointerInteger { .. } => true,
             StoredProgramPayload::Value(value) => value.is_pointer_integer(),
-            StoredProgramPayload::Machine { .. } => false,
         }
     }
 
@@ -1214,35 +1197,6 @@ impl std::hash::Hash for StoredMemoryValue {
             );
             return std::hash::Hash::hash(&storage_keys::ScalarAtom::written(leaf), state);
         }
-        if let StoredProgramPayload::Machine {
-            carrier,
-            written: WrittenMachineProducer::Read { read, .. },
-            ..
-        } = &self.0.value
-        {
-            std::hash::Hash::hash(
-                &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
-                state,
-            );
-            let (load, kind) = read.identity();
-            return std::hash::Hash::hash(&storage_keys::ScalarAtom::Read(load, kind), state);
-        }
-        if let StoredProgramPayload::Machine {
-            carrier,
-            written: WrittenMachineProducer::Binary(operation),
-            ..
-        } = &self.0.value
-            && !matches!(
-                carrier,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32
-            )
-        {
-            std::hash::Hash::hash(
-                &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
-                state,
-            );
-            return operation.hash_native(state);
-        }
         // Historical memory IDs include the complete C pointer word's raw hash.
         let complete_word = match &self.0.value {
             StoredProgramPayload::PointerInteger { word, .. } => return word.hash_native(state),
@@ -1253,7 +1207,6 @@ impl std::hash::Hash for StoredMemoryValue {
                     _ => None,
                 }
             }
-            StoredProgramPayload::Machine { .. } => None,
         };
         if let Some(value @ ProgramValue::PointerInteger(_)) = complete_word {
             return std::hash::Hash::hash(value, state);
@@ -1331,42 +1284,10 @@ enum StoredKey {
 
 impl StoredKey {
     fn for_payload(payload: &StoredProgramPayload) -> Self {
-        use crate::kernel::primitives::WrittenWordSlot;
-
         if matches!(payload, StoredProgramPayload::PointerInteger { .. }) {
             return Self::Native(payload.key());
         }
-
-        let StoredProgramPayload::Machine {
-            carrier, written, ..
-        } = payload
-        else {
-            return Self::for_value(payload.value());
-        };
-        let root = match written {
-            WrittenMachineProducer::Word(slot) => match slot.as_ref() {
-                WrittenWordSlot::Read(read, _) => read.producer(*carrier),
-                WrittenWordSlot::Count(application, _) => Some(
-                    KernelTerm::application_count(application)
-                        .with_machine_observation_type(*carrier),
-                ),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(root) = root {
-            return Self::Machine(
-                SharedMachineIntegerTerm::observe_shared(*carrier, root)
-                    .expect("stored machine operand"),
-            );
-        }
-        match written {
-            WrittenMachineProducer::Word(slot) => Self::Machine(SharedMachineIntegerTerm::intern(
-                *carrier,
-                slot.written().clone(),
-            )),
-            _ => Self::for_value(payload.value()),
-        }
+        Self::for_value(payload.value())
     }
 
     fn for_value(value: &ExecutionValue) -> Self {
@@ -1400,18 +1321,14 @@ impl StoredExecutionValue {
     pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.shared_pointer(),
-            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
-                None
-            }
+            StoredProgramPayload::PointerInteger { .. } => None,
         }
     }
 
     pub fn pointer(&self) -> Option<&Pointer> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.pointer(),
-            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
-                None
-            }
+            StoredProgramPayload::PointerInteger { .. } => None,
         }
     }
 
@@ -2129,11 +2046,6 @@ struct RetainedProgramData {
 /// compatibility read reconstructs the word from this value's own fields.
 #[derive(Debug)]
 enum StoredProgramPayload {
-    Machine {
-        carrier: MachineIntegerType,
-        written: WrittenMachineProducer,
-        output: std::sync::OnceLock<ExecutionValue>,
-    },
     PointerInteger {
         word: WrittenPointerInteger,
         output: std::sync::OnceLock<ExecutionValue>,
@@ -2151,34 +2063,40 @@ struct WrittenPointerInteger {
 impl WrittenPointerInteger {
     fn output(&self) -> ExecutionValue {
         ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(self.numeric.old_form().clone()),
+            numeric: Box::new(self.numeric_output()),
             pointer: self.pointer.clone(),
             kind: self.kind.clone(),
         })
         .into()
     }
 
+    /// The numeric word, built from its root at the pointer-sized carrier.
+    fn numeric_output(&self) -> ProgramValue {
+        let root = match self.numeric.value() {
+            ExecutionValue::Native(value) => return value.clone(),
+            ExecutionValue::Shared(root) => root.clone(),
+        };
+        match self.numeric.program_type() {
+            ProgramType::UInt64 => ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_operator_result(root)
+                    .expect("pointer-integer numeric root"),
+            ),
+            ProgramType::Int64 => ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_operator_result(root)
+                    .expect("pointer-integer numeric root"),
+            ),
+            ty => unreachable!("pointer-integer numeric carrier {ty:?}"),
+        }
+    }
+
     fn hash_native(&self, state: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         // Memory identity uses the native complete-word discriminant and fields.
         0isize.hash(state);
-        self.numeric.old_form().hash(state);
+        self.numeric_output().hash(state);
         self.pointer.hash(state);
         self.kind.hash(state);
     }
-}
-
-#[derive(Debug)]
-enum WrittenMachineProducer {
-    Read {
-        read: WrittenMachineRead,
-        root: std::sync::OnceLock<Option<KernelTerm>>,
-    },
-    Address(Box<Address>, AddressObjectClass),
-    MixedCall(SharedPureApplication),
-    Binary(WrittenLeafBinary),
-    Word(Box<crate::kernel::primitives::WrittenWordSlot>),
-    IntegerConversion(SharedIntegerTerm, MachineIntegerType),
 }
 
 /// A retained scalar's written identity, borrowed from its payload: its
@@ -2187,23 +2105,12 @@ enum WrittenMachineProducer {
 /// the scalar's storage key, which does not keep the written spelling.
 pub(in crate::kernel) enum RetainedScalarKey<'a> {
     Root(&'a KernelTerm),
-    Machine(MachineIntegerType, WrittenProducerView<'a>),
     PointerInteger(
         &'a RetainedProgramValue,
         &'a Pointer,
         &'a PointerIntegerKind,
     ),
     Value(&'a ExecutionValue, &'a ProgramStorageKey),
-}
-
-/// The written producer of a retained machine scalar.
-pub(in crate::kernel) enum WrittenProducerView<'a> {
-    Read(&'a WrittenMachineRead),
-    Address(&'a Address, &'a AddressObjectClass),
-    MixedCall(&'a SharedPureApplication),
-    Binary(&'a WrittenLeafBinary),
-    Word(&'a crate::kernel::primitives::WrittenWordSlot),
-    IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
 }
 
 /// The written root a retained C number keeps beside its value: the
@@ -2232,23 +2139,6 @@ impl RetainedProgramValue {
             return RetainedScalarKey::Root(root);
         }
         match &self.0.value {
-            StoredProgramPayload::Machine {
-                carrier, written, ..
-            } => RetainedScalarKey::Machine(
-                *carrier,
-                match written {
-                    WrittenMachineProducer::Read { read, .. } => WrittenProducerView::Read(read),
-                    WrittenMachineProducer::Address(address, class) => {
-                        WrittenProducerView::Address(address, class)
-                    }
-                    WrittenMachineProducer::MixedCall(call) => WrittenProducerView::MixedCall(call),
-                    WrittenMachineProducer::Binary(binary) => WrittenProducerView::Binary(binary),
-                    WrittenMachineProducer::Word(slot) => WrittenProducerView::Word(slot),
-                    WrittenMachineProducer::IntegerConversion(value, format) => {
-                        WrittenProducerView::IntegerConversion(value, *format)
-                    }
-                },
-            ),
             StoredProgramPayload::PointerInteger { word, .. } => {
                 RetainedScalarKey::PointerInteger(&word.numeric, &word.pointer, &word.kind)
             }
@@ -2417,6 +2307,7 @@ impl WrittenLeafBinary {
         )
     }
 
+    #[cfg(test)]
     fn hash_native(&self, state: &mut impl std::hash::Hasher) {
         storage_keys::ScalarStorageKey::hash_written_binary(
             self.op,
@@ -2427,114 +2318,46 @@ impl WrittenLeafBinary {
     }
 }
 
-impl WrittenMachineProducer {
-    fn registered_output(
-        carrier: MachineIntegerType,
-        read: &WrittenMachineRead,
-    ) -> Option<ProgramValue> {
-        match carrier {
-            MachineIntegerType::Int8 => {
-                return crate::kernel::RetainedInt8::from_read(read.clone())
-                    .map(ProgramValue::Int8);
-            }
-            MachineIntegerType::UInt8 => {
-                return crate::kernel::RetainedUInt8::from_read(read.clone())
-                    .map(ProgramValue::UInt8);
-            }
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                return ProgramValue::from_word32_read(read.clone())
-                    .filter(|value| value.program_type() == carrier.program_type());
-            }
-            MachineIntegerType::Int64 => {
-                return RetainedInt64::from_read(read.clone())
-                    .ok()
-                    .map(ProgramValue::Int64);
-            }
-            MachineIntegerType::UInt64 => {
-                return RetainedUInt64::from_read(read.clone())
-                    .ok()
-                    .map(ProgramValue::UInt64);
-            }
-            MachineIntegerType::Int128 => {
-                return crate::kernel::RetainedInt128::from_read(read.clone())
-                    .map(ProgramValue::Int128);
-            }
-            MachineIntegerType::UInt128 => {
-                return crate::kernel::RetainedUInt128::from_read(read.clone())
-                    .map(ProgramValue::UInt128);
-            }
-            _ => {}
+/// The registered program value a written read reads at `carrier`.
+fn registered_read_output(
+    carrier: MachineIntegerType,
+    read: &WrittenMachineRead,
+) -> Option<ProgramValue> {
+    match carrier {
+        MachineIntegerType::Int8 => {
+            return crate::kernel::RetainedInt8::from_read(read.clone()).map(ProgramValue::Int8);
         }
-        if !read.is_registered_at_format(carrier) {
-            return None;
+        MachineIntegerType::UInt8 => {
+            return crate::kernel::RetainedUInt8::from_read(read.clone()).map(ProgramValue::UInt8);
         }
-        wrap_exact_machine_value(carrier, read.clone().into_word())
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+            return ProgramValue::from_word32_read(read.clone())
+                .filter(|value| value.program_type() == carrier.program_type());
+        }
+        MachineIntegerType::Int64 => {
+            return RetainedInt64::from_read(read.clone())
+                .ok()
+                .map(ProgramValue::Int64);
+        }
+        MachineIntegerType::UInt64 => {
+            return RetainedUInt64::from_read(read.clone())
+                .ok()
+                .map(ProgramValue::UInt64);
+        }
+        MachineIntegerType::Int128 => {
+            return crate::kernel::RetainedInt128::from_read(read.clone())
+                .map(ProgramValue::Int128);
+        }
+        MachineIntegerType::UInt128 => {
+            return crate::kernel::RetainedUInt128::from_read(read.clone())
+                .map(ProgramValue::UInt128);
+        }
+        _ => {}
     }
-
-    fn legacy_word(&self) -> OldMachineTerm {
-        match self {
-            Self::Binary(operation) => operation.word(),
-            Self::Word(slot) => slot.word().clone(),
-            Self::MixedCall(call) => call.native_call().clone(),
-            Self::IntegerConversion(value, destination) => OldMachineTerm::IntegerToMachine {
-                value: value.clone(),
-                destination: *destination,
-            },
-            Self::Read { read, .. } => read.clone().into_word(),
-            Self::Address(address, class) => {
-                OldMachineTerm::IntegerAddress(address.clone(), class.clone())
-            }
-        }
+    if !read.is_registered_at_format(carrier) {
+        return None;
     }
-
-    fn output(&self, carrier: MachineIntegerType) -> ExecutionValue {
-        let retained_wide = matches!(
-            carrier,
-            MachineIntegerType::Int64
-                | MachineIntegerType::UInt64
-                | MachineIntegerType::Int128
-                | MachineIntegerType::UInt128
-        );
-        if (retained_wide
-            || matches!(
-                carrier,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32
-            ))
-            && let Self::Read { read, .. } = self
-        {
-            return Self::registered_output(carrier, read).map_or_else(
-                || KernelTerm::from_owned_machine_read(carrier, read.clone()).into(),
-                ExecutionValue::Native,
-            );
-        }
-        let word = self.legacy_word();
-        if retained_wide {
-            return wrap_exact_machine_value(carrier, word.clone()).map_or_else(
-                || KernelTerm::owned_written_machine_operand(carrier, word).into(),
-                ExecutionValue::Native,
-            );
-        }
-        wrap_exact_machine_value(carrier, word)
-            .expect("legacy machine carrier")
-            .into()
-    }
-
-    fn key(&self) -> storage_keys::ScalarStorageKey {
-        use storage_keys::{ScalarAtom, ScalarStorageKey};
-        match self {
-            Self::Read { read, .. } => {
-                let (load, kind) = read.identity();
-                ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
-            }
-            Self::Address(address, _) => ScalarStorageKey::integer_address(address),
-            Self::Binary(operation) => operation.key(),
-            Self::Word(slot) => ScalarStorageKey::for_written_slot(slot),
-            Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
-            Self::IntegerConversion(value, destination) => {
-                ScalarStorageKey::integer_conversion(value, *destination)
-            }
-        }
-    }
+    wrap_exact_machine_value(carrier, read.clone().into_word())
 }
 
 impl StoredProgramPayload {
@@ -2637,120 +2460,15 @@ impl StoredProgramPayload {
     }
 
     fn from_written_read(carrier: MachineIntegerType, read: WrittenMachineRead) -> Self {
-        Self::Machine {
-            carrier,
-            written: WrittenMachineProducer::Read {
-                read,
-                root: Default::default(),
-            },
-            output: Default::default(),
-        }
+        Self::Value(KernelTerm::from_owned_machine_read(carrier, read).into())
     }
 
     fn from_machine_word(carrier: MachineIntegerType, word: OldMachineTerm) -> Self {
-        if let Some(root) = KernelTerm::from_written_machine_leaf(carrier, &word) {
-            return Self::Value(root.into());
-        }
-        let written = match word {
-            OldMachineTerm::RetainedUnary(unary) => {
-                return Self::Value(unary.root().with_machine_observation_type(carrier).into());
-            }
-            OldMachineTerm::PureFunctionApplication { ref name, .. }
-                if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
-                    name,
-                )
-                .is_none() =>
-            {
-                // An unsized argument stays in its written slot. Only the call
-                // result has the storage carrier supplied by the program value.
-                let root = KernelTermImport::default()
-                    .machine_arithmetic(carrier, &word)
-                    .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
-                return Self::Value(root.into());
-            }
-            OldMachineTerm::If {
-                condition,
-                then_term,
-                else_term,
-            } => {
-                let condition = condition.kernel_operand();
-                let [yes, no] = [then_term, else_term]
-                    .map(|word| KernelTerm::owned_written_machine_operand(carrier, *word));
-                return Self::Value(
-                    KernelTerm::machine_if_shared(carrier, [condition, yes, no]).into(),
-                );
-            }
-            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-                let matched = KernelMatch::from_written_machine_arms(carrier, &scrutinee, arms);
-                return Self::Value(matched.into_term().into());
-            }
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                // Fold inputs are written int32 words. Preserve a bound's spelling
-                // even when a registered variable also names a read.
-                let fold = KernelFold::from_owned_machine_parts(
-                    accumulator,
-                    item,
-                    [start, end, initial, body].map(|word| *word),
-                );
-                return Self::Value(
-                    fold.into_term()
-                        .with_machine_observation_type(carrier)
-                        .into(),
-                );
-            }
-            OldMachineTerm::PureApplicationCount(application) => {
-                let root = KernelTerm::application_count(&application)
-                    .with_machine_observation_type(carrier);
-                return Self::Value(root.into());
-            }
-            OldMachineTerm::ClickFunctionApplication {
-                name,
-                arguments,
-                declared,
-            } => WrittenMachineProducer::MixedCall(SharedPureApplication::intern_carried(
-                name, arguments, declared,
-            )),
-            read @ OldMachineTerm::MemoryLoad(..) => {
-                return Self::from_written_read(
-                    carrier,
-                    WrittenMachineRead::from_word(read).expect("matched read"),
-                );
-            }
-            OldMachineTerm::IntegerToMachine { value, destination } => {
-                WrittenMachineProducer::IntegerConversion(value, destination)
-            }
-            OldMachineTerm::IntegerAddress(address, class) => {
-                WrittenMachineProducer::Address(address, class)
-            }
-            word @ OldMachineTerm::RetainedBinary { .. } => {
-                match WrittenLeafBinary::from_word(&word) {
-                    Some(operation) => WrittenMachineProducer::Binary(operation),
-                    None => WrittenMachineProducer::Word(Box::new(word.into())),
-                }
-            }
-            word => WrittenMachineProducer::Word(Box::new(word.into())),
-        };
-        Self::Machine {
-            carrier,
-            written,
-            output: Default::default(),
-        }
+        Self::Value(machine_word_root(carrier, word).into())
     }
 
     fn value(&self) -> &ExecutionValue {
         match self {
-            Self::Machine {
-                carrier,
-                written,
-                output,
-            } => output.get_or_init(|| written.output(*carrier)),
             Self::PointerInteger { word, output } => output.get_or_init(|| word.output()),
             Self::Value(value) => value,
         }
@@ -2758,13 +2476,6 @@ impl StoredProgramPayload {
 
     fn into_value(self) -> ExecutionValue {
         match self {
-            Self::Machine {
-                carrier,
-                written,
-                output,
-            } => output
-                .into_inner()
-                .unwrap_or_else(|| written.output(carrier)),
             Self::PointerInteger { word, output } => {
                 output.into_inner().unwrap_or_else(|| word.output())
             }
@@ -2774,20 +2485,27 @@ impl StoredProgramPayload {
 
     fn root(&self) -> Option<&KernelTerm> {
         match self {
-            Self::Machine { .. } | Self::PointerInteger { .. } => None,
+            Self::PointerInteger { .. } => None,
             Self::Value(value) => value.shared(),
         }
     }
 
-    fn written_machine_read(&self) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+    fn written_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         match self {
-            StoredProgramPayload::Machine {
-                carrier,
-                written: WrittenMachineProducer::Read { read, .. },
-                ..
-            } => Some((*carrier, read)),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                let KernelType::Program(ty) = root.ty() else {
+                    return None;
+                };
+                let carrier = MachineIntegerType::from_program_type(*ty)?;
+                Some((carrier, root.owned_integer_read()?))
+            }
             StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) => {
-                Some((MachineIntegerType::UInt64, word.written_read()?))
+                Some((
+                    MachineIntegerType::UInt64,
+                    std::borrow::Cow::Borrowed(word.written_read()?),
+                ))
             }
             _ => None,
         }
@@ -2795,11 +2513,7 @@ impl StoredProgramPayload {
 
     fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::Machine {
-                written: WrittenMachineProducer::Word(slot),
-                ..
-            } => slot.written_leaf(),
-            Self::Machine { .. } | Self::PointerInteger { .. } => None,
+            Self::PointerInteger { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
                 MachineOperandView::Shared(root.retained_observation_producer()).written_leaf()
             }
@@ -2810,7 +2524,6 @@ impl StoredProgramPayload {
 
     fn program_type(&self) -> ProgramType {
         match self {
-            Self::Machine { carrier, .. } => carrier.program_type(),
             Self::PointerInteger { word, .. } => word.numeric.program_type(),
             Self::Value(value) => value.program_type(),
         }
@@ -2825,9 +2538,6 @@ impl StoredProgramPayload {
 
     fn key(&self) -> ProgramStorageKey {
         match self {
-            Self::Machine {
-                carrier, written, ..
-            } => ProgramStorageKey::Scalar(carrier.program_type(), written.key()),
             Self::PointerInteger { word, .. } => ProgramStorageKey::complete_pointer_word(
                 word.numeric.storage_key().clone(),
                 &word.pointer,
@@ -2878,7 +2588,7 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn registered_read_value(&self) -> Option<ProgramValue> {
         let (carrier, read) = self.written_machine_read()?;
-        WrittenMachineProducer::registered_output(carrier, read)
+        registered_read_output(carrier, &*read)
     }
 
     pub(in crate::kernel) fn from_machine_read(
@@ -2892,10 +2602,6 @@ impl RetainedProgramValue {
         use crate::kernel::PredicateWord;
 
         match &self.0.value {
-            StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Word(slot),
-                ..
-            } => PredicateWord::from_slot(slot),
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 PredicateWord::from_view(MachineOperandView::Shared(root))
             }
@@ -2903,15 +2609,10 @@ impl RetainedProgramValue {
         }
     }
 
+    /// A stored payload is always its root now; no written binary is kept.
+    // TODO(M5-delete): remove with its callers.
     pub(in crate::kernel) fn written_leaf_binary(&self) -> Option<&WrittenLeafBinary> {
-        let StoredProgramPayload::Machine {
-            written: WrittenMachineProducer::Binary(operation),
-            ..
-        } = &self.0.value
-        else {
-            return None;
-        };
-        Some(operation)
+        None
     }
 
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
@@ -2930,7 +2631,6 @@ impl RetainedProgramValue {
             StoredProgramPayload::PointerInteger { word, .. } => {
                 return word.numeric.numeric_value();
             }
-            StoredProgramPayload::Machine { .. } => return self.clone(),
         };
         let written = match value {
             ExecutionValue::Native(value) => Some(value),
@@ -2976,9 +2676,7 @@ impl RetainedProgramValue {
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.pointer_object_class(),
-            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
-                None
-            }
+            StoredProgramPayload::PointerInteger { .. } => None,
         }
     }
 
@@ -3004,17 +2702,23 @@ impl RetainedProgramValue {
             StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) => {
                 Some(word.clone())
             }
-            StoredProgramPayload::Machine {
-                carrier: MachineIntegerType::UInt64,
-                written: WrittenMachineProducer::Read { read, .. },
-                ..
-            } => RetainedUInt64::from_read(read.clone()).ok(),
-            StoredProgramPayload::Machine {
-                carrier: MachineIntegerType::UInt64,
-                written:
-                    WrittenMachineProducer::IntegerConversion(value, MachineIntegerType::UInt64),
-                ..
-            } => RetainedUInt64::from_integer_conversion(value),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root))
+                if root.ty() == &KernelType::Program(ProgramType::UInt64) =>
+            {
+                if let Some(read) = root.owned_integer_read() {
+                    return RetainedUInt64::from_read(read.into_owned()).ok();
+                }
+                let KernelTermNode::IntegerToMachine {
+                    destination: MachineIntegerType::UInt64,
+                    operand,
+                } = root.node()
+                else {
+                    return None;
+                };
+                RetainedUInt64::from_integer_conversion(&SharedIntegerTerm::from_root(
+                    operand.clone(),
+                ))
+            }
             _ => None,
         }
     }
@@ -3026,8 +2730,24 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn written_machine_read(
         &self,
-    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
         self.0.value.written_machine_read()
+    }
+
+    /// The selected point, cell and kind of this value's owned read,
+    /// borrowed from its root.
+    pub(in crate::kernel) fn written_read_parts(
+        &self,
+    ) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+        self.written_machine_read()?;
+        match self.0.value.root()?.integer_read_form()? {
+            crate::kernel::IntegerReadForm::Slot(read, _) => Some(read.written_read_parts()),
+            crate::kernel::IntegerReadForm::Descriptor {
+                point,
+                address,
+                kind,
+            } => Some((point, address.borrow_written_address()?, kind)),
+        }
     }
 
     /// The thin pointer's written address and whether it is also its provenance.
@@ -3055,22 +2775,6 @@ impl RetainedProgramValue {
             }
             _ => {}
         }
-        if let StoredProgramPayload::Machine {
-            carrier, written, ..
-        } = &self.0.value
-        {
-            match written {
-                WrittenMachineProducer::Read { read, root } => {
-                    return root.get_or_init(|| read.producer(*carrier)).as_ref();
-                }
-                WrittenMachineProducer::Word(slot)
-                    if let WrittenWordSlot::Produced(operand) = slot.as_ref() =>
-                {
-                    return operand.root();
-                }
-                _ => {}
-            }
-        }
         self.root()
     }
 
@@ -3080,25 +2784,6 @@ impl RetainedProgramValue {
         match &self.0.value {
             StoredProgramPayload::Value(_) => self.written_operand_root().cloned(),
             StoredProgramPayload::PointerInteger { .. } => None,
-            StoredProgramPayload::Machine {
-                carrier, written, ..
-            } => match written {
-                WrittenMachineProducer::Read { .. } => self.written_operand_root().cloned(),
-                WrittenMachineProducer::Word(_) => self
-                    .written_operand_root()
-                    .map(|root| root.with_machine_observation_type(*carrier)),
-                // A common numeric call can erase the written value envelope.
-                // The selected application slots supply the exact output.
-                WrittenMachineProducer::MixedCall(_) | WrittenMachineProducer::Binary(_) => None,
-                WrittenMachineProducer::IntegerConversion(value, destination) => {
-                    KernelTerm::integer_to_machine(*destination, value.root().clone())
-                        .ok()
-                        .map(|root| root.with_machine_observation_type(*carrier))
-                }
-                WrittenMachineProducer::Address(address, class) => Some(
-                    KernelTerm::numeric_address_term(*carrier, address, class.clone()),
-                ),
-            },
         }
     }
 
@@ -3106,14 +2791,9 @@ impl RetainedProgramValue {
     /// integer conversions have one yet: a mixed call's root would carry a
     /// different storage key from its payload until the two forms key their
     /// arguments alike, so its rewrite stays on the written path.
+    // TODO(M5-delete): remove with its callers; every payload has a root.
     pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
-        match &self.0.value {
-            StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::IntegerConversion(..),
-                ..
-            } => self.producer_root(),
-            _ => None,
-        }
+        None
     }
 
     pub(in crate::kernel) fn written_machine_atom(&self) -> Option<storage_keys::ScalarAtom> {
@@ -3166,7 +2846,6 @@ impl RetainedProgramValue {
             .legacy_word64_output
             .get()
             .is_some_and(Option::is_some)
-            || matches!(&self.0.value, StoredProgramPayload::Machine { output, .. } if output.get().is_some())
     }
 
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
@@ -3212,7 +2891,6 @@ impl RetainedProgramValue {
             .legacy_word64_output
             .get_or_init(|| {
                 let word = match &self.0.value {
-                    StoredProgramPayload::Machine { written, .. } => Some(written.legacy_word()),
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int8(
                         word,
                     ))) => word.export_written_word(),
@@ -3334,10 +3012,10 @@ mod owned_integer_tests {
                         &reads[index].clone().into_word()
                     ))
                 );
-                let StoredProgramPayload::Machine { output, .. } = &local.0.value else {
-                    panic!("selected local read");
-                };
-                assert!(output.get().is_none());
+                assert!(
+                    local.0.value.written_machine_read().is_some(),
+                    "selected local read"
+                );
 
                 let boxed = PureFunctionArgument::Value(value);
                 let plain_identity =
@@ -3356,10 +3034,12 @@ mod owned_integer_tests {
 
             let point = &selections[0];
             let raw = KernelMemoryRead::at(point.clone(), &address).scalar_operand(format, kind);
+            // A retained read is its root: the raw read root names the same
+            // registered read.
             assert!(
                 RetainedProgramValue::from(ExecutionValue::Shared(raw.clone()))
                     .registered_read_value()
-                    .is_none()
+                    .is_some()
             );
             assert!(!raw.has_cached_machine_leaf());
             for kind in [LoadKind::Int32, LoadKind::SliceCount] {
@@ -3378,7 +3058,9 @@ mod owned_integer_tests {
             assert!(RetainedUInt64::from_operator_result(words[0].operand_root().clone()).is_err());
             let new_occupant = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
             assert_eq!(new_occupant.identity(), reads[0].identity());
-            assert!(owner.registered_read_value().is_none());
+            // The owner is its descriptor root, which names the new occupant
+            // of the same identity.
+            assert!(owner.registered_read_value().is_some());
             restore_load_interner(&registry);
             assert!(owner.registered_read_value().is_some());
             assert!(!owner.has_written_machine_output());
@@ -3453,4 +3135,109 @@ mod owned_integer_tests {
             );
         }
     }
+}
+
+/// The root of a stored machine word, chosen by the word's kind alone. Each
+/// kind has one importer; none is tried before another.
+fn machine_word_root(carrier: MachineIntegerType, word: OldMachineTerm) -> KernelTerm {
+    let root = match word {
+        OldMachineTerm::RetainedLiteral(leaf) | OldMachineTerm::SharedLeaf(leaf) => {
+            leaf.root().clone()
+        }
+        OldMachineTerm::RetainedVariable(variable) => variable.root().clone(),
+        OldMachineTerm::RetainedBinary {
+            format,
+            op,
+            left,
+            right,
+        } => KernelTerm::machine_binary_shared_as(
+            carrier,
+            format,
+            op,
+            [left.root().clone(), right.root().clone()],
+        ),
+        OldMachineTerm::RetainedUnary(unary) => unary.root(),
+        OldMachineTerm::If {
+            condition,
+            then_term,
+            else_term,
+        } => {
+            let condition = condition.kernel_operand();
+            let [yes, no] = [then_term, else_term].map(|word| machine_word_root(carrier, *word));
+            KernelTerm::machine_if_shared(carrier, [condition, yes, no])
+        }
+        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+            KernelMatch::from_written_machine_arms(carrier, &scrutinee, arms).into_term()
+        }
+        OldMachineTerm::RangeFold {
+            start,
+            end,
+            initial,
+            accumulator,
+            item,
+            body,
+        } => {
+            // Fold inputs are written int32 words. Preserve a bound's spelling
+            // even when a registered variable also names a read.
+            KernelFold::from_owned_machine_parts(
+                accumulator,
+                item,
+                [start, end, initial, body].map(|word| *word),
+            )
+            .into_term()
+        }
+        OldMachineTerm::PureApplicationCount(application) => {
+            KernelTerm::application_count(&application)
+        }
+        OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } => KernelTermImport::default().machine_call(
+            carrier,
+            &SharedPureApplication::intern_carried(name, arguments, declared),
+        ),
+        read @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
+            carrier,
+            WrittenMachineRead::from_word(read).expect("matched read"),
+        ),
+        OldMachineTerm::IntegerToMachine { value, destination } => {
+            KernelTerm::integer_to_machine(destination, value.root().clone())
+                .expect("Integer conversion operand")
+        }
+        OldMachineTerm::IntegerAddress(address, class) => {
+            KernelTerm::shared_pointer_address_observation(carrier, address.shared().clone(), class)
+        }
+        OldMachineTerm::Cast {
+            spelling,
+            value,
+            from,
+            to,
+        } => KernelTerm::machine_cast_shared(spelling, from, to, machine_word_root(from, *value)),
+        OldMachineTerm::BoolCast { to, value } => {
+            KernelTerm::bool_cast(to, value.kernel_operand()).expect("Bool operand")
+        }
+        ref call @ OldMachineTerm::PureFunctionApplication { ref name, .. }
+            if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
+                name,
+            )
+            .is_some() =>
+        {
+            KernelTermImport::default()
+                .float_to_machine(carrier, call)
+                .expect("numeric float conversion to a machine word")
+        }
+        // An opaque word call is its written call root, which the equality
+        // graph identifies with a fact over the same written call, whatever
+        // its arguments' formats.
+        word @ OldMachineTerm::PureFunctionApplication { .. } => {
+            KernelTerm::owned_written_machine_operand(carrier, word)
+        }
+        // TODO(M5-delete): X — float arithmetic keeps its written payload
+        // until FloatArithmetic leaves OldMachineTerm.
+        word @ OldMachineTerm::FloatArithmetic(_) => {
+            KernelTerm::owned_written_machine_operand(carrier, word)
+        }
+    };
+    root.with_machine_observation_type(carrier)
 }

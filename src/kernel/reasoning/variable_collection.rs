@@ -231,7 +231,7 @@ pub(in crate::kernel) fn collect_machine_bitvector_variables(
     collect_machine_term_variables(machine.operand_view_preserving_casts(), false, variables);
 }
 
-fn collect_operand_bitvector_variables(
+pub(in crate::kernel) fn collect_operand_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {

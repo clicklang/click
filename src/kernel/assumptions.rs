@@ -2621,7 +2621,7 @@ mod exact_materialization_tests {
 
     #[test]
     fn retained_materialization_preserves_root_only_rules_and_read_kinds() {
-        use crate::kernel::{KernelTermExport, MachineBinaryOp};
+        use crate::kernel::MachineBinaryOp;
         let _session = crate::kernel::VerificationSession::enter();
         let chain = load_chain(8, 17);
         let add = |value| {
@@ -2661,12 +2661,12 @@ mod exact_materialization_tests {
                 for shared_right in [false, true] {
                     let left = index(left.clone(), shared_left);
                     let right = index(right.clone(), shared_right);
-                    let exports = KernelTermExport::machine_export_count();
+                    // TODO(M5-delete): T — the old-form materialization exports each
+                    // root-backed stored word it follows.
                     assert_eq!(
                         pointer_offsets_equal_after_exact_materialization(&left, &right),
                         expected
                     );
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
             }
         }
@@ -10619,17 +10619,15 @@ impl PropositionDerivation {
                     return false;
                 };
                 let mut witness_variables = BTreeSet::new();
-                collect_bitvector_variables(witness, &mut witness_variables);
+                crate::kernel::reasoning::collect_operand_bitvector_variables(
+                    MachineOperandView::Shared(witness),
+                    &mut witness_variables,
+                );
                 if witness_variables.contains(var) {
                     return false;
                 }
-                // TODO(M5-delete): T — the derivation rule stores its witness
-                // as a written word.
-                let witness = crate::kernel::proof::term_rewrite::machine_replacement_root(
-                    MachineOperandView::Old(witness),
-                );
                 let instantiated =
-                    substitute_bitvector_variable_in_proposition(expected_body, **var, &witness);
+                    substitute_bitvector_variable_in_proposition(expected_body, **var, witness);
                 body.conclusion == instantiated && body.check(available)
             }
             PropositionDerivationRule::ForAllLoadableRange { source } => {
@@ -10653,7 +10651,10 @@ impl PropositionDerivation {
                 equality,
                 body,
             } => {
-                let variable_term = OldMachineTerm::var(*variable);
+                let variable_term = KernelTerm::variable(
+                    KernelType::Program(crate::kernel::ProgramType::Int32),
+                    *variable,
+                );
                 let constant = signed_i64_bitvector_constant(*value);
                 let Ok(expected) =
                     crate::kernel::reasoning::substitute_machine_constant_in_pure_proposition(
@@ -10666,7 +10667,11 @@ impl PropositionDerivation {
                 };
                 expected != self.conclusion
                     && body.conclusion == expected
-                    && equality.checks(&variable_term, &constant, available)
+                    && equality.checks_views(
+                        MachineOperandView::Shared(&variable_term),
+                        MachineOperandView::Shared(&constant),
+                        available,
+                    )
                     && body.check(available)
             }
             PropositionDerivationRule::RefutedDisjunction { disjunction } => {

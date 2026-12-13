@@ -837,7 +837,7 @@ fn evaluate_indexed_read_with_output(
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
         let equation = (|| {
-            if stored.written_machine_read().is_some() && stored.exact_written_read().is_none() {
+            if stored.holds_owned_read() && stored.exact_written_read().is_none() {
                 return None;
             }
             let (carrier, operand) = stored.value().machine()?;
@@ -3999,7 +3999,7 @@ fn complete_registered_loaded_word(
         ProgramValue::UInt64(bits) => bits.clone(),
         ProgramValue::Int64(_) => {
             let (_, read) = word.written_machine_read()?;
-            RetainedUInt64::from_read(read.clone()).ok()?
+            RetainedUInt64::from_read(read.clone().into_owned()).ok()?
         }
         _ => return None,
     };
@@ -6331,7 +6331,7 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         if let Some(slot) = root.written_machine_slot()
             && let Some((_, read)) = slot.written_machine_read()
         {
-            return Some(read.clone());
+            return Some(read.clone().into_owned());
         }
         if let Some(read) = root.owned_integer_read() {
             return Some(read.into_owned());
