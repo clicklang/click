@@ -724,8 +724,8 @@ fn int32_negated_strict_successor_bound_retains_its_exact_premise() {
     let step = derivation
         .int32_negated_strict_successor_bound_step()
         .expect("the atomic decision should retain its successor-bound premise");
-    assert_eq!(step.lower(), &old_word(&int32_literal(2)));
-    assert_eq!(step.upper(), &old_word(&value));
+    assert!(step.lower_matches_view(view(&int32_literal(2))));
+    assert!(step.upper_matches_view(view(&value)));
     assert!(!step.is_strict());
     assert_eq!(step.premise(), &premise);
     assert!(derivation.check(&assumptions));
@@ -751,8 +751,8 @@ fn int32_successor_le_implies_lt_retains_its_exact_premise() {
     let step = derivation
         .int32_successor_le_implies_lt_step()
         .expect("the atomic decision should retain its adjacent lower bound");
-    assert_eq!(step.lower(), &old_word(&int32_literal(2)));
-    assert_eq!(step.upper(), &old_word(&value));
+    assert!(step.lower_matches_view(view(&int32_literal(2))));
+    assert!(step.upper_matches_view(view(&value)));
     assert!(!step.is_strict());
     assert_eq!(step.premise(), &premise);
     assert!(derivation.check(&assumptions));
@@ -783,8 +783,8 @@ fn int32_constant_lower_bound_weakening_retains_its_exact_premise() {
         let step = derivation
             .int32_constant_lower_bound_weakening_step()
             .expect("the atomic decision should retain its stronger lower bound");
-        assert_eq!(step.lower(), &old_word(&int32_literal(3)));
-        assert_eq!(step.upper(), &old_word(&value));
+        assert!(step.lower_matches_view(view(&int32_literal(3))));
+        assert!(step.upper_matches_view(view(&value)));
         assert!(!step.is_strict());
         assert_eq!(step.premise(), &premise);
         assert!(derivation.check(&assumptions));
@@ -1380,8 +1380,8 @@ fn increment_upper_bound_derivation_retains_its_exact_strict_premise() {
     let step = derivation
         .int32_increment_upper_bound_step()
         .expect("the atomic decision should retain its named-rule premise");
-    assert_eq!(step.lower(), &old_word(&value));
-    assert_eq!(step.upper(), &old_word(&upper));
+    assert!(step.lower_matches_view(view(&value)));
+    assert!(step.upper_matches_view(view(&upper)));
     assert!(step.is_strict());
     assert_eq!(step.premise(), &premise);
     assert!(derivation.check(&assumptions));
@@ -1477,8 +1477,8 @@ fn increment_constant_upper_bound_retains_its_exact_nonstrict_premise() {
         let step = derivation
             .int32_increment_constant_upper_bound_step()
             .expect("the atomic decision should retain its non-strict constant bound");
-        assert_eq!(step.lower(), &old_word(&value));
-        assert_eq!(step.upper(), &old_word(&int32_literal(3)));
+        assert!(step.lower_matches_view(view(&value)));
+        assert!(step.upper_matches_view(view(&int32_literal(3))));
         assert!(!step.is_strict());
         assert_eq!(step.premise(), &premise);
         assert!(derivation.check(&assumptions));
@@ -1506,8 +1506,8 @@ fn increment_strictly_increases_derivation_retains_its_exact_strict_premise() {
     let step = derivation
         .int32_increment_strictly_increases_step()
         .expect("the atomic decision should retain its named-rule premise");
-    assert_eq!(step.lower(), &old_word(&value));
-    assert_eq!(step.upper(), &old_word(&upper));
+    assert!(step.lower_matches_view(view(&value)));
+    assert!(step.upper_matches_view(view(&upper)));
     assert!(step.is_strict());
     assert_eq!(step.premise(), &premise);
     assert!(derivation.check(&assumptions));
@@ -1583,8 +1583,8 @@ fn one_plus_rules_retain_their_exact_max_bound_and_operand_order() {
     let strict_step = strict
         .int32_one_plus_strictly_increases_step()
         .expect("strict increase must not select the value-plus-one theorem");
-    assert_eq!(strict_step.lower(), &old_word(&value));
-    assert_eq!(strict_step.upper(), &old_word(&int_max));
+    assert!(strict_step.lower_matches_view(view(&value)));
+    assert!(strict_step.upper_matches_view(view(&int_max)));
     assert!(strict_step.is_strict());
     assert_eq!(strict_step.premise(), &premise);
     assert!(strict.check(&assumptions));
@@ -1697,12 +1697,12 @@ fn increment_lower_bound_derivation_retains_both_exact_bounds() {
     let (lower_bound, upper_bound) = derivation
         .int32_increment_lower_bound_steps()
         .expect("the atomic decision should retain both named-rule premises");
-    assert_eq!(lower_bound.lower(), &old_word(&lower));
-    assert_eq!(lower_bound.upper(), &old_word(&value));
+    assert!(lower_bound.lower_matches_view(view(&lower)));
+    assert!(lower_bound.upper_matches_view(view(&value)));
     assert!(!lower_bound.is_strict());
     assert_eq!(lower_bound.premise(), &lower_premise);
-    assert_eq!(upper_bound.lower(), &old_word(&value));
-    assert_eq!(upper_bound.upper(), &old_word(&upper));
+    assert!(upper_bound.lower_matches_view(view(&value)));
+    assert!(upper_bound.upper_matches_view(view(&upper)));
     assert!(upper_bound.is_strict());
     assert_eq!(upper_bound.premise(), &upper_premise);
     assert!(derivation.check(&assumptions));
@@ -1754,12 +1754,12 @@ fn remaining_increment_bound_derivations_retain_both_exact_bounds() {
             _ => unreachable!(),
         }
         .expect("the atomic decision should retain the exact named-rule premises");
-        assert_eq!(lower_bound.lower(), &old_word(&lower));
-        assert_eq!(lower_bound.upper(), &old_word(&value));
+        assert!(lower_bound.lower_matches_view(view(&lower)));
+        assert!(lower_bound.upper_matches_view(view(&value)));
         assert!(!lower_bound.is_strict());
         assert_eq!(lower_bound.premise(), &lower_premise);
-        assert_eq!(upper_bound.lower(), &old_word(&value));
-        assert_eq!(upper_bound.upper(), &old_word(&upper));
+        assert!(upper_bound.lower_matches_view(view(&value)));
+        assert!(upper_bound.upper_matches_view(view(&upper)));
         assert!(upper_bound.is_strict());
         assert_eq!(upper_bound.premise(), &upper_premise);
         assert!(derivation.check(&assumptions));
@@ -1796,12 +1796,12 @@ fn strict_lower_increment_derivation_retains_both_exact_strict_bounds() {
     let (lower_bound, upper_bound) = derivation
         .int32_increment_strict_greater_from_strict_lower_steps()
         .expect("the atomic decision should retain both exact strict premises");
-    assert_eq!(lower_bound.lower(), &old_word(&lower));
-    assert_eq!(lower_bound.upper(), &old_word(&value));
+    assert!(lower_bound.lower_matches_view(view(&lower)));
+    assert!(lower_bound.upper_matches_view(view(&value)));
     assert!(lower_bound.is_strict());
     assert_eq!(lower_bound.premise(), &lower_premise);
-    assert_eq!(upper_bound.lower(), &old_word(&value));
-    assert_eq!(upper_bound.upper(), &old_word(&upper));
+    assert!(upper_bound.lower_matches_view(view(&value)));
+    assert!(upper_bound.upper_matches_view(view(&upper)));
     assert!(upper_bound.is_strict());
     assert_eq!(upper_bound.premise(), &upper_premise);
     assert!(derivation.check(&assumptions));
@@ -1844,8 +1844,8 @@ fn predecessor_derivations_retain_their_exact_named_rule_premises() {
     let nonnegative_step = nonnegative_derivation
         .int32_positive_predecessor_is_nonnegative_step()
         .expect("the decision should retain its exact positivity premise");
-    assert_eq!(nonnegative_step.lower(), &old_word(&zero));
-    assert_eq!(nonnegative_step.upper(), &old_word(&value));
+    assert!(nonnegative_step.lower_matches_view(view(&zero)));
+    assert!(nonnegative_step.upper_matches_view(view(&value)));
     assert!(nonnegative_step.is_strict());
     assert_eq!(nonnegative_step.premise(), &positive);
     assert!(nonnegative_derivation.check(&positive_assumptions));
@@ -1880,12 +1880,12 @@ fn predecessor_derivations_retain_their_exact_named_rule_premises() {
     let (nonnegative_step, bounded_step) = bounded_derivation
         .int32_nonnegative_predecessor_upper_bound_steps()
         .expect("the decision should retain both exact bound premises");
-    assert_eq!(nonnegative_step.lower(), &old_word(&zero));
-    assert_eq!(nonnegative_step.upper(), &old_word(&value));
+    assert!(nonnegative_step.lower_matches_view(view(&zero)));
+    assert!(nonnegative_step.upper_matches_view(view(&value)));
     assert!(!nonnegative_step.is_strict());
     assert_eq!(nonnegative_step.premise(), &nonnegative);
-    assert_eq!(bounded_step.lower(), &old_word(&value));
-    assert_eq!(bounded_step.upper(), &old_word(&bound));
+    assert!(bounded_step.lower_matches_view(view(&value)));
+    assert!(bounded_step.upper_matches_view(view(&bound)));
     assert!(!bounded_step.is_strict());
     assert_eq!(bounded_step.premise(), &bounded);
     assert!(bounded_derivation.check(&bounded_assumptions));
@@ -1907,8 +1907,8 @@ fn predecessor_derivations_retain_their_exact_named_rule_premises() {
             derivation.int32_one_le_predecessor_strictly_decreases_step()
         }
         .expect("the derived predecessor decision should retain its exact one-le source");
-        assert_eq!(step.lower(), &old_word(&int32_literal(1)));
-        assert_eq!(step.upper(), &old_word(&value));
+        assert!(step.lower_matches_view(view(&int32_literal(1))));
+        assert!(step.upper_matches_view(view(&value)));
         assert!(!step.is_strict());
         assert_eq!(step.premise(), &one_le);
         assert!(derivation.check(&one_le_assumptions));

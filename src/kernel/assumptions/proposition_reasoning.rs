@@ -3056,15 +3056,15 @@ impl PureFactContext {
         if path.is_empty() {
             return false;
         }
-        let mut current = left;
+        let mut current = MachineOperandView::Old(left);
         let mut strict = false;
         for step in path {
-            if current != step.lower() {
+            if !step.lower_matches_view(current) {
                 // A normalized direct premise can start at a successor
                 // literal (1 < n becomes 2 <= n). Retain that intrinsic
                 // connection just as the final literal connection below.
                 let Some(connection) = signed_bitvector_constant(current)
-                    .zip(signed_bitvector_constant(step.lower()))
+                    .zip(signed_bitvector_constant(step.lower_view()))
                     .and_then(|(current, next)| (current <= next).then_some(current < next))
                 else {
                     return false;
@@ -3074,13 +3074,16 @@ impl PureFactContext {
             if !self.checks_exact_order_step(step) {
                 return false;
             }
-            current = step.upper();
+            current = step.upper_view();
             strict |= step.strict;
         }
         let constant_connection = signed_bitvector_constant(current)
             .zip(signed_bitvector_constant(right))
             .and_then(|(current, right)| (current <= right).then_some(current < right));
-        (current == right || constant_connection.is_some())
+        let reaches_right = path
+            .last()
+            .is_some_and(|step| step.upper_matches_view(MachineOperandView::Old(right)));
+        (reaches_right || constant_connection.is_some())
             && (!require_strict || strict || constant_connection == Some(true))
     }
 
@@ -4893,7 +4896,9 @@ mod constant_prefix_certificate_tests {
         let path = context
             .exact_signed_order_path_evidence(&1u32.into(), &upper, true)
             .unwrap();
-        assert_eq!(path[0].lower(), &OldMachineTerm::constant(2));
+        assert!(
+            path[0].lower_matches_view(MachineOperandView::Shared(&KernelTerm::int32_literal(2)))
+        );
         assert!(context.checks_exact_signed_order_path(&path, &1u32.into(), &upper, true));
         assert!(context.checks_exact_signed_order_path(&path, &2u32.into(), &upper, false));
         assert!(!context.checks_exact_signed_order_path(&path, &2u32.into(), &upper, true));
