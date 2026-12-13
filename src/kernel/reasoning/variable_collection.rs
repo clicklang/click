@@ -4307,7 +4307,12 @@ fn collect_machine_capture_variables_seen(
 ) {
     match operand {
         MachineOperandView::Shared(root) => {
-            if let KernelTermNode::ApplicationCount(count) = root.node() {
+            // The read already holds the selected address. Visit its
+            // coordinates with the caller's seen set instead of building
+            // a fresh variable summary for every index subexpression.
+            if let Some((_, address, _)) = root.borrowed_read_descriptor() {
+                collect_pointer_capture_variables(address, variables, seen);
+            } else if let KernelTermNode::ApplicationCount(count) = root.node() {
                 collect_application_capture_variables(
                     count.application.arguments(),
                     variables,

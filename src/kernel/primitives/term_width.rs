@@ -1,7 +1,7 @@
 //! The carrier width of a machine-integer term.
 //!
-//! `OldMachineTerm` is the one term arena for every C integer and float
-//! value, and it does not record a width. Width is implied: by the operator
+//! Legacy machine terms imply their width, while shared roots also carry
+//! a format. Check the written operands of both representations by operator
 //! family (`Add` is 32-bit, `Binary` carries its 64-bit format), by a
 //! constant's shape, by a load's kind, and by a cast's or conversion's
 //! destination. Narrow values (8 and 16 bits, and `_Bool`) ride in the
@@ -187,10 +187,18 @@ fn expect(
     expected: CarrierWidth,
     term: &OldMachineTerm,
 ) -> Result<(), WidthMismatch> {
-    if let Some(variable) = term.written_variable() {
+    expect_operand(site, expected, MachineOperandView::Old(term))
+}
+
+fn expect_operand(
+    site: &'static str,
+    expected: CarrierWidth,
+    operand: MachineOperandView<'_>,
+) -> Result<(), WidthMismatch> {
+    if let Some(variable) = operand.variable() {
         return note_variable(*variable, expected);
     }
-    match term_width(term)? {
+    match operand_width(operand)? {
         Some(found) if found != expected => Err(WidthMismatch {
             site,
             expected,
@@ -282,14 +290,8 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         T::RetainedLiteral(leaf) => Ok(Some(CarrierWidth::of_machine_type(leaf.literal_bits().0))),
 
         T::RetainedVariable(_) | T::IntegerAddress(_, _) => Ok(None),
-        crate::kernel::binary_bitvector32_term!(l, r) => {
-            operands("32-bit operator", Bits32, &[l, r])
-        }
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0.format().bits() == 32 =>
-        {
-            let value = unary.written_child();
-            operands("32-bit operator", Bits32, &[value])
+        T::RetainedBinary { .. } | T::RetainedUnary(_) => {
+            operator_width(MachineOperandView::Old(term))
         }
         T::If {
             condition,
@@ -360,49 +362,6 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             Ok(Some(Bits32))
         }
         cast_term!(UInt64FromInt64, value) => operands("64-bit conversion", Bits64, &[value]),
-        T::RetainedBinary {
-            format,
-            op,
-            left,
-            right,
-        } => {
-            let width = machine_operator_width(
-                "format-carrying binary operator",
-                *format,
-                is_native_narrow_operator(*op),
-            )?;
-            let (site, shift_site) = if width == Bits64 {
-                ("64-bit operator", "64-bit shift")
-            } else {
-                ("narrow operator", "narrow shift")
-            };
-            // A shift count is its own operand: C promotes it separately.
-            // A native narrow shift's count is a 32-bit word (rule N).
-            if matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight) {
-                if width == Bits64 {
-                    term_width(right)?;
-                } else {
-                    expect("narrow shift count", Bits32, right)?;
-                }
-                operands(shift_site, width, &[left])
-            } else {
-                operands(site, width, &[left, right])
-            }
-        }
-        T::RetainedUnary(unary) => {
-            let (format, op, _) = unary.parts();
-            let width = machine_operator_width(
-                "format-carrying unary operator",
-                format,
-                op == crate::kernel::MachineUnaryOp::BitwiseNot,
-            )?;
-            let site = if width == Bits64 {
-                "64-bit operator"
-            } else {
-                "narrow operator"
-            };
-            operands(site, width, &[unary.written_child()])
-        }
         T::FloatArithmetic(operation) => {
             let (site, width) = match operation.format() {
                 crate::kernel::KernelFloatType::Float32 => ("float32 operator", Bits32),
@@ -709,12 +668,7 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 overflow_width_mismatch(format, operation, operands)
             } else {
                 let (format, relation, operands) = leaf.comparison()?;
-                let operands = operands.map(predicate_width_operand);
-                comparison_width_mismatch(
-                    format,
-                    relation,
-                    operands.each_ref().map(Option::as_deref),
-                )
+                comparison_width_mismatch(format, relation, operands)
             }
         },
         |children| children.into_iter().flatten().next(),
@@ -722,16 +676,83 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
     )
 }
 
-fn predicate_width_operand(
-    operand: MachineOperandView<'_>,
-) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-    // As with the native match in term_width, its result carrier comes
-    // from the context that uses it. No arm needs to be built for this check.
-    if matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
-    {
-        return None;
+/// A child of an operator retains its carrier independently of the
+/// operator's result type. Read it without materializing the operator.
+fn operand_width(operand: MachineOperandView<'_>) -> WidthResult {
+    let root = match operand {
+        MachineOperandView::Old(term) => return term_width(term),
+        MachineOperandView::Shared(root) => root,
+    };
+    match root.node() {
+        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => {
+            note_width_read();
+            operator_width(operand)
+        }
+        KernelTermNode::Match(_) | KernelTermNode::Variable(_) => Ok(None),
+        KernelTermNode::MemoryLoad { kind, .. } => Ok(Some(CarrierWidth::of_load(*kind))),
+        KernelTermNode::IntegerToMachine { destination, .. } => {
+            Ok(Some(CarrierWidth::of_machine_type(*destination)))
+        }
+        KernelTermNode::MachineLiteral(_) => Ok(Some(CarrierWidth::of_machine_type(
+            operand.written_literal_bits().expect("machine literal").0,
+        ))),
+        // TODO(M5-delete): migrate the remaining written width rules.
+        _ => term_width(&operand.written_predicate_operand()),
     }
-    Some(operand.written_predicate_operand())
+}
+
+fn operator_width(operand: MachineOperandView<'_>) -> WidthResult {
+    use CarrierWidth::{Bits32, Bits64};
+    if let Some((format, op, [left, right])) = operand.binary() {
+        if format.format().bits() == 32 {
+            expect_operand("32-bit operator", Bits32, left)?;
+            expect_operand("32-bit operator", Bits32, right)?;
+            return Ok(Some(Bits32));
+        }
+        let width = machine_operator_width(
+            "format-carrying binary operator",
+            format,
+            is_native_narrow_operator(op),
+        )?;
+        let (site, shift_site) = if width == Bits64 {
+            ("64-bit operator", "64-bit shift")
+        } else {
+            ("narrow operator", "narrow shift")
+        };
+        // C promotes a shift count separately. A narrow count is a 32-bit word.
+        if matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight) {
+            if width == Bits64 {
+                operand_width(right)?;
+            } else {
+                expect_operand("narrow shift count", Bits32, right)?;
+            }
+            expect_operand(shift_site, width, left)?;
+        } else {
+            expect_operand(site, width, left)?;
+            expect_operand(site, width, right)?;
+        }
+        return Ok(Some(width));
+    }
+    let (format, op, child) = operand.unary().expect("unary operator");
+    let (width, site) = if format.format().bits() == 32 {
+        (Bits32, "32-bit operator")
+    } else {
+        let width = machine_operator_width(
+            "format-carrying unary operator",
+            format,
+            op == crate::kernel::MachineUnaryOp::BitwiseNot,
+        )?;
+        (
+            width,
+            if width == Bits64 {
+                "64-bit operator"
+            } else {
+                "narrow operator"
+            },
+        )
+    };
+    expect_operand(site, width, child)?;
+    Ok(Some(width))
 }
 
 fn overflow_width_mismatch(
@@ -739,18 +760,13 @@ fn overflow_width_mismatch(
     operation: OverflowOperation,
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<WidthMismatch> {
-    let operands = operands.map(predicate_width_operand);
-    predicate_operand_width_mismatch(
-        format,
-        operation == OverflowOperation::ShiftLeft,
-        operands.each_ref().map(Option::as_deref),
-    )
+    predicate_operand_width_mismatch(format, operation == OverflowOperation::ShiftLeft, operands)
 }
 
 fn comparison_width_mismatch(
     format: MachineIntegerType,
     relation: CompareRelation,
-    operands: [Option<&OldMachineTerm>; 2],
+    operands: [MachineOperandView<'_>; 2],
 ) -> Option<WidthMismatch> {
     // A load equation written as word32 equality names the load's value
     // at its actual width. The two sides must agree with each other.
@@ -758,15 +774,11 @@ fn comparison_width_mismatch(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::UInt32
     ) && relation == CompareRelation::Equal
-        && operands
-            .iter()
-            .any(|word| matches!(word, Some(OldMachineTerm::MemoryLoad(..))))
+        && operands.iter().any(|word| word.read_kind().is_some())
     {
-        let width =
-            |word: Option<&OldMachineTerm>| word.map(term_width).transpose().map(Option::flatten);
         let [left, right] = operands;
-        return width(left)
-            .and_then(|left| unify("load equation", left, width(right)?))
+        return operand_width(left)
+            .and_then(|left| unify("load equation", left, operand_width(right)?))
             .err();
     }
     predicate_operand_width_mismatch(format, false, operands)
@@ -775,7 +787,7 @@ fn comparison_width_mismatch(
 fn predicate_operand_width_mismatch(
     format: MachineIntegerType,
     shift: bool,
-    operands: [Option<&OldMachineTerm>; 2],
+    operands: [MachineOperandView<'_>; 2],
 ) -> Option<WidthMismatch> {
     use CarrierWidth::{Bits32, Bits64, Bits128};
     let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {
@@ -797,14 +809,13 @@ fn predicate_operand_width_mismatch(
     // format's.
     if shift {
         let [left, right] = operands;
-        return right
-            .and_then(|word| term_width(word).err())
-            .or_else(|| left.and_then(|word| expect(shift_site, width, word).err()));
+        return operand_width(right)
+            .err()
+            .or_else(|| expect_operand(shift_site, width, left).err());
     }
     operands
         .into_iter()
-        .flatten()
-        .find_map(|word| expect(site, width, word).err())
+        .find_map(|word| expect_operand(site, width, word).err())
 }
 
 /// Debug builds refuse a value or condition whose widths disagree where it

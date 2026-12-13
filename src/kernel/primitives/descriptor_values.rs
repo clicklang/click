@@ -3068,27 +3068,8 @@ impl StoredConditionTerm {
     ) -> KernelTerm {
         match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(written @ OldMachineTerm::AlgebraicMatch { .. })
-                if matches!(
-                    format,
-                    MachineIntegerType::Int128 | MachineIntegerType::UInt128
-                ) =>
-            {
-                KernelMatch::import_machine(
-                    &mut KernelTermImport::for_exact_field_inputs(),
-                    format,
-                    written,
-                )
-                .expect("written machine match")
-                .into_term()
-            }
-            // TODO(M5-delete): S2+X — import through `KernelTermImport::machine`.
-            // Switching now (a) exports retained operators in Machine mode,
-            // (b) yields roots `try_retain` refuses (mdtest
-            // compare_integer_conversions_of_a_read), (c) changes cast and
-            // read identities, and (d) adds work in two scaling tests.
             MachineOperandView::Old(written) => {
-                KernelTerm::written_machine_operand(format, written)
+                KernelTermImport::for_exact_field_inputs().machine(format, written)
             }
         }
     }

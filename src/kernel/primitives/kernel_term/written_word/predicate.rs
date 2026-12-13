@@ -41,6 +41,9 @@ impl<'a> PredicateWord<'a> {
     pub(in crate::kernel) fn from_predicate_view(view: MachineOperandView<'a>) -> Option<Self> {
         if let MachineOperandView::Shared(root) = view {
             match root.node() {
+                KernelTermNode::If { .. } | KernelTermNode::IntegerToMachine { .. } => {
+                    return Some(Self::Root(root));
+                }
                 KernelTermNode::ApplicationCount(count) => {
                     return Some(Self::Count(&count.application));
                 }
@@ -93,7 +96,12 @@ impl<'a> PredicateWord<'a> {
             // each from its own fields, so they order and hash alike by
             // construction. Once the Native promotion path is removed, the
             // Native-side projection goes with it.
-            Self::Root(root) if Self::is_cast_of_variable(root) => owned_atom_from_root(root),
+            Self::Root(root)
+                if Self::is_cast_of_variable(root)
+                    || matches!(root.node(), KernelTermNode::IntegerToMachine { .. }) =>
+            {
+                owned_atom_from_root(root)
+            }
             // A literal, a variable, and a cast chain over a read export as
             // themselves: their written word is the leaf or cast of the read.
             Self::Root(root) if Self::is_exact_leaf_chain(root) => owned_atom_from_root(root),
@@ -163,6 +171,7 @@ impl<'a> PredicateWord<'a> {
             Self::Fold(_) => 5,
             Self::Match(_) => 8,
             Self::Count(_) => 19,
+            Self::Root(root) if matches!(root.node(), KernelTermNode::If { .. }) => 4,
             Self::Root(_) => self.exact_written_key()?.rank(),
         })
     }
