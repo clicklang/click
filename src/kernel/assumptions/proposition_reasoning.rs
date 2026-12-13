@@ -3314,10 +3314,7 @@ impl PureFactContext {
                     StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(left),
-                            crate::kernel::MachineOperandView::Old(right),
-                        ],
+                        [left, right],
                     ),
                     truth,
                 )),
