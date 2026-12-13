@@ -5586,9 +5586,9 @@ impl ResourceContext {
     /// store path, which uses its existing cell containment and separation.
     pub(in crate::kernel) fn indexed_store_range(&self, base: &Address) -> Option<&MemoryRange> {
         let range = self.unique_memory_member_with_base(base, false)?;
-        let starts_at_base = match range.wide_bounds() {
-            Some((start, _)) => start.uint64_as_const() == Some(0),
-            None => range.start().as_const() == Some(0),
+        let starts_at_base = match range.wide_bound_operands() {
+            Some((start, _)) => start.uint64_constant() == Some(0),
+            None => range.start_operand().word32_constant() == Some(0),
         };
         (starts_at_base || self.unique_owned_memory_member_with_base(base).is_some())
             .then_some(range)
@@ -10927,10 +10927,10 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    if let Some((start, end)) = range.wide_bounds() {
-        return start == end
+    if let Some((start, end)) = range.wide_bound_operands() {
+        return crate::kernel::machine_operand_syntax_cmp(start, end).is_eq()
             || assumptions.decide_boolean_operand(
-                StoredConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
+                wide_index_comparison(CompareRelation::Equal, start, end).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
@@ -12131,18 +12131,6 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
 /// of one pointer are equal when the pointed-to cell is provably unchanged
 /// between their states — a range written through metadata loads then
 /// survives writes to unrelated cells.
-fn range_endpoint_terms_equal(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    range_endpoint_views_equal(
-        MachineOperandView::Old(left),
-        MachineOperandView::Old(right),
-        assumptions,
-    )
-}
-
 fn range_endpoint_views_equal(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
@@ -12462,7 +12450,11 @@ pub(in crate::kernel) fn pointer_formation_in_range(
             start,
             end,
         ),
-        None => StoredConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
+        None => crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessThan,
+            range.start_operand(),
+            range.end_operand(),
+        ),
     };
     // Re-spell only checked nonnegative endpoints. This does not
     // truncate a native index or a native range into 32 bits.
@@ -12827,9 +12819,10 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
         .map(|index| index as i32)
         && index >= 0
         && let Some(next) = index.checked_add(1)
-        && assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(next as u32),
-            available.end().clone(),
+        && assumptions.exact_written_condition_value(&crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            (&OldMachineTerm::constant(next as u32)).into(),
+            available.end_operand(),
         )) == Some(true)
     {
         return true;
@@ -13285,8 +13278,15 @@ fn memory_range_covered_by_some_route(
                 available.base(),
                 required.base(),
                 assumptions,
-            )) && range_endpoint_terms_equal(available.start(), required.start(), assumptions)
-                && range_endpoint_terms_equal(available.end(), required.end(), assumptions)
+            )) && range_endpoint_views_equal(
+                available.start_operand(),
+                required.start_operand(),
+                assumptions,
+            ) && range_endpoint_views_equal(
+                available.end_operand(),
+                required.end_operand(),
+                assumptions,
+            )
         },
     ) {
         return true;
@@ -13678,15 +13678,15 @@ pub(super) fn wide_normalization_form(
         },
         _ => (range.base().clone(), None),
     };
-    let (start, end) = match range.wide_bounds() {
+    let (start, end) = match range.wide_bound_operands() {
         Some((start, end)) => (
-            SharedMachineIntegerTerm::index(MachineIntegerType::UInt64, start.clone()),
-            SharedMachineIntegerTerm::index(MachineIntegerType::UInt64, end.clone()),
+            start.retain(MachineIntegerType::UInt64),
+            end.retain(MachineIntegerType::UInt64),
         ),
         None => {
             index.as_ref()?;
-            let constant = |bound: &OldMachineTerm| {
-                let value = bound.as_const()?;
+            let constant = |bound: MachineOperandView<'_>| {
+                let value = bound.word32_constant()?;
                 (value as i32 >= 0).then(|| {
                     SharedMachineIntegerTerm::index(
                         MachineIntegerType::UInt64,
@@ -13694,7 +13694,10 @@ pub(super) fn wide_normalization_form(
                     )
                 })
             };
-            (constant(range.start())?, constant(range.end())?)
+            (
+                constant(range.start_operand())?,
+                constant(range.end_operand())?,
+            )
         }
     };
     let Some(index) = index else {
@@ -14006,18 +14009,19 @@ pub(in crate::kernel) fn split_memory_range(
         return None;
     }
     let mut residues = Vec::new();
+    let [available_start, available_end] = available.stored_bounds();
     if keeps_prefix {
-        residues.push(available.with_bounds(
+        residues.push(available.with_stored_bounds(
             available.base().clone(),
-            available.start().clone(),
-            range_endpoint_output(required_start),
+            available_start.clone(),
+            available.stored_bound(range_endpoint_output(required_start)),
         ));
     }
     if keeps_suffix {
-        residues.push(available.with_bounds(
+        residues.push(available.with_stored_bounds(
             available.base().clone(),
-            range_endpoint_output(required_end),
-            available.end().clone(),
+            available.stored_bound(range_endpoint_output(required_end)),
+            available_end.clone(),
         ));
     }
     Some(residues)
@@ -14861,31 +14865,23 @@ fn merge_abutting_memory_ranges(
         let left = memory_range_rebased(left, right.base(), assumptions)?;
         return merge_abutting_memory_ranges(&left, right, assumptions);
     }
-    if left.end() == right.start()
-        || bitvector_terms_proven_equal(left.end(), right.start(), assumptions)
-    {
-        return Some(
-            MemoryRange::new_with_element_width(
-                left.base().clone(),
-                left.start().clone(),
-                right.end().clone(),
-                left.element_width(),
-            )
-            .with_carrier_of(left),
-        );
+    let [left_start, left_end] = left.stored_bounds();
+    let [right_start, right_end] = right.stored_bounds();
+    let joined = |start: &StoredMachineTerm, end: &StoredMachineTerm| {
+        MemoryRange::from_bound_operands(
+            left.base().clone(),
+            start.clone(),
+            end.clone(),
+            left.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(left)
+    };
+    if bitvector_operands_proven_equal(left.end_operand(), right.start_operand(), assumptions) {
+        return Some(joined(left_start, right_end));
     }
-    if right.end() == left.start()
-        || bitvector_terms_proven_equal(right.end(), left.start(), assumptions)
-    {
-        return Some(
-            MemoryRange::new_with_element_width(
-                left.base().clone(),
-                right.start().clone(),
-                left.end().clone(),
-                left.element_width(),
-            )
-            .with_carrier_of(left),
-        );
+    if bitvector_operands_proven_equal(right.end_operand(), left.start_operand(), assumptions) {
+        return Some(joined(right_start, left_end));
     }
     None
 }
@@ -14930,14 +14926,15 @@ fn memory_range_rebased(
     )
 }
 
-fn bitvector_terms_proven_equal(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+fn bitvector_operands_proven_equal(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    left == right
+    crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
         || assumptions.decide_boolean_operand(
-            StoredConditionTerm::int32_equal(left.clone(), right.clone()).producer_view(),
+            crate::kernel::assumptions::index_comparison(CompareRelation::Equal, left, right)
+                .producer_view(),
         ) == Some(true)
 }
 
