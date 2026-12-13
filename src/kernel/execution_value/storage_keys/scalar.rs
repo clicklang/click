@@ -519,6 +519,20 @@ impl ScalarStorageKey {
         Self::new(ScalarShape::Atom(atom))
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn mixed_call(application: &SharedPureApplication) -> Self {
+        let slots = (0..application.arity())
+            .map(|index| {
+                if let Some(value) = application.written_scalar_argument(index) {
+                    ArgumentKey::Program(value.storage_key().clone())
+                } else {
+                    ArgumentKey::native(application.argument(index))
+                }
+            })
+            .collect();
+        Self::new(ScalarShape::Call(application.name().to_owned(), slots))
+    }
+
     pub(in crate::kernel) fn integer_conversion(
         value: &SharedIntegerTerm,
         destination: MachineIntegerType,

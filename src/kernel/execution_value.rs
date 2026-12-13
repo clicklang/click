@@ -2051,18 +2051,37 @@ struct WrittenPointerInteger {
 impl WrittenPointerInteger {
     fn output(&self) -> ExecutionValue {
         ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(self.numeric.old_form().clone()),
+            numeric: Box::new(self.numeric_output()),
             pointer: self.pointer.clone(),
             kind: self.kind.clone(),
         })
         .into()
     }
 
+    /// The numeric word, built from its root at the pointer-sized carrier.
+    fn numeric_output(&self) -> ProgramValue {
+        let root = match self.numeric.value() {
+            ExecutionValue::Native(value) => return value.clone(),
+            ExecutionValue::Shared(root) => root.clone(),
+        };
+        match self.numeric.program_type() {
+            ProgramType::UInt64 => ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_operator_result(root)
+                    .expect("pointer-integer numeric root"),
+            ),
+            ProgramType::Int64 => ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_operator_result(root)
+                    .expect("pointer-integer numeric root"),
+            ),
+            ty => unreachable!("pointer-integer numeric carrier {ty:?}"),
+        }
+    }
+
     fn hash_native(&self, state: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         // Memory identity uses the native complete-word discriminant and fields.
         0isize.hash(state);
-        self.numeric.old_form().hash(state);
+        self.numeric_output().hash(state);
         self.pointer.hash(state);
         self.kind.hash(state);
     }
@@ -2274,6 +2293,16 @@ impl WrittenLeafBinary {
             left.word32_constant()?,
             right.word32_constant()?,
         )
+    }
+
+    #[cfg(test)]
+    fn hash_native(&self, state: &mut impl std::hash::Hasher) {
+        storage_keys::ScalarStorageKey::hash_written_binary(
+            self.op,
+            self.format,
+            self.operands.each_ref().map(WrittenOperandLeaf::leaf),
+            state,
+        );
     }
 }
 
