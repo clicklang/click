@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::OldMachineTerm;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::proof::PureFactStore;
 use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
