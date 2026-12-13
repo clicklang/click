@@ -424,7 +424,14 @@ fn folded_overflow(
         Operation::Subtract => OverflowOperation::Subtract,
         Operation::Multiply => OverflowOperation::Multiply,
     };
-    StoredConditionTerm::machine_overflows(ty, op, left, right)
+    StoredConditionTerm::machine_overflows(
+        ty,
+        op,
+        [
+            crate::kernel::MachineOperandView::Old(&left),
+            crate::kernel::MachineOperandView::Old(&right),
+        ],
+    )
 }
 
 #[test]

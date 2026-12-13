@@ -226,9 +226,6 @@ impl SharedAddressOffset {
             unreachable!("typed offset index")
         };
         let format = MachineIntegerType::from_program_type(*ty).expect("numeric offset index");
-        if let Some(index) = root.retained_address_index(format) {
-            return index.clone();
-        }
         if let Some(native) = root.retained_machine_input() {
             return SharedMachineIntegerTerm::index(format, native.clone());
         }
@@ -501,72 +498,6 @@ mod tests {
                     )
                 );
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::*;
-    #[test]
-    fn offset_condition_identity_preserves_native_annotation_policy() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let sources = [CScalarClass::Int, CScalarClass::Char].map(|class| {
-            StoredConditionTerm::written_offset_equal(
-                &AddressOffset::scaled_int64_node(
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(998400))),
-                        crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                    1,
-                    true,
-                ),
-                &AddressOffset::constant(0),
-            )
-        });
-        let roots = sources
-            .each_ref()
-            .map(|source| KernelTermImport::default().stored_condition(source));
-        assert_eq!(sources[0], sources[1]);
-        assert_ne!(roots[0], roots[1]);
-        assert!(
-            BooleanOperandView::Shared(&roots[0])
-                .syntax_equal(BooleanOperandView::Shared(&roots[1]))
-        );
-        for source in &sources {
-            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                source.clone(),
-                crate::kernel::StoredConditionTerm::constant(false),
-            );
-            let root = nested.kernel_operand();
-            let target = Address::symbolic(Variable(998401));
-            let expected = crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
-                Variable(998400),
-                &target,
-            )
-            .condition(source);
-            let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
-                &root,
-                Variable(998400),
-                &target,
-            )
-            .unwrap();
-            assert_eq!(
-                super::super::super::boolean::written_substitution_result(&actual),
-                super::super::super::boolean::written_substitution_result(
-                    &KernelTerm::boolean_equal([
-                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected),
-                        KernelTerm::boolean_literal(false)
-                    ])
-                )
-            );
-        }
-        for (root, source) in roots.iter().zip(&sources) {
-            assert_eq!(
-                format!("{:?}", KernelTermExport::stored_condition(root).unwrap()),
-                format!("{source:?}")
-            );
         }
     }
 }

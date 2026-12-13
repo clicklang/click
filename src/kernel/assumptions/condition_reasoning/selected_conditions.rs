@@ -969,21 +969,27 @@ impl SelectedFacts<'_> {
                         return false;
                     }
                     let Some((
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                         CompareRelation::Equal,
-                        operands,
+                        [fact_left, fact_right],
                     )) = condition.producer_view().comparison()
                     else {
                         return false;
                     };
-                    let [fact_left, fact_right] = operands.map(V::written_predicate_operand);
                     let Some((fact_left, fact_right)) =
-                        bitvector_equality_after_additive_cancellation(&fact_left, &fact_right)
+                        crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                            format, fact_left, fact_right,
+                        )
                     else {
                         return false;
                     };
-                    (&fact_left == left && &fact_right == right)
-                        || (&fact_left == right && &fact_right == left)
+                    use super::super::checked_scalar_facts::ScalarOperandKey as Key;
+                    let key = |view| Key::for_format(MachineIntegerType::Int32, view);
+                    let [fact_left, fact_right] =
+                        [fact_left.operand_view(), fact_right.operand_view()].map(key);
+                    let [left, right] = [V::Old(left), V::Old(right)].map(key);
+                    (fact_left == left && fact_right == right)
+                        || (fact_left == right && fact_right == left)
                 })
     }
 

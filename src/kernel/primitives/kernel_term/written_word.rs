@@ -387,10 +387,7 @@ impl WrittenWordSlot {
 impl KernelWrittenMachine {
     /// The address this written word retains for a written `p as uint64`.
     pub(crate) fn written_address(&self) -> Option<&Address> {
-        let WrittenMachineSource::Expression(input) = &self.source else {
-            return None;
-        };
-        match input.as_ref() {
+        match self.source.as_ref() {
             WrittenWordInput::Word(slot) => slot.written_address(),
             WrittenWordInput::Call(_) => None,
         }
@@ -407,18 +404,11 @@ impl KernelTerm {
             return None;
         };
         let result = written.format;
-        Some(match &written.source {
-            WrittenMachineSource::Expression(input) => match input.as_ref() {
-                WrittenWordInput::Word(slot) => slot.opened(result),
-                // Deletion blocker: an untyped word call imports its
-                // arguments' written words until its slots open directly.
-                WrittenWordInput::Call(call) => transitional_written_import(result, call.word()),
-            },
-            // Deletion blocker: an address index without a shared operand
-            // keeps only its structural word.
-            WrittenMachineSource::AddressIndex(index) => {
-                transitional_written_import(result, index.structural_value())
-            }
+        Some(match written.source.as_ref() {
+            WrittenWordInput::Word(slot) => slot.opened(result),
+            // Deletion blocker: an untyped word call imports its
+            // arguments' written words until its slots open directly.
+            WrittenWordInput::Call(call) => transitional_written_import(result, call.word()),
         })
     }
 }
@@ -453,18 +443,13 @@ impl WrittenWordSlot {
             // A selected wide read keeps its owned slot; any other exact read
             // is the producer's descriptor.
             Self::Read(read, _) => {
-                let (_, address, kind) = read.written_read_parts();
+                let (_, _, kind) = read.written_read_parts();
                 if result.format().bits() == 128
                     && LoadKind::of_type(result.program_type()) == Some(kind)
-                    && reads::exact_address(address)
                 {
                     KernelTerm::from_owned_machine_read(result, read.clone())
-                } else if let Some(root) = read.producer(result) {
-                    root
                 } else {
-                    // Deletion blocker: a read whose address is not exact
-                    // keeps its written word.
-                    transitional_written_import(result, self.written())
+                    read.producer(result)
                 }
             }
             Self::Address(address, class, _)
@@ -525,10 +510,7 @@ impl WrittenWordSlot {
 impl KernelTermNode {
     fn written_word_input(&self) -> Option<&WrittenWordInput> {
         Some(match self {
-            KernelTermNode::WrittenMachine(KernelWrittenMachine {
-                source: WrittenMachineSource::Expression(value),
-                ..
-            }) => value,
+            KernelTermNode::WrittenMachine(KernelWrittenMachine { source: value, .. }) => value,
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 source: ImportedScalarSource::Exact(value) | ImportedScalarSource::Observed(value),
                 ..

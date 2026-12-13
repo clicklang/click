@@ -2519,19 +2519,6 @@ impl ConditionFacts {
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
     }
-
-    pub(in crate::kernel) fn written_overflow_value(
-        &self,
-        format: MachineIntegerType,
-        op: OverflowOperation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<bool> {
-        self.get_atomic(ConditionIdentity::machine_predicate(
-            BitvectorComparisonOp::Overflows(format, op),
-            [left, right],
-        ))
-    }
 }
 
 /// Borrowed operands at interfaces shared with written condition producers.
@@ -2982,10 +2969,8 @@ impl StoredConditionTerm {
         read: &WrittenMachineRead,
     ) -> KernelTerm {
         let (_, address, _) = read.written_read_parts();
-        if address.base.block_payload().is_none()
-            && let Some(root) = read.producer(format)
-        {
-            return root;
+        if address.base.block_payload().is_none() {
+            return read.producer(format);
         }
         KernelTerm::from_owned_machine_read(format, read.clone())
     }
@@ -3113,17 +3098,15 @@ impl StoredConditionTerm {
     pub(crate) fn machine_overflows(
         format: MachineIntegerType,
         op: OverflowOperation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) -> Self {
         // A closed guard needs only its Boolean result in the store.
-        if let [Some(a), Some(b)] =
-            [&left, &right].map(|word| MachineOperandView::from(word).written_literal())
+        if let [Some(a), Some(b)] = operands.map(|operand| operand.written_literal())
             && let Some(value) = a.overflows(format, op, &b)
         {
             return Self::constant(value);
         }
-        Self::machine_overflows_views(format, op, [&left, &right].map(MachineOperandView::Old))
+        Self::machine_overflows_views(format, op, operands)
     }
 
     pub(in crate::kernel) fn machine_overflows_views(
@@ -3142,8 +3125,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3151,8 +3136,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Subtract,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3160,8 +3147,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Multiply,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3170,8 +3159,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Divide,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3180,8 +3171,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::ShiftLeft,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3189,8 +3182,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Add,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3201,8 +3196,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Subtract,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3214,8 +3211,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Multiply,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3227,8 +3226,10 @@ impl StoredConditionTerm {
         Self::machine_overflows(
             MachineIntegerType::Int64,
             OverflowOperation::Divide,
-            left,
-            right,
+            [
+                MachineOperandView::Old(&left),
+                MachineOperandView::Old(&right),
+            ],
         )
     }
 
@@ -3823,41 +3824,6 @@ mod protocol_value_tests {
             stored.old_form().cmp(distinct.old_form()),
         );
         assert_eq!(hash(&stored), hash(&same));
-    }
-
-    #[test]
-    fn retained_contract_offset_keeps_opaque_index_carrier() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let index = SharedMachineIntegerTerm::index(
-            MachineIntegerType::Int32,
-            OldMachineTerm::PureFunctionApplication {
-                name: "opaque_displacement".into(),
-                arguments: vec![OldMachineTerm::var(Variable(998985))],
-            },
-        );
-        let source = AddressOffset::int32_scaled(index.clone(), 4);
-        let stored = StoredPointerOffset::from_written(&source.clone());
-        let root = stored.root();
-        let first = KernelAddressOffset::index_key(root.node().index().unwrap()).unwrap();
-        assert!(std::ptr::eq(
-            first.structural_value(),
-            index.structural_value()
-        ));
-        assert_eq!(first, index);
-        let equal = StoredPointerOffset::from(AddressOffset::int32_scaled(
-            SharedMachineIntegerTerm::index(index.ty(), index.structural_value().clone()),
-            4,
-        ));
-        assert_ne!(stored.root(), equal.root());
-        assert_eq!(stored, equal);
-        assert_eq!(stored.cmp(&equal), std::cmp::Ordering::Equal);
-        // A leaf key hashes as the written offset it stores.
-        let written = source.clone();
-        assert_eq!(hash(&stored), hash(&written));
-        assert_eq!(hash(&equal), hash(&written));
-        assert!(!stored.has_cached_native_offset());
-        assert!(!equal.has_cached_native_offset());
-        assert_eq!(stored.old_form(), &source);
     }
 
     #[test]

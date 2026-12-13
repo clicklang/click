@@ -14379,8 +14379,10 @@ mod integer_observation_tests {
         let condition = StoredConditionTerm::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            OldMachineTerm::var(Variable(822)),
-            promoted.clone(),
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(822))),
+                crate::kernel::MachineOperandView::Old(&promoted),
+            ],
         );
         let (_, _, [_, right]) = condition.producer_view().overflow().unwrap();
         assert_eq!(right.written_predicate_operand().as_ref(), &promoted);

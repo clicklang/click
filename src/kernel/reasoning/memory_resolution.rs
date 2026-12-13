@@ -2340,7 +2340,7 @@ impl CancelledSide<'_> {
     }
 }
 
-/// [`bitvector_equality_after_additive_cancellation`] over operand views.
+/// Additive equality cancellation over operand views.
 fn operand_equality_after_additive_cancellation<'a>(
     left: MachineOperandView<'a>,
     right: MachineOperandView<'a>,

@@ -1350,9 +1350,7 @@ enum WrittenObservation {
 impl WrittenObservation {
     fn root(&self, ty: MachineIntegerType) -> KernelTerm {
         match self {
-            Self::Read(read) => read.producer(ty).unwrap_or_else(|| {
-                KernelTerm::owned_written_machine_operand(ty, read.clone().into_word())
-            }),
+            Self::Read(read) => read.producer(ty),
             Self::Root(root) => root.clone(),
             Self::Address(address, class) => {
                 KernelTerm::shared_pointer_address_observation(ty, address.clone(), class.clone())
@@ -1513,6 +1511,7 @@ impl SharedMachineIntegerTerm {
     /// An address index owns its exact structure. Import shared operands
     /// directly: a cached native input may still contain a reserved name,
     /// and native state equality is not a cross-arena structural key.
+    /// Every index is a machine root: [`AddressOffset`] stores the root.
     pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         if let Some(call) = Self::click_call(ty, &value) {
             return call;
@@ -1530,12 +1529,9 @@ impl SharedMachineIntegerTerm {
             }
             return shared;
         }
-        let identity = Self::intern_native_identity(ty, &value);
-        if matches!(value, OldMachineTerm::ClickFunctionApplication { .. }) {
-            // The call operand retains its supplied word (`click_call_operand`).
-            return identity;
-        }
-        Self::with_exact_word(identity, value)
+        // C evaluation builds an address index from a typed value, whose
+        // operand is a machine root; nothing else builds an offset index.
+        unreachable!("address index {value:?} is not a machine root")
     }
 
     /// A Click function call is its shared call root: every entry that
@@ -4959,54 +4955,13 @@ mod tests {
                 assert!(recovered.retained_written_operand().is_none());
                 assert_eq!(recovered.id(), selected.id());
                 let word = KernelTermExport::machine(root).unwrap();
-                let indexed = SharedMachineIntegerTerm::index(selected.ty(), word.clone());
-                assert_eq!(indexed.id(), selected.id());
-                for written in [&word, selected.value(), recovered.value(), indexed.value()] {
+                for written in [&word, selected.value(), recovered.value()] {
                     let OldMachineTerm::IntegerAddress(pointer, class) = written else {
                         panic!("written address");
                     };
                     assert_eq!(pointer.as_ref(), &address);
                     assert_eq!(class.class(), ty);
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn equal_opaque_indices_keep_their_own_written_declaration() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-
-        for classes in [
-            [CScalarClass::Int, CScalarClass::Char],
-            [CScalarClass::Char, CScalarClass::Int],
-        ] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let address = Address::symbolic(Variable(997561));
-            let terms = classes.map(|class| {
-                SharedMachineIntegerTerm::index(
-                    MachineIntegerType::UInt64,
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(address.clone()),
-                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                )
-            });
-            assert_eq!(terms[0].id(), terms[1].id());
-            for i in [1, 0] {
-                let MachineIntegerOperand::ExactWritten { value, .. } = &terms[i].0.operand else {
-                    panic!("retained address index");
-                };
-                let WrittenWordSlot::Address(_, _, output) = value.as_ref() else {
-                    panic!("retained address");
-                };
-                assert!(output.get().is_none());
-                let Some(OldMachineTerm::IntegerAddress(selected, declaration)) =
-                    terms[i].retained_written_operand()
-                else {
-                    panic!("written address");
-                };
-                assert_eq!(selected.as_ref(), &address);
-                assert_eq!(declaration.class(), Some(CAccessClass::Scalar(classes[i])));
             }
         }
     }

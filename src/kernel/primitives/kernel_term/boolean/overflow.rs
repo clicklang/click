@@ -211,8 +211,10 @@ mod tests {
                         let expected = StoredConditionTerm::machine_overflows(
                             format,
                             operation,
-                            a.clone(),
-                            b.clone(),
+                            [
+                                crate::kernel::MachineOperandView::Old(&a),
+                                crate::kernel::MachineOperandView::Old(&b),
+                            ],
                         );
                         assert_eq!(
                             format!("{:?}", KernelTermExport::stored_condition(&actual).unwrap()),
@@ -256,8 +258,10 @@ mod tests {
             let guard = StoredConditionTerm::machine_overflows(
                 format,
                 OverflowOperation::Divide,
-                left,
-                right,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             );
             assert_eq!(guard.producer_view().constant(), Some(expected));
         }
@@ -287,8 +291,14 @@ mod tests {
             let retained = KernelTerm::written_machine_operand(format, &a);
             let args = [retained, KernelTermImport::default().machine(format, &b)];
             for op in operations() {
-                let expected =
-                    StoredConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
+                let expected = StoredConditionTerm::machine_overflows(
+                    format,
+                    op,
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&b),
+                    ],
+                );
                 assert_eq!(
                     KernelTerm::boolean_overflow(format, op, args.clone()),
                     expected.kernel_operand(),
@@ -344,8 +354,10 @@ mod tests {
                     let expected = StoredConditionTerm::machine_overflows(
                         format,
                         operation,
-                        one.clone(),
-                        zero.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&one),
+                            crate::kernel::MachineOperandView::Old(&zero),
+                        ],
                     );
                     let actual =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
