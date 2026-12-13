@@ -637,152 +637,6 @@ fn name_folded_composite_resource_cells(
     Ok(naming_state)
 }
 
-/// The match arm one section's premises select for a held resource instance,
-/// as a resource definition whose body is that arm's own.
-///
-/// This is the surface side of decision D7, and it asks the same question the
-/// kernel's [`crate::kernel::publish_instance_arms`] asks: the decision itself
-/// is [`crate::kernel::decide_resource_model_arm`]. `Selected` projects that
-/// arm's cells; `Possible` projects what every surviving arm owns, which is
-/// [`common_possible_instance_arm`], the clause-level reading of the very
-/// intersection the kernel's read authority takes over evaluated ranges;
-/// `Open` leaves the instance folded, and a read through it fails with the
-/// note `folded_matched_instance_note` adds.
-///
-/// The returned definition is the arm scope `resource_match_arm_scopes` builds:
-/// its `contains` holds only the arm's own memory clauses, so projecting it
-/// exposes cells and never a contained instance, which only an explicit
-/// `unfold` may produce.
-pub(in crate::surface) fn selected_resource_instance_arm(
-    resource_environment: &ResourceEnvironment,
-    click_function_environment: &ClickFunctionEnvironment,
-    instance: &ResourceInstance,
-    assumptions: &PureFactContext,
-) -> Option<SelectedInstanceArm> {
-    let definition = resource_environment.get(instance.name())?;
-    let matched = definition
-        .composite_body()
-        .and_then(|body| body.matched.as_ref())?;
-    let field_index = definition
-        .fields()
-        .iter()
-        .position(|field| field.name() == matched.field)?;
-    let crate::kernel::ResourceFieldValue::Algebraic(model) = instance.fields().get(field_index)?
-    else {
-        return None;
-    };
-    let scopes = crate::surface::validation::resource_match_arm_scopes(
-        definition,
-        |name| {
-            click_function_environment
-                .algebraic_type_definitions
-                .get(name)
-        },
-        |name| resource_environment.get(name),
-    )
-    .ok()?;
-    match crate::kernel::decide_resource_model_arm(model, assumptions) {
-        crate::kernel::ResourceModelArmDecision::Selected(selection) => {
-            let arm = scopes
-                .into_iter()
-                .find(|(variant, _, _)| variant == selection.variant())
-                .map(|(_, _, arm)| arm)?;
-            // A `Constructor` selection knows what the arm's bindings hold, so
-            // a memory clause written over a pointer payload denotes a cell
-            // this projection can name. A `Variant` selection does not.
-            let bindings = match selection {
-                crate::kernel::ResourceModelArmSelection::Constructor(constructor) => {
-                    match constructor.node {
-                        crate::kernel::AlgebraicTermNode::Constructor { fields, .. } => fields,
-                        _ => Vec::new(),
-                    }
-                }
-                crate::kernel::ResourceModelArmSelection::Variant(_) => Vec::new(),
-            };
-            Some(SelectedInstanceArm { arm, bindings })
-        }
-        // No single arm: what every arm the premises leave possible owns is
-        // still readable, and that is what this projects.
-        crate::kernel::ResourceModelArmDecision::Possible(possible) => {
-            common_possible_instance_arm(scopes, &possible).map(|arm| SelectedInstanceArm {
-                arm,
-                bindings: Vec::new(),
-            })
-        }
-        crate::kernel::ResourceModelArmDecision::Open => None,
-    }
-}
-
-/// The body an unfold of an instance exposes when its resource does not match
-/// on a field. Such a body has one shape: its memory clauses name cells at the
-/// instance's arguments and its C-typed field values. Those fields are the
-/// scope's extra parameters, in field order, as a matched arm's C-typed
-/// constructor bindings are, because a memory clause may use a field as an
-/// endpoint. A guarded body is selected only for an explicit rewrite whose
-/// kernel check proved the body active. Witness-carrying bodies stay opaque,
-/// and a field-free body is not an instance.
-fn unmatched_instance_body(
-    definition: &ResourceDefinition,
-    body: &CompositeResourceBody,
-    instance: &ResourceInstance,
-    checked_active_body: bool,
-) -> Option<SelectedInstanceArm> {
-    if (body.condition.is_some() && !checked_active_body)
-        || !body.witnesses.is_empty()
-        || definition.fields().is_empty()
-    {
-        return None;
-    }
-    let mut parameters = definition.parameters.clone();
-    for field in definition.fields() {
-        if matches!(field.click_type(), ClickType::Program(_)) {
-            parameters.push(FunctionParameter {
-                name: field.name().to_string(),
-                click_type: field.click_type().clone(),
-                struct_name: None,
-                function_pointer_signature: None,
-                constant: false,
-                pointee_constant: false,
-                reference: false,
-            });
-        }
-    }
-    let mut scope = body.clone();
-    // Only a successful explicit rewrite supplies the checked guard case.
-    // Initial projection still leaves guarded instances opaque.
-    scope.condition = None;
-    scope.children = Vec::new();
-    scope.facts = Vec::new();
-    scope.contains.retain(|clause| {
-        matches!(
-            clause,
-            ResourceClause::OwnMemory(_)
-                | ResourceClause::ViewMemory(_)
-                | ResourceClause::MemoryAggregate { .. }
-        )
-    });
-    Some(SelectedInstanceArm {
-        arm: ResourceDefinition {
-            name: definition.name.clone(),
-            resource_parameters: definition.resource_parameters.clone(),
-            parameters,
-            composite_body: Some(scope),
-            field_schema: definition.field_schema.clone(),
-            authorized: definition.authorized,
-            sealed: definition.sealed,
-        },
-        bindings: instance.fields().to_vec(),
-    })
-}
-
-/// One arm scope together with what the selection proved its constructor
-/// bindings hold. The bindings are empty when no constructor is known, which
-/// is exactly when a memory clause written over a binding names no cell.
-pub(in crate::surface) struct SelectedInstanceArm {
-    arm: ResourceDefinition,
-    bindings: Vec<AlgebraicValue>,
-}
-
 #[derive(Clone)]
 pub(in crate::surface) struct ResourceClausePresentation {
     pub(in crate::surface) source: SyntaxProposition,
@@ -916,75 +770,6 @@ pub(in crate::surface) fn pair_instance_body_clause_presentations(
     Ok(paired)
 }
 
-/// The arm scope holding exactly the memory clauses every possible arm owns.
-///
-/// Not a decision of its own: it is handed the variants
-/// [`crate::kernel::decide_resource_model_arm`] left possible and projects the
-/// clauses they agree on, exactly as the kernel's read authority intersects
-/// the ranges those clauses evaluate to. `requires c.model != Context::Top` on a
-/// three-constructor frame decides nothing, but the `Left` and `Right` arms it
-/// leaves both own `parent->rb_right`, so that cell is readable however the
-/// model turns out.
-///
-/// Two clauses agree when they are the same clause: the arms of one instance
-/// share the resource's own parameters, so a segment written over them denotes
-/// the same cells in each arm. A segment naming a constructor binding is never
-/// published, because each arm's binding is its own unknown and two arms that
-/// happen to spell one the same way are not talking about the same cell.
-///
-/// The result carries no facts and no children: an arm nothing selected states
-/// nothing, and only an explicit `unfold` produces a contained instance. Cost
-/// is the clauses of this one instance's arms.
-fn common_possible_instance_arm(
-    scopes: Vec<(String, Vec<(String, ClickType)>, ResourceDefinition)>,
-    possible: &[String],
-) -> Option<ResourceDefinition> {
-    if possible.len() < 2 {
-        return None;
-    }
-    let mut arms = possible
-        .iter()
-        .map(|variant| {
-            let (_, bindings, arm) = scopes
-                .iter()
-                .find(|(candidate, _, _)| candidate == variant)?;
-            let bound = bindings
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<BTreeSet<_>>();
-            let clauses = arm
-                .composite_body()?
-                .contains()
-                .iter()
-                .filter(|clause| match clause {
-                    ResourceClause::OwnMemory(segment) => {
-                        contract_segment_referenced_names(segment)
-                            .iter()
-                            .all(|name| !bound.contains(name.as_str()))
-                    }
-                    _ => false,
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            Some((arm.clone(), clauses))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let (mut common, first) = arms.remove(0);
-    let clauses = first
-        .into_iter()
-        .filter(|clause| arms.iter().all(|(_, other)| other.contains(clause)))
-        .collect::<Vec<_>>();
-    if clauses.is_empty() {
-        return None;
-    }
-    let body = common.composite_body.as_mut()?;
-    body.contains = clauses;
-    body.facts = Vec::new();
-    body.children = Vec::new();
-    body.witnesses = Vec::new();
-    Some(common)
-}
-
 /// How the entry projection gives read authority for the memory an owned
 /// resource owns directly. Holding a resource, viewed or owned, lets C read
 /// that memory; a write still needs `unfold`.
@@ -1020,51 +805,39 @@ pub(super) fn project_initial_composite_resource_cores(
         // arm's own memory clauses, so this projects cells and never a
         // contained instance.
         if let Resource::Instance(instance) = resource.resource() {
-            let Some(selected) = selected_resource_instance_arm(
-                resource_environment,
-                spec_definitions.functions,
-                instance,
-                &assumptions,
-            ) else {
-                // An unconditional, unmatched body is the one arm the
-                // instance always has. Its cells are named here as a
-                // selected arm's are, so that a C read of one of them after
-                // a store to a separately owned object is the same load the
-                // body spoke about at entry, and an `unfold` after that
-                // store finds the name it was folded at
-                // by the kernel rewrite. Holding the
-                // instance lets C read them, by views attached to it.
-                if resource.is_own()
-                    && let Some(selected) =
-                        resource_environment
-                            .get(instance.name())
-                            .and_then(|definition| {
-                                let body = definition.composite_body()?;
-                                body.matched.is_none().then(|| {
-                                    unmatched_instance_body(definition, body, instance, false)
-                                })?
-                            })
-                {
-                    state = project_selected_instance_arm_cells(
-                        &selected,
-                        instance,
-                        parameter_binding,
-                        state,
-                        &assumptions,
-                        attach_instance_arms,
-                        attach_instance_arms.then_some(&resource),
-                    );
-                }
+            // An unconditional, unmatched body is the one arm the instance
+            // always has. Its cells are named here as a selected arm's are,
+            // so that a C read of one of them after a store to a separately
+            // owned object is the same load the body spoke about at entry,
+            // and an `unfold` after that store finds the name it was folded
+            // at by the kernel rewrite. Holding the instance lets C read
+            // them, by views attached to it.
+            let unmatched = resource_environment
+                .get(instance.name())
+                .and_then(ResourceDefinition::composite_body)
+                .is_some_and(|body| body.matched.is_none());
+            if unmatched && !resource.is_own() {
                 continue;
+            }
+            let (include, owner) = if unmatched {
+                (
+                    attach_instance_arms,
+                    attach_instance_arms.then_some(&resource),
+                )
+            } else {
+                (
+                    include_owned,
+                    (attach_instance_arms && resource.is_own()).then_some(&resource),
+                )
             };
-            state = project_selected_instance_arm_cells(
-                &selected,
+            state = project_instance_body_cells(
+                resource_environment,
+                spec_definitions,
                 instance,
-                parameter_binding,
                 state,
                 &assumptions,
-                include_owned,
-                (attach_instance_arms && resource.is_own()).then_some(&resource),
+                include,
+                owner,
             );
             continue;
         }
@@ -1174,46 +947,86 @@ pub(super) fn project_initial_composite_resource_cores(
     Ok(state)
 }
 
-/// Materializes the selected arm's own cells and, when owned cores are being
-/// projected, adds their read authority.
+/// Names the cells of the memory children the kernel decides a held
+/// instance's body has, and, when owned cores are being projected, adds their
+/// read authority.
 ///
-/// A failure to instantiate a clause is not an error here: the arm simply
-/// exposes nothing, which is the same outcome as an unselected arm. The read
-/// that needed the cell reports it.
-fn project_selected_instance_arm_cells(
-    selected: &SelectedInstanceArm,
+/// A body the kernel cannot decide or evaluate exposes nothing, which is the
+/// same outcome as an unselected arm. The read that needed the cell reports
+/// it.
+fn project_instance_body_cells(
+    resource_environment: &ResourceEnvironment,
+    spec_definitions: SpecDefinitions<'_>,
     instance: &ResourceInstance,
-    parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     assumptions: &PureFactContext,
     include_owned: bool,
     owner: Option<&ResourceFact>,
 ) -> ExecutionState {
-    let arm = &selected.arm;
-    let Some(body) = arm.composite_body() else {
+    let Some(definition) = resource_environment.get(instance.name()) else {
         return state;
     };
-    let Ok(substitutions) = resource_value_substitutions_for_parameters(
-        arm.name(),
-        &(instance.arguments()).native_values(),
-        &selected.bindings,
-        arm.parameters(),
+    let Some(definition_body) = definition.composite_body() else {
+        return state;
+    };
+    let Ok(compiled) = crate::surface::verification::compiled_composite_resource_definitions(
+        resource_environment,
+        spec_definitions,
     ) else {
         return state;
     };
-    let Ok((memory, contained_resources)) = instantiate_composite_resource_body_resources(
-        arm.name(),
-        body,
-        &substitutions,
-        parameter_binding,
-        &state,
-        &assumptions
-            .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains(),
-    ) else {
+    let children =
+        crate::kernel::instance_body_memory_children(instance, compiled, &state, assumptions);
+    if children.is_empty() {
         return state;
+    }
+    // The clauses that produced the children, for their cell layouts: a
+    // matched definition's arm scopes, or its own body.
+    let scopes = if definition_body.matched.is_some() {
+        let Ok(scopes) = crate::surface::validation::resource_match_arm_scopes(
+            definition,
+            |name| {
+                spec_definitions
+                    .functions
+                    .algebraic_type_definitions
+                    .get(name)
+            },
+            |name| resource_environment.get(name),
+        ) else {
+            return state;
+        };
+        scopes
+    } else {
+        Vec::new()
     };
+    let naming_point = state.program_point();
+    let mut memory = state.memory().clone();
+    let mut contained_resources = ResourceContext::new();
+    for (variant, index, child) in children {
+        let body = match &variant {
+            Some(variant) => scopes
+                .iter()
+                .find(|(name, _, _)| name == variant)
+                .and_then(|(_, _, arm)| arm.composite_body()),
+            None => Some(definition_body),
+        };
+        let Some((body, clause)) =
+            body.and_then(|body| body.contains().get(index).map(|clause| (body, clause)))
+        else {
+            return state;
+        };
+        let Ok(named) = materialize_composite_resource_cells_from_state(
+            memory.clone(),
+            &naming_point,
+            clause,
+            &child,
+            body.names_plain_scalar_body_at_entry(),
+        ) else {
+            return state;
+        };
+        memory = named;
+        contained_resources = contained_resources.unchecked_with_fact(child);
+    }
     let state = state.with_materialized_memory_at_current_point(memory);
     if !include_owned {
         return state;
@@ -1257,57 +1070,6 @@ fn project_selected_instance_arm_cells(
         Ok(resources) => state.with_resource_context(resources),
         Err(_) => state,
     }
-}
-
-/// The parameter substitutions for one arm scope. The arm's parameter list
-/// begins with the resource's own parameters and continues with the C-typed
-/// constructor bindings, in constructor-field order.
-///
-/// A memory clause may name one of those bindings — that is what lets a
-/// context frame own the cells of the node its own payload carries (A5) — so
-/// the bindings are substituted too whenever the selection knew the
-/// constructor. Without them the projection could not evaluate
-/// `identity->rb_left`, the cell would stay unnamed, and a later C read of it
-/// across a write to a separately owned object would mint a second load
-/// identity for one cell.
-fn resource_value_substitutions_for_parameters(
-    name: &str,
-    instance_arguments: &[AlgebraicValue],
-    constructor_bindings: &[AlgebraicValue],
-    parameters: &[FunctionParameter],
-) -> Result<BTreeMap<String, SyntaxTerm>, String> {
-    if parameters.len() < instance_arguments.len() {
-        return Err(format!("resource `{name}` received too many arguments"));
-    }
-    let mut substitutions = parameters
-        .iter()
-        .zip(instance_arguments)
-        .map(|(parameter, argument)| {
-            let argument = argument
-                .as_program_value()
-                .ok_or_else(|| format!("resource `{name}` has a non-C argument"))?;
-            Ok((
-                parameter.name().to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument.clone())),
-            ))
-        })
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
-    // Only C-typed constructor fields become arm parameters, and they are
-    // pushed in field order, so one forward pass pairs them up.
-    let mut binding_parameters = parameters[instance_arguments.len()..].iter();
-    for binding in constructor_bindings {
-        let Some(value) = binding.as_program_value() else {
-            continue;
-        };
-        let Some(parameter) = binding_parameters.next() else {
-            break;
-        };
-        substitutions.insert(
-            parameter.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
-        );
-    }
-    Ok(substitutions)
 }
 
 pub(super) fn project_initial_resource_facts(
