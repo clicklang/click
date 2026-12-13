@@ -56,15 +56,8 @@ fn call_payload_selection_skips_fold_syntax() {
 
     let count_format = MachineIntegerType::UInt64;
     let application = SharedPureApplication::intern("selected_slice".into(), vec![]);
-    let count = KernelTerm::owned_written_machine_operand(
-        count_format,
-        OldMachineTerm::PureApplicationCount(application),
-    );
-    assert!(call_payload_identity_key(&compare(count_format, count.clone())).is_none());
-    let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
-        panic!("written count slot");
-    };
-    assert!(written.get().is_none());
+    let count = KernelTerm::application_count(&application);
+    assert!(call_payload_identity_key(&compare(count_format, count)).is_none());
 
     let call = click_call(
         "written_call",
