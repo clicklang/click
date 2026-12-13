@@ -616,83 +616,6 @@ pub(crate) fn signed_i64_bitvector_constant(value: i64) -> crate::kernel::Kernel
 pub(in crate::kernel) struct IntegerRangeFacts {
     pub(in crate::kernel) lower: Option<i64>,
     pub(in crate::kernel) upper: Option<i64>,
-    #[cfg(test)]
-    pub(in crate::kernel) excluded: BTreeSet<i64>,
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn finite_integer_range_exhausted(
-    order_facts: &[(OldMachineTerm, OldMachineTerm, bool)],
-    equal_facts: &[(OldMachineTerm, OldMachineTerm)],
-    disequal_facts: &[(OldMachineTerm, OldMachineTerm)],
-) -> bool {
-    integer_range_facts(order_facts, equal_facts, disequal_facts)
-        .values()
-        .any(integer_range_exhausted)
-}
-
-#[cfg(test)]
-/// Each variable's constant bounds and excluded values, as the order,
-/// equality and disequality facts state them.
-pub(in crate::kernel) fn integer_range_facts(
-    order_facts: &[(OldMachineTerm, OldMachineTerm, bool)],
-    equal_facts: &[(OldMachineTerm, OldMachineTerm)],
-    disequal_facts: &[(OldMachineTerm, OldMachineTerm)],
-) -> BTreeMap<Variable, IntegerRangeFacts> {
-    let mut ranges: BTreeMap<Variable, IntegerRangeFacts> = BTreeMap::new();
-
-    for (left, right, strict) in order_facts {
-        if let (Some(variable), Some(bound)) =
-            (bitvector_variable(left), signed_bitvector_constant(right))
-        {
-            let upper = if *strict { bound - 1 } else { bound };
-            let range = ranges.entry(variable).or_default();
-            range.upper = Some(range.upper.map_or(upper, |current| current.min(upper)));
-        }
-        if let (Some(bound), Some(variable)) =
-            (signed_bitvector_constant(left), bitvector_variable(right))
-        {
-            let lower = if *strict { bound + 1 } else { bound };
-            let range = ranges.entry(variable).or_default();
-            range.lower = Some(range.lower.map_or(lower, |current| current.max(lower)));
-        }
-    }
-
-    for (left, right) in equal_facts {
-        if let Some((variable, value)) = bitvector_variable_and_constant(left, right) {
-            let range = ranges.entry(variable).or_default();
-            range.lower = Some(range.lower.map_or(value, |current| current.max(value)));
-            range.upper = Some(range.upper.map_or(value, |current| current.min(value)));
-        }
-    }
-
-    for (left, right) in disequal_facts {
-        if let Some((variable, value)) = bitvector_variable_and_constant(left, right) {
-            ranges.entry(variable).or_default().excluded.insert(value);
-        }
-    }
-    ranges
-}
-
-#[cfg(test)]
-/// Whether one variable's bounds admit no value: they cross, or a short
-/// interval has every value excluded.
-pub(in crate::kernel) fn integer_range_exhausted(range: &IntegerRangeFacts) -> bool {
-    let (Some(lower), Some(upper)) = (range.lower, range.upper) else {
-        return false;
-    };
-    if lower > upper {
-        return true;
-    }
-    upper - lower <= 256 && (lower..=upper).all(|value| range.excluded.contains(&value))
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn bitvector_variable(term: &OldMachineTerm) -> Option<Variable> {
-    match term {
-        OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-        _ => None,
-    }
 }
 
 /// **The** reader for the signed value of a constant `int32` term.
@@ -722,16 +645,6 @@ pub(in crate::kernel) fn signed_bitvector_constant(term: &OldMachineTerm) -> Opt
 /// bound rules that want a positive constant addend and nothing else.
 pub(in crate::kernel) fn nonnegative_int32_value(word: u32) -> Option<i64> {
     i32::try_from(word).ok().map(i64::from)
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn bitvector_variable_and_constant(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> Option<(Variable, i64)> {
-    bitvector_variable(left)
-        .zip(signed_bitvector_constant(right))
-        .or_else(|| bitvector_variable(right).zip(signed_bitvector_constant(left)))
 }
 
 /// The existing cancellation rule with retained endpoints.
