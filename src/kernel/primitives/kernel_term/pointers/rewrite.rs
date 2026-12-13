@@ -324,7 +324,8 @@ mod tests {
         let from = OldMachineTerm::var(free);
         let to = OldMachineTerm::var(item);
         let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let mut scoped = TermRewrite::for_bits_checked(&from_root, &to);
+        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+        let mut scoped = TermRewrite::for_bits_checked(&from_root, &to_replacement);
         let exports = KernelTermExport::machine_export_count();
         let output = address.try_rewrite(&mut Scoped(&mut scoped)).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
