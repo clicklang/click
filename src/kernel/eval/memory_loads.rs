@@ -6570,60 +6570,7 @@ fn selected_canonical_word_memo_keeps_exact_read_cold() {
 /// The canonical form for a pointer offset. Shared scaled indices retain
 /// their structure; legacy indices take their [`canonical_term`] form.
 pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
-    enum Task<'a> {
-        Visit(&'a AddressOffset),
-        RebuildAdd,
-    }
-    let mut tasks = vec![Task::Visit(offset)];
-    let mut results = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Visit(offset) => match offset.view() {
-                OffsetView::Constant(_) | OffsetView::Variable(_) => results.push(offset.clone()),
-                OffsetView::Add(left, right) => {
-                    tasks.push(Task::RebuildAdd);
-                    tasks.push(Task::Visit(right));
-                    tasks.push(Task::Visit(left));
-                }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
-                    // This child was constructed already. Reopening its read
-                    // would change its identity and repeatedly walk its prefix.
-                    results.push(offset.clone());
-                }
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    results.push(AddressOffset::scale_int32(
-                        canonical_term(
-                            index
-                                .retained_written_operand()
-                                .expect("shared indices handled above"),
-                        ),
-                        byte_width,
-                    ));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => results.push(AddressOffset::scale_int64(
-                    canonical_term(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                    ),
-                    byte_width,
-                    unsigned,
-                )),
-            },
-            Task::RebuildAdd => {
-                let right = results.pop().expect("visited right offset");
-                let left = results.pop().expect("visited left offset");
-                results.push(AddressOffset::add(left, right));
-            }
-        }
-    }
-    results.pop().expect("canonicalization produces one offset")
+    crate::kernel::memory_history::map_written_offset_indices(offset, canonical_term)
 }
 
 /// Keep an index's read structure at the producer boundary.
