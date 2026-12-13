@@ -4204,13 +4204,13 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         // destination's canonical carrier. Its identity with the operand,
         // which holds exactly where the obligations do, is the fact the cast
         // files beside them.
-        let checked = crate::kernel::MachineIntegerType::Int8
-            .value_from_term(OldMachineTerm::machine_integer_cast(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::MachineIntegerType::Int8,
-                value.clone(),
-            ))
-            .unwrap();
+        let checked = ProgramValue::from_narrow_root(&KernelTerm::machine_cast_folded(
+            crate::kernel::MachineCastSpelling::Generic,
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::MachineIntegerType::Int8,
+            crate::kernel::MachineOperandView::Shared(&value),
+        ))
+        .unwrap();
         assert_eq!(result, Some(checked.clone()));
         assert_eq!(obligations.len(), 2 - mask.count_ones() as usize);
         // It is filed as values and as the 32-bit word comparison of the
@@ -4263,13 +4263,13 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         assert_eq!(
             modular,
             Some(
-                crate::kernel::MachineIntegerType::Int8
-                    .value_from_term(OldMachineTerm::machine_integer_cast(
-                        crate::kernel::MachineIntegerType::Int32,
-                        crate::kernel::MachineIntegerType::Int8,
-                        value.clone(),
-                    ))
-                    .unwrap()
+                ProgramValue::from_narrow_root(&KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::Generic,
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::MachineIntegerType::Int8,
+                    crate::kernel::MachineOperandView::Shared(&value),
+                ))
+                .unwrap()
             )
         );
     }
