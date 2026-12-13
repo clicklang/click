@@ -86,9 +86,10 @@ fn exclusive_member_update_and_transfer_scale_over_neighboring_members() {
             .import_opaque_wildcard_authority(&scope)
             .unwrap();
         let bounds = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                OldMachineTerm::constant(i32::MAX as u32 - size - 1),
-                events
+            count_compare(
+                CompareRelation::GreaterEqual,
+                &count_word(i32::MAX as u32 - size - 1),
+                &events
                     .observe_symbolic(&scope)
                     .unwrap()
                     .written_entry_count(),
@@ -101,7 +102,7 @@ fn exclusive_member_update_and_transfer_scale_over_neighboring_members() {
                     &AddressBase::ExternalArgument,
                     &at(index),
                     true,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &bounds,
                 )
                 .unwrap()
@@ -153,30 +154,33 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
                 .import_opaque_wildcard_authority(&opaque_scope(index).0)
                 .unwrap();
         }
-        let counter = OldMachineTerm::var(Variable(960_721));
+        let counter = count_variable(960_721);
         let mut bounded = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    entry
+                count_compare(
+                    CompareRelation::Equal,
+                    &entry
                         .observe_symbolic(&scope)
                         .unwrap()
                         .written_entry_count(),
-                    counter.clone(),
+                    &counter,
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    counter,
-                    OldMachineTerm::constant(i32::MAX as u32),
+                count_compare(
+                    CompareRelation::LessThan,
+                    &counter,
+                    &count_word(i32::MAX as u32),
                 ),
                 true,
             );
         for index in 0..size {
             bounded = bounded.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(970_000 + u64::from(index))),
-                    OldMachineTerm::constant(0),
+                count_compare(
+                    CompareRelation::LessThan,
+                    &count_variable(970_000 + u64::from(index)),
+                    &count_word(0),
                 ),
                 true,
             );
@@ -187,7 +191,7 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
                     &AddressBase::ExternalArgument,
                     &member,
                     true,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &bounded,
                 )
                 .unwrap()
@@ -228,7 +232,7 @@ fn exact_count_lookup_and_update_do_not_scan_neighboring_members() {
                     .observe_exact_member(&selected)
                     .unwrap()
                     .written_entry_count(),
-                OldMachineTerm::constant(1)
+                &count_word(1)
             );
             let (spent, _) = events
                 .checked_member_exchange(&pool, &selected, false)
@@ -238,7 +242,7 @@ fn exact_count_lookup_and_update_do_not_scan_neighboring_members() {
                     .observe_exact_member(&selected)
                     .unwrap()
                     .written_entry_count(),
-                OldMachineTerm::constant(0)
+                &count_word(0)
             );
         });
         work
@@ -269,14 +273,11 @@ fn wildcard_scope_lookup_and_exchange_ignore_unrelated_pools() {
                 .checked_member_exchange(&pool, &member, true)
                 .unwrap()
         });
-        assert_eq!(
-            next.observe_term(&pool, "slot").unwrap(),
-            OldMachineTerm::constant(1)
-        );
+        assert_eq!(next.observe_term(&pool, "slot").unwrap(), count_word(1));
         assert_eq!(
             next.observe_term(&AddressBase::Heap(930_001), "slot")
                 .unwrap(),
-            OldMachineTerm::constant(0)
+            count_word(0)
         );
         work
     });

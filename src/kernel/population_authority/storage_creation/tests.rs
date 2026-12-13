@@ -1,6 +1,50 @@
 use super::*;
 use crate::kernel::prelude::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{
+    CompareRelation, MachineBinaryOp, MachineIntegerType, MachineOperandView, OverflowOperation,
+};
+
+/// An `int32` count literal.
+fn count_word(bits: u32) -> StoredMachineTerm {
+    StoredMachineTerm::from(bits)
+}
+
+/// An `int32` count variable.
+fn count_variable(id: u64) -> StoredMachineTerm {
+    StoredMachineTerm::variable(MachineIntegerType::Int32, Variable(id))
+}
+
+/// `left + right` at `int32`, folded as the ledger forms a count.
+fn count_sum(left: &StoredMachineTerm, right: &StoredMachineTerm) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(KernelTerm::machine_binary_folded(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [left.operand_view(), right.operand_view()],
+    ))
+    .expect("an int32 count")
+}
+
+/// A signed `int32` comparison of two counts.
+fn count_compare(
+    relation: CompareRelation,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
+) -> StoredConditionTerm {
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        relation,
+        [left.operand_view(), right.operand_view()],
+    )
+}
+
+/// Whether `left + right` overflows `int32`.
+fn count_add_overflows(left: &StoredMachineTerm, right: &StoredMachineTerm) -> StoredConditionTerm {
+    StoredConditionTerm::machine_overflows_views(
+        MachineIntegerType::Int32,
+        OverflowOperation::Add,
+        [left.operand_view(), right.operand_view()],
+    )
+}
 
 fn pending_malloc(state: &ExecutionState) -> ExecutionState {
     let paths = execute_execution_statement_paths(
@@ -548,7 +592,13 @@ fn observable_unary_import_preserves_arbitrary_count_and_current_custody() {
         .import_observable_contract_population(&description, 1)
         .unwrap();
     let count = entry.observe_symbolic(&description).unwrap();
-    assert!(count.written_entry_count().written_variable().is_some());
+    assert!(
+        count
+            .written_entry_count()
+            .operand_view()
+            .variable()
+            .is_some()
+    );
     assert_eq!(count.entry_owned_members, 1);
     assert_eq!(
         entry
@@ -591,9 +641,10 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
         .unwrap();
     let initial = entry.observe_symbolic(&description).unwrap();
     let empty = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::int32_equal(
-            initial.written_entry_count().clone(),
-            OldMachineTerm::constant(0),
+        count_compare(
+            CompareRelation::Equal,
+            &initial.written_entry_count(),
+            &count_word(0),
         ),
         true,
     );
@@ -602,7 +653,7 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
             &AddressBase::ExternalArgument,
             &description,
             produce,
-            &OldMachineTerm::constant(amount),
+            count_word(amount).operand_view(),
             facts,
         )
     };
@@ -637,13 +688,7 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
         Err(CreationRefusal::InvalidQuantity)
     ));
     let literal_empty = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            0,
-            Some(OldMachineTerm::constant(0)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 0, Some(count_word(0)), None, None)
         .unwrap();
     let literal_two = exchange(&literal_empty, true, 2, &PureFactContext::new())
         .unwrap()
@@ -666,19 +711,13 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
 #[test]
 fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(940_140));
+    let quantity = count_variable(940_140);
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(2)),
+        count_compare(CompareRelation::Equal, &quantity, &count_word(2)),
         true,
     );
     let entry = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            2,
-            Some(OldMachineTerm::constant(2)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 2, Some(count_word(2)), None, None)
         .unwrap();
     let child = entry.enter_call();
     assert_eq!(
@@ -688,25 +727,39 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
                 &child,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &PureFactContext::new()
             )
             .unwrap_err(),
         CreationRefusal::MissingMembers,
     );
     let wrong = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(3)),
+        count_compare(CompareRelation::Equal, &quantity, &count_word(3)),
         true,
     );
     assert_eq!(
         child
-            .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &wrong)
+            .transfer_call_fact_quantity(
+                &entry,
+                &child,
+                &description,
+                false,
+                quantity.operand_view(),
+                &wrong
+            )
             .unwrap_err(),
         CreationRefusal::MissingMembers,
     );
     // Transfer custody separately from authority; equality grants neither.
     let members = child
-        .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &facts)
+        .transfer_call_fact_quantity(
+            &entry,
+            &child,
+            &description,
+            false,
+            quantity.operand_view(),
+            &facts,
+        )
         .unwrap();
     assert!(members.owns_population_member(&description));
     assert!(!members.owns_population_authority(&description));
@@ -716,7 +769,7 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
                 &AddressBase::ExternalArgument,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &facts
             )
             .unwrap_err(),
@@ -724,7 +777,14 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
     );
     assert_eq!(
         members
-            .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &facts)
+            .transfer_call_fact_quantity(
+                &entry,
+                &child,
+                &description,
+                false,
+                quantity.operand_view(),
+                &facts
+            )
             .unwrap_err(),
         CreationRefusal::MissingMembers,
     );
@@ -736,7 +796,7 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
             &AddressBase::ExternalArgument,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &facts,
         )
         .unwrap()
@@ -749,7 +809,7 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
                 &AddressBase::ExternalArgument,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &facts
             )
             .unwrap_err(),
@@ -767,19 +827,13 @@ fn field_quantity_moves_and_consumes_only_the_owned_numerical_batch() {
 #[test]
 fn field_quantity_cannot_spend_a_global_count_without_member_custody() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(940_141));
+    let quantity = count_variable(940_141);
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(2)),
+        count_compare(CompareRelation::Equal, &quantity, &count_word(2)),
         true,
     );
     let authority_only = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            0,
-            Some(OldMachineTerm::constant(2)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 0, Some(count_word(2)), None, None)
         .unwrap();
     assert_eq!(
         authority_only
@@ -787,7 +841,7 @@ fn field_quantity_cannot_spend_a_global_count_without_member_custody() {
                 &AddressBase::ExternalArgument,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &facts
             )
             .unwrap_err(),
@@ -801,7 +855,7 @@ fn field_quantity_cannot_spend_a_global_count_without_member_custody() {
                 &child,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &facts
             )
             .unwrap_err(),
@@ -814,14 +868,14 @@ fn field_quantity_cannot_spend_a_global_count_without_member_custody() {
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn field_quantity_batch_work_ignores_quantity_and_unrelated_facts() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(940_142));
+    let quantity = count_variable(940_142);
     let mut work = Vec::new();
     for (amount, unrelated) in [(2, 0), (64, 32), (1024, 256), (65536, 1024)] {
         let entry = CreationEvents::new()
             .import_opaque_contract_population_inner(
                 &description,
                 amount,
-                Some(OldMachineTerm::constant(amount)),
+                Some(count_word(amount)),
                 None,
                 None,
             )
@@ -829,15 +883,16 @@ fn field_quantity_batch_work_ignores_quantity_and_unrelated_facts() {
         let mut facts = PureFactContext::new();
         for index in 0..unrelated {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(950_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                count_compare(
+                    CompareRelation::Equal,
+                    &count_variable(950_000 + index),
+                    &count_word(index as u32),
                 ),
                 true,
             );
         }
         facts = facts.assume_condition_field(
-            StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(amount)),
+            count_compare(CompareRelation::Equal, &quantity, &count_word(amount)),
             true,
         );
         let (returned, measured) = crate::instrumentation::measure_deterministic_work(|| {
@@ -845,14 +900,21 @@ fn field_quantity_batch_work_ignores_quantity_and_unrelated_facts() {
             let both = child
                 .transfer_call_fact(&entry, &child, &description, true)
                 .unwrap()
-                .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &facts)
+                .transfer_call_fact_quantity(
+                    &entry,
+                    &child,
+                    &description,
+                    false,
+                    quantity.operand_view(),
+                    &facts,
+                )
                 .unwrap();
             let spent = both
                 .checked_member_exchange_quantity(
                     &AddressBase::ExternalArgument,
                     &description,
                     false,
-                    &quantity,
+                    quantity.operand_view(),
                     &facts,
                 )
                 .unwrap()
@@ -875,9 +937,9 @@ fn opaque_symbolic_batch_has_one_checked_exchange_and_current_custody() {
     let description = member_description(AddressBase::ExternalArgument);
     // Keep this a genuinely symbolic batch: fixed numerical batches now
     // compose with unit exchanges, covered by the separate numerical test.
-    let quantity = OldMachineTerm::var(Variable(940_120));
+    let quantity = count_variable(940_120);
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
         true,
     );
     let held = CreationEvents::new()
@@ -899,7 +961,7 @@ fn opaque_symbolic_batch_has_one_checked_exchange_and_current_custody() {
             &AddressBase::ExternalArgument,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap();
@@ -909,27 +971,21 @@ fn opaque_symbolic_batch_has_one_checked_exchange_and_current_custody() {
             &AddressBase::ExternalArgument,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         ),
         Err(CreationRefusal::InvalidQuantity)
     ));
 
     let empty = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            0,
-            Some(OldMachineTerm::constant(0)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 0, Some(count_word(0)), None, None)
         .unwrap();
     let (born, _) = empty
         .checked_member_exchange_quantity(
             &AddressBase::ExternalArgument,
             &description,
             true,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap();
@@ -943,9 +999,9 @@ fn opaque_symbolic_batch_has_one_checked_exchange_and_current_custody() {
 #[test]
 fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(940_130));
+    let quantity = count_variable(940_130);
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
         true,
     );
     let entry = CreationEvents::new()
@@ -964,7 +1020,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
             &child,
             &description,
             false,
-            &OldMachineTerm::constant(0),
+            count_word(0).operand_view(),
             &assumptions,
         )
         .unwrap();
@@ -987,7 +1043,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
                 &AddressBase::ExternalArgument,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &assumptions,
             )
             .unwrap_err(),
@@ -998,15 +1054,29 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
             .return_to(&entry)
             .owns_population_member(&description)
     );
-    let wrong = OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(1));
+    let wrong = count_sum(&quantity, &count_word(1));
     assert_eq!(
         authority_only
-            .transfer_call_fact_quantity(&entry, &child, &description, false, &wrong, &assumptions,)
+            .transfer_call_fact_quantity(
+                &entry,
+                &child,
+                &description,
+                false,
+                wrong.operand_view(),
+                &assumptions,
+            )
             .unwrap_err(),
         CreationRefusal::InvalidQuantity
     );
     let both = authority_only
-        .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &assumptions)
+        .transfer_call_fact_quantity(
+            &entry,
+            &child,
+            &description,
+            false,
+            quantity.operand_view(),
+            &assumptions,
+        )
         .unwrap();
     assert!(both.owns_population_member(&description));
     assert!(!both.return_to(&entry).owns_population_member(&description));
@@ -1016,7 +1086,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
             &child,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap_err(),
@@ -1030,7 +1100,14 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
         Err(CreationRefusal::OutstandingOwnership)
     ));
     let all_returned = authority_returned
-        .transfer_call_fact_quantity(&child, &entry, &description, false, &quantity, &assumptions)
+        .transfer_call_fact_quantity(
+            &child,
+            &entry,
+            &description,
+            false,
+            quantity.operand_view(),
+            &assumptions,
+        )
         .unwrap()
         .finish_call(&entry)
         .unwrap();
@@ -1041,7 +1118,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
             .observe_symbolic(&description)
             .unwrap()
             .written_entry_count(),
-        quantity
+        &quantity
     );
     assert!(
         all_returned
@@ -1056,7 +1133,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
             &child,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap();
@@ -1068,7 +1145,7 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
                 &AddressBase::ExternalArgument,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &assumptions,
             )
             .unwrap_err(),
@@ -1079,20 +1156,14 @@ fn opaque_symbolic_batch_call_custody_roundtrips_independently_of_authority() {
 #[test]
 fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() {
     let description = member_description(AddressBase::ExternalArgument);
-    let entry_count = OldMachineTerm::var(Variable(940_132));
-    let quantity = OldMachineTerm::var(Variable(940_133));
+    let entry_count = count_variable(940_132);
+    let quantity = count_variable(940_133);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                quantity.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::signed_add_overflows(entry_count.clone(), quantity.clone()),
-            false,
-        );
+        .assume_condition_field(count_add_overflows(&entry_count, &quantity), false);
     let entry = CreationEvents::new()
         .import_opaque_contract_population_inner(
             &description,
@@ -1111,17 +1182,33 @@ fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() 
             &AddressBase::ExternalArgument,
             &description,
             true,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap();
     assert!(born.owns_population_member(&description));
-    let wrong = OldMachineTerm::add(quantity.clone(), OldMachineTerm::constant(1));
-    assert_eq!(born.transfer_call_fact_quantity(
-        &child, &entry, &description, false, &wrong, &assumptions,
-    ).unwrap_err(), CreationRefusal::InvalidQuantity);
+    let wrong = count_sum(&quantity, &count_word(1));
+    assert_eq!(
+        born.transfer_call_fact_quantity(
+            &child,
+            &entry,
+            &description,
+            false,
+            wrong.operand_view(),
+            &assumptions,
+        )
+        .unwrap_err(),
+        CreationRefusal::InvalidQuantity
+    );
     let returned = born
-        .transfer_call_fact_quantity(&child, &entry, &description, false, &quantity, &assumptions)
+        .transfer_call_fact_quantity(
+            &child,
+            &entry,
+            &description,
+            false,
+            quantity.operand_view(),
+            &assumptions,
+        )
         .unwrap();
     assert!(!returned.owns_population_member(&description));
     assert!(
@@ -1136,7 +1223,7 @@ fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() 
                 &entry,
                 &description,
                 false,
-                &quantity,
+                quantity.operand_view(),
                 &assumptions,
             )
             .unwrap_err(),
@@ -1154,13 +1241,8 @@ fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() 
     assert!(finished.owns_population_member(&description));
     assert!(finished.owns_population_authority(&description));
     let observed = finished.observe_symbolic(&description).unwrap();
-    assert_eq!(observed.written_entry_count(), entry_count);
-    assert_eq!(
-        observed
-            .symbolic_delta
-            .map(|(produce, word)| (produce, word.old_form().clone())),
-        Some((true, quantity))
-    );
+    assert_eq!(observed.written_entry_count(), &entry_count);
+    assert_eq!(observed.symbolic_delta, Some((true, quantity)));
 }
 
 #[test]
@@ -1171,13 +1253,13 @@ fn independent_opaque_symbolic_populations_keep_their_own_counts_and_members() {
         first.arguments().to_vec().into(),
         ResourceFieldSchema::new(vec![]).unwrap(),
     );
-    let first_quantity = OldMachineTerm::constant(3);
-    let second_quantity = OldMachineTerm::constant(5);
+    let first_quantity = count_word(3);
+    let second_quantity = count_word(5);
     let entry = CreationEvents::new()
         .import_opaque_contract_population_inner(
             &first,
             0,
-            Some(OldMachineTerm::constant(7)),
+            Some(count_word(7)),
             Some(first_quantity.clone()),
             None,
         )
@@ -1185,7 +1267,7 @@ fn independent_opaque_symbolic_populations_keep_their_own_counts_and_members() {
         .import_opaque_contract_population_inner(
             &second,
             0,
-            Some(OldMachineTerm::constant(11)),
+            Some(count_word(11)),
             Some(second_quantity.clone()),
             None,
         )
@@ -1195,7 +1277,7 @@ fn independent_opaque_symbolic_populations_keep_their_own_counts_and_members() {
             &AddressBase::ExternalArgument,
             &first,
             false,
-            &first_quantity,
+            first_quantity.operand_view(),
             &PureFactContext::new(),
         )
         .unwrap();
@@ -1223,7 +1305,7 @@ fn independent_opaque_symbolic_populations_keep_their_own_counts_and_members() {
             &AddressBase::ExternalArgument,
             &second,
             false,
-            &second_quantity,
+            second_quantity.operand_view(),
             &PureFactContext::new(),
         )
         .unwrap();
@@ -1583,16 +1665,13 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
         .unwrap();
     let retirement_assumptions =
         PureFactContext::new().assume_proposition(Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
+            count_compare(
                 CompareRelation::Equal,
-                [
-                    &spent
-                        .observe_symbolic(&description)
-                        .unwrap()
-                        .written_entry_count(),
-                    &OldMachineTerm::constant(1),
-                ],
+                &spent
+                    .observe_symbolic(&description)
+                    .unwrap()
+                    .written_entry_count(),
+                &count_word(1),
             ),
             true,
         ));
@@ -1608,7 +1687,11 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     assert_eq!(observed.delta, 0);
     assert_eq!(observed.entry_owned_members, 0);
     assert!(
-        matches!(observed.written_entry_count(), OldMachineTerm::MemoryLoad(_, loaded, _) if *loaded == pointer)
+        observed
+            .written_entry_count()
+            .operand_view()
+            .read_point()
+            .is_some_and(|(_, loaded, _)| *loaded == pointer)
     );
     let count_expression = SpecExpression::CountedResourceCount {
         name: "reference".into(),
@@ -1815,11 +1898,12 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     let arbitrary_count = arbitrary
         .observe_symbolic(&description)
         .unwrap()
-        .written_entry_count();
-    assert!(arbitrary_count.written_variable().is_some());
-    assert_ne!(arbitrary_count, OldMachineTerm::constant(0));
+        .written_entry_count()
+        .clone();
+    assert!(arbitrary_count.operand_view().variable().is_some());
+    assert_ne!(arbitrary_count, count_word(0));
     assert_eq!(
-        arbitrary_count,
+        &arbitrary_count,
         entry
             .import_checked_control_wrapper(&state, &selected, &wrong_fact, &PureFactContext::new())
             .unwrap()
@@ -1944,21 +2028,27 @@ fn checked_member_exchange_conserves_exact_authority_total() {
 
 #[test]
 fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
-    let owned = OldMachineTerm::var(Variable(998902));
-    let requested = OldMachineTerm::var(Variable(998903));
+    let owned = count_variable(998902);
+    let requested = count_variable(998903);
     let block = AddressBase::Heap(998901);
     let description = member_description(block.clone());
     let bounds = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_int32_at_least(&owned, &0u32.into()),
+            StoredConditionTerm::signed_int32_at_least_views(
+                owned.operand_view(),
+                count_word(0).operand_view(),
+            ),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_int32_at_least(&(i32::MAX as u32).into(), &owned),
+            StoredConditionTerm::signed_int32_at_least_views(
+                count_word(i32::MAX as u32).operand_view(),
+                owned.operand_view(),
+            ),
             true,
         );
     let equal = bounds.clone().assume_condition_field(
-        StoredConditionTerm::int32_equal(owned.clone(), requested.clone()),
+        count_compare(CompareRelation::Equal, &owned, &requested),
         true,
     );
     for allowed_first in [false, true] {
@@ -1967,7 +2057,13 @@ fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
             .establish(&block, "reference")
             .unwrap();
         let (born, _) = entry
-            .checked_member_exchange_quantity(&block, &description, true, &owned, &bounds)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                owned.operand_view(),
+                &bounds,
+            )
             .unwrap();
         let child = born.enter_call();
         for allowed in [allowed_first, !allowed_first, allowed_first] {
@@ -1977,7 +2073,7 @@ fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
                 &child,
                 &description,
                 false,
-                &requested,
+                requested.operand_view(),
                 facts,
             );
             if allowed {
@@ -2000,12 +2096,16 @@ fn equal_symbolic_population_quantities_retain_each_branch_read() {
         point.clone().for_exact_read(),
         point.for_indexed_cell_read(),
     ];
-    let words = points
-        .each_ref()
-        .map(|point| OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32));
+    let words = points.each_ref().map(|point| {
+        StoredMachineTerm::from_root(
+            KernelMemoryRead::at(point.clone(), &address)
+                .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
+        )
+        .unwrap()
+    });
     assert_eq!(
-        ScalarStorageKey::native(&words[0]),
-        ScalarStorageKey::native(&words[1]),
+        words[0].operand_view().written_scalar_key(),
+        words[1].operand_view().written_scalar_key(),
     );
     assert!(points[0].written_read_key() != points[1].written_read_key());
     let block = AddressBase::Heap(998906);
@@ -2019,15 +2119,27 @@ fn equal_symbolic_population_quantities_retain_each_branch_read() {
             let quantity = &words[index];
             let facts = PureFactContext::new()
                 .assume_condition_field(
-                    StoredConditionTerm::signed_int32_at_least(quantity, &0u32.into()),
+                    StoredConditionTerm::signed_int32_at_least_views(
+                        quantity.operand_view(),
+                        count_word(0).operand_view(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    StoredConditionTerm::signed_int32_at_least(&(i32::MAX as u32).into(), quantity),
+                    StoredConditionTerm::signed_int32_at_least_views(
+                        count_word(i32::MAX as u32).operand_view(),
+                        quantity.operand_view(),
+                    ),
                     true,
                 );
             entry
-                .checked_member_exchange_quantity(&block, &description, true, quantity, &facts)
+                .checked_member_exchange_quantity(
+                    &block,
+                    &description,
+                    true,
+                    quantity.operand_view(),
+                    &facts,
+                )
                 .unwrap()
                 .0
         });
@@ -2054,8 +2166,13 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
         point.clone().for_exact_read(),
         point.for_indexed_cell_read(),
     ];
-    let [early, late] =
-        points.map(|point| OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32));
+    let [early, late] = points.map(|point| {
+        StoredMachineTerm::from_root(
+            KernelMemoryRead::at(point, &address)
+                .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
+        )
+        .unwrap()
+    });
     assert_eq!(early, late);
     let description = member_description(AddressBase::ExternalArgument);
     for order in [[&early, &late], [&late, &early]] {
@@ -2090,7 +2207,7 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
             let root = selected.producer_root().expect("retained population read");
             let view = crate::kernel::MachineOperandView::Shared(&root);
             let (point, selected_address, kind) = view.read_point().unwrap();
-            let written = crate::kernel::MachineOperandView::from(order[index]);
+            let written = order[index].operand_view();
             let (expected, _, _) = written.read_point().unwrap();
             assert_eq!(selected_address, &address);
             assert_eq!(LoadKind::Int32, kind);
@@ -2098,8 +2215,9 @@ fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
             let written = replay
                 .observe_symbolic(&description)
                 .unwrap()
-                .written_entry_count();
-            assert_eq!(selected.old_form(), &written);
+                .written_entry_count()
+                .clone();
+            assert_eq!(&selected, &written);
         }
     }
 }
@@ -2272,8 +2390,8 @@ fn opaque_symbolic_nested_transfer_refuses_splitting_and_preserves_global_total(
         .import_opaque_contract_population_inner(
             &description,
             0,
-            Some(OldMachineTerm::constant(7)),
-            Some(OldMachineTerm::constant(3)),
+            Some(count_word(7)),
+            Some(count_word(3)),
             None,
         )
         .unwrap();
@@ -2287,7 +2405,7 @@ fn opaque_symbolic_nested_transfer_refuses_splitting_and_preserves_global_total(
             &child,
             &description,
             false,
-            &OldMachineTerm::constant(1),
+            count_word(1).operand_view(),
             &PureFactContext::new()
         ),
         Err(CreationRefusal::InvalidQuantity)
@@ -2298,7 +2416,7 @@ fn opaque_symbolic_nested_transfer_refuses_splitting_and_preserves_global_total(
             &child,
             &description,
             false,
-            &OldMachineTerm::constant(3),
+            count_word(3).operand_view(),
             &PureFactContext::new(),
         )
         .unwrap();
@@ -2307,7 +2425,7 @@ fn opaque_symbolic_nested_transfer_refuses_splitting_and_preserves_global_total(
         both.observe_symbolic(&description)
             .unwrap()
             .written_entry_count(),
-        OldMachineTerm::constant(7)
+        &count_word(7)
     );
 }
 
@@ -2366,7 +2484,7 @@ fn checked_empty_retirement_survives_free_but_not_a_new_lifetime() {
 #[test]
 fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
     let description = member_description(AddressBase::ExternalArgument);
-    let entry_count = OldMachineTerm::var(Variable(980_200));
+    let entry_count = count_variable(980_200);
     let entry = CreationEvents::new()
         .import_opaque_contract_population_inner(
             &description,
@@ -2387,11 +2505,7 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
         CreationRefusal::UnknownTotal
     );
     let wrong_total = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&entry_count, &OldMachineTerm::constant(2)],
-        ),
+        count_compare(CompareRelation::Equal, &entry_count, &count_word(2)),
         true,
     ));
     assert!(
@@ -2400,11 +2514,7 @@ fn opaque_retirement_requires_global_count_proof_not_local_exhaustion() {
             .is_err()
     );
     let right_total = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&entry_count, &OldMachineTerm::constant(1)],
-        ),
+        count_compare(CompareRelation::Equal, &entry_count, &count_word(1)),
         true,
     ));
     let (retired, _) = spent
@@ -2422,7 +2532,7 @@ fn imported_retirement_supports_empty_and_complete_numeric_populations() {
             .import_opaque_contract_population_inner(
                 &description,
                 quantity,
-                Some(OldMachineTerm::constant(quantity)),
+                Some(count_word(quantity)),
                 None,
                 None,
             )
@@ -2435,7 +2545,7 @@ fn imported_retirement_supports_empty_and_complete_numeric_populations() {
                     &AddressBase::ExternalArgument,
                     &description,
                     false,
-                    &OldMachineTerm::constant(quantity),
+                    count_word(quantity).operand_view(),
                     &PureFactContext::new(),
                 )
                 .unwrap()
@@ -2452,10 +2562,10 @@ fn imported_retirement_supports_empty_and_complete_numeric_populations() {
 #[test]
 fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(980_210));
-    let total = OldMachineTerm::var(Variable(980_211));
+    let quantity = count_variable(980_210);
+    let total = count_variable(980_211);
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
         true,
     );
     let held = CreationEvents::new()
@@ -2468,11 +2578,7 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
         )
         .unwrap();
     let total_zero = assumptions.clone().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::CompareRelation::Equal,
-            [&total, &OldMachineTerm::constant(0)],
-        ),
+        count_compare(CompareRelation::Equal, &total, &count_word(0)),
         true,
     );
     assert_eq!(
@@ -2484,7 +2590,7 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
             &AddressBase::ExternalArgument,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap()
@@ -2494,11 +2600,7 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
         Err(CreationRefusal::UnknownTotal)
     );
     let all_owned = assumptions.assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::CompareRelation::Equal,
-            [&total, &quantity],
-        ),
+        count_compare(CompareRelation::Equal, &total, &quantity),
         true,
     );
     let (retired, _) = spent
@@ -2517,7 +2619,7 @@ fn imported_symbolic_retirement_requires_spent_custody_and_global_zero() {
                 &AddressBase::ExternalArgument,
                 &description,
                 true,
-                &OldMachineTerm::constant(1),
+                count_word(1).operand_view(),
                 &all_owned,
             )
             .is_err()
@@ -2533,13 +2635,7 @@ fn opaque_numeric_count_keeps_multiple_births_and_deaths() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
     let entry = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            2,
-            Some(OldMachineTerm::constant(7)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 2, Some(count_word(7)), None, None)
         .unwrap();
     let mut born = entry.clone();
     for expected in 1..=2 {
@@ -2581,13 +2677,7 @@ fn opaque_numeric_count_delta_survives_exact_call_custody() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
     let mut caller = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            1,
-            Some(OldMachineTerm::constant(7)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 1, Some(count_word(7)), None, None)
         .unwrap();
     for _ in 0..2 {
         caller = caller
@@ -2648,7 +2738,7 @@ fn opaque_numeric_count_observation_uses_exact_magnitude_and_overflow_guard() {
             .import_opaque_contract_population_inner(
                 &description,
                 2,
-                Some(OldMachineTerm::constant(entry_count)),
+                Some(count_word(entry_count)),
                 None,
                 None,
             )
@@ -2708,13 +2798,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
     let anchor_count = count_of(anchor.clone());
     let alias_count = count_of(Pointer::new(alias.clone(), anchor.program_type()));
     let events = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            2,
-            Some(OldMachineTerm::constant(7)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 2, Some(count_word(7)), None, None)
         .unwrap();
     let mut state = ExecutionState::new()
         .with_population_creation_tracking()
@@ -2891,8 +2975,9 @@ mod wildcard_scope_tests {
         let total = imported
             .observe_symbolic(&scope)
             .unwrap()
-            .written_entry_count();
-        assert!(total.written_variable().is_some());
+            .written_entry_count()
+            .clone();
+        assert!(total.operand_view().variable().is_some());
         assert!(imported.owns_imported_population_member(&member));
         assert!(!imported.owns_imported_population_member(&scope));
         assert_eq!(
@@ -2936,7 +3021,7 @@ mod wildcard_scope_tests {
         assert!(held.observe_symbolic(&wrong_pool).is_none());
         assert_eq!(
             held.observe_symbolic(&scope).unwrap().written_entry_count(),
-            total
+            &total
         );
         assert!(held.finish_call(&imported).is_err());
         assert!(
@@ -2956,7 +3041,7 @@ mod wildcard_scope_tests {
                 .observe_symbolic(&scope)
                 .unwrap()
                 .written_entry_count(),
-            total
+            &total
         );
         assert!(returned.owns_imported_population_member(&member));
         assert!(
@@ -2973,7 +3058,13 @@ mod wildcard_scope_tests {
             .import_opaque_wildcard_population(&scope, &member)
             .unwrap();
         let count = entry.observe_symbolic(&scope).unwrap();
-        assert!(count.written_entry_count().written_variable().is_some());
+        assert!(
+            count
+                .written_entry_count()
+                .operand_view()
+                .variable()
+                .is_some()
+        );
         assert_eq!(count.entry_owned_members, 1);
         let death = |events: &CreationEvents, candidate: &ResourceDescription| {
             events.checked_member_exchange(&AddressBase::ExternalArgument, candidate, false)
@@ -3003,7 +3094,7 @@ mod wildcard_scope_tests {
         assert_eq!(after.delta, -1);
         assert_eq!(
             spent.imported_member_delta_since_entry(&member),
-            Some((false, OldMachineTerm::constant(1)))
+            Some((false, count_word(1)))
         );
         assert!(
             spent
@@ -3032,15 +3123,17 @@ mod wildcard_scope_tests {
         let total = entry
             .observe_symbolic(&scope)
             .unwrap()
-            .written_entry_count();
+            .written_entry_count()
+            .clone();
         // The member's count is its own term, never the total's value: a
         // proof derives `0` from an empty total with the
         // `population_member_count_zero` law.
         let exact = entry
             .observe_exact_member(&member)
             .unwrap()
-            .written_entry_count();
-        assert!(exact.written_variable().is_some());
+            .written_entry_count()
+            .clone();
+        assert!(exact.operand_view().variable().is_some());
         assert_ne!(exact, total);
         let child = entry.enter_call();
         let away = entry
@@ -3055,9 +3148,8 @@ mod wildcard_scope_tests {
         let imported = CreationEvents::new()
             .import_opaque_wildcard_population(&scope, &member)
             .unwrap();
-        let key = OldMachineTerm::var(Variable(9_870_001));
         let mut arguments = member.arguments().to_vec();
-        arguments[1] = AlgebraicValue::Program(crate::kernel::int32(key));
+        arguments[1] = AlgebraicValue::Program(ProgramValue::int32_variable(Variable(9_870_001)));
         let aliased = ResourceDescription::new(
             member.family().into(),
             arguments.into(),
@@ -3090,11 +3182,13 @@ mod wildcard_scope_tests {
         let count = entry
             .observe_symbolic(&scope)
             .unwrap()
-            .written_entry_count();
+            .written_entry_count()
+            .clone();
         let bounds = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                OldMachineTerm::constant(i32::MAX as u32 - 3),
-                count,
+            count_compare(
+                CompareRelation::GreaterEqual,
+                &count_word(i32::MAX as u32 - 3),
+                &count,
             ),
             true,
         );
@@ -3104,7 +3198,7 @@ mod wildcard_scope_tests {
                     &AddressBase::ExternalArgument,
                     member,
                     true,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &bounds,
                 )
                 .unwrap()
@@ -3125,7 +3219,7 @@ mod wildcard_scope_tests {
             two.observe_exact_member(&first)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(1)
+            &count_word(1)
         );
         let child = two.enter_call();
         let sent_first = child
@@ -3171,7 +3265,7 @@ mod wildcard_scope_tests {
                 .observe_exact_member(&first)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(0)
+            &count_word(0)
         );
         let three = birth(&returned, &wrong);
         assert!(
@@ -3183,7 +3277,7 @@ mod wildcard_scope_tests {
                 .observe_exact_member(&second)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(1)
+            &count_word(1)
         );
     }
 
@@ -3194,14 +3288,17 @@ mod wildcard_scope_tests {
             .import_opaque_wildcard_authority(&scope)
             .unwrap();
         let count = entry.observe_symbolic(&scope).unwrap();
-        assert!(count.written_entry_count().written_variable().is_some());
+        assert!(
+            count
+                .written_entry_count()
+                .operand_view()
+                .variable()
+                .is_some()
+        );
         assert_eq!(count.entry_owned_members, 0);
         assert!(!entry.owns_imported_population_member(&member));
         let bounded = PureFactContext::new().assume_condition_field(
-            crate::kernel::StoredConditionTerm::signed_add_overflows(
-                count.written_entry_count().clone(),
-                OldMachineTerm::constant(1),
-            ),
+            count_add_overflows(&count.written_entry_count(), &count_word(1)),
             false,
         );
         let birth = |events: &CreationEvents,
@@ -3211,16 +3308,17 @@ mod wildcard_scope_tests {
                 &AddressBase::ExternalArgument,
                 candidate,
                 true,
-                &OldMachineTerm::constant(1),
+                count_word(1).operand_view(),
                 assumptions,
             )
         };
         assert!(birth(&entry, &member, &PureFactContext::new()).is_err());
-        let counter = OldMachineTerm::var(Variable(960_720));
+        let counter = count_variable(960_720);
         let counter_bound = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_less_than(
-                counter.clone(),
-                OldMachineTerm::constant(i32::MAX as u32),
+            count_compare(
+                CompareRelation::LessThan,
+                &counter,
+                &count_word(i32::MAX as u32),
             ),
             true,
         );
@@ -3228,14 +3326,19 @@ mod wildcard_scope_tests {
         // equality transports its bound without scanning ambient premises.
         assert!(birth(&entry, &member, &counter_bound).is_err());
         let equal_counter = counter_bound.assume_condition_field(
-            StoredConditionTerm::int32_equal(count.written_entry_count().clone(), counter),
+            count_compare(
+                CompareRelation::Equal,
+                &count.written_entry_count(),
+                &counter,
+            ),
             true,
         );
         assert!(birth(&entry, &member, &equal_counter).is_ok());
         let at_max = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                count.written_entry_count().clone(),
-                OldMachineTerm::constant(i32::MAX as u32),
+            count_compare(
+                CompareRelation::Equal,
+                &count.written_entry_count(),
+                &count_word(i32::MAX as u32),
             ),
             true,
         );
@@ -3253,7 +3356,7 @@ mod wildcard_scope_tests {
         assert!(issued.owns_imported_population_member(&member));
         assert_eq!(
             issued.imported_member_delta_since_entry(&member),
-            Some((true, OldMachineTerm::constant(1)))
+            Some((true, count_word(1)))
         );
         assert!(
             issued
@@ -3314,7 +3417,7 @@ mod wildcard_scope_tests {
                 &pool,
                 &selected,
                 true,
-                &OldMachineTerm::constant(3),
+                count_word(3).operand_view(),
                 &facts,
             )
             .unwrap()
@@ -3324,7 +3427,7 @@ mod wildcard_scope_tests {
                 &pool,
                 &selected,
                 false,
-                &OldMachineTerm::constant(2),
+                count_word(2).operand_view(),
                 &facts,
             )
             .unwrap()
@@ -3335,14 +3438,14 @@ mod wildcard_scope_tests {
                 .observe_exact_member(&selected)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(1)
+            &count_word(1)
         );
         assert_eq!(
             spent
                 .observe_exact_member(&other)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(0)
+            &count_word(0)
         );
         assert!(
             spent
@@ -3350,7 +3453,7 @@ mod wildcard_scope_tests {
                     &pool,
                     &other,
                     false,
-                    &OldMachineTerm::constant(1),
+                    count_word(1).operand_view(),
                     &facts,
                 )
                 .is_err()
@@ -3372,23 +3475,24 @@ mod wildcard_scope_tests {
                 .observe_exact_member(member)
                 .unwrap()
                 .written_entry_count()
+                .clone()
         };
-        assert_eq!(count(&empty, &first), OldMachineTerm::constant(0));
+        assert_eq!(count(&empty, &first), count_word(0));
         let (one, _) = empty.checked_member_exchange(&pool, &first, true).unwrap();
         let (two, _) = one.checked_member_exchange(&pool, &first, true).unwrap();
         let (three, _) = two.checked_member_exchange(&pool, &second, true).unwrap();
-        assert_eq!(count(&three, &first), OldMachineTerm::constant(2));
-        assert_eq!(count(&three, &second), OldMachineTerm::constant(1));
+        assert_eq!(count(&three, &first), count_word(2));
+        assert_eq!(count(&three, &second), count_word(1));
         let (spent, _) = three.checked_member_exchange(&pool, &first, false).unwrap();
-        assert_eq!(count(&spent, &first), OldMachineTerm::constant(1));
-        assert_eq!(count(&spent, &second), OldMachineTerm::constant(1));
+        assert_eq!(count(&spent, &first), count_word(1));
+        assert_eq!(count(&spent, &second), count_word(1));
         let helper = spent.enter_call();
         let transferred = spent
             .transfer_call_fact(&spent, &helper, &scope, true)
             .unwrap();
         assert!(transferred.observe_exact_member(&first).is_err());
         let held = transferred.return_to(&helper);
-        assert_eq!(count(&held, &first), OldMachineTerm::constant(1));
+        assert_eq!(count(&held, &first), count_word(1));
     }
 
     #[test]
@@ -3399,7 +3503,13 @@ mod wildcard_scope_tests {
             .unwrap();
         let exact = entry.observe_exact_member(&member).unwrap();
         let total = entry.observe_symbolic(&scope).unwrap();
-        assert!(exact.written_entry_count().written_variable().is_some());
+        assert!(
+            exact
+                .written_entry_count()
+                .operand_view()
+                .variable()
+                .is_some()
+        );
         assert_ne!(exact.written_entry_count(), total.written_entry_count());
         assert_eq!(exact.entry_owned_members, 1);
         assert_eq!(exact.delta, 0);
@@ -3424,9 +3534,9 @@ mod wildcard_scope_tests {
             .unwrap();
         let known = description(&pool, &[7]);
         let mut arguments = known.arguments().to_vec();
-        arguments[1] = AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(
+        arguments[1] = AlgebraicValue::Program(ProgramValue::int32_variable(
             Variable::allocate_fresh().unwrap(),
-        )));
+        ));
         let unknown =
             ResourceDescription::new("slot".into(), arguments.into(), known.schema().clone());
         let (one, _) = empty
@@ -3438,7 +3548,7 @@ mod wildcard_scope_tests {
             zero.observe_exact_member(&known)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(0)
+            &count_word(0)
         );
     }
 
@@ -3472,14 +3582,14 @@ mod wildcard_scope_tests {
             one.observe_exact_member(&cast)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(1)
+            &count_word(1)
         );
         let (zero, _) = one.checked_member_exchange(&pool, &cast, false).unwrap();
         assert_eq!(
             zero.observe_exact_member(&member)
                 .unwrap()
                 .written_entry_count(),
-            OldMachineTerm::constant(0)
+            &count_word(0)
         );
     }
 
@@ -3492,24 +3602,25 @@ mod wildcard_scope_tests {
             .checked_establish(&pool, &scope)
             .unwrap();
         let member = description(&pool, &[7]);
-        let quantity = OldMachineTerm::var(Variable::allocate_fresh().unwrap());
+        let quantity = StoredMachineTerm::variable(
+            MachineIntegerType::Int32,
+            Variable::allocate_fresh().unwrap(),
+        );
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    quantity.clone(),
-                    OldMachineTerm::constant(0),
-                ),
+                count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    quantity.clone(),
-                    OldMachineTerm::constant(i32::MAX as u32),
+                count_compare(
+                    CompareRelation::LessEqual,
+                    &quantity,
+                    &count_word(i32::MAX as u32),
                 ),
                 true,
             );
         let (batch, _) = empty
-            .checked_member_exchange_quantity(&pool, &member, true, &quantity, &facts)
+            .checked_member_exchange_quantity(&pool, &member, true, quantity.operand_view(), &facts)
             .unwrap();
         assert_eq!(
             batch.observe_exact_member(&member).err(),
@@ -3529,10 +3640,7 @@ mod wildcard_scope_tests {
         assert!(witness.matches(&empty, &one, &first, true));
         assert!(!witness.matches(&empty, &one, &second, true));
         let (two, _) = one.checked_member_exchange(&pool, &second, true).unwrap();
-        assert_eq!(
-            two.observe_term(&pool, "slot").unwrap(),
-            OldMachineTerm::constant(2)
-        );
+        assert_eq!(two.observe_term(&pool, "slot").unwrap(), count_word(2));
         assert_eq!(two.governing_authority(&first), Some(authority.clone()));
         assert!(two.checked_establish(&pool, &authority).is_err());
         assert!(two.checked_retire(&pool, &authority).is_err());
@@ -3569,9 +3677,9 @@ mod wildcard_scope_tests {
 #[test]
 fn retired_symbolic_batch_receipt_survives_helper_return_without_live_rights() {
     let description = member_description(AddressBase::ExternalArgument);
-    let quantity = OldMachineTerm::var(Variable(980_220));
+    let quantity = count_variable(980_220);
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
         true,
     );
     let entry = CreationEvents::new()
@@ -3588,14 +3696,21 @@ fn retired_symbolic_batch_receipt_survives_helper_return_without_live_rights() {
         .transfer_call_fact(&entry, &child, &description, true)
         .unwrap();
     let held = authority
-        .transfer_call_fact_quantity(&entry, &child, &description, false, &quantity, &assumptions)
+        .transfer_call_fact_quantity(
+            &entry,
+            &child,
+            &description,
+            false,
+            quantity.operand_view(),
+            &assumptions,
+        )
         .unwrap();
     let spent = held
         .checked_member_exchange_quantity(
             &AddressBase::ExternalArgument,
             &description,
             false,
-            &quantity,
+            quantity.operand_view(),
             &assumptions,
         )
         .unwrap()
@@ -3624,7 +3739,7 @@ fn retired_symbolic_batch_receipt_survives_helper_return_without_live_rights() {
                 &AddressBase::ExternalArgument,
                 &description,
                 true,
-                &OldMachineTerm::constant(1),
+                count_word(1).operand_view(),
                 &assumptions
             )
             .is_err()
@@ -3650,18 +3765,12 @@ fn helper_cleanup_must_retire_each_control_population_at_global_zero() {
     let assumptions = PureFactContext::new();
     for private_total in [0, 1] {
         let entry = CreationEvents::new()
-            .import_opaque_contract_population_inner(
-                &slots,
-                3,
-                Some(OldMachineTerm::constant(3)),
-                None,
-                None,
-            )
+            .import_opaque_contract_population_inner(&slots, 3, Some(count_word(3)), None, None)
             .unwrap()
             .import_opaque_contract_population_with_member(
                 &private,
                 0,
-                Some(OldMachineTerm::constant(private_total)),
+                Some(count_word(private_total)),
                 None,
                 None,
                 OpaqueMemberInputs::Quantity(None),
@@ -3678,7 +3787,7 @@ fn helper_cleanup_must_retire_each_control_population_at_global_zero() {
                 &child,
                 &slots,
                 false,
-                &OldMachineTerm::constant(3),
+                count_word(3).operand_view(),
                 &assumptions,
             )
             .unwrap();
@@ -3687,7 +3796,7 @@ fn helper_cleanup_must_retire_each_control_population_at_global_zero() {
                 &AddressBase::ExternalArgument,
                 &slots,
                 false,
-                &OldMachineTerm::constant(3),
+                count_word(3).operand_view(),
                 &assumptions,
             )
             .unwrap()
@@ -3786,7 +3895,7 @@ fn local_numeric_batch_splits_and_requires_owned_authority() {
             &block,
             &description,
             produce,
-            &OldMachineTerm::constant(amount),
+            count_word(amount).operand_view(),
             &PureFactContext::new(),
         )
     };
@@ -3830,7 +3939,7 @@ fn local_numeric_batch_work_does_not_grow_with_quantity() {
                     &block,
                     &description,
                     true,
-                    &OldMachineTerm::constant(amount),
+                    count_word(amount).operand_view(),
                     &PureFactContext::new(),
                 )
                 .unwrap()
@@ -3843,7 +3952,7 @@ fn local_numeric_batch_work_does_not_grow_with_quantity() {
                     &block,
                     &description,
                     false,
-                    &OldMachineTerm::constant(amount),
+                    count_word(amount).operand_view(),
                     &PureFactContext::new(),
                 )
                 .unwrap()
@@ -3938,7 +4047,8 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
             .unwrap()
             .observe_symbolic(&description)
             .unwrap()
-            .written_entry_count();
+            .written_entry_count()
+            .clone();
         let entry = program_function_contract_entry(
             &state,
             &function,
@@ -3948,13 +4058,13 @@ fn authority_contract_entry_retains_only_authenticated_member_bounds() {
         let lower_bound = Proposition::condition_is(
             // `states` is an exact lookup. Match the count evaluator's
             // canonical orientation, rather than asking it to prove `1 <= n`.
-            StoredConditionTerm::signed_greater_equal(count.clone(), OldMachineTerm::constant(1)),
+            count_compare(CompareRelation::GreaterEqual, &count, &count_word(1)),
             true,
         );
         assert_eq!(entry.states(&lower_bound), tracked_quantity == 1);
         assert!(
             !entry.states(&Proposition::condition_is(
-                StoredConditionTerm::int32_equal(count.clone(), OldMachineTerm::constant(1)),
+                count_compare(CompareRelation::Equal, &count, &count_word(1)),
                 true
             )),
             "one locally owned member does not imply an exact global count"
@@ -4049,9 +4159,9 @@ fn check_named_authority_import(arity: Option<usize>) {
             .import_opaque_population_inputs(&authority)
             .is_err()
     );
-    let doubled = ResourceFact::own_quantity(
+    let doubled = ResourceFact::own_quantity_stored(
         Resource::PopulationAuthority(description.clone()),
-        OldMachineTerm::constant(2),
+        count_word(2),
     );
     assert!(
         state
@@ -4111,7 +4221,13 @@ fn check_named_authority_import(arity: Option<usize>) {
         );
         let exact_count = arity.map(|_| {
             let observed = entry.observe_exact_member(&exact).unwrap();
-            assert!(observed.written_entry_count().written_variable().is_some());
+            assert!(
+                observed
+                    .written_entry_count()
+                    .operand_view()
+                    .variable()
+                    .is_some()
+            );
             assert_eq!(observed.delta, 0);
             assert_eq!(observed.entry_owned_members, 0);
             assert_eq!(
@@ -4121,10 +4237,16 @@ fn check_named_authority_import(arity: Option<usize>) {
                     .written_entry_count(),
                 observed.written_entry_count()
             );
-            observed.written_entry_count()
+            observed.written_entry_count().clone()
         });
         let count = entry.observe_symbolic(&description).unwrap();
-        assert!(count.written_entry_count().written_variable().is_some());
+        assert!(
+            count
+                .written_entry_count()
+                .operand_view()
+                .variable()
+                .is_some()
+        );
         assert_eq!(count.entry_owned_members, 0);
         assert_eq!(count.delta, 0);
         assert!(!entry.owns_population_member(&description));
@@ -4149,7 +4271,7 @@ fn check_named_authority_import(arity: Option<usize>) {
                         &AddressBase::ExternalArgument,
                         &description,
                         produce,
-                        &OldMachineTerm::constant(1),
+                        count_word(1).operand_view(),
                         &PureFactContext::new(),
                     )
                     .err(),
@@ -4205,7 +4327,7 @@ fn check_named_authority_import(arity: Option<usize>) {
                     .observe_exact_member(&exact)
                     .unwrap()
                     .written_entry_count(),
-                exact_count
+                &exact_count
             );
         }
         assert_eq!(
@@ -4234,33 +4356,27 @@ fn check_named_authority_import(arity: Option<usize>) {
 fn exact_symbolic_birth_does_not_infer_custody_from_bounds() {
     let block = AddressBase::ExternalArgument;
     let description = member_description(block.clone());
-    let quantity = OldMachineTerm::var(Variable(990_002));
+    let quantity = count_variable(990_002);
     let entry = CreationEvents::new()
-        .import_opaque_contract_population_inner(
-            &description,
-            0,
-            Some(OldMachineTerm::constant(0)),
-            None,
-            None,
-        )
+        .import_opaque_contract_population_inner(&description, 0, Some(count_word(0)), None, None)
         .unwrap();
     let bounds = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                quantity.clone(),
-                OldMachineTerm::constant(0),
-            ),
+            count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(
-                OldMachineTerm::constant(10),
-                quantity.clone(),
-            ),
+            count_compare(CompareRelation::GreaterEqual, &count_word(10), &quantity),
             true,
         );
     let first = entry
-        .checked_member_exchange_quantity(&block, &description, true, &quantity, &bounds)
+        .checked_member_exchange_quantity(
+            &block,
+            &description,
+            true,
+            quantity.operand_view(),
+            &bounds,
+        )
         .unwrap()
         .0;
     assert!(
@@ -4274,17 +4390,29 @@ fn exact_symbolic_birth_does_not_infer_custody_from_bounds() {
     );
     assert_eq!(
         first
-            .checked_member_exchange_quantity(&block, &description, true, &quantity, &bounds,)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                quantity.operand_view(),
+                &bounds,
+            )
             .unwrap_err(),
         CreationRefusal::InvalidQuantity
     );
     let negative = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(quantity.clone(), OldMachineTerm::constant(u32::MAX)),
+        count_compare(CompareRelation::Equal, &quantity, &count_word(u32::MAX)),
         true,
     );
     assert!(
         entry
-            .checked_member_exchange_quantity(&block, &description, true, &quantity, &negative,)
+            .checked_member_exchange_quantity(
+                &block,
+                &description,
+                true,
+                quantity.operand_view(),
+                &negative,
+            )
             .is_err()
     );
 }
@@ -4297,7 +4425,7 @@ fn numeric_member_birth_overflow_is_not_missing_custody() {
         .import_opaque_contract_population_inner(
             &description,
             i32::MAX as u32,
-            Some(OldMachineTerm::constant(i32::MAX as u32)),
+            Some(count_word(i32::MAX as u32)),
             None,
             None,
         )
@@ -4307,7 +4435,7 @@ fn numeric_member_birth_overflow_is_not_missing_custody() {
             &block,
             &description,
             true,
-            &OldMachineTerm::constant(1),
+            count_word(1).operand_view(),
             &PureFactContext::new(),
         )
         .unwrap_err(),
@@ -4318,7 +4446,7 @@ fn numeric_member_birth_overflow_is_not_missing_custody() {
         full.observe_symbolic(&description)
             .unwrap()
             .written_entry_count(),
-        OldMachineTerm::constant(i32::MAX as u32)
+        &count_word(i32::MAX as u32)
     );
 }
 
@@ -4373,7 +4501,7 @@ fn imported_named_exact_counts_refuse_unresolved_neighbor_effects() {
     let two = one.checked_imported_instance_consumption(&second).unwrap();
     assert_eq!(
         two.observe_symbolic(&scope).unwrap().combined_delta(),
-        Some((false, OldMachineTerm::constant(2)))
+        Some((false, count_word(2)))
     );
     assert!(
         two.observe_exact_member(&ResourceDescription::from_instance(&first))
