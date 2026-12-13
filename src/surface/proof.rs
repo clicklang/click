@@ -2073,7 +2073,6 @@ pub(super) fn initial_claim_context_with_caller_owner(
     )?;
     state = materialize_folded_composite_resource_cells(
         resource_environment,
-        parameter_binding,
         state,
         claim_label,
         spec_definitions,
