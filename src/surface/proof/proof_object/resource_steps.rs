@@ -512,6 +512,7 @@ impl<'a> Proof<'a> {
                     (!goal.data.core.is_exceptional)
                         .then_some(FixedStateResult::Retained(&goal.data.core.result)),
                     facts.assumptions(),
+                    Some(context.spec_definitions),
                 )?;
             let after = execution
                 .core
