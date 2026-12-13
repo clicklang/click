@@ -578,7 +578,14 @@ mod tests {
         );
         let premise = Proposition::condition_is(field, false);
         let two = OldMachineTerm::constant(2);
-        let rewritten = TermRewrite::comparison_read_batch(&premise, [(read, two.clone())]);
+        let (selected, kind) = MachineOperandView::Old(&read).written_cell().unwrap();
+        let rewritten = TermRewrite::comparison_read_batch(
+            &premise,
+            [(
+                super::super::ComparisonReadSource::Read(selected, kind),
+                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
+            )],
+        );
         let expected = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Subtract,
@@ -604,12 +611,14 @@ mod tests {
                     .unwrap()
             });
             let bits = 1 << (format.format().bits() - 1);
-            let replacement = OldMachineTerm::literal_word(format, bits);
+            let replacement = crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::machine_literal(format, bits),
+            );
             for selected in [0, 1] {
                 let sibling = 1 - selected;
-                let source = OldMachineTerm::read_named(
+                let source = super::super::ComparisonReadSource::read_at(
                     points[selected].clone(),
-                    addresses[selected].clone(),
+                    &addresses[selected],
                     kind,
                 );
                 for choice in [false, true] {

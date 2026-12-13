@@ -333,11 +333,7 @@ impl TermRewrite<'_> {
                     }
                     if let Some(replacement) = self.comparison_read_replacement(view) {
                         self.changed = true;
-                        let view = match replacement {
-                            WrittenWordSlot::Produced(producer) => producer.operand_view(),
-                            word => word.written().into(),
-                        };
-                        KernelTerm::retained_machine_operand(format, view)
+                        KernelTerm::retained_machine_operand(format, replacement.operand_view())
                     } else if let Some((from, to)) = self.bitvector
                         && !self.source_disabled
                         && (from.read_kind().is_some()
