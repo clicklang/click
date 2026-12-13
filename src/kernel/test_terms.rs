@@ -598,20 +598,36 @@ pub(crate) fn wide_range(
     )
 }
 
+/// A wide test operand: a root, or a word a remaining fixture still spells.
+pub(crate) trait WideTestOperand {
+    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm;
+}
+
+impl WideTestOperand for KernelTerm {
+    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm {
+        self.with_machine_observation_type(format)
+    }
+}
+
+impl WideTestOperand for crate::kernel::OldMachineTerm {
+    fn into_wide_root(self, format: MachineIntegerType) -> KernelTerm {
+        old_root(format, &self)
+    }
+}
+
 /// Test construction of retained wide words from roots.
 pub(crate) trait FromTestRoot: Sized {
-    fn from_test_root(root: KernelTerm) -> Self;
+    fn from_test_root(root: impl WideTestOperand) -> Self;
 }
 
 impl<const SIGNED: bool> FromTestRoot for crate::kernel::RetainedWord64<SIGNED> {
-    fn from_test_root(root: KernelTerm) -> Self {
+    fn from_test_root(root: impl WideTestOperand) -> Self {
         let format = if SIGNED {
             MachineIntegerType::Int64
         } else {
             MachineIntegerType::UInt64
         };
-        Self::from_exact_root(&root.with_machine_observation_type(format))
-            .expect("a retained wide producer")
+        Self::from_exact_root(&root.into_wide_root(format)).expect("a retained wide producer")
     }
 }
 
