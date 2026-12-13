@@ -14053,7 +14053,7 @@ mod integer_observation_tests {
             Some((-2147483647, 2147483647))
         );
         let overflow =
-            StoredConditionTerm::signed_subtract_overflows(OldMachineTerm::constant(0), x);
+            StoredConditionTerm::signed_subtract_overflows(&OldMachineTerm::constant(0), &x);
         assert_eq!(
             facts.decide_boolean_operand(overflow.producer_view()),
             Some(false)
@@ -14622,7 +14622,7 @@ mod integer_observation_tests {
 
     #[test]
     fn both_integer_bounds_of_a_signed_difference_file_its_definedness() {
-        let overflow = StoredConditionTerm::signed_subtract_overflows(word(1), word(2));
+        let overflow = StoredConditionTerm::signed_subtract_overflows(&word(1), &word(2));
         let upper = crate::kernel::IntegerComparisonOperator::LessEqual
             .written(difference(1, 2), constant(2_147_483_647));
         let lowers = [

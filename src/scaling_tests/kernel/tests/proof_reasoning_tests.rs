@@ -788,7 +788,7 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
             }
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assumptions.decide_boolean_operand(
-                    StoredConditionTerm::signed_add_overflows(x, y).producer_view(),
+                    StoredConditionTerm::signed_add_overflows(&x, &y).producer_view(),
                 )
             });
             assert_eq!(decision, Some(false));
@@ -1432,7 +1432,7 @@ fn wide_constant_arithmetic_work_scales_with_selected_expression() {
 fn pointer_association_selected_guard_work_ignores_ambient_facts() {
     let i = OldMachineTerm::var(Variable(198201));
     let defined = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(4)),
+        StoredConditionTerm::signed_add_overflows(&i, &OldMachineTerm::constant(4)),
         false,
     );
     let goal = Proposition::condition_is(
