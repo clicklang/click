@@ -688,10 +688,10 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
     );
     let observe = |term| integer_observation(MachineIntegerType::Int32, term).unwrap();
     let exact = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
-        observe(crate::kernel::MachineOperandView::Old(&x)),
+        observe(x),
         IntegerTerm::subtract(
             IntegerTerm::constant_i64(i64::from(i32::MAX)),
-            observe(crate::kernel::MachineOperandView::Old(&y.clone())),
+            observe(y.clone()),
         ),
     );
     let nonnegative = root_condition::signed_greater_equal(y.clone(), int32_literal(0));
