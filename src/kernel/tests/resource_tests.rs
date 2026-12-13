@@ -3,6 +3,7 @@ use super::*;
 use crate::kernel::BorrowBinding;
 use crate::kernel::binary_node;
 use crate::kernel::borrows::{BorrowBindings, BorrowLedger};
+use crate::kernel::test_terms::*;
 
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -20,13 +21,8 @@ fn folded_without_read_views(state: ExecutionState) -> ExecutionState {
 #[test]
 fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     let _session = crate::kernel::VerificationSession::enter();
-    let scalar = |id: u64| OldMachineTerm::var(Variable(989_700 + id));
-    let base = |value| {
-        Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(value, 4),
-        )
-    };
+    let scalar = |id: u64| int32_var(Variable(989_700 + id));
+    let base = |value| Address::new(AddressBase::ExternalArgument, scale_int32(value, 4));
     let owner = |pointer| {
         ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             pointer, 0, 3,
@@ -52,7 +48,7 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     };
     assert!(!separated(&holds(PureFactContext::new())));
     let one_order = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_equal(a.clone(), alias.clone()),
+        conditions::signed_less_equal(a.clone(), alias.clone()),
         true,
     );
     assert!(
@@ -60,17 +56,17 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
         "one bound is not an alias"
     );
     let both_orders = one_order.assume_condition_field(
-        StoredConditionTerm::signed_less_equal(alias.clone(), a.clone()),
+        conditions::signed_less_equal(alias.clone(), a.clone()),
         true,
     );
     assert!(separated(&holds(both_orders)));
     let pinned = PureFactContext::new()
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(a.clone(), 7u32.into()),
+            conditions::int32_equal(a.clone(), int32_literal(7u32)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::int32_equal(alias.clone(), 7u32.into()),
+            conditions::int32_equal(alias.clone(), int32_literal(7u32)),
             true,
         );
     assert!(separated(&holds(pinned)));
@@ -88,11 +84,11 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     // No condition names `a`: the owner's loaded base must remain a
     // candidate because the memory edge itself resolves it to `a`.
     let slot = Address::symbolic(Variable(989_799));
-    let retained_state = SymbolicMemory::new().store(slot.clone(), crate::kernel::int32(a.clone()));
-    let loaded = OldMachineTerm::read_named(
+    let retained_state =
+        SymbolicMemory::new().store(slot.clone(), crate::kernel::int32(old_word(&a.clone())));
+    let loaded = int32_read(
         ProgramPoint::at(&(crate::kernel::intern_memory(retained_state))),
-        Box::new(slot),
-        LoadKind::Int32,
+        slot,
     );
     let loaded_frame = ResourceContext::new()
         .unchecked_with_fact(owner(base(loaded)))
@@ -109,11 +105,8 @@ fn separation_candidates_follow_a_block_alias_to_the_owner() {
     // a fresh symbolic block that a pointer equality identifies with a
     // parameter's address, so its owner lives in another block.
     let _session = crate::kernel::VerificationSession::enter();
-    let a = OldMachineTerm::var(Variable(989_800));
-    let parameter = Address::new(
-        AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(a, 4),
-    );
+    let a = int32_var(Variable(989_800));
+    let parameter = Address::new(AddressBase::ExternalArgument, scale_int32(a, 4));
     let loaded = Address::symbolic(Variable(989_801));
     let target = Address::symbolic(Variable(989_802));
     let range = |pointer: Address, start: u32, end: u32| {
@@ -296,7 +289,7 @@ fn normalized_resource_specs_validate_families_and_preserve_transfer_metadata() 
 #[test]
 fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     let variable = Variable(77_700);
-    let quantity = ProgramExpression::value(int32(OldMachineTerm::var(variable)));
+    let quantity = ProgramExpression::value(int32_value(int32_var(variable)));
     let spec = ResourceSpec::new(
         ResourceTerm::Token {
             name: "permit".into(),
@@ -315,7 +308,7 @@ fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_resource_spec(
         &spec,
         variable,
-        &OldMachineTerm::constant(3),
+        &int32_literal(3),
     );
     assert_eq!(substituted.access(), ResourceAccessMode::Own);
     assert_eq!(substituted.role(), ResourceTransferRole::Borrow);
@@ -379,7 +372,7 @@ fn owned_range_access_survives_learning_a_symbolic_pointer_alias() {
     let cell = Address::symbolic(Variable(100));
     let slot = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
+        scale_int32(int32_var(Variable(101)), 4),
     );
     let unrelated = Address::symbolic(Variable(102));
     let range = crate::kernel::test_terms::int32_literal_range(cell.clone(), 0, 1);
@@ -419,7 +412,7 @@ fn owned_range_read_survives_learning_a_symbolic_pointer_alias() {
     let cell = Address::symbolic(Variable(100));
     let slot = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
+        scale_int32(int32_var(Variable(101)), 4),
     );
     let unrelated = Address::symbolic(Variable(102));
     let range = crate::kernel::test_terms::int32_literal_range(cell.clone(), 0, 1);
@@ -611,10 +604,10 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
     let base = Address::symbolic(Variable(862_000));
     let returned = Address::symbolic(Variable(862_001));
     let bytes = |start: u32, end: u32| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(int32_width_range(
             base.clone(),
-            start.into(),
-            end.into(),
+            int32_literal(start),
+            int32_literal(end),
             1,
         ))
     };
@@ -684,16 +677,16 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
 #[test]
 fn owned_fragment_reservation_preserves_native_supplier_bounds() {
     let base = Address::symbolic(Variable(862_019));
-    let owner = ResourceFact::own_memory(MemoryRange::new_wide(
+    let owner = ResourceFact::own_memory(wide_range(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(16),
+        uint64_literal(0),
+        uint64_literal(16),
         1,
     ));
-    let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let required = ResourceFact::own_memory(int32_width_range(
         base.clone(),
-        0u32.into(),
-        4u32.into(),
+        int32_literal(0u32),
+        int32_literal(4u32),
         1,
     ));
     let facts = PureFactContext::new();
@@ -706,11 +699,11 @@ fn owned_fragment_reservation_preserves_native_supplier_bounds() {
     assert_eq!(supports.len(), 1);
     assert_eq!(
         remaining.facts(),
-        [ResourceFact::own_memory(MemoryRange::new_wide(
+        [ResourceFact::own_memory(wide_range(
             base,
-            OldMachineTerm::uint64_constant(4),
-            OldMachineTerm::uint64_constant(16),
-            1,
+            uint64_literal(4),
+            uint64_literal(16),
+            1
         ))]
     );
     assert!(resources.contains_exact_representation(&owner));
@@ -732,10 +725,10 @@ fn owned_fragment_reservation_joins_mixed_width_fields_at_symbolic_bases() {
         ),
     ] {
         let memory = |start: u32, end: u32, width| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(int32_width_range(
                 base.clone(),
-                start.into(),
-                end.into(),
+                int32_literal(start),
+                int32_literal(end),
                 width,
             ))
         };
@@ -809,7 +802,7 @@ fn instance_memory_fixture() -> (
     .unwrap();
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
+        scale_int32(int32_var(Variable(100)), 4),
     );
     let instance = ResourceInstance::new(
         InstanceId::from_variable(Variable(1)),
@@ -888,13 +881,10 @@ fn inactive_instance_quantity_does_not_imply_nonnegativity() {
         rewrite_resource_instance(&folded, &instance, &definition, &assumptions, true).unwrap();
     assert!(opened.resources().is_empty());
     assert!(!facts.contains(&Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [
-                &OldMachineTerm::constant(u32::MAX),
-                &OldMachineTerm::constant(0)
-            ]
+            [view(&int32_literal(u32::MAX)), view(&int32_literal(0))]
         ),
         true,
     )));
@@ -1651,10 +1641,14 @@ fn resource_instances_are_exclusive_not_counted_or_viewable() {
     assert!(owned.core().is_none());
     assert!(owned.core_with_assumptions(&assumptions).is_none());
     let mut invalid = vec![ResourceFact::View(owned.resource().clone())];
-    invalid.extend([0u32, 2].map(|q| ResourceFact::own_quantity(owned.resource().clone(), q)));
+    invalid.extend(
+        [0, 2].map(|q| {
+            ResourceFact::own_quantity(owned.resource().clone(), stored(int32_literal(q)))
+        }),
+    );
     invalid.push(ResourceFact::own_quantity(
         owned.resource().clone(),
-        OldMachineTerm::var(Variable(8)),
+        stored(int32_var(Variable(8))),
     ));
     for fact in invalid {
         assert!(matches!(
@@ -1970,19 +1964,22 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
             AlgebraicValueType::Program(ProgramType::Int32),
         ],
     );
-    let make = |p: Address, value: OldMachineTerm| {
+    let make = |p: Address, value: KernelTerm| {
         let model = AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::Constructor {
                 variant: "Set".into(),
-                fields: vec![ProgramValue::pointer(p.clone()).into(), int32(value).into()],
+                fields: vec![
+                    ProgramValue::pointer(p.clone()).into(),
+                    int32(old_word(&value)).into(),
+                ],
             },
         };
         let mut instance = field_instance(10, model, 0);
         instance.arguments = vec![ProgramValue::pointer(p).into()].into();
         Resource::Instance(instance)
     };
-    let source = make(pointer.clone(), OldMachineTerm::var(Variable(11)));
+    let source = make(pointer.clone(), int32_var(Variable(11)));
     let context = ResourceContext::new().unchecked_with_fact(ResourceFact::own(source.clone()));
     let assumptions = PureFactContext::new();
     for required in [
@@ -1994,7 +1991,7 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
     let numeric = crate::kernel::reasoning::substitute_bitvector_variable_in_resource(
         &source,
         Variable(11),
-        &OldMachineTerm::constant(7),
+        &int32_literal(7),
     );
     let substituted = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
         &Proposition::ResourceComposition(
@@ -2005,7 +2002,7 @@ fn resource_instance_substitution_preserves_identity_without_memory_authority() 
     );
     let expected = Proposition::ResourceComposition(
         ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own(make(target, OldMachineTerm::constant(7)))),
+            .unchecked_with_fact(ResourceFact::own(make(target, int32_literal(7)))),
     );
     assert_eq!(
         substituted, expected,
@@ -2153,7 +2150,7 @@ fn symbolic_resource_indices_preserve_types_equality_and_linear_transfer() {
         assert!(!facts.satisfies_fact(&renamed, &empty));
         assert!(!facts.satisfies_fact(&wrong_type, &empty));
         assert!(!facts.satisfies_fact(
-            &ResourceFact::own_quantity(owned.resource().clone(), OldMachineTerm::constant(2)),
+            &ResourceFact::own_quantity(owned.resource().clone(), stored(int32_literal(2))),
             &empty,
         ));
         assert!(
@@ -2224,17 +2221,17 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
             AlgebraicValueType::Program(ProgramType::Int32),
         ],
     );
-    let model = |p: Address, value: OldMachineTerm| AlgebraicTerm {
+    let model = |p: Address, value: KernelTerm| AlgebraicTerm {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::Constructor {
             variant: "Set".into(),
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::pointer(p)),
-                AlgebraicValue::Program(int32(value)),
+                AlgebraicValue::Program(int32(old_word(&value))),
             ],
         },
     };
-    let value = OldMachineTerm::var(Variable(990_021));
+    let value = int32_var(Variable(990_021));
     let original = indexed_resource(model(pointer.clone(), value.clone()), false);
     let context = ResourceContext::new().unchecked_with_fact(ResourceFact::own(original.clone()));
     let empty = PureFactContext::new();
@@ -2245,7 +2242,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
     let numeric = crate::kernel::reasoning::substitute_bitvector_variable_in_resource(
         &original,
         Variable(990_021),
-        &OldMachineTerm::constant(7),
+        &int32_literal(7),
     );
     let source = Proposition::ResourceComposition(
         ResourceContext::new().unchecked_with_fact(ResourceFact::own(numeric)),
@@ -2256,10 +2253,7 @@ fn symbolic_resource_indices_substitute_nested_payloads_without_memory_authority
         &target,
     );
     let expected = Proposition::ResourceComposition(ResourceContext::new().unchecked_with_fact(
-        ResourceFact::own(indexed_resource(
-            model(target, OldMachineTerm::constant(7)),
-            false,
-        )),
+        ResourceFact::own(indexed_resource(model(target, int32_literal(7)), false)),
     ));
     assert_eq!(substituted, expected);
 }
@@ -2316,12 +2310,12 @@ fn unrelated_token_context(size: usize) -> ResourceContext {
     )
 }
 
-fn equality(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+fn equality(left: KernelTerm, right: KernelTerm) -> Proposition {
     Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [view(&left), view(&right)],
         ),
         true,
     )
@@ -2329,17 +2323,17 @@ fn equality(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
 
 #[test]
 fn zero_owned_resource_is_identity_after_symbolic_resolution() {
-    let quantity = OldMachineTerm::var(Variable(910_000));
-    let intermediate = OldMachineTerm::var(Variable(910_001));
+    let quantity = int32_var(Variable(910_000));
+    let intermediate = int32_var(Variable(910_001));
     let assumptions = PureFactContext::new()
         .assume_proposition(equality(quantity.clone(), intermediate.clone()))
-        .assume_proposition(equality(intermediate, OldMachineTerm::constant(0)));
+        .assume_proposition(equality(intermediate, int32_literal(0)));
     let required = ResourceFact::own_quantity(
         Resource::Token {
             name: "empty".to_string(),
             arguments: vec![int32(7).into()].into(),
         },
-        quantity,
+        stored(quantity),
     );
     let empty = ResourceContext::new();
 
@@ -2351,7 +2345,7 @@ fn zero_owned_resource_is_identity_after_symbolic_resolution() {
     assert!(remaining.is_empty());
 
     let positive =
-        ResourceFact::own_quantity(required.resource().clone(), OldMachineTerm::constant(1));
+        ResourceFact::own_quantity(required.resource().clone(), stored(int32_literal(1)));
     assert!(!empty.satisfies_fact(&positive, &assumptions));
     assert!(
         empty
@@ -2895,7 +2889,7 @@ fn resource_common_descendant_visits_only_branch_local_changes() {
             name: "mergeable".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(2),
+        stored(int32_literal(2)),
     );
     let left = root
         .clone()
@@ -3195,18 +3189,18 @@ fn declared_resources_normalize_and_consume_one_unit_at_a_time() {
 
 #[test]
 fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
-    let quantity = OldMachineTerm::var(Variable(700));
+    let quantity = int32_var(Variable(700));
     let resource = Resource::Token {
         name: "permit".to_string(),
         arguments: vec![int32(9).into()].into(),
     };
-    let symbolic = ResourceFact::own_quantity(resource.clone(), quantity.clone());
+    let symbolic = ResourceFact::own_quantity(resource.clone(), stored(quantity.clone()));
     let unit = ResourceFact::own(resource.clone());
     let assumptions = PureFactContext::new().assume_condition_field(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterEqual,
-            [&quantity, &OldMachineTerm::constant(1)],
+            [view(&quantity), view(&int32_literal(1))],
         ),
         true,
     );
@@ -3220,7 +3214,7 @@ fn symbolic_declared_resource_quantity_splits_without_materializing_units() {
         remaining.facts(),
         &[ResourceFact::own_quantity(
             resource,
-            OldMachineTerm::subtract(quantity, OldMachineTerm::constant(1)),
+            stored(int32_difference(quantity, int32_literal(1)))
         )]
     );
 }
@@ -3231,43 +3225,42 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
         name: "permit".to_string(),
         arguments: vec![int32(9).into()].into(),
     };
-    let symbolic_quantity = OldMachineTerm::var(Variable(701));
+    let symbolic_quantity = int32_var(Variable(701));
 
     let samples = [
-        ("one", OldMachineTerm::constant(1)),
-        ("two", OldMachineTerm::constant(2)),
-        ("ten", OldMachineTerm::constant(10)),
-        ("one hundred", OldMachineTerm::constant(100)),
-        ("one thousand", OldMachineTerm::constant(1_000)),
+        ("one", int32_literal(1)),
+        ("two", int32_literal(2)),
+        ("ten", int32_literal(10)),
+        ("one hundred", int32_literal(100)),
+        ("one thousand", int32_literal(1_000)),
         ("symbolic", symbolic_quantity.clone()),
     ]
     .into_iter()
     .map(|(label, quantity)| {
         let assumptions = PureFactContext::new().assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                [&quantity, &OldMachineTerm::constant(1)],
+                [view(&quantity), view(&int32_literal(1))],
             ),
             true,
         );
         let assumptions = assumptions.assume_condition_field(
-            StoredConditionTerm::signed_add_overflows(
-                quantity.clone(),
-                OldMachineTerm::constant(1),
-            ),
+            conditions::signed_add_overflows(quantity.clone(), int32_literal(1)),
             false,
         );
         let context = ResourceContext::new().unchecked_with_facts([
-            ResourceFact::own_quantity(resource.clone(), quantity.clone()),
+            ResourceFact::own_quantity(resource.clone(), stored(quantity.clone())),
             ResourceFact::own(resource.clone()),
         ]);
         let (normalized, normalization_work) =
             crate::instrumentation::measure_deterministic_work(|| context.normalized(&assumptions));
         assert_eq!(normalized.facts().len(), 1);
 
-        let available = ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own_quantity(resource.clone(), quantity));
+        let available = ResourceContext::new().unchecked_with_fact(ResourceFact::own_quantity(
+            resource.clone(),
+            stored(quantity),
+        ));
         let (remaining, consumption_work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 available.without_fact(&ResourceFact::own(resource.clone()), &assumptions)
@@ -3302,7 +3295,7 @@ fn zero_declared_resource_quantity_is_the_composition_identity() {
             name: "permit".to_string(),
             arguments: vec![int32(9).into()].into(),
         },
-        OldMachineTerm::constant(0),
+        stored(int32_literal(0)),
     );
     assert!(zero.core().is_none());
     let context = ResourceContext::new()
@@ -3606,11 +3599,11 @@ fn observable_abstract_resources_use_one_indexed_composition() {
 fn composite_resource_arguments_respect_proven_pointer_equality() {
     let left_pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(40_000)), 4),
+        scale_int32(int32_var(Variable(40_000)), 4),
     );
     let right_pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(40_001)), 4),
+        scale_int32(int32_var(Variable(40_001)), 4),
     );
     let left = ResourceFact::own(Resource::Composite {
         name: "list".to_string(),
@@ -3673,8 +3666,8 @@ fn resource_separation_transports_across_equal_memory_ranges() {
     let target = Address::symbolic(Variable(20_100));
     let original_data = Address::symbolic(Variable(20_101));
     let equal_data = Address::symbolic(Variable(20_102));
-    let original_length = OldMachineTerm::var(Variable(20_103));
-    let equal_length = OldMachineTerm::var(Variable(20_104));
+    let original_length = int32_var(Variable(20_103));
+    let equal_length = int32_var(Variable(20_104));
     let target_resource = Resource::Memory(memory_range(target, 0, 4));
     let original_resource = Resource::Memory(memory_range(
         original_data.clone(),
@@ -3692,10 +3685,7 @@ fn resource_separation_transports_across_equal_memory_ranges() {
             StoredConditionTerm::address_equal(&original_data, &equal_data),
             true,
         )
-        .assume_condition_field(
-            StoredConditionTerm::int32_equal(original_length, equal_length),
-            true,
-        );
+        .assume_condition_field(conditions::int32_equal(original_length, equal_length), true);
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -3828,14 +3818,7 @@ fn equal_content_string_literals_remain_readable_without_separation_evidence() {
     };
     let first = literal("first");
     let second = literal("second");
-    let range = |base| {
-        MemoryRange::new_with_element_width(
-            base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(3),
-            1,
-        )
-    };
+    let range = |base| int32_width_range(base, int32_literal(0), int32_literal(3), 1);
     let first_range = range(first.clone());
     let second_range = range(second.clone());
     let assumptions = PureFactContext::new()
@@ -4133,16 +4116,16 @@ fn unrelated_order_fact_context(size: usize) -> PureFactContext {
     for index in 0..size {
         assumptions = assumptions
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::var(Variable(960_100 + index as u64)),
-                    OldMachineTerm::constant(1_000),
+                conditions::signed_less_equal(
+                    int32_var(Variable(960_100 + index as u64)),
+                    int32_literal(1_000),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    OldMachineTerm::var(Variable(960_100 + index as u64)),
-                    OldMachineTerm::constant(0),
+                conditions::signed_greater_equal(
+                    int32_var(Variable(960_100 + index as u64)),
+                    int32_literal(0),
                 ),
                 true,
             );
@@ -4186,7 +4169,7 @@ fn dependent_pair_entry_fixture() -> (
     );
     let pointer = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_000)), 4),
+        scale_int32(int32_var(Variable(910_000)), 4),
     );
     let state = ExecutionState::new().with_local("node", ProgramValue::pointer(pointer));
     let clause = |argument| {
@@ -4253,7 +4236,7 @@ fn zero_folded_composite_quantity_supplies_no_body_read_authority() {
             ]
             .into(),
         },
-        OldMachineTerm::constant(0),
+        stored(int32_literal(0)),
     );
     let supply = crate::kernel::functions::resource_clause_section_supply(
         &state,
@@ -4283,7 +4266,7 @@ fn resource_clauses_with_no_evaluable_order_name_two_positions() {
             base: ProgramExpression::Load(Box::new(ProgramExpression::value(
                 ProgramValue::pointer(Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+                    scale_int32(int32_var(Variable(variable)), 4),
                 )),
             ))),
             start: crate::kernel::program_expression::int32_literal(0),
@@ -4492,7 +4475,7 @@ fn expanded_resource_clause_diagnostics_keep_source_positions() {
             base: ProgramExpression::Load(Box::new(ProgramExpression::value(
                 ProgramValue::pointer(Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+                    scale_int32(int32_var(Variable(variable)), 4),
                 )),
             ))),
             start: crate::kernel::program_expression::int32_literal(0),
@@ -4540,7 +4523,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         AddressBase::Concrete("resource-clause-symbolic-target".to_string()),
         AddressOffset::constant(0),
     );
-    let length = OldMachineTerm::var(Variable(9_903));
+    let length = int32_var(Variable(9_903));
     let load = |pointer: Address| ProgramExpression::TypedLoad {
         pointer: Box::new(crate::kernel::program_expression::pointer_value(pointer)),
         value_type: ProgramType::Int32Pointer,
@@ -4569,7 +4552,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         // B is the symbolic provider for that cell.  Its base load waits on C.
         owned(
             load(seed.clone()),
-            ProgramExpression::value(int32(length.clone())),
+            ProgramExpression::value(int32(old_word(&length.clone()))),
         ),
         // C is the only clause that can evaluate on the first pass.
         owned(
@@ -4581,7 +4564,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         .store(seed, ProgramValue::pointer(intermediate.clone()))
         .store(intermediate, ProgramValue::pointer(target));
     let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), length),
+        conditions::signed_less_equal(int32_literal(1), length),
         true,
     );
     let result = crate::kernel::functions::evaluate_function_resource_context(
@@ -4661,18 +4644,21 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
         .with_block("loaded-address-data", 32)
         .with_block("loaded-address-unrelated", 4)
         .store(selector.clone(), int32(0));
-    let selector_load = OldMachineTerm::read_named(
+    let selector_load = int32_read(
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(selector.clone()),
-        crate::kernel::LoadKind::Int32,
+        selector.clone(),
     );
     let projected = ResourceFact::view_memory(MemoryRange::new(
         Address::new("loaded-address-data".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
+        old_word(&int32_literal(0)),
         // Keep the load nested in the bound expression, as it is after
         // lowering an indexed composite member rather than a hand-written
         // standalone cell range.
-        binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(0),),
+        old_word(&int32_binary(
+            crate::kernel::MachineBinaryOp::Add,
+            selector_load,
+            int32_literal(0),
+        )),
     ));
     let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
@@ -4726,23 +4712,26 @@ fn observed_projection_tracks_loaded_base_and_start_prerequisites() {
         .with_block("base-start-data", 32)
         .with_block("base-start-unrelated", 4)
         .store(selector.clone(), int16(0));
-    let selector_load = OldMachineTerm::read_named(
+    let selector_load = int32_read(
         ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(selector.clone()),
-        crate::kernel::LoadKind::Int32,
+        selector.clone(),
     );
     let base_projected = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             "base-start-data".into(),
-            AddressOffset::scaled_int32_node(selector_load.clone(), 4),
+            AddressOffset::scaled_int32_node(old_word(&selector_load.clone()), 4),
         ),
         0,
         1,
     ));
-    let start_projected = ResourceFact::view_memory(MemoryRange::new(
+    let start_projected = ResourceFact::view_memory(int32_range(
         Address::new("base-start-data".into(), AddressOffset::constant(8)),
         selector_load.clone(),
-        binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(1),),
+        int32_binary(
+            crate::kernel::MachineBinaryOp::Add,
+            selector_load,
+            int32_literal(1),
+        ),
     ));
     let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new("base-start-unrelated".into(), AddressOffset::constant(0)),
@@ -4785,10 +4774,10 @@ fn observed_projection_tracks_loaded_base_and_start_prerequisites() {
 #[test]
 fn observed_wide_footprint_and_unknown_loop_barrier_are_invalidated() {
     let support = ResourceFact::own_composite("wide_support".to_string(), Vec::new());
-    let range = MemoryRange::new_with_element_width(
+    let range = int32_width_range(
         Address::new("wide-block".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(20_000),
+        int32_literal(0),
+        int32_literal(20_000),
         1,
     );
     let memory = SymbolicMemory::new().with_block("wide-block", 20_000);
@@ -5301,12 +5290,7 @@ fn memory_entailment_relates_two_spellings_of_one_byte_footprint() {
     let assumptions = PureFactContext::new();
     let base = Address::new("mixed-width-footprint".into(), AddressOffset::constant(0));
     let int32_cell = crate::kernel::test_terms::int32_literal_range(base.clone(), 2, 3);
-    let same_bytes = MemoryRange::new_with_element_width(
-        base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(12),
-        1,
-    );
+    let same_bytes = int32_width_range(base.clone(), int32_literal(8), int32_literal(12), 1);
     let int32_context =
         ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(int32_cell.clone()));
     let byte_context =
@@ -5321,18 +5305,18 @@ fn memory_entailment_relates_two_spellings_of_one_byte_footprint() {
     assert!(byte_context.satisfies_fact(&ResourceFact::view_memory(int32_cell), &assumptions));
 
     // One byte past the end is still one byte too many.
-    let one_byte_over = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let one_byte_over = ResourceFact::own_memory(int32_width_range(
         base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(13),
+        int32_literal(8),
+        int32_literal(13),
         1,
     ));
     assert!(!int32_context.satisfies_fact(&one_byte_over, &assumptions));
     // A different four bytes of the same block is not the same footprint.
-    let neighbour = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let neighbour = ResourceFact::own_memory(int32_width_range(
         base,
-        OldMachineTerm::constant(12),
-        OldMachineTerm::constant(16),
+        int32_literal(12),
+        int32_literal(16),
         1,
     ));
     assert!(!int32_context.satisfies_fact(&neighbour, &assumptions));
@@ -5351,10 +5335,10 @@ fn subtracting_a_byte_field_from_an_int32_owner_leaves_the_bytewise_remainder() 
         2,
         4,
     ));
-    let byte_field = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let byte_field = ResourceFact::own_memory(int32_width_range(
         base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(12),
+        int32_literal(8),
+        int32_literal(12),
         1,
     ));
     let context = ResourceContext::new()
@@ -5396,10 +5380,10 @@ fn bytewise_disjoint_mismatched_width_owners_compose_and_adjacent_ones_merge() {
         0,
         2,
     ));
-    let distant_bytes = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let distant_bytes = ResourceFact::own_memory(int32_width_range(
         base.clone(),
-        OldMachineTerm::constant(12),
-        OldMachineTerm::constant(16),
+        int32_literal(12),
+        int32_literal(16),
         1,
     ));
     let disjoint = ResourceContext::new()
@@ -5411,19 +5395,19 @@ fn bytewise_disjoint_mismatched_width_owners_compose_and_adjacent_ones_merge() {
     assert!(disjoint.satisfies_fact(&int32_head, &assumptions));
     assert!(disjoint.satisfies_fact(&distant_bytes, &assumptions));
     assert!(!disjoint.satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        &ResourceFact::own_memory(int32_width_range(
             base.clone(),
-            OldMachineTerm::constant(8),
-            OldMachineTerm::constant(12),
-            1,
+            int32_literal(8),
+            int32_literal(12),
+            1
         )),
         &assumptions
     ));
 
-    let adjacent_bytes = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let adjacent_bytes = ResourceFact::own_memory(int32_width_range(
         base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(12),
+        int32_literal(8),
+        int32_literal(12),
         1,
     ));
     let merged = ResourceContext::new()
@@ -5447,13 +5431,13 @@ fn bytewise_disjoint_mismatched_width_owners_compose_and_adjacent_ones_merge() {
 fn owned_pieces_over_displaced_bases_rejoin_where_they_abut() {
     let x = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_100)), 4),
+        scale_int32(int32_var(Variable(88_100)), 4),
     );
-    let i = OldMachineTerm::var(Variable(88_101));
-    let own = |base: &Address, start: OldMachineTerm, end: OldMachineTerm| {
-        ResourceFact::own_memory(MemoryRange::new(base.clone(), start, end))
+    let i = int32_var(Variable(88_101));
+    let own = |base: &Address, start: KernelTerm, end: KernelTerm| {
+        ResourceFact::own_memory(int32_range(base.clone(), start, end))
     };
-    let constant = OldMachineTerm::constant;
+    let constant = int32_literal;
     let assumptions = PureFactContext::new();
 
     let constant_pieces = ResourceContext::new()
@@ -5468,20 +5452,12 @@ fn owned_pieces_over_displaced_bases_rejoin_where_they_abut() {
     let symbolic_pieces = ResourceContext::new()
         .unchecked_with_facts([
             own(&x, constant(0), i.clone()),
-            own(
-                &x.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&i)),
-                constant(0),
-                constant(1),
-            ),
+            own(&x.offset_by_int32_root(i.clone()), constant(0), constant(1)),
         ])
         .normalized(&assumptions);
     assert_eq!(
         symbolic_pieces.facts(),
-        [own(
-            &x,
-            constant(0),
-            OldMachineTerm::add(i.clone(), constant(1))
-        )]
+        [own(&x, constant(0), int32_sum(i.clone(), constant(1)))]
     );
 }
 
@@ -5489,7 +5465,7 @@ fn owned_pieces_over_displaced_bases_rejoin_where_they_abut() {
 fn mixed_width_symbolic_ranges_do_not_join_across_gaps_or_overlaps() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_900)), 4),
+        scale_int32(int32_var(Variable(88_900)), 4),
     );
     for start in [11, 13] {
         let pieces = [
@@ -5498,10 +5474,10 @@ fn mixed_width_symbolic_ranges_do_not_join_across_gaps_or_overlaps() {
                 0,
                 1,
             )),
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(int32_width_range(
                 base.clone(),
-                OldMachineTerm::constant(start),
-                OldMachineTerm::constant(16),
+                int32_literal(start),
+                int32_literal(16),
                 1,
             )),
         ];
@@ -5527,13 +5503,13 @@ fn mixed_width_symbolic_ranges_do_not_join_across_gaps_or_overlaps() {
 fn owned_pieces_over_displaced_bases_that_may_not_abut_stay_apart() {
     let x = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_200)), 4),
+        scale_int32(int32_var(Variable(88_200)), 4),
     );
-    let i = OldMachineTerm::var(Variable(88_201));
-    let own = |base: &Address, start: OldMachineTerm, end: OldMachineTerm| {
-        ResourceFact::own_memory(MemoryRange::new(base.clone(), start, end))
+    let i = int32_var(Variable(88_201));
+    let own = |base: &Address, start: KernelTerm, end: KernelTerm| {
+        ResourceFact::own_memory(int32_range(base.clone(), start, end))
     };
-    let constant = OldMachineTerm::constant;
+    let constant = int32_literal;
     let assumptions = PureFactContext::new();
     for pieces in [
         // A gap: `x[1..2]` is held by no one.
@@ -5548,12 +5524,8 @@ fn owned_pieces_over_displaced_bases_that_may_not_abut_stay_apart() {
         ],
         // `(x + i)[1..2]` is `x[i + 1..i + 2]` only while `i + 1` does not wrap.
         [
-            own(&x, constant(0), OldMachineTerm::add(i.clone(), constant(1))),
-            own(
-                &x.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&i)),
-                constant(1),
-                constant(2),
-            ),
+            own(&x, constant(0), int32_sum(i.clone(), constant(1))),
+            own(&x.offset_by_int32_root(i.clone()), constant(1), constant(2)),
         ],
     ] {
         let normalized = ResourceContext::new()
@@ -5678,20 +5650,17 @@ mod constant_range_containment {
 
     #[test]
     fn a_base_delta_the_facts_pin_is_still_taken() {
-        let index = OldMachineTerm::var(Variable(93_960));
+        let index = int32_var(Variable(93_960));
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let child = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(index.clone(), 4),
-        );
+        let child = Address::new(AddressBase::ExternalArgument, scale_int32(index.clone(), 4));
         let owned = range(base, 0, 4);
         let required = crate::kernel::test_terms::int32_literal_range(child, 0, 1);
         let pinned = |value: i32| {
             PureFactContext::new().assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&index, &OldMachineTerm::constant(value as u32)],
+                    [view(&index), view(&int32_literal(value as u32))],
                 ),
                 true,
             )
@@ -5726,7 +5695,7 @@ mod owned_quantity_sign {
                 name: "tok".to_string(),
                 arguments: Vec::new().into(),
             },
-            OldMachineTerm::constant(quantity as u32),
+            stored(int32_literal(quantity as u32)),
         )
     }
 
@@ -5783,27 +5752,27 @@ mod owned_quantity_sign {
 mod population_quantity_totals {
     use super::*;
 
-    fn token(quantity: OldMachineTerm) -> ResourceFact {
+    fn token(quantity: KernelTerm) -> ResourceFact {
         ResourceFact::own_quantity(
             Resource::Token {
                 name: "tok".to_string(),
                 arguments: Vec::new().into(),
             },
-            quantity,
+            stored(quantity),
         )
     }
 
-    fn constant(quantity: i32) -> OldMachineTerm {
-        OldMachineTerm::constant(quantity as u32)
+    fn constant(quantity: i32) -> KernelTerm {
+        int32_literal(quantity as u32)
     }
 
     /// The quantity the merge of these two facts carries, or `None` where the
     /// two were left where they are.
     fn merged_quantity(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        left: KernelTerm,
+        right: KernelTerm,
         assumptions: &PureFactContext,
-    ) -> Option<OldMachineTerm> {
+    ) -> Option<KernelTerm> {
         let merged = ResourceContext::new()
             .unchecked_with_fact(token(left))
             .unchecked_with_fact(token(right))
@@ -5812,7 +5781,7 @@ mod population_quantity_totals {
         match facts.as_slice() {
             [fact] => Some(
                 fact.owned_quantity_stored()
-                    .map(|quantity| quantity.old_form().clone())
+                    .and_then(StoredMachineTerm::producer_root)
                     .expect("owned quantity"),
             ),
             _ => None,
@@ -5864,20 +5833,20 @@ mod population_quantity_totals {
     /// variables and an increment by one.
     #[test]
     fn symbolic_totals_require_checked_addition_bounds() {
-        let quantity = OldMachineTerm::var(Variable(7));
-        let other = OldMachineTerm::var(Variable(8));
-        for right in [quantity.clone(), other, OldMachineTerm::constant(1)] {
+        let quantity = int32_var(Variable(7));
+        let other = int32_var(Variable(8));
+        for right in [quantity.clone(), other, int32_literal(1)] {
             assert_eq!(
                 merged_quantity(quantity.clone(), right.clone(), &PureFactContext::new()),
                 None
             );
             let assumptions = PureFactContext::new().assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(quantity.clone(), right.clone()),
+                conditions::signed_add_overflows(quantity.clone(), right.clone()),
                 false,
             );
             assert_eq!(
                 merged_quantity(quantity.clone(), right.clone(), &assumptions),
-                Some(OldMachineTerm::add(quantity.clone(), right))
+                Some(int32_sum(quantity.clone(), right))
             );
         }
     }
@@ -5888,9 +5857,13 @@ mod population_quantity_totals {
     #[test]
     fn recombining_a_framed_remainder_restores_its_term() {
         let assumptions = PureFactContext::new();
-        let available = OldMachineTerm::var(Variable(11));
-        let used = OldMachineTerm::var(Variable(12));
-        let remainder = binary_node!(Int32, Subtract, available.clone(), used.clone());
+        let available = int32_var(Variable(11));
+        let used = int32_var(Variable(12));
+        let remainder = int32_binary(
+            crate::kernel::MachineBinaryOp::Subtract,
+            available.clone(),
+            used.clone(),
+        );
         assert_eq!(
             merged_quantity(used.clone(), remainder.clone(), &assumptions),
             Some(available.clone())
@@ -5950,18 +5923,18 @@ mod concrete_partition_sweep {
     #[test]
     fn neighbour_order_uses_exact_bytes_for_native_and_mixed_width_ranges() {
         let native = |start, end, width| {
-            ResourceFact::own_memory(MemoryRange::new_wide(
+            ResourceFact::own_memory(wide_range(
                 external(),
-                OldMachineTerm::uint64_constant(start),
-                OldMachineTerm::uint64_constant(end),
+                uint64_literal(start),
+                uint64_literal(end),
                 width,
             ))
         };
         let bytes = |start: u32, end: u32| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(int32_width_range(
                 external(),
-                start.into(),
-                end.into(),
+                int32_literal(start),
+                int32_literal(end),
                 1,
             ))
         };
@@ -6056,12 +6029,12 @@ mod residue_bounds {
         )
     }
 
-    fn range(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> MemoryRange {
-        MemoryRange::new(base, start, end)
+    fn range(base: Address, start: KernelTerm, end: KernelTerm) -> MemoryRange {
+        int32_range(base, start, end)
     }
 
-    fn constant(value: i32) -> OldMachineTerm {
-        OldMachineTerm::constant(value as u32)
+    fn constant(value: i32) -> KernelTerm {
+        int32_literal(value as u32)
     }
 
     fn split(
@@ -6130,14 +6103,11 @@ mod residue_bounds {
 
     #[test]
     fn a_symbolic_join_asks_whether_it_carries() {
-        let index = OldMachineTerm::var(Variable(93_970));
-        let count = OldMachineTerm::var(Variable(93_971));
+        let index = int32_var(Variable(93_970));
+        let count = int32_var(Variable(93_971));
         let available = range(external(0), constant(0), count);
-        let required = MemoryRange::new(
-            Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(index.clone(), 4),
-            ),
+        let required = int32_range(
+            Address::new(AddressBase::ExternalArgument, scale_int32(index.clone(), 4)),
             constant(1),
             constant(2),
         );
@@ -6145,11 +6115,11 @@ mod residue_bounds {
         assert_eq!(split(&available, &required, &PureFactContext::new()), None);
         let no_carry = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(index.clone(), constant(1)),
+                conditions::signed_add_overflows(index.clone(), constant(1)),
                 false,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(index.clone(), constant(2)),
+                conditions::signed_add_overflows(index.clone(), constant(2)),
                 false,
             );
         assert!(split(&available, &required, &no_carry).is_some());
@@ -6158,11 +6128,7 @@ mod residue_bounds {
         assert!(
             split(
                 &available,
-                &range(
-                    external(0),
-                    index.clone(),
-                    OldMachineTerm::add(index, constant(1))
-                ),
+                &range(external(0), index.clone(), int32_sum(index, constant(1))),
                 &PureFactContext::new()
             )
             .is_some()
@@ -6230,9 +6196,9 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
             .unwrap()
     };
     for quantity in [
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
-        OldMachineTerm::var(Variable::allocate_fresh().unwrap()),
+        int32_literal(1),
+        int32_literal(2),
+        int32_var(Variable::allocate_fresh().unwrap()),
     ] {
         assert!(
             empty
@@ -6244,7 +6210,7 @@ fn named_population_members_keep_identity_and_fields_independent_of_count() {
                     &block,
                     &description,
                     true,
-                    &quantity,
+                    &old_word(&quantity),
                     &assumptions
                 )
                 .is_err(),
@@ -6421,17 +6387,14 @@ fn predicate_population_state_reads_saved_count_without_transfer_rights() {
 fn wide_shifted_suffix_coverage_checks_span_and_identity() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_100));
-    let whole = OldMachineTerm::var(Variable(983_101));
-    let taken = OldMachineTerm::var(Variable(983_102));
-    let available = MemoryRange::new_wide(
-        base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        whole.clone(),
-        4,
-    );
-    let required = MemoryRange::new_wide(
+    let whole = int32_var(Variable(983_101));
+    let taken = int32_var(Variable(983_102));
+    let available = wide_range(base.clone(), uint64_literal(0), whole.clone(), 4);
+    let required = wide_range(
         base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+            view(&machine_arithmetic(
+                MachineIntegerType::UInt64,
+                crate::kernel::MachineBinaryOp::Subtract,
                 whole.clone(),
                 taken.clone(),
             )),
@@ -6439,102 +6402,87 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
             true,
             true,
         ),
-        OldMachineTerm::uint64_constant(0),
+        uint64_literal(0),
         taken.clone(),
         4,
     );
     let bounded = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(
-            whole.clone(),
-            OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
-        ),
+        conditions::uint64_less_equal(whole.clone(), uint64_literal(i64::MAX as u64 / 4)),
         true,
     );
     let facts = bounded.clone().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(taken.clone(), whole.clone()),
+        conditions::uint64_less_equal(taken.clone(), whole.clone()),
         true,
     );
     let covers = |a, b, f| crate::kernel::primitives::wide_memory_range_covers(a, b, f);
     assert!(covers(&available, &required, &facts));
     assert!(!covers(&available, &required, &bounded));
     let only_count = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(taken.clone(), whole.clone()),
+        conditions::uint64_less_equal(taken.clone(), whole.clone()),
         true,
     );
     assert!(!covers(&available, &required, &only_count));
-    let offset_suffix = MemoryRange::new_wide(
-        base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&taken),
-            4,
-            true,
-            true,
+    let offset_suffix = wide_range(
+        base.offset_by_typed_elements(view(&taken.clone()), 4, true, true),
+        uint64_literal(0),
+        machine_arithmetic(
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Subtract,
+            whole.clone(),
+            taken.clone(),
         ),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_subtract(whole.clone(), taken.clone()),
         4,
     );
     assert!(covers(&available, &offset_suffix, &facts));
     assert!(!covers(&available, &offset_suffix, &bounded));
     assert!(!covers(&available, &offset_suffix, &only_count));
     let low_words = bounded.clone().assume_condition_field(
-        StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::uint32_from_64(taken.clone()),
-            OldMachineTerm::uint32_from_64(whole),
+        conditions::signed_less_equal(
+            convert(
+                MachineIntegerType::UInt64,
+                MachineIntegerType::UInt32,
+                taken.clone(),
+            ),
+            convert(
+                MachineIntegerType::UInt64,
+                MachineIntegerType::UInt32,
+                whole,
+            ),
         ),
         true,
     );
     assert!(!covers(&available, &required, &low_words));
-    let unrelated = MemoryRange::new_wide(
+    let unrelated = wide_range(
         Address::symbolic(Variable(983_103)),
-        OldMachineTerm::uint64_constant(0),
+        uint64_literal(0),
         taken.clone(),
         4,
     );
     assert!(!covers(&available, &unrelated, &facts));
-    let wrong_count = MemoryRange::new_wide(
+    let wrong_count = wide_range(
         required.base().clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::var(Variable(983_104)),
+        uint64_literal(0),
+        int32_var(Variable(983_104)),
         4,
     );
     assert!(!covers(&available, &wrong_count, &facts));
-    let wrapped = MemoryRange::new_wide(
-        base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX)),
-            4,
-            true,
-            true,
-        ),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(2),
+    let wrapped = wide_range(
+        base.offset_by_typed_elements(view(&uint64_literal(u64::MAX)), 4, true, true),
+        uint64_literal(0),
+        uint64_literal(2),
         4,
     );
     assert!(!covers(&available, &wrapped, &facts));
-    let concrete = MemoryRange::new_wide(
-        base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(3),
-        4,
-    );
-    let part = MemoryRange::new_wide(
-        base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
-            4,
-            true,
-            true,
-        ),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(2),
+    let concrete = wide_range(base.clone(), uint64_literal(0), uint64_literal(3), 4);
+    let part = wide_range(
+        base.offset_by_typed_elements(view(&uint64_literal(1)), 4, true, true),
+        uint64_literal(0),
+        uint64_literal(2),
         4,
     );
     let empty_facts = PureFactContext::new();
     assert!(covers(&concrete, &part, &empty_facts));
-    let past = MemoryRange::new_wide(
-        part.base().clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(3),
-        4,
-    );
+    let past = wide_range(part.base().clone(), uint64_literal(0), uint64_literal(3), 4);
     assert!(!covers(&concrete, &past, &empty_facts));
 }
 
@@ -6543,33 +6491,35 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(983_200));
     let before = SymbolicMemory::new().store(pointer.clone(), ProgramValue::uint64_literal(3));
-    let old = OldMachineTerm::read_named(
+    let old = machine_read(
+        MachineIntegerType::UInt64,
         ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(pointer.clone()),
+        pointer.clone(),
         LoadKind::Bits64,
     );
-    let observer = OldMachineTerm::var(Variable(983_201));
+    let observer = uint64_var(Variable(983_201));
     let facts = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_equal(observer.clone(), old.clone()),
+        conditions::uint64_equal(observer.clone(), old.clone()),
         true,
     );
-    assert!(facts.uint64_values_equal_for_range_resolution(&observer, &old));
+    assert!(facts.uint64_values_equal_for_range_resolution_views(view(&observer), view(&old)));
     let after = before.store(
         pointer.clone(),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal((1u64 << 32) + 3)),
     );
-    let changed = OldMachineTerm::read_named(
+    let changed = machine_read(
+        MachineIntegerType::UInt64,
         ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-        Box::new(pointer),
+        pointer,
         LoadKind::Bits64,
     );
-    assert!(!facts.uint64_values_equal_for_range_resolution(&observer, &changed));
-    let other = OldMachineTerm::var(Variable(983_202));
+    assert!(!facts.uint64_values_equal_for_range_resolution_views(view(&observer), view(&changed)));
+    let other = uint64_var(Variable(983_202));
     let narrow = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(observer.clone(), other.clone()),
+        conditions::int32_equal(int32_var(Variable(983_201)), int32_var(Variable(983_202))),
         true,
     );
-    assert!(!narrow.uint64_values_equal_for_range_resolution(&observer, &other));
+    assert!(!narrow.uint64_values_equal_for_range_resolution_views(view(&observer), view(&other)));
 }
 
 /// Two readers that took a range's bounds as signed 32-bit indices met a
@@ -6579,17 +6529,11 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
 #[test]
 fn wide_ranges_are_compared_and_refused_without_a_32_bit_reading() {
     let base = Address::symbolic(Variable(97_400));
-    let end = OldMachineTerm::var(Variable(97_401));
-    let other_end = OldMachineTerm::var(Variable(97_402));
-    let wide = |end: &OldMachineTerm, width| {
-        MemoryRange::new_wide(
-            base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            end.clone(),
-            width,
-        )
-    };
-    let narrow = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 4u32.into(), 1);
+    let end = int32_var(Variable(97_401));
+    let other_end = int32_var(Variable(97_402));
+    let wide =
+        |end: &KernelTerm, width| wide_range(base.clone(), uint64_literal(0), end.clone(), width);
+    let narrow = int32_width_range(base.clone(), int32_literal(0u32), int32_literal(4u32), 1);
     let equal = |left: &MemoryRange, right: &MemoryRange| {
         crate::kernel::assumptions::resources_equal_ignoring_memories(
             &Resource::Memory(left.clone()),
@@ -6614,11 +6558,16 @@ fn wide_ranges_are_compared_and_refused_without_a_32_bit_reading() {
 fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_410));
-    let count = OldMachineTerm::var(Variable(983_411));
-    let index = OldMachineTerm::var(Variable(983_412));
+    let count = int32_var(Variable(983_411));
+    let index = int32_var(Variable(983_412));
     // `m * 8u64` bytes of eight-byte structs, as a 64-bit heap block holds them.
-    let bytes = OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(8));
-    let range = MemoryRange::new_wide(base.clone(), OldMachineTerm::uint64_constant(0), bytes, 1);
+    let bytes = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        count.clone(),
+        uint64_literal(8),
+    );
+    let range = wide_range(base.clone(), uint64_literal(0), bytes, 1);
     let at = |offset: AddressOffset| base.with_offset(offset);
     let field = |scaled: AddressOffset, bytes: i64| {
         at(AddressOffset::raw_add(
@@ -6626,21 +6575,26 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
             AddressOffset::constant(bytes),
         ))
     };
-    let unsigned = AddressOffset::scaled_int64_node(index.clone(), 8, true);
+    let unsigned = AddressOffset::scaled_int64_node(old_word(&index.clone()), 8, true);
     // The front end's `(int64)i * 8` byte displacement of `&p[i]`.
     let signed = AddressOffset::scaled_int64_node(
-        OldMachineTerm::int64_multiply(index.clone(), OldMachineTerm::int64_constant(8)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::Int64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            index.clone(),
+            int64_literal(8),
+        )),
         1,
         false,
     );
     let assume = |facts: PureFactContext, condition| facts.assume_condition_field(condition, true);
     let bounded = assume(
         PureFactContext::new(),
-        StoredConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(100)),
+        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
     );
     let below = assume(
         bounded.clone(),
-        StoredConditionTerm::uint64_less_than(index.clone(), count.clone()),
+        conditions::uint64_less_than(index.clone(), count.clone()),
     );
     for scaled in [&unsigned, &signed] {
         assert!(below.pointer_access_in_wide_range(&field(scaled.clone(), 4), 4, &range));
@@ -6651,14 +6605,14 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     // `i <= m` admits `&p[m]`, whose fields lie past the block.
     let at_most = assume(
         bounded.clone(),
-        StoredConditionTerm::uint64_less_equal(index.clone(), count.clone()),
+        conditions::uint64_less_equal(index.clone(), count.clone()),
     );
     assert!(!at_most.pointer_access_in_wide_range(&field(unsigned.clone(), 4), 4, &range));
     // Without `m <= PTRDIFF_MAX / 8` the product may wrap: `i < m` places
     // nothing in `m * 8u64` bytes.
     let unbounded = assume(
         PureFactContext::new(),
-        StoredConditionTerm::uint64_less_than(index.clone(), count.clone()),
+        conditions::uint64_less_than(index.clone(), count.clone()),
     );
     assert!(!unbounded.pointer_access_in_wide_range(&field(unsigned.clone(), 4), 4, &range));
     // A constant field of the first element needs one element.
@@ -6666,7 +6620,7 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     assert!(!bounded.pointer_access_in_wide_range(&first, 4, &range));
     let nonempty = assume(
         bounded,
-        StoredConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(1), count.clone()),
+        conditions::uint64_less_equal(uint64_literal(1), count.clone()),
     );
     assert!(nonempty.pointer_access_in_wide_range(&first, 4, &range));
 }
@@ -6678,13 +6632,18 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
 fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_420));
-    let count = OldMachineTerm::var(Variable(983_421));
-    let zero = OldMachineTerm::uint64_constant(0);
-    let bytes = OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(8));
-    let block = MemoryRange::new_wide(base.clone(), zero.clone(), bytes, 1);
-    let structs = MemoryRange::new_wide(base.clone(), zero.clone(), count.clone(), 8);
+    let count = int32_var(Variable(983_421));
+    let zero = uint64_literal(0);
+    let bytes = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        count.clone(),
+        uint64_literal(8),
+    );
+    let block = wide_range(base.clone(), zero.clone(), bytes, 1);
+    let structs = wide_range(base.clone(), zero.clone(), count.clone(), 8);
     let bounded = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(100)),
+        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
         true,
     );
     let unbounded = PureFactContext::new();
@@ -6709,15 +6668,10 @@ fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
     // width: the requirement's bytes `0..8` are not decided inside
     // `n * 8u64`, so the owner is re-spelled as structs instead.
     let nonempty = bounded.clone().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(1), count.clone()),
+        conditions::uint64_less_equal(uint64_literal(1), count.clone()),
         true,
     );
-    let first = MemoryRange::new_wide(
-        base.clone(),
-        zero.clone(),
-        OldMachineTerm::uint64_constant(1),
-        8,
-    );
+    let first = wide_range(base.clone(), zero.clone(), uint64_literal(1), 8);
     assert!(crate::kernel::memory_range_covers(
         &block, &first, &nonempty
     ));
@@ -6726,7 +6680,7 @@ fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
     assert_eq!(residues.len(), 1);
     assert_eq!(residues[0].element_width(), 8);
     // A struct width that does not divide the other has no re-spelling.
-    let pairs = MemoryRange::new_wide(base, zero, count, 12);
+    let pairs = wide_range(base, zero, count, 12);
     assert!(!crate::kernel::memory_range_covers(
         &block, &pairs, &bounded
     ));
@@ -6739,13 +6693,18 @@ fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
 fn a_wide_respelling_refusal_names_the_undecided_product() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_440));
-    let count = OldMachineTerm::var(Variable(983_441));
-    let zero = OldMachineTerm::uint64_constant(0);
-    let bytes = OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(8));
-    let held = MemoryRange::new_wide(base.clone(), zero.clone(), bytes, 1);
-    let required = MemoryRange::new_wide(base, zero, count.clone(), 8);
+    let count = uint64_var(Variable(983_441));
+    let zero = uint64_literal(0);
+    let bytes = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        count.clone(),
+        uint64_literal(8),
+    );
+    let held = wide_range(base.clone(), zero.clone(), bytes, 1);
+    let required = wide_range(base, zero, count.clone(), 8);
     let bounded = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(100)),
+        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
         true,
     );
     let refusal = |facts: &PureFactContext| {
@@ -6756,7 +6715,7 @@ fn a_wide_respelling_refusal_names_the_undecided_product() {
     };
     let no_wrap = refusal(&PureFactContext::new()).expect("the product is not decided");
     assert_eq!(no_wrap.range, ResourceFact::own_memory(required.clone()));
-    assert_eq!(no_wrap.count.old_form(), &count);
+    assert_eq!(no_wrap.count.producer_root(), Some(count.clone()));
     assert_eq!(no_wrap.factor, 8);
     assert!(refusal(&bounded).is_none());
 }
@@ -6776,7 +6735,7 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     );
     let range = MemoryRange::from_bound_operands(
         Address::symbolic(Variable(983_442)),
-        StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(0)),
+        stored_at(format, uint64_literal(0)),
         StoredMachineTerm::from_root(count.clone()).unwrap(),
         8,
         RangeIndexKind::UInt64,
@@ -6808,17 +6767,17 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
 fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_430));
-    let count = OldMachineTerm::var(Variable(983_431));
-    let index = OldMachineTerm::var(Variable(983_432));
-    let range = MemoryRange::new_wide(
-        base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        count.clone(),
-        8,
-    );
+    let count = int32_var(Variable(983_431));
+    let index = int32_var(Variable(983_432));
+    let range = wide_range(base.clone(), uint64_literal(0), count.clone(), 8);
     let at = |offset: AddressOffset| base.with_offset(offset);
     let signed = AddressOffset::scaled_int64_node(
-        OldMachineTerm::int64_multiply(index.clone(), OldMachineTerm::int64_constant(8)),
+        old_word(&machine_arithmetic(
+            MachineIntegerType::Int64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            index.clone(),
+            int64_literal(8),
+        )),
         1,
         false,
     );
@@ -6831,11 +6790,11 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     let assume = |facts: PureFactContext, condition| facts.assume_condition_field(condition, true);
     let bounded = assume(
         PureFactContext::new(),
-        StoredConditionTerm::uint64_less_equal(count.clone(), OldMachineTerm::uint64_constant(100)),
+        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
     );
     let below = assume(
         bounded.clone(),
-        StoredConditionTerm::uint64_less_than(index.clone(), count.clone()),
+        conditions::uint64_less_than(index.clone(), count.clone()),
     );
     assert!(below.pointer_access_in_wide_range(&field(4), 4, &range));
     assert!(below.position_in_wide_struct_array(&field(4), &range));
@@ -6843,7 +6802,7 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     // `i <= m` forms `&p[m]` but no field of it.
     let at_most = assume(
         bounded,
-        StoredConditionTerm::uint64_less_equal(index.clone(), count.clone()),
+        conditions::uint64_less_equal(index.clone(), count.clone()),
     );
     assert!(at_most.position_in_wide_struct_array(&field(0), &range));
     assert!(!at_most.position_in_wide_struct_array(&field(4), &range));
@@ -6851,7 +6810,7 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     // Without `m <= PTRDIFF_MAX / 8` nothing is placed.
     let unbounded = assume(
         PureFactContext::new(),
-        StoredConditionTerm::uint64_less_than(index, count),
+        conditions::uint64_less_than(index, count),
     );
     assert!(!unbounded.pointer_access_in_wide_range(&field(4), 4, &range));
     assert!(!unbounded.position_in_wide_struct_array(&field(4), &range));
@@ -6864,20 +6823,15 @@ fn wide_byte_range_covers_a_word_through_a_checked_alias() {
     let _session = crate::kernel::VerificationSession::enter();
     let bytes = Address::symbolic(Variable(983_410));
     let word = SymbolicMemory::local_pointer("word");
-    let length = OldMachineTerm::var(Variable(983_411));
-    let range = MemoryRange::new_wide(
-        bytes.clone(),
-        OldMachineTerm::uint64_constant(0),
-        length.clone(),
-        1,
-    );
+    let length = int32_var(Variable(983_411));
+    let range = wide_range(bytes.clone(), uint64_literal(0), length.clone(), 1);
     let alias = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&bytes, &word.clone()),
         true,
     );
     assert!(!alias.pointer_access_in_wide_range(&word, 4, &range));
     let four = alias.assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(4), length),
+        conditions::uint64_less_equal(uint64_literal(4), length),
         true,
     );
     assert!(four.pointer_access_in_wide_range(&word, 4, &range));
@@ -6888,25 +6842,31 @@ fn wide_byte_range_covers_a_word_through_a_checked_alias() {
 fn native_range_coverage_checks_complete_signed_observations() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_400));
-    let index = OldMachineTerm::var(Variable(983_401));
-    let next = OldMachineTerm::uint64_add(index.clone(), OldMachineTerm::uint64_constant(1));
-    let available = MemoryRange::new_wide(base.clone(), index.clone(), next.clone(), 4);
-    let narrow = OldMachineTerm::uint32_from_64(index.clone());
-    let required = MemoryRange::new(
+    let index = int32_var(Variable(983_401));
+    let next = machine_arithmetic(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Add,
+        index.clone(),
+        uint64_literal(1),
+    );
+    let available = wide_range(base.clone(), index.clone(), next.clone(), 4);
+    let narrow = convert(
+        MachineIntegerType::UInt64,
+        MachineIntegerType::UInt32,
+        index.clone(),
+    );
+    let required = int32_range(
         base.clone(),
         narrow.clone(),
-        OldMachineTerm::add(narrow.clone(), OldMachineTerm::constant(1)),
+        int32_sum(narrow.clone(), int32_literal(1)),
     );
     let bounded = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_less_than(index.clone(), OldMachineTerm::uint64_constant(3)),
+        conditions::uint64_less_than(index.clone(), uint64_literal(3)),
         true,
     );
     let covers = crate::kernel::primitives::wide_memory_range_covers;
     let access_facts = bounded.clone().assume_condition_field(
-        StoredConditionTerm::uint64_less_equal(
-            next.clone(),
-            OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
-        ),
+        conditions::uint64_less_equal(next.clone(), uint64_literal(i64::MAX as u64 / 4)),
         true,
     );
     assert_eq!(
@@ -6918,45 +6878,37 @@ fn native_range_coverage_checks_complete_signed_observations() {
         (index.clone(), false),
         (index.clone(), true),
     ] {
-        let selected = base.offset_by_typed_elements(
-            crate::kernel::MachineOperandView::Old(&observation),
-            4,
-            wide,
-            wide,
-        );
+        let selected = base.offset_by_typed_elements(view(&observation), 4, wide, wide);
         assert!(access_facts.pointer_access_in_wide_range(&selected, 4, &available));
         assert!(!PureFactContext::new().pointer_access_in_wide_range(&selected, 4, &available));
     }
     assert!(covers(&available, &required, &bounded));
     assert!(!covers(&available, &required, &PureFactContext::new()));
     let low_only = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(narrow.clone(), OldMachineTerm::constant(3)),
+        conditions::signed_less_than(narrow.clone(), int32_literal(3)),
         true,
     );
     assert!(!covers(&available, &required, &low_only));
     let signed_edge = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_equal(
-            index.clone(),
-            OldMachineTerm::uint64_constant(i32::MAX as u64),
-        ),
+        conditions::uint64_equal(index.clone(), uint64_literal(i32::MAX as u64)),
         true,
     );
     assert!(!covers(&available, &required, &signed_edge));
     let native_wrap = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(u64::MAX)),
+        conditions::uint64_equal(index.clone(), uint64_literal(u64::MAX)),
         true,
     );
     assert!(!covers(&available, &required, &native_wrap));
-    let too_long = MemoryRange::new(
+    let too_long = int32_range(
         base.clone(),
         narrow.clone(),
-        OldMachineTerm::add(narrow.clone(), OldMachineTerm::constant(2)),
+        int32_sum(narrow.clone(), int32_literal(2)),
     );
     assert!(!covers(&available, &too_long, &bounded));
-    let wrong_base = MemoryRange::new(
+    let wrong_base = int32_range(
         Address::symbolic(Variable(983_402)),
         narrow.clone(),
-        OldMachineTerm::add(narrow, OldMachineTerm::constant(1)),
+        int32_sum(narrow, int32_literal(1)),
     );
     assert!(!covers(&available, &wrong_base, &bounded));
 }
@@ -6965,24 +6917,15 @@ fn native_range_coverage_checks_complete_signed_observations() {
 fn native_owned_fragments_supply_indexed_writes() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::symbolic(Variable(983_410));
-    let range = |start, end| {
-        MemoryRange::new_wide(
-            base.clone(),
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
-            4,
-        )
-    };
+    let range =
+        |start, end| wide_range(base.clone(), uint64_literal(start), uint64_literal(end), 4);
     let mut resources = ResourceContext::new();
     for (start, end) in [(0, 1), (2, 3), (1, 2)] {
         resources = resources.unchecked_with_fact(ResourceFact::own_memory(range(start, end)));
     }
     let facts = PureFactContext::new();
     for index in 0..3 {
-        let pointer = base.offset_by_elements(
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
-            4,
-        );
+        let pointer = base.offset_by_root_elements(int32_literal(index), 4);
         assert_eq!(
             resources.memory_write_range(&pointer, 4, &facts).cloned(),
             Some(range(index as u64, index as u64 + 1))
@@ -6998,10 +6941,7 @@ fn native_owned_fragments_supply_indexed_writes() {
             .expect("all three owned fragments cover the complete request");
         assert!(remaining.facts().is_empty());
     }
-    let outside = base.offset_by_elements(
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(3)),
-        4,
-    );
+    let outside = base.offset_by_root_elements(int32_literal(3), 4);
     assert!(resources.memory_write_range(&outside, 4, &facts).is_none());
     let viewed = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::View(Resource::Memory(range(0, 3))));
@@ -7151,10 +7091,10 @@ fn constant_owner_neighbors_ignore_empty_ranges_and_preserve_branches() {
         let assumptions = PureFactContext::new();
         let base = Address::symbolic(Variable(995_200));
         let range = |start: u64, end: u64| match origin {
-            Some(origin) => MemoryRange::new_wide(
+            Some(origin) => wide_range(
                 base.clone(),
-                OldMachineTerm::uint64_constant(origin + start),
-                OldMachineTerm::uint64_constant(origin + end),
+                uint64_literal(origin + start),
+                uint64_literal(origin + end),
                 4,
             ),
             None => crate::kernel::test_terms::int32_literal_range(
@@ -7225,10 +7165,10 @@ fn native_owner_neighbors_compare_exact_mixed_width_bytes() {
     let assumptions = PureFactContext::new();
     let base = Address::symbolic(Variable(995_201));
     let owned = |start, end, width| {
-        ResourceFact::own_memory(MemoryRange::new_wide(
+        ResourceFact::own_memory(wide_range(
             base.clone(),
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
+            uint64_literal(start),
+            uint64_literal(end),
             width,
         ))
     };
@@ -7286,14 +7226,14 @@ fn translated_owner_coordinates_preserve_overlap_and_branch_isolation() {
                 AddressOffset::add(prefix.clone(), AddressOffset::constant(delta)),
             );
             ResourceFact::own_memory(if native {
-                MemoryRange::new_wide(
+                wide_range(
                     base,
-                    OldMachineTerm::uint64_constant(start.into()),
-                    OldMachineTerm::uint64_constant(end.into()),
+                    uint64_literal(start.into()),
+                    uint64_literal(end.into()),
                     width,
                 )
             } else {
-                MemoryRange::new_with_element_width(base, start.into(), end.into(), width)
+                int32_width_range(base, int32_literal(start), int32_literal(end), width)
             })
         };
         let first = owned(0, 0, 1, 4);
@@ -7360,7 +7300,7 @@ fn translated_owner_coordinates_keep_native_span_and_symbolic_origin() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
     let owned = |variable, delta, start, end| {
-        ResourceFact::own_memory(MemoryRange::new_wide(
+        ResourceFact::own_memory(wide_range(
             Address::new(
                 AddressBase::Symbolic(Variable(995_402)),
                 AddressOffset::add(
@@ -7368,8 +7308,8 @@ fn translated_owner_coordinates_keep_native_span_and_symbolic_origin() {
                     AddressOffset::variable(Variable(variable)),
                 ),
             ),
-            OldMachineTerm::uint64_constant(start),
-            OldMachineTerm::uint64_constant(end),
+            uint64_literal(start),
+            uint64_literal(end),
             4,
         ))
     };
@@ -7421,7 +7361,7 @@ fn owned_root_neighbors_keep_alias_and_duplicate_refusals() {
     let pointer = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
+            scale_int32(int32_var(Variable(id)), 1),
         )
     };
     let p = pointer(995_600);
@@ -7479,31 +7419,32 @@ fn owned_root_neighbors_keep_alias_and_duplicate_refusals() {
 #[test]
 fn owned_root_neighbors_require_complete_coordinate_coverage() {
     let _session = crate::kernel::VerificationSession::enter();
-    let index = OldMachineTerm::var(Variable(995_620));
+    let index = int32_var(Variable(995_620));
     let assumptions =
-        PureFactContext::new().assume_proposition(equality(index.clone(), 5u32.into()));
+        PureFactContext::new().assume_proposition(equality(index.clone(), int32_literal(5u32)));
     let pointer = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            scale_int32(int32_var(Variable(id)), 4),
         )
     };
     let p = pointer(995_621);
     let q = pointer(995_622);
-    let range = |base, start, end| MemoryRange::new_with_element_width(base, start, end, 4);
+    let range = |base, start, end| int32_width_range(base, start, end, 4);
     let shifted = p.with_offset(AddressOffset::add(
         p.offset.clone(),
-        AddressOffset::scale_int32(index.clone(), 4),
+        scale_int32(index.clone(), 4),
     ));
     for held in [
         ResourceFact::own_memory(range(
             p.clone(),
             index.clone(),
-            OldMachineTerm::add(index.clone(), 1u32.into()),
+            int32_sum(index.clone(), int32_literal(1u32)),
         )),
-        ResourceFact::own_memory(range(shifted, 0u32.into(), 1u32.into())),
+        ResourceFact::own_memory(range(shifted, int32_literal(0u32), int32_literal(1u32))),
     ] {
-        let required = ResourceFact::own_memory(range(p.clone(), 5u32.into(), 6u32.into()));
+        let required =
+            ResourceFact::own_memory(range(p.clone(), int32_literal(5u32), int32_literal(6u32)));
         // Supply the two overlap inequalities explicitly: this regression
         // tests candidate retention, independently of arithmetic search.
         let available = held.memory_own_range().unwrap();
@@ -7515,22 +7456,28 @@ fn owned_root_neighbors_require_complete_coordinate_coverage() {
         let assumptions = assumptions
             .clone()
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    available.start().clone(),
-                    OldMachineTerm::add(delta.clone(), requested.end().clone()),
+                conditions::signed_less_than(
+                    int32_operand_root(available.start_operand()),
+                    int32_sum(
+                        delta.clone().into_int32_root(),
+                        int32_operand_root(requested.end_operand()),
+                    ),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::add(delta, requested.start().clone()),
-                    available.end().clone(),
+                conditions::signed_less_than(
+                    int32_sum(
+                        delta.into_int32_root(),
+                        int32_operand_root(requested.start_operand()),
+                    ),
+                    int32_operand_root(available.end_operand()),
                 ),
                 true,
             );
         let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts([
             held.clone(),
-            ResourceFact::own_memory(range(q.clone(), 0u32.into(), 1u32.into())),
+            ResourceFact::own_memory(range(q.clone(), int32_literal(0u32), int32_literal(1u32))),
         ]);
         assert!(context.is_valid(&assumptions));
         assert!(
@@ -7619,33 +7566,31 @@ fn exact_alias_owned_neighbors_retain_symbolic_ranges() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = Address::symbolic(Variable(995_660));
     let q = Address::symbolic(Variable(995_661));
-    let index = OldMachineTerm::var(Variable(995_662));
-    let end = OldMachineTerm::add(index.clone(), 1u32.into());
+    let index = int32_var(Variable(995_662));
+    let end = int32_sum(index.clone(), int32_literal(1u32));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index.clone(), 6u32.into()),
+            conditions::signed_less_than(index.clone(), int32_literal(6u32)),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(5u32.into(), end.clone()),
+            conditions::signed_less_than(int32_literal(5u32), end.clone()),
             true,
         );
-    let owned = |base, start, end| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(base, start, end, 4))
-    };
+    let owned = |base, start, end| ResourceFact::own_memory(int32_width_range(base, start, end, 4));
     let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts([
-        owned(q.clone(), 0u32.into(), 1u32.into()),
+        owned(q.clone(), int32_literal(0u32), int32_literal(1u32)),
         owned(q, index, end),
     ]);
     assert!(context.is_valid(&assumptions));
     assert!(
         context
             .try_compose_into_valid_context_delaying_normalization(
-                [owned(p, 5u32.into(), 6u32.into())],
+                [owned(p, int32_literal(5u32), int32_literal(6u32))],
                 &assumptions,
             )
             .is_err()
@@ -7658,7 +7603,7 @@ fn exact_alias_owned_neighbors_keep_nonzero_displacements() {
     let pointer = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            scale_int32(int32_var(Variable(id)), 4),
         )
     };
     let p = pointer(995_670);
@@ -7695,25 +7640,25 @@ fn owner_only_base_buckets_follow_persistent_consumption_and_reinsertion() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = Address::symbolic(Variable(995_710));
     let q = Address::symbolic(Variable(995_711));
-    let index = OldMachineTerm::var(Variable(995_712));
-    let end = OldMachineTerm::add(index.clone(), 1u32.into());
+    let index = int32_var(Variable(995_712));
+    let end = int32_sum(index.clone(), int32_literal(1u32));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(4u32.into(), end.clone()),
+            conditions::signed_less_than(int32_literal(4u32), end.clone()),
             true,
         )
         .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index.clone(), 5u32.into()),
+            conditions::signed_less_than(index.clone(), int32_literal(5u32)),
             true,
         );
     let held_range = crate::kernel::test_terms::int32_literal_range(q, 4, 5);
     let owner = ResourceFact::own_memory(held_range.clone());
     let view = ResourceFact::view_memory(held_range);
-    let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(p, index, end, 4));
+    let required = ResourceFact::own_memory(int32_width_range(p, index, end, 4));
     let parent = ResourceContext::new_with_equalities(&assumptions)
         .unchecked_with_facts([view.clone(), owner.clone()]);
     let refuses = |context: ResourceContext| {
@@ -7748,10 +7693,10 @@ fn skipping_unowned_alias_blocks_keeps_local_and_cross_block_refusals() {
     for native in [false, true] {
         let range = |base, start: u32| {
             if native {
-                MemoryRange::new_wide(
+                wide_range(
                     base,
-                    OldMachineTerm::uint64_constant(u64::from(start)),
-                    OldMachineTerm::uint64_constant(u64::from(start + 1)),
+                    uint64_literal(u64::from(start)),
+                    uint64_literal(u64::from(start + 1)),
                     4,
                 )
             } else {
@@ -7838,14 +7783,14 @@ fn direct_constant_overlap_keeps_byte_widths_translations_and_alias_refusals() {
     for native in [false, true] {
         let range = |base, start: u32, end: u32, width| {
             if native {
-                MemoryRange::new_wide(
+                wide_range(
                     base,
-                    OldMachineTerm::uint64_constant(u64::from(start)),
-                    OldMachineTerm::uint64_constant(u64::from(end)),
+                    uint64_literal(u64::from(start)),
+                    uint64_literal(u64::from(end)),
                     width,
                 )
             } else {
-                MemoryRange::new_with_element_width(base, start.into(), end.into(), width)
+                int32_width_range(base, int32_literal(start), int32_literal(end), width)
             }
         };
         let held = range(p.clone(), 0, 1, 4);
@@ -7883,14 +7828,7 @@ fn direct_constant_overlap_keeps_byte_widths_translations_and_alias_refusals() {
     // These byte coordinates exceed i64; they must not be narrowed before
     // comparing a partial overlap and an adjacent translated interval.
     let high = 1u64 << 63;
-    let wide = |base| {
-        MemoryRange::new_wide(
-            base,
-            OldMachineTerm::uint64_constant(high),
-            OldMachineTerm::uint64_constant(high + 1),
-            8,
-        )
-    };
+    let wide = |base| wide_range(base, uint64_literal(high), uint64_literal(high + 1), 8);
     let held = wide(p.clone());
     for (displacement, overlaps) in [(4, true), (8, false)] {
         let query = wide(p.offset_by_bytes(displacement));
