@@ -2967,7 +2967,10 @@ impl KernelTermImport {
         argument: &PureFunctionArgument,
     ) -> Option<KernelTerm> {
         let root = match argument {
-            PureFunctionArgument::Algebraic(value) => self.algebraic(value),
+            PureFunctionArgument::Algebraic(value) => match value.root() {
+                Some(root) => root.clone(),
+                None => self.algebraic(value),
+            },
             PureFunctionArgument::Integer(value) => self.integer(value),
             PureFunctionArgument::SharedMachine(value) => value
                 .shared_operand()
