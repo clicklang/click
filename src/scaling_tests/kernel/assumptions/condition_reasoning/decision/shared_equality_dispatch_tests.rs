@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition, uint64_literal};
 
 fn growing_prefixes(unresolved: bool, cancel: bool) {
     let mut samples = Vec::new();
@@ -11,8 +12,7 @@ fn growing_prefixes(unresolved: bool, cancel: bool) {
         } else {
             base.clone()
         };
-        let zero =
-            crate::kernel::KernelTermImport::default().machine(ty, &OldMachineTerm::constant(0));
+        let zero = int32_literal(0).with_machine_observation_type(ty);
         let observe =
             |root| IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
         let mut root = base.clone();
@@ -27,9 +27,9 @@ fn growing_prefixes(unresolved: bool, cancel: bool) {
                     KernelTerm::machine_binary_shared(ty, Op::Add, [root, zero.clone()])
                 };
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(982010 + n as u64)),
-                        OldMachineTerm::constant(n as u32),
+                    root_condition::int32_equal(
+                        int32_var(Variable(982010 + n as u64)),
+                        int32_literal(n as u32),
                     ),
                     true,
                 );
@@ -81,17 +81,13 @@ fn wide_mask_queries_retain_growing_shared_operands() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let literal = |n| {
-            crate::kernel::KernelTermImport::default()
-                .machine_arithmetic(ty, &OldMachineTerm::uint64_constant(n))
-                .unwrap()
-        };
+        let literal = |n| uint64_literal(n).with_machine_observation_type(ty);
         let mut root =
             KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(983101));
         let one = literal(1);
         let mask = literal(8);
         let zero = literal(0);
-        let bound = OldMachineTerm::uint64_constant(8);
+        let bound = uint64_literal(8);
         let mut context = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -100,7 +96,7 @@ fn wide_mask_queries_retain_growing_shared_operands() {
                 let guard = condition_for_operand_views(
                     ty,
                     CompareRelation::LessThan,
-                    [V::Shared(&root), V::Old(&bound)],
+                    [V::Shared(&root), V::Shared(&bound)],
                 );
                 context = context.assume_condition_field(guard, true);
                 let masked = KernelTerm::machine_binary_shared(
