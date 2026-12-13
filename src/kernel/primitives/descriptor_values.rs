@@ -2378,153 +2378,6 @@ impl StoredAlgebraicTerm {
 /// A logical Boolean field retains its typed kernel root.
 #[derive(Clone)]
 pub struct StoredConditionTerm(KernelTerm);
-fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
-    matches!(
-        term,
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
-    )
-}
-
-fn is_machine_atom(term: &OldMachineTerm) -> bool {
-    is_literal_or_variable(term) || matches!(term, OldMachineTerm::SharedLeaf(_))
-}
-
-/// Import the written arithmetic tree bottom-up. The result carrier is selected
-/// by the parent, and may differ from the operator's own signedness.
-fn written_arithmetic_operand(
-    result: MachineIntegerType,
-    term: &OldMachineTerm,
-    import: &mut KernelTermImport,
-    mut retain_numeric_import: bool,
-) -> Option<KernelTerm> {
-    use MachineOperandView as V;
-    enum Frame<'a> {
-        Visit(MachineIntegerType, V<'a>),
-        Remember(u64, MachineIntegerType),
-        Binary(MachineIntegerType, MachineIntegerType, MachineBinaryOp),
-        Cast(
-            MachineIntegerType,
-            MachineCastSpelling,
-            MachineIntegerType,
-            MachineIntegerType,
-        ),
-    }
-    let view = V::from(term);
-    if is_machine_atom(term)
-        || view.binary().is_some_and(|(_, _, operands)| {
-            operands
-                .iter()
-                .all(|operand| operand.written_leaf().is_some())
-        })
-    {
-        return Some(import.machine(result, term));
-    }
-    let mut pending = vec![Frame::Visit(result, view)];
-    let mut operands: Vec<KernelTerm> = Vec::new();
-    let mut imported = std::collections::HashMap::<(u64, MachineIntegerType), KernelTerm>::new();
-    while let Some(frame) = pending.pop() {
-        match frame {
-            Frame::Remember(id, result) => {
-                imported.insert((id, result), operands.last()?.clone());
-            }
-            Frame::Visit(result, operand) => {
-                if let V::Shared(root) = operand {
-                    if let Some(done) = imported.get(&(root.id(), result)) {
-                        operands.push(done.clone());
-                        continue;
-                    }
-                    pending.push(Frame::Remember(root.id(), result));
-                }
-                if let Some((format, op, [left, right])) = operand.binary() {
-                    crate::instrumentation::record_deterministic_work(1);
-                    pending.push(Frame::Binary(result, format, op));
-                    pending.push(Frame::Visit(right.binary_right_format(op, format), right));
-                    pending.push(Frame::Visit(format, left));
-                } else if let Some((encoding, from, to, value)) = operand.cast() {
-                    if encoding
-                        .legacy_formats()
-                        .is_some_and(|pair| pair != (from, to))
-                    {
-                        return None;
-                    }
-                    crate::instrumentation::record_deterministic_work(1);
-                    pending.push(Frame::Cast(result, encoding, from, to));
-                    pending.push(Frame::Visit(from, value));
-                } else if operand.unary().is_some() {
-                    retain_numeric_import = false;
-                    operands.push(KernelTerm::retained_machine_operand(result, operand));
-                } else if let Some(id) = operand.variable() {
-                    retain_numeric_import &= !crate::kernel::is_load_variable(id);
-                    operands.push(KernelTerm::variable(
-                        KernelType::Program(result.program_type()),
-                        *id,
-                    ));
-                } else if operand.written_leaf().is_some() {
-                    operands.push(KernelTerm::retained_machine_operand(result, operand));
-                } else {
-                    return None;
-                }
-            }
-            Frame::Binary(result, format, op) => {
-                let right = operands.pop().expect("right arithmetic operand");
-                let left = operands.pop().expect("left arithmetic operand");
-                operands.push(KernelTerm::machine_binary_shared_as(
-                    result,
-                    format,
-                    op,
-                    [left, right],
-                ));
-            }
-            Frame::Cast(result, encoding, source, destination) => {
-                let operand = operands.pop().expect("cast operand");
-                operands.push(KernelTerm::intern(
-                    KernelType::Program(result.program_type()),
-                    KernelTermNode::MachineCast {
-                        encoding,
-                        source,
-                        destination,
-                        operand,
-                    },
-                ));
-            }
-        }
-    }
-    let root = operands.pop()?;
-    if retain_numeric_import {
-        // A wide equality files its numeric endpoints on admission. In this
-        // fragment only a load name can give the numeric import a different
-        // reading from the exact written root.
-        SharedMachineIntegerTerm::remember_arithmetic_root(result, term, root.clone());
-    }
-    Some(root)
-}
-
-fn written_machine_comparison(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
-    import: &mut KernelTermImport,
-) -> Option<KernelTerm> {
-    if !operands.iter().all(|term| {
-        is_machine_atom(term)
-            || matches!(
-                term,
-                OldMachineTerm::RetainedUnary(_)
-                    | OldMachineTerm::RetainedBinary { .. }
-                    | OldMachineTerm::Cast { .. }
-            )
-    }) {
-        return None;
-    }
-    let wide_equality = relation == CompareRelation::Equal && format.format().bits() == 64;
-    let mut operand = |term| written_arithmetic_operand(format, term, import, wide_equality);
-    let [left, right] = operands;
-    let arguments = [operand(left)?, operand(right)?];
-    crate::instrumentation::record_deterministic_work(1);
-    Some(KernelTerm::boolean_comparison_raw(
-        format, relation, arguments,
-    ))
-}
 
 /// Exact operands of a stored pointer-domain equality, in written order.
 pub(crate) enum PointerEquality<'a> {
@@ -2727,16 +2580,7 @@ impl StoredConditionTerm {
         ) {
             return Self::constant(relation.holds(a as i32, b as i32));
         }
-        let format = MachineIntegerType::Int32;
-        let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) else {
-            return Self::written_machine_comparison(format, relation, [left, right]);
-        };
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [left, right].map(|operand| import.machine(format, operand));
-        crate::instrumentation::record_deterministic_work(1);
-        Self(KernelTerm::boolean_comparison_raw(
-            format, relation, operands,
-        ))
+        Self::from_written_machine_comparison(MachineIntegerType::Int32, relation, [left, right])
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -3002,40 +2846,20 @@ impl StoredConditionTerm {
         )
     }
 
-    /// Store an exact comparison without folding. Two written words keep
-    /// their structure when the arithmetic importer can round-trip both; any
-    /// root operand is the comparison's own operand
-    /// ([`Self::written_machine_comparison`]).
+    /// Two written operands retain raw load descriptors. A comparison
+    /// with a shared input keeps the selected read at its producer boundary.
     pub(crate) fn from_written_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        // TODO(M5-delete): the written-word arm, once callers pass roots.
-        let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        else {
-            return Self::written_machine_comparison(format, relation, operands);
-        };
-        let operands = [left, right];
-        written_machine_comparison(
-            format,
-            relation,
-            operands,
-            &mut KernelTermImport::for_exact_field_inputs(),
-        )
-        .map_or_else(
-            || {
-                Self::written_machine_comparison_with_raw_reads(
-                    format,
-                    relation,
-                    operands.map(MachineOperandView::Old),
-                )
-            },
-            Self,
-        )
+        match operands {
+            [MachineOperandView::Old(_), MachineOperandView::Old(_)] => {
+                crate::instrumentation::record_deterministic_work(1);
+                Self::written_machine_comparison_with_raw_reads(format, relation, operands)
+            }
+            _ => Self::written_machine_comparison(format, relation, operands),
+        }
     }
 
     /// Keep raw load descriptors with their producer's written address and state.

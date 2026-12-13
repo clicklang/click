@@ -2009,21 +2009,6 @@ impl SharedMachineIntegerTerm {
         Some(shared)
     }
 
-    /// Retain an exact arithmetic import whose leaves are literals, thread
-    /// handles, or ordinary variables. Load names require a separate numeric reading.
-    pub(super) fn remember_arithmetic_root(
-        ty: MachineIntegerType,
-        value: &OldMachineTerm,
-        root: KernelTerm,
-    ) {
-        let shared = Self::from_shared(ty, root).expect("typed arithmetic root");
-        if !arithmetic_imports::Probe::new(value).is_some_and(|probe| probe.remember(&shared)) {
-            let key = MachineIntegerKey::indexed_native(ty, value)
-                .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
-            shared.remember_explicit_import(key);
-        }
-    }
-
     fn remember_explicit_import(&self, key: MachineIntegerKey) {
         let fingerprint = key.fingerprint();
         MACHINE_INTEGER_INTERNER
