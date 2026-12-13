@@ -701,8 +701,10 @@ impl PureFactContext {
                 ) || self.has_condition_fact(
                     StoredConditionTerm::int32_equal(right.clone(), left.clone()),
                     false,
-                ) || bitvector_same_base_nonzero_const_offset(&left, &right)
-                {
+                ) || bitvector_same_base_nonzero_const_offset(
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ) {
                     Some(false)
                 } else if (self.has_condition_fact(
                     StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),

@@ -47,8 +47,12 @@ fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
 fn a_known_subobject_bounds_does_not_grant_root_storage_access() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = Address::new(AddressBase::Heap(981_002), AddressOffset::constant(0));
-    let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer)
-        .with_bounds(Some(SubobjectBounds::new(base.clone(), 4u32.into())));
+    let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+        SubobjectBounds::new(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
+    ));
     let read = read_pointer(981_003);
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::reduced_pointer_equal(&read.clone(), &bounded),

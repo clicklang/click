@@ -353,6 +353,11 @@ mod scaling_tests {
 #[cfg(test)]
 mod memory_condition_match_tests {
     use super::*;
+    use crate::kernel::test_terms::root_condition as conditions;
+    use crate::kernel::test_terms::{
+        int32_add, int32_literal, int32_literal_value, int32_read, int32_var, machine_variable,
+        scale_int32_root,
+    };
 
     fn comparison(
         format: MachineIntegerType,
@@ -360,12 +365,12 @@ mod memory_condition_match_tests {
         left: u64,
         right: u64,
     ) -> StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        conditions::written_comparison(
             format,
             relation,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(left))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(right))),
+                &machine_variable(format, Variable(left)),
+                &machine_variable(format, Variable(right)),
             ],
         )
     }
@@ -427,15 +432,15 @@ mod memory_condition_match_tests {
     #[test]
     fn unsigned_atom_memory_conditions_use_indexed_word_identities() {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::var(Variable(id));
-        let sum = OldMachineTerm::add(var(996_000), var(996_001));
+        let var = |id| int32_var(Variable(id));
+        let sum = int32_add(var(996_000), var(996_001));
         let base = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(var(996_001), 0u32.into()),
+            conditions::int32_equal(var(996_001), int32_literal(0)),
             true,
         );
-        let goal = StoredConditionTerm::unsigned_less_than(var(996_000), var(996_002));
+        let goal = conditions::unsigned_less_than(var(996_000), var(996_002));
         for value in [false, true] {
-            let source = StoredConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
+            let source = conditions::unsigned_less_than(sum.clone(), var(996_002));
             let held = base.clone().assume_condition_field(source.clone(), value);
             let (format, relation, [left, right]) = goal.producer_view().comparison().unwrap();
             assert!(held.indexed_word_match(format, relation, left, right, value));
@@ -450,7 +455,7 @@ mod memory_condition_match_tests {
             assert!(named.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             assert!(!base.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             let signed = base.clone().assume_condition_field(
-                StoredConditionTerm::signed_less_than(sum.clone(), var(996_002)),
+                conditions::signed_less_than(sum.clone(), var(996_002)),
                 value,
             );
             assert!(!signed.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
@@ -462,32 +467,37 @@ mod memory_condition_match_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new();
         let pointer = Address::symbolic(Variable(999_000));
-        let load = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+        let point =
+            |memory: &SymbolicMemory| ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory)));
+        let load = |memory: &SymbolicMemory| int32_read(point(memory), pointer.clone());
+        let raw = load(&memory);
+        let named = int32_var(
+            crate::kernel::eval::name_written_load(&crate::kernel::WrittenMachineRead::named(
+                point(&memory),
                 Box::new(pointer.clone()),
                 crate::kernel::LoadKind::Int32,
-            )
-        };
-        let raw = load(&memory);
-        let named =
-            OldMachineTerm::var(crate::kernel::eval::load_variable_for_term(&raw).unwrap().0);
-        let changed = memory.clone().store(
-            pointer.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+            ))
+            .0,
         );
+        let changed = memory
+            .clone()
+            .store(pointer.clone(), int32_literal_value(9));
         let condition = |kind, term| {
-            let left = OldMachineTerm::add(term, 1u32.into());
-            let right = OldMachineTerm::var(Variable(999_001));
+            let left = int32_add(term, int32_literal(1));
+            let right = int32_var(Variable(999_001));
             match kind {
                 0 | 1 => StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     [MachineIntegerType::Int32, MachineIntegerType::UInt32][kind],
                     CompareRelation::LessThan,
-                    [V::Old(&left), V::Old(&right)],
+                    [V::Shared(&left), V::Shared(&right)],
                 ),
+                // TODO(M5-delete): Y; offset canonicalization in eval/memory_loads.rs
+                // (`canonicalized_offset_index`) keys a root index's raw read and
+                // its named load variable apart, so this pair matches only as
+                // written words.
                 _ => StoredConditionTerm::address_offset_equal(
-                    &AddressOffset::scale_int32(left, 4),
-                    &AddressOffset::scale_int32(right, 4),
+                    &AddressOffset::scale_int32(crate::kernel::test_terms::old_word(&left), 4),
+                    &AddressOffset::scale_int32(crate::kernel::test_terms::old_word(&right), 4),
                 ),
             }
         };
@@ -525,16 +535,16 @@ mod memory_condition_match_tests {
     #[test]
     fn compound_memory_condition_miss_requires_the_explicit_spelling() {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::var(Variable(id));
+        let var = |id| int32_var(Variable(id));
         let condition = |kind, id| {
-            let left = OldMachineTerm::add(var(id), 1u32.into());
+            let left = int32_add(var(id), int32_literal(1));
             let right = var(999_012);
             match kind {
-                0 => StoredConditionTerm::signed_less_than(left, right),
-                1 => StoredConditionTerm::unsigned_less_than(left, right),
+                0 => conditions::signed_less_than(left, right),
+                1 => conditions::unsigned_less_than(left, right),
                 _ => StoredConditionTerm::address_offset_equal(
-                    &AddressOffset::scale_int32(left, 4),
-                    &AddressOffset::scale_int32(right, 4),
+                    &scale_int32_root(left, 4),
+                    &scale_int32_root(right, 4),
                 ),
             }
         };
@@ -544,7 +554,7 @@ mod memory_condition_match_tests {
             for value in [false, true] {
                 let facts = PureFactContext::new()
                     .assume_condition_field(
-                        StoredConditionTerm::int32_equal(var(999_010), var(999_011)),
+                        conditions::int32_equal(var(999_010), var(999_011)),
                         true,
                     )
                     .assume_condition_field(source.clone(), value);
@@ -723,7 +733,7 @@ impl SelectedFacts<'_> {
                 ) || self.proves_condition_from_selected_facts(view, true)
                 {
                     Some(true)
-                } else if bitvector_same_base_nonzero_const_offset(left, right) {
+                } else if bitvector_same_base_nonzero_const_offset(V::Old(left), V::Old(right)) {
                     Some(false)
                 } else {
                     None
@@ -1241,10 +1251,11 @@ impl SelectedFacts<'_> {
 #[test]
 fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
     let _session = crate::kernel::VerificationSession::enter();
-    let left = OldMachineTerm::var(Variable(997214));
-    let right = OldMachineTerm::var(Variable(997215));
-    let guard = StoredConditionTerm::signed_add_overflows(&left, &right);
-    let goal = StoredConditionTerm::signed_subtract_overflows(&left, &right);
+    use crate::kernel::test_terms::{int32_var, root_condition as conditions};
+    let left = int32_var(Variable(997214));
+    let right = int32_var(Variable(997215));
+    let guard = conditions::signed_add_overflows(left.clone(), right.clone());
+    let goal = conditions::signed_subtract_overflows(left, right);
     let source = Proposition::condition_is(guard.clone(), false);
     let implication = Proposition::Implies(
         Box::new(source.clone()),
@@ -1302,9 +1313,9 @@ mod checking_attribution_tests {
                         };
                         instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
                         let context = PureFactContext::new();
-                        let query = StoredConditionTerm::signed_less_than(
-                            OldMachineTerm::var(Variable(945_000)),
-                            OldMachineTerm::var(Variable(945_001)),
+                        let query = crate::kernel::test_terms::root_condition::signed_less_than(
+                            crate::kernel::test_terms::int32_var(Variable(945_000)),
+                            crate::kernel::test_terms::int32_var(Variable(945_001)),
                         );
                         let (_, work) = instrumentation::measure_deterministic_work(|| {
                             for _ in 0..if expensive_check { 1 } else { 8 } {
@@ -1345,6 +1356,8 @@ mod checking_attribution_tests {
 mod retained_order_tests {
     use super::*;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::test_terms::root_condition as conditions;
+    use crate::kernel::test_terms::{int32_literal, int32_var};
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
 
     fn root(id: u64) -> KernelTerm {
@@ -1447,10 +1460,7 @@ mod retained_order_tests {
     fn derived_shared_bounds_require_the_selected_guard() {
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b] = [root(993511), root(993512)];
-        let guard = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(993513)),
-            OldMachineTerm::constant(7),
-        );
+        let guard = conditions::int32_equal(int32_var(Variable(993513)), int32_literal(7));
         let source = Proposition::Implies(
             Box::new(Proposition::condition_is(guard.clone(), true)),
             Box::new(Proposition::condition_is(bound(&a, &b, true), true)),
@@ -1479,17 +1489,11 @@ mod retained_order_tests {
         let body = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [a.clone(), binder]);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::var(k),
-                ),
+                conditions::signed_less_equal(int32_literal(0), int32_var(k)),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(k),
-                    OldMachineTerm::constant(2),
-                ),
+                conditions::signed_less_than(int32_var(k), int32_literal(2)),
                 true,
             )),
         );
@@ -1508,8 +1512,7 @@ mod retained_order_tests {
         context.collect_finite_forall_order_facts(&source, &mut facts);
         assert_eq!(facts.len(), 2);
         for (index, (left, right, strict)) in facts.iter().enumerate() {
-            let value = crate::kernel::KernelTermImport::default()
-                .machine(ty, &OldMachineTerm::constant(index as u32));
+            let value = int32_literal(index as u32);
             let expected =
                 KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [a.clone(), value]);
             assert!(!strict);

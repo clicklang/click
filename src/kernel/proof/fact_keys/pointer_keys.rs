@@ -389,16 +389,12 @@ mod tests {
             .with_provenance(address.clone())
             .with_bounds(Some(SubobjectBounds::new(
                 address,
-                // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
-                StoredMachineTerm::from_root(binary(
+                crate::kernel::MachineOperandView::Shared(&binary(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
                     int32_var(Variable(1010002)),
                     int32_literal(4),
-                ))
-                .expect("an int32 width")
-                .old_form()
-                .clone(),
+                )),
             )))
             .with_bounds_owner(Some(Address::symbolic(Variable(1010001))))
     }

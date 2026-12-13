@@ -3827,8 +3827,12 @@ mod tests {
         let pointer = Address::symbolic(Variable(942_001));
         let width = OldMachineTerm::var(Variable(942_002));
         let bounded = |width| {
-            Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
-                .with_bounds(Some(SubobjectBounds::new(pointer.clone(), width)))
+            Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+                SubobjectBounds::new(
+                    pointer.clone(),
+                    crate::kernel::MachineOperandView::Old(&width),
+                ),
+            ))
         };
         let dynamic = bounded(width.clone());
         let four = bounded(4u32.into());

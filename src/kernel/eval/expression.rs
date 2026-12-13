@@ -5786,7 +5786,10 @@ mod pointer_integer_tests {
         let root = Address::symbolic(Variable(991_085));
         let source = Pointer::new(root.clone(), ProgramType::Int32Pointer)
             .with_object_class(Some(class.clone()))
-            .with_bounds(Some(SubobjectBounds::new(root, 4u32.into())));
+            .with_bounds(Some(SubobjectBounds::new(
+                root,
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
+            )));
         let context = PureFactContext::new();
         let encoded = cast(
             ProgramValue::Pointer(source.clone()),
@@ -5816,7 +5819,7 @@ mod pointer_integer_tests {
         );
         let member = root.clone().with_bounds(Some(SubobjectBounds::new(
             root.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let context = PureFactContext::new();
         for ty in [ProgramType::Int64, ProgramType::UInt64] {
@@ -5853,7 +5856,7 @@ mod pointer_integer_tests {
         );
         let member = root.clone().with_bounds(Some(SubobjectBounds::new(
             root.address().clone(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let context = PureFactContext::new();
         let root_word = cast(
@@ -6126,7 +6129,7 @@ mod packed_word_contract_tests {
         )
         .with_bounds(Some(SubobjectBounds::new(
             Address::symbolic(Variable(997_004)),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
         )));
         let numeric = empty.assume_condition_field(
             StoredConditionTerm::address_equal(

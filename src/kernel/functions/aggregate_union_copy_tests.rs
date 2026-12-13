@@ -334,7 +334,10 @@ fn aggregate_copy_names_forgotten_pointer_fields_by_the_complete_typed_store() {
         );
         let domain = Address::symbolic(Variable(986_246));
         let value = Pointer::new(domain.offset_by_bytes(4), ty).with_bounds(Some(
-            crate::kernel::SubobjectBounds::new(domain, 16u32.into()),
+            crate::kernel::SubobjectBounds::new(
+                domain,
+                crate::kernel::MachineOperandView::Old(&16u32.into()),
+            ),
         ));
         let initial = ExecutionState::new().with_memory(
             SymbolicMemory::new().with_block(target.base.clone(), layout.size_bytes()),
@@ -430,7 +433,10 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
 
     let domain = Address::symbolic(Variable(986_247));
     let value = Pointer::new(domain.offset_by_bytes(4), pointer_type).with_bounds(Some(
-        crate::kernel::SubobjectBounds::new(domain, 16u32.into()),
+        crate::kernel::SubobjectBounds::new(
+            domain,
+            crate::kernel::MachineOperandView::Old(&16u32.into()),
+        ),
     ));
     let stored = initial.clone().with_memory(
         initial

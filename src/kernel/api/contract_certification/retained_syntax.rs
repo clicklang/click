@@ -1090,7 +1090,10 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let class = CAccessClass::Scalar(CScalarClass::Int);
-        let bounds = SubobjectBounds::new(base.address().clone(), OldMachineTerm::constant(4));
+        let bounds = SubobjectBounds::new(
+            base.address().clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
+        );
         let values = vec![
             base.clone(),
             base.clone().with_type(ProgramType::VoidPointer),
@@ -1101,10 +1104,10 @@ mod tests {
             base.clone().with_bounds(Some(bounds)),
             base.clone().with_bounds(Some(SubobjectBounds::new(
                 base.address().clone(),
-                OldMachineTerm::IntegerToMachine {
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerToMachine {
                     destination: MachineIntegerType::Int32,
                     value: IntegerTerm::Variable(Variable(999977)).into(),
-                },
+                }),
             ))),
             base.clone()
                 .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(
