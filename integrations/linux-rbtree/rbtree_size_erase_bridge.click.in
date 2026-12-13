@@ -59,6 +59,7 @@ tactic prepare_repair(root: struct rb_root*, top: struct rb_node*, leaf: struct 
     requires sized_counts_valid(remaining_pair(top, leaf, side)) == 1;
     requires sized_shape(sized_result_tree(whole.model)) == sized_shape(remaining_pair(top, leaf, side));
     produces pair: repair_pair(root);
+    ensures pair.above == 0;
     ensures pair.model == RepairPair::Pair(top, leaf);
     ensures pair.bit == 1;
     ensures pair.side == side;
@@ -85,7 +86,7 @@ tactic prepare_repair(root: struct rb_root*, top: struct rb_node*, leaf: struct 
                 have r->rb_right == leaf;
                 have top->__rb_parent_color == 1;
                 let pair = fold(repair_pair(root), {
-                    model: RepairPair::Pair(top, leaf), side: side, bit: 1,
+                    model: RepairPair::Pair(top, leaf), side: side, bit: 1, above: 0 as (int32 *), root_node: top,
                     total: 2, single: 1, count: count, one: one
                 });
             } else {
@@ -100,7 +101,7 @@ tactic prepare_repair(root: struct rb_root*, top: struct rb_node*, leaf: struct 
                 have r->rb_left == leaf;
                 have top->__rb_parent_color == 1;
                 let pair = fold(repair_pair(root), {
-                    model: RepairPair::Pair(top, leaf), side: side, bit: 1,
+                    model: RepairPair::Pair(top, leaf), side: side, bit: 1, above: 0 as (int32 *), root_node: top,
                     total: 2, single: 1, count: count, one: one
                 });
             }

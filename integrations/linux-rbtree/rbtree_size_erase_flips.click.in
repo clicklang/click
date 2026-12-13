@@ -1,0 +1,405 @@
+// Linux erase case 2. A missing black leaf can move the deficit all the
+// way to the root when each sibling and both its children are black.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_rotate_set_parents.click";
+import "rbtree_size_model.click";
+import "rbtree_size_packed_tag.click";
+
+spec enum DeficitPath {
+    Top,
+    // parent, grandparent, sibling, missing side, two cached counts,
+    // sibling's left and right subtrees, remaining ancestors
+    Level(struct rb_node*, struct rb_node*, struct rb_node*, int32,
+          int32, int32, SizedTree, SizedTree, DeficitPath),
+}
+
+function dark_root(t: SizedTree) -> int32 {
+    match t {
+        SizedTree::Empty => 1,
+        SizedTree::Node(n, up, color, value, l, r) => color_bit(color),
+    }
+}
+
+function flip_result(path: DeficitPath, focus: SizedTree) -> SizedTree
+    decreases path
+{
+    match path {
+        DeficitPath::Top => focus,
+        DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest) =>
+            if side == 0 {
+                flip_result(rest, SizedTree::Node(p, above, Color::Black, pv,
+                    focus, SizedTree::Node(s, p, Color::Red, sv, l, r)))
+            } else {
+                flip_result(rest, SizedTree::Node(p, above, Color::Black, pv,
+                    SizedTree::Node(s, p, Color::Red, sv, l, r), focus))
+            },
+    }
+}
+
+// The size propagation callback has already counted the hole at its new size.
+// Each layer owns the untouched subtrees separately from the two packed tags.
+resource deficit_at(child: struct rb_node*, parent: struct rb_node*, root: struct rb_root*) {
+    field model: DeficitPath;
+    field hole: int32;
+    match model {
+        DeficitPath::Top => {
+            owns root->rb_node;
+            fact root->rb_node == child;
+            fact parent == 0;
+        },
+        DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest) => {
+            owns p->__rb_parent_color;
+            owns p->rb_left;
+            owns p->rb_right;
+            owns s->__rb_parent_color;
+            owns s->rb_left;
+            owns s->rb_right;
+            owns pc: size_metadata(p);
+            owns sc: size_metadata(s);
+            owns left: sized_at(s->rb_left);
+            owns right: sized_at(s->rb_right);
+            owns up: deficit_at(p, above, root);
+            fact up.model == rest;
+            fact up.hole == pv;
+            fact above != 0 or rest == DeficitPath::Top;
+            fact p == parent;
+            fact p != 0;
+            fact s != 0;
+            fact address(s) != address(child);
+            fact aligned(p, 8);
+            fact aligned(s, 8);
+            fact aligned(above, 8);
+            fact p->__rb_parent_color == address(above) + (p->__rb_parent_color & 1);
+            fact (p->__rb_parent_color & 1) == 1;
+            fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == above;
+            fact s->__rb_parent_color == address(p) + 1;
+            fact (s->__rb_parent_color & 1) == 1;
+            fact ((s->__rb_parent_color & ~3) as (struct rb_node *)) == p;
+            fact p->rb_left != p;
+            fact p->rb_right != p;
+            fact (side == 0 and p->rb_left == child and p->rb_right == s)
+              or (side == 1 and p->rb_left == s and p->rb_right == child);
+            fact s->rb_left != s;
+            fact s->rb_right != s;
+            fact pc.value == pv;
+            fact sc.value == sv;
+            fact left.model == l;
+            fact right.model == r;
+            fact sized_parent_is(l, s) == 1;
+            fact sized_parent_is(r, s) == 1;
+            fact dark_root(l) == 1;
+            fact dark_root(r) == 1;
+            fact to_integer(sv) == 1 + to_integer(sized_value(l)) + to_integer(sized_value(r));
+            fact to_integer(pv) == 1 + to_integer(hole) + to_integer(sv);
+        },
+    }
+}
+
+resource repaired_at(root: struct rb_root*) {
+    field model: SizedTree;
+    owns root->rb_node;
+    owns tree: sized_at(root->rb_node);
+    fact tree.model == model;
+    fact sized_parent_is(model, 0) == 1;
+}
+
+void insert::____rb_erase_color(struct rb_node* parent, struct rb_root* root,
+    void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
+    consumes path: deficit_at(0, parent, root);
+    requires parent != 0;
+    requires path.hole == 0;
+    produces whole: repaired_at(root);
+    ensures whole.model == flip_result(old(path.model), SizedTree::Empty);
+    ensures sized_counts_valid(whole.model) == 1;
+} by {
+    step_until(loop(0).entry);
+    let focus = fold(sized_at(node), { model: SizedTree::Empty });
+    reveal(sized_value(SizedTree::Empty));
+    reveal(sized_parent_is(SizedTree::Empty, parent));
+    loop {
+        owns path: deficit_at(node, parent, root);
+        owns focus: sized_at(node);
+        decreases path;
+        invariant parent != 0;
+        invariant sized_value(focus.model) == path.hole;
+        invariant sized_parent_is(focus.model, parent) == 1;
+        invariant flip_result(path.model, focus.model) == flip_result(old(path.model), SizedTree::Empty);
+        initialize by close();
+        maintain by {
+            let iteration = statement(1).statement(0).entry;
+            match path.model {
+                DeficitPath::Top => { unfold(path); close(); },
+                DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest) => {
+                    have flip_result(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), at(iteration, focus.model)) == flip_result(old(path.model), SizedTree::Empty) by {
+                        rewrite(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), path.model);
+                        close();
+                    }
+                    let { pc: pc, sc: sc, left: left, right: right, up: up } = unfold(path);
+                    have parent == p;
+                    step();
+                    if side == 0 {
+                        have p->rb_right == s;
+                        have p->rb_left == node;
+                        have sibling == s;
+                        have address(node) != address(sibling) by { rewrite(sibling, s); close(); }
+                        step();
+                        have side == 0;
+                        have flip_result(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), at(iteration, focus.model)) == flip_result(rest, SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r))) by {
+                            rewrite(side, 0);
+                            reveal(flip_result(DeficitPath::Level(p, above, s, 0, pv, sv, l, r, rest), at(iteration, focus.model)));
+                            close();
+                        }
+                        have sibling == s;
+                        have (sibling->__rb_parent_color & 1) == 1 by {
+                            rewrite(sibling, s); close();
+                        }
+                        step(); step(); // Skip the red-sibling rotation.
+                        step(); // Read the right child.
+                        match right.model ensuring {
+                            owns checked_right: sized_at(tmp1);
+                            fact checked_right.model == r;
+                        } {
+                            SizedTree::Empty => {
+                                have r == SizedTree::Empty;
+                                unfold(right);
+                                step();
+                                let checked_right = fold(sized_at(tmp1), { model: SizedTree::Empty });
+                                have checked_right.model == r by { rewrite(r, SizedTree::Empty); close(); }
+                            },
+                            SizedTree::Node(n, u, color, v, a, b) => {
+                                have r == SizedTree::Node(n, u, color, v, a, b);
+                                have color_bit(color) == 1 by {
+                                    reveal(dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(color_bit(color), dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(SizedTree::Node(n, u, color, v, a, b), r); close();
+                                }
+                                let { metadata: m, left: x, right: y } = unfold(right);
+                                have (tmp1->__rb_parent_color & 1) == 1;
+                                step();
+                                let checked_right = fold(sized_at(tmp1), {
+                                    model: SizedTree::Node(n, u, color, v, a, b), metadata: m, left: x, right: y
+                                });
+                                have checked_right.model == r by { rewrite(r, SizedTree::Node(n, u, color, v, a, b)); close(); }
+                            },
+                        }
+                        step(); // Read the left child.
+                        match left.model ensuring {
+                            owns checked_left: sized_at(tmp2);
+                            fact checked_left.model == l;
+                        } {
+                            SizedTree::Empty => {
+                                have l == SizedTree::Empty;
+                                unfold(left);
+                                step();
+                                let checked_left = fold(sized_at(tmp2), { model: SizedTree::Empty });
+                                have checked_left.model == l by { rewrite(l, SizedTree::Empty); close(); }
+                            },
+                            SizedTree::Node(n, u, color, v, a, b) => {
+                                have l == SizedTree::Node(n, u, color, v, a, b);
+                                have color_bit(color) == 1 by {
+                                    reveal(dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(color_bit(color), dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(SizedTree::Node(n, u, color, v, a, b), l); close();
+                                }
+                                let { metadata: m, left: x, right: y } = unfold(left);
+                                have (tmp2->__rb_parent_color & 1) == 1;
+                                step();
+                                let checked_left = fold(sized_at(tmp2), {
+                                    model: SizedTree::Node(n, u, color, v, a, b), metadata: m, left: x, right: y
+                                });
+                                have checked_left.model == l by { rewrite(l, SizedTree::Node(n, u, color, v, a, b)); close(); }
+                            },
+                        }
+                        step(insert::rb_set_parent_color);
+                        reveal(color_bit(Color::Red));
+                        reveal(color_bit(Color::Black));
+                        have s->__rb_parent_color == address(p) + (s->__rb_parent_color & 1);
+                        let red = fold(sized_at(s), {
+                            model: SizedTree::Node(s, p, Color::Red, sv, l, r),
+                            metadata: sc, left: checked_left, right: checked_right
+                        });
+                        have (parent->__rb_parent_color & 1) == 1;
+                        step(); step();
+                        have node == p;
+                        step();
+                        have parent == above;
+                        have focus.model == at(iteration, focus.model);
+                        reveal(sized_value(SizedTree::Node(s, p, Color::Red, sv, l, r)));
+                        reveal(sized_parent_is(SizedTree::Node(s, p, Color::Red, sv, l, r), p));
+                        let sub = fold(sized_at(p), {
+                            model: SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r)),
+                            metadata: pc, left: focus, right: red
+                        });
+                        reveal(sized_value(SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r))));
+                        reveal(sized_parent_is(SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r)), above));
+                        have sized_value(sub.model) == up.hole;
+                        have sized_parent_is(sub.model, parent) == 1;
+                        have flip_result(up.model, sub.model) == flip_result(old(path.model), SizedTree::Empty) by {
+                            rewrite(up.model, rest);
+                            rewrite(sub.model, SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r)));
+                            rewrite(flip_result(rest, SizedTree::Node(p, above, Color::Black, pv, at(iteration, focus.model), SizedTree::Node(s, p, Color::Red, sv, l, r))), flip_result(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), at(iteration, focus.model)));
+                            close();
+                        }
+                        if parent == 0 {
+                            have up.model == DeficitPath::Top;
+                            have sub.model == flip_result(old(path.model), SizedTree::Empty) by {
+                                reveal(flip_result(DeficitPath::Top, sub.model));
+                                close();
+                            }
+                            have sized_parent_is(sub.model, 0) == 1 by {
+                                close();
+                            }
+                            have sized_parent_is(flip_result(old(path.model), SizedTree::Empty), 0) == 1 by {
+                                rewrite(flip_result(old(path.model), SizedTree::Empty), sub.model); close();
+                            }
+                            step(); step(); step();
+                        } else {
+                            step(); step();
+                        }
+                    } else {
+                        have p->rb_left == s;
+                        have p->rb_right == node;
+                        step(); step();
+                        have side == 1;
+                        have flip_result(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), at(iteration, focus.model)) == flip_result(rest, SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model))) by {
+                            rewrite(side, 1);
+                            reveal(flip_result(DeficitPath::Level(p, above, s, 1, pv, sv, l, r, rest), at(iteration, focus.model)));
+                            close();
+                        }
+                        have sibling == s;
+                        have (sibling->__rb_parent_color & 1) == 1 by {
+                            rewrite(sibling, s); close();
+                        }
+                        step(); step(); // Skip the red-sibling rotation.
+                        step(); // Read the left child.
+                        match left.model ensuring {
+                            owns checked_left: sized_at(tmp1);
+                            fact checked_left.model == l;
+                        } {
+                            SizedTree::Empty => {
+                                have l == SizedTree::Empty;
+                                unfold(left);
+                                step();
+                                let checked_left = fold(sized_at(tmp1), { model: SizedTree::Empty });
+                                have checked_left.model == l by { rewrite(l, SizedTree::Empty); close(); }
+                            },
+                            SizedTree::Node(n, u, color, v, a, b) => {
+                                have l == SizedTree::Node(n, u, color, v, a, b);
+                                have color_bit(color) == 1 by {
+                                    reveal(dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(color_bit(color), dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(SizedTree::Node(n, u, color, v, a, b), l); close();
+                                }
+                                let { metadata: m, left: x, right: y } = unfold(left);
+                                have (tmp1->__rb_parent_color & 1) == 1;
+                                step();
+                                let checked_left = fold(sized_at(tmp1), {
+                                    model: SizedTree::Node(n, u, color, v, a, b), metadata: m, left: x, right: y
+                                });
+                                have checked_left.model == l by { rewrite(l, SizedTree::Node(n, u, color, v, a, b)); close(); }
+                            },
+                        }
+                        step(); // Read the right child.
+                        match right.model ensuring {
+                            owns checked_right: sized_at(tmp2);
+                            fact checked_right.model == r;
+                        } {
+                            SizedTree::Empty => {
+                                have r == SizedTree::Empty;
+                                unfold(right);
+                                step();
+                                let checked_right = fold(sized_at(tmp2), { model: SizedTree::Empty });
+                                have checked_right.model == r by { rewrite(r, SizedTree::Empty); close(); }
+                            },
+                            SizedTree::Node(n, u, color, v, a, b) => {
+                                have r == SizedTree::Node(n, u, color, v, a, b);
+                                have color_bit(color) == 1 by {
+                                    reveal(dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(color_bit(color), dark_root(SizedTree::Node(n, u, color, v, a, b)));
+                                    rewrite(SizedTree::Node(n, u, color, v, a, b), r); close();
+                                }
+                                let { metadata: m, left: x, right: y } = unfold(right);
+                                have (tmp2->__rb_parent_color & 1) == 1;
+                                step();
+                                let checked_right = fold(sized_at(tmp2), {
+                                    model: SizedTree::Node(n, u, color, v, a, b), metadata: m, left: x, right: y
+                                });
+                                have checked_right.model == r by { rewrite(r, SizedTree::Node(n, u, color, v, a, b)); close(); }
+                            },
+                        }
+                        step(insert::rb_set_parent_color);
+                        reveal(color_bit(Color::Red));
+                        reveal(color_bit(Color::Black));
+                        have s->__rb_parent_color == address(p) + (s->__rb_parent_color & 1);
+                        let red = fold(sized_at(s), {
+                            model: SizedTree::Node(s, p, Color::Red, sv, l, r),
+                            metadata: sc, left: checked_left, right: checked_right
+                        });
+                        have (parent->__rb_parent_color & 1) == 1;
+                        step(); step();
+                        have node == p;
+                        step();
+                        have parent == above;
+                        have focus.model == at(iteration, focus.model);
+                        reveal(sized_value(SizedTree::Node(s, p, Color::Red, sv, l, r)));
+                        reveal(sized_parent_is(SizedTree::Node(s, p, Color::Red, sv, l, r), p));
+                        let sub = fold(sized_at(p), {
+                            model: SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model)),
+                            metadata: pc, left: red, right: focus
+                        });
+                        reveal(sized_value(SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model))));
+                        reveal(sized_parent_is(SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model)), above));
+                        have sized_value(sub.model) == up.hole;
+                        have sized_parent_is(sub.model, parent) == 1;
+                        have flip_result(up.model, sub.model) == flip_result(old(path.model), SizedTree::Empty) by {
+                            rewrite(up.model, rest);
+                            rewrite(sub.model, SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model)));
+                            rewrite(flip_result(rest, SizedTree::Node(p, above, Color::Black, pv, SizedTree::Node(s, p, Color::Red, sv, l, r), at(iteration, focus.model))), flip_result(DeficitPath::Level(p, above, s, side, pv, sv, l, r, rest), at(iteration, focus.model)));
+                            close();
+                        }
+                        if parent == 0 {
+                            have up.model == DeficitPath::Top;
+                            have sub.model == flip_result(old(path.model), SizedTree::Empty) by {
+                                reveal(flip_result(DeficitPath::Top, sub.model));
+                                close();
+                            }
+                            have sized_parent_is(sub.model, 0) == 1 by {
+                                close();
+                            }
+                            have sized_parent_is(flip_result(old(path.model), SizedTree::Empty), 0) == 1 by {
+                                rewrite(flip_result(old(path.model), SizedTree::Empty), sub.model); close();
+                            }
+                            step(); step(); step();
+                        } else {
+                            step(); step();
+                        }
+                    }
+                },
+            }
+        }
+    }
+    have path.model == DeficitPath::Top;
+    have focus.model == flip_result(old(path.model), SizedTree::Empty);
+    unfold(path);
+    let { checked: checked } = certify_size(node, { tree: focus });
+    have sized_counts_valid(flip_result(old(path.model), SizedTree::Empty)) == 1 by {
+        rewrite(flip_result(old(path.model), SizedTree::Empty), checked.model); close();
+    }
+    let whole = fold(repaired_at(root), { model: flip_result(old(path.model), SizedTree::Empty), tree: checked });
+    step_until(function.exit);
+    close();
+}
+
+void insert::__rb_erase_color(struct rb_node* parent, struct rb_root* root,
+    void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
+    consumes path: deficit_at(0, parent, root);
+    requires parent != 0;
+    requires path.hole == 0;
+    produces whole: repaired_at(root);
+    ensures whole.model == flip_result(old(path.model), SizedTree::Empty);
+    ensures sized_counts_valid(whole.model) == 1;
+} by {
+    let { whole: whole } = step(insert::____rb_erase_color, { path: path });
+}

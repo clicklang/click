@@ -43,6 +43,7 @@ void insert::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
     requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(sized_path_context(initial.path), 0);
     requires sized_shape(sized_plug(sized_path_context(initial.path), SizedTree::Empty)) == sized_shape(remaining_pair(repair_parent(initial.model), repair_leaf(initial.model), initial.side));
     produces pair: repair_pair(root);
+    ensures pair.above == 0;
     ensures victim.value == 1;
     ensures pair.model == old(initial.model);
     ensures pair.side == old(initial.side);
