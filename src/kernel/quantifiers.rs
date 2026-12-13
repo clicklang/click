@@ -458,8 +458,8 @@ pub(crate) fn close_foralls(
         .map(|(var, height)| {
             (
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    Variable::bound(*height),
+                proof::term_rewrite::TypedProgramValueReplacement::Variable(Variable::bound(
+                    *height,
                 )),
             )
         })
@@ -532,9 +532,7 @@ pub(crate) fn close_guarded_foralls(
         } else {
             program.insert(
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    bound,
-                )),
+                proof::term_rewrite::TypedProgramValueReplacement::Variable(bound),
             );
         }
     }
