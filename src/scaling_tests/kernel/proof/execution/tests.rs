@@ -22,10 +22,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     let mut measurements = Vec::new();
     for n in [8, 32, 128, 512] {
         let mut facts = PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::signed_add_overflows(&a, &b),
-                false,
-            )
+            .assume_condition_field(StoredConditionTerm::signed_add_overflows(&a, &b), false)
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(
                     a.clone(),

@@ -110,18 +110,12 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
     let b = OldMachineTerm::var(Variable(960_171));
     let c = OldMachineTerm::var(Variable(960_172));
     let goal = Proposition::condition_is(
-        StoredConditionTerm::signed_add_overflows(
-            &a,
-            &OldMachineTerm::add(b.clone(), c.clone()),
-        ),
+        StoredConditionTerm::signed_add_overflows(&a, &OldMachineTerm::add(b.clone(), c.clone())),
         false,
     );
     let guards = [
         StoredConditionTerm::signed_add_overflows(&a, &b),
-        StoredConditionTerm::signed_add_overflows(
-            &OldMachineTerm::add(a.clone(), b.clone()),
-            &c,
-        ),
+        StoredConditionTerm::signed_add_overflows(&OldMachineTerm::add(a.clone(), b.clone()), &c),
         StoredConditionTerm::signed_add_overflows(&b, &c),
     ];
     for missing in 0..3 {
