@@ -132,7 +132,10 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
                     &StoredConditionTerm::signed_less_than(x.clone(), 50u32.into()),
                     true,
                 );
-                assert_eq!(index.interval(&x, false), Some((i64::from(i32::MIN), 49)));
+                assert_eq!(
+                    index.interval_view(crate::kernel::MachineOperandView::Old(&x), false),
+                    Some((i64::from(i32::MIN), 49))
+                );
             })
         });
         samples.push((work, persistent));

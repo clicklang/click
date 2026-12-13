@@ -4227,7 +4227,7 @@ mod integer_equality_fact_index_tests {
                 assert_eq!(
                     facts
                         .assumptions()
-                        .signed_order_bound_entries(&measure)
+                        .signed_order_bound_views(MachineOperandView::Old(&measure))
                         .count(),
                     1
                 );

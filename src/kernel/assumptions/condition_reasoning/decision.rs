@@ -213,7 +213,12 @@ impl PureFactContext {
         let mut upper: Option<(i64, IndexedSignedOrderBoundEvidence)> = None;
         for source in self
             .checked_order_bounds
-            .constant_evidence_sources(&OldMachineTerm::var(variable))
+            .constant_evidence_sources(MachineOperandView::Shared(
+                &crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                    variable,
+                ),
+            ))
             .into_iter()
             .flatten()
         {

@@ -130,9 +130,12 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
             let root = KernelTerm::retained_native_machine_operand(format, &endpoint);
             let exports = KernelTermExport::machine_export_count();
             let native = if format == MachineIntegerType::Int64 {
-                index.signed_wide_interval(&endpoint)
+                index.signed_wide_interval_view(crate::kernel::MachineOperandView::Old(&endpoint))
             } else {
-                index.interval(&endpoint, format == MachineIntegerType::UInt32)
+                index.interval_view(
+                    crate::kernel::MachineOperandView::Old(&endpoint),
+                    format == MachineIntegerType::UInt32,
+                )
             };
             let shared = if format == MachineIntegerType::Int64 {
                 index.signed_wide_interval_view(MachineOperandView::Shared(&root))
