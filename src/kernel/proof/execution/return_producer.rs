@@ -449,6 +449,27 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
+    /// Retire the selected empty population on this return only. The
+    /// ordinary exchange checks authority ownership, count and custody.
+    pub(crate) fn record_return_authority_retirement(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+        selected: &ResourceFact,
+    ) -> Result<ExecutionState, String> {
+        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
+            return Err("authority retirement requires a checked return outcome".into());
+        }
+        let (after, _) = outcome.state.checked_population_authority_exchange(
+            selected,
+            false,
+            facts.assumptions(),
+        )?;
+        self.retain_return_resource_exchange(index, outcome, &after, facts)?;
+        Ok(after)
+    }
+
     pub(crate) fn record_outcome_view_release(
         &mut self,
         index: usize,
@@ -587,7 +608,7 @@ pub(super) fn retain_resource_delta(
         Arc::make_mut(&mut retained.population_effects).creation =
             before_state.population_effects.creation.clone();
     } else {
-        // Creating or destroying a member constructs a birth/death
+        // Member exchanges and authority retirement produce a ledger
         // receipt. Keep that receipt and restore only the retained
         // environment identity, not the old ledger contents.
         retained.restore_population_creation_after_call(

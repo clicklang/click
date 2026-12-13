@@ -298,6 +298,9 @@ fn push_offset_memory_loads<'a>(
     Ok(())
 }
 
+// TODO(M5-delete): these tests compare the retained walks with the written
+// collectors in assumptions.rs (`collect_bitvector_memory_loads*`); they become
+// direct assertions when those collectors are deleted with that file's PR.
 #[cfg(test)]
 mod tests {
     use super::*;

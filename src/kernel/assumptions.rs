@@ -149,6 +149,8 @@ pub(in crate::kernel) mod exact_propagation;
 pub(in crate::kernel) mod observation_comparisons;
 pub(in crate::kernel) mod retained_order_bounds;
 pub(in crate::kernel) mod shared_condition_variables;
+#[cfg(test)]
+pub(in crate::kernel) mod test_terms;
 pub(in crate::kernel) mod variable_chains;
 use super::equality_graph::EqualityGraph;
 #[cfg(test)]

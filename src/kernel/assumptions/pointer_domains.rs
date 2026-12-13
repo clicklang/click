@@ -384,17 +384,12 @@ mod tests {
         let selected = member(&pointer(997_031));
         let returned = pointer(997_032);
         let facts = equal(PureFactContext::new(), &returned, &selected);
-        let held = MemoryRange::from_pointer_value_wide(
-            &selected,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1),
-            4,
-        );
+        let held = crate::kernel::assumptions::test_terms::wide_range(&selected, 0, 1, 4);
         assert!(facts.access_provenance_match(returned.access_provenance(), &held));
-        let outside = MemoryRange::from_pointer_value_wide(
+        let outside = crate::kernel::assumptions::test_terms::wide_range(
             &selected,
-            OldMachineTerm::uint64_constant(1 << 32),
-            OldMachineTerm::uint64_constant((1 << 32) + 1),
+            1 << 32,
+            (1 << 32) + 1,
             4,
         );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &outside));

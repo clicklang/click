@@ -2922,7 +2922,8 @@ impl Renderer<'_> {
                 self.push(")");
             }
             IntegerNode::Application(application) => {
-                self.push(application.name());
+                let name = application.name();
+                self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
                 self.push("(");
                 self.pure_arguments(application.arguments());
                 self.push(")");
@@ -3380,7 +3381,7 @@ impl Renderer<'_> {
             OldMachineTerm::ClickFunctionApplication {
                 name, arguments, ..
             } => {
-                self.push(name);
+                self.push(crate::surface::lambdas::callback_source_name(name).unwrap_or(name));
                 self.push("(");
                 self.pure_arguments(arguments);
                 self.push(")");

@@ -2947,29 +2947,26 @@ impl BodyAdapter<'_, '_> {
                 // external function, whose contract is the library's.
                 let core_method = match self.adapter.core_method_call(callee, ptr, call)? {
                     Some(function) => Some(function),
-                    None => match self.adapter.option_method_call(callee, ptr, call)? {
+                    None => match self.adapter.unwrap_method_call(callee, ptr, call)? {
                         Some(function) => Some(function),
-                        None => match self.adapter.result_method_call(callee, ptr, call)? {
+                        None => match self.adapter.slice_method_call(callee, ptr, call)? {
                             Some(function) => Some(function),
-                            None => match self.adapter.slice_method_call(callee, ptr, call)? {
-                                Some(function) => Some(function),
-                                None if let Some(function) =
-                                    self.adapter.slice_split_at_call(callee, ptr, call)? =>
-                                {
-                                    Some(function)
+                            None if let Some(function) =
+                                self.adapter.slice_split_at_call(callee, ptr, call)? =>
+                            {
+                                Some(function)
+                            }
+                            None if let Some(function) =
+                                self.adapter.str_method_call(callee, ptr, call)? =>
+                            {
+                                Some(function)
+                            }
+                            None => {
+                                match self.adapter.option_take_method_call(callee, ptr, call)? {
+                                    Some(function) => Some(function),
+                                    None => self.adapter.vec_method_call(callee, ptr, call)?,
                                 }
-                                None if let Some(function) =
-                                    self.adapter.str_method_call(callee, ptr, call)? =>
-                                {
-                                    Some(function)
-                                }
-                                None => {
-                                    match self.adapter.option_take_method_call(callee, ptr, call)? {
-                                        Some(function) => Some(function),
-                                        None => self.adapter.vec_method_call(callee, ptr, call)?,
-                                    }
-                                }
-                            },
+                            }
                         },
                     },
                 };

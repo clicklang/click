@@ -103,6 +103,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             {
                 Some(true)
             } else {
+                // TODO(M5-delete): algebraic_equality still reads written algebraic terms.
                 let left = left_root
                     .and_then(KernelTerm::algebraic_native_term)
                     .unwrap_or_else(|| left.old_form());
@@ -132,9 +133,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             ..
         } => {
             let size = if *wide {
-                bytes
-                    .old_form()
-                    .uint64_as_const()
+                crate::kernel::written_uint64_constant(bytes.operand_view())
                     .and_then(|size| u32::try_from(size).ok())
             } else {
                 bytes.as_const()
@@ -238,9 +237,10 @@ fn observed_machine_folds_alpha_equal(left: &SharedIntegerTerm, right: &SharedIn
         && super::super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true)
 }
 
-fn unchanged_machine_folds_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let left = MachineOperandView::Old(left);
-    let right = MachineOperandView::Old(right);
+fn unchanged_machine_folds_equal(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> bool {
     let a = unchanged_fold_initial(left);
     let b = unchanged_fold_initial(right);
     if a.is_none() && b.is_none() {
@@ -380,8 +380,8 @@ pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> b
 
 /// A by-value copy can hold the source member as its exact typed view.
 /// Read that immutable entry without resolving aliases or earlier writes.
-fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
-    let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::Int32) = read else {
+fn stored_int32_union_member(read: MachineOperandView<'_>) -> Option<ScalarStorageKey> {
+    let (point, pointer, LoadKind::Int32) = read.written_read_parts()? else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
@@ -392,13 +392,13 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     else {
         return None;
     };
-    value.export_written_word()
+    Some(operand_key(value.operand_view()))
 }
 
 /// A native comparison can read a literal already stored at its exact
 /// typed cell. Run slots, aliases, and earlier memory states stay opaque.
-fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant> {
-    let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::Int32) = term else {
+fn stored_int32_literal(term: MachineOperandView<'_>) -> Option<MachineIntegerConstant> {
+    let (point, pointer, LoadKind::Int32) = term.written_read_parts()? else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
@@ -625,126 +625,138 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         {
             return Some(value);
         }
+        return operand_comparison_value(condition, format, relation, operands);
     }
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
-        let a = MachineOperandView::Old(left);
-        let b = MachineOperandView::Old(right);
-        let width = format.format().bits();
-        if relation == CompareRelation::Equal
-            && ((literal_word_bits(a, width) == Some(0) && bitwise_or_has_set_bit(b, width))
-                || (literal_word_bits(b, width) == Some(0) && bitwise_or_has_set_bit(a, width)))
-        {
-            return Some(false);
-        }
-        if format == MachineIntegerType::Int32
-            && relation == CompareRelation::Equal
-            && (unchanged_machine_folds_equal(left, right)
-                || stored_int32_union_member(left).as_ref() == Some(right)
-                || stored_int32_union_member(right).as_ref() == Some(left))
-        {
-            return Some(true);
-        }
-        if format == MachineIntegerType::Int32
-            && relation == CompareRelation::Equal
-            && (a.conditional_view().is_some() || b.conditional_view().is_some())
-            && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
-            && let Some(equal) =
-                conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
-        {
-            return Some(equal);
-        }
-        if left == right {
-            return Some(matches!(
-                relation,
-                CompareRelation::Equal | CompareRelation::LessEqual | CompareRelation::GreaterEqual
-            ));
-        }
-        if [a, b]
-            .iter()
-            .any(|operand| operand.integer_conversion_destination().is_some())
-            && let Some(value) =
-                crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
-                    format,
-                    relation,
-                    [a, b],
-                )
-        {
-            return Some(value);
-        }
-        let literals = (
-            format.constant_from_term(left),
-            format.constant_from_term(right),
-        );
-        let literals = if format == MachineIntegerType::Int32 {
-            match literals {
-                (Some(value), None) => (Some(value), stored_int32_literal(right)),
-                (None, Some(value)) => (stored_int32_literal(left), Some(value)),
-                both => both,
-            }
-        } else {
-            literals
-        };
-        let (left_literal, right_literal) = literals;
-        if let (Some(left), Some(right)) = (
-            left_literal.or_else(|| stored_uint8_literal(format, a)),
-            right_literal.or_else(|| stored_uint8_literal(format, b)),
-        ) {
-            let (left, right) = (left.to_integer(), right.to_integer());
-            return Some(relation.holds(left, right));
-        }
-        let strict_upper_bound = match relation {
-            CompareRelation::LessThan => Some((left, right)),
-            CompareRelation::GreaterThan => Some((right, left)),
-            _ => None,
-        };
-        if let Some((value, bound)) = strict_upper_bound
-            && let Some(divisor) =
-                positive_literal_remainder_divisor(format, MachineOperandView::Old(value))
-            && format
-                .constant_from_term(bound)
-                .is_some_and(|bound| bound.to_integer() == divisor)
-        {
-            return Some(true);
-        }
-        if matches!(
+    condition.reflexive_value()
+}
+
+/// An operand's identity: a root's storage key, a written word's own.
+fn operand_key(operand: MachineOperandView<'_>) -> ScalarStorageKey {
+    match operand {
+        MachineOperandView::Shared(root) => root.scalar_storage_key(),
+        MachineOperandView::Old(word) => ScalarStorageKey::native(word),
+    }
+}
+
+/// A literal operand's value at the comparison's format.
+fn literal_at(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+) -> Option<MachineIntegerConstant> {
+    operand.written_literal()?.constant_at(format)
+}
+
+/// The comparison rules read from the condition's operand views.
+fn operand_comparison_value(
+    condition: &StoredConditionTerm,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [a, b]: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    let width = format.format().bits();
+    if relation == CompareRelation::Equal
+        && ((literal_word_bits(a, width) == Some(0) && bitwise_or_has_set_bit(b, width))
+            || (literal_word_bits(b, width) == Some(0) && bitwise_or_has_set_bit(a, width)))
+    {
+        return Some(false);
+    }
+    if format == MachineIntegerType::Int32
+        && relation == CompareRelation::Equal
+        && (unchanged_machine_folds_equal(a, b)
+            || stored_int32_union_member(a) == Some(operand_key(b))
+            || stored_int32_union_member(b) == Some(operand_key(a)))
+    {
+        return Some(true);
+    }
+    if format == MachineIntegerType::Int32
+        && relation == CompareRelation::Equal
+        && (a.conditional_view().is_some() || b.conditional_view().is_some())
+        && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
+        && let Some(equal) =
+            conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
+    {
+        return Some(equal);
+    }
+    if operand_key(a) == operand_key(b) {
+        return Some(matches!(
             relation,
-            CompareRelation::LessEqual | CompareRelation::GreaterEqual
+            CompareRelation::Equal | CompareRelation::LessEqual | CompareRelation::GreaterEqual
+        ));
+    }
+    if [a, b]
+        .iter()
+        .any(|operand| operand.integer_conversion_destination().is_some())
+        && let Some(value) =
+            crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+                format,
+                relation,
+                [a, b],
+            )
+    {
+        return Some(value);
+    }
+    let literals = (literal_at(format, a), literal_at(format, b));
+    let literals = if format == MachineIntegerType::Int32 {
+        match literals {
+            (Some(value), None) => (Some(value), stored_int32_literal(b)),
+            (None, Some(value)) => (stored_int32_literal(a), Some(value)),
+            both => both,
+        }
+    } else {
+        literals
+    };
+    let (left_literal, right_literal) = literals;
+    if let (Some(left), Some(right)) = (
+        left_literal.or_else(|| stored_uint8_literal(format, a)),
+        right_literal.or_else(|| stored_uint8_literal(format, b)),
+    ) {
+        let (left, right) = (left.to_integer(), right.to_integer());
+        return Some(relation.holds(left, right));
+    }
+    let strict_upper_bound = match relation {
+        CompareRelation::LessThan => Some((a, b)),
+        CompareRelation::GreaterThan => Some((b, a)),
+        _ => None,
+    };
+    if let Some((value, bound)) = strict_upper_bound
+        && let Some(divisor) = positive_literal_remainder_divisor(format, value)
+        && literal_at(format, bound).is_some_and(|bound| bound.to_integer() == divisor)
+    {
+        return Some(true);
+    }
+    if matches!(
+        relation,
+        CompareRelation::LessEqual | CompareRelation::GreaterEqual
+    ) {
+        // Native comparisons retain their format rather than changing
+        // lowering to an Integer condition. Its exact extrema are local.
+        let (min, max) = format.format().bounds();
+        let left = literal_at(format, a).map(|n| n.to_integer());
+        let right = literal_at(format, b).map(|n| n.to_integer());
+        if matches!(relation, CompareRelation::LessEqual)
+            && (left.as_ref() == Some(&min) || right.as_ref() == Some(&max))
+            || matches!(relation, CompareRelation::GreaterEqual)
+                && (left.as_ref() == Some(&max) || right.as_ref() == Some(&min))
+        {
+            return Some(true);
+        }
+        // A promoted narrow operand retains its smaller intrinsic range.
+        for reading in crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+            &Proposition::condition_is(condition.clone(), true),
         ) {
-            // Native comparisons retain their format rather than changing
-            // lowering to an Integer condition. Its exact extrema are local.
-            let (min, max) = format.format().bounds();
-            let a = format.constant_from_term(left).map(|n| n.to_integer());
-            let b = format.constant_from_term(right).map(|n| n.to_integer());
-            if matches!(relation, CompareRelation::LessEqual)
-                && (a.as_ref() == Some(&min) || b.as_ref() == Some(&max))
-                || matches!(relation, CompareRelation::GreaterEqual)
-                    && (a.as_ref() == Some(&max) || b.as_ref() == Some(&min))
+            if let Proposition::ConditionIs(reading, true) = reading
+                && let Some((op, operands)) = written_integer_comparison(reading.operand_view())
+                && integer_operation_bound_comparison(op, operands.each_ref()) == Some(true)
             {
                 return Some(true);
             }
-            // A promoted narrow operand retains its smaller intrinsic range.
-            for reading in
-                crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    &Proposition::condition_is(condition.clone(), true),
-                )
-            {
-                if let Proposition::ConditionIs(reading, true) = reading
-                    && let Some((op, operands)) = written_integer_comparison(reading.operand_view())
-                    && integer_operation_bound_comparison(op, operands.each_ref()) == Some(true)
-                {
-                    return Some(true);
-                }
-            }
         }
-        // Raw goal atoms retain their exact typed state identities.
-        // In particular, this key must never canonicalize a memory read.
-        return machine_affine_equality(format, relation, [a, b], |operand| {
-            Some(ScalarStorageKey::native(
-                &operand.written_predicate_operand(),
-            ))
-        });
     }
-    condition.reflexive_value()
+    // Raw goal atoms retain their exact typed state identities.
+    // In particular, this key must never canonicalize a memory read.
+    machine_affine_equality(format, relation, [a, b], |operand| {
+        Some(operand_key(operand))
+    })
 }
 
 pub(in crate::kernel) fn reduce_known_int32_match_comparison(
@@ -877,6 +889,7 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
                         MachineOperandView::Shared(root) => {
                             matches!(root.node(), KernelTermNode::Match(_))
                         }
+                        // TODO(M5-delete): goes with `MachineOperandView::Old` (S).
                         MachineOperandView::Old(term) => {
                             matches!(term, OldMachineTerm::AlgebraicMatch { .. })
                         }
@@ -943,6 +956,7 @@ pub(in crate::kernel) fn closed_algebraic_if_comparison(goal: &Proposition) -> O
                 StoredAlgebraicTerm::from_root(selected.clone()).expect("typed algebraic arm")
             });
         }
+        // TODO(M5-delete): a rootless algebraic term has only its written form.
         let input = term.old_form();
         let selected = select_closed_algebraic_arm(input);
         (!std::ptr::eq(input, selected)).then(|| selected.clone().into())

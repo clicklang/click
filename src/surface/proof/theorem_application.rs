@@ -291,7 +291,68 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
     // The theorem's native parameters, at the types it declares them.
     let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
+    // The caller's lambda may capture a variable with the same spelling
+    // as a formal. Keep the caller's scope and bind evaluated native values
+    // under private names. In particular defined(x) must never claim the
+    // domain of the operation the caller used to compute x.
+    let callback_scope = theorem
+        .parameters()
+        .iter()
+        .any(|p| matches!(p.click_type(), ClickType::Function { .. }))
+        .then(|| {
+            let mut bindings = BTreeMap::new();
+            let mut locals = ProgramValueBindings::new();
+            let mut types = BTreeMap::new();
+            let mut pre = context.pre_state.clone();
+            let mut post = context.post_state.clone();
+            for (parameter, argument) in theorem.parameters().iter().zip(&application.arguments) {
+                let name = parameter.name();
+                let term = if let Some(value) = values.get_retained(name) {
+                    let local = format!("#argument#{name}");
+                    locals.insert_retained(local.clone(), value.clone());
+                    pre = pre.with_logical_local(local.clone(), value.value().clone());
+                    post = post.with_logical_local(local.clone(), value.value().clone());
+                    if let Some(ty) = theorem_parameter_types.get(name) {
+                        types.insert(local.clone(), ty.clone());
+                    }
+                    SyntaxTerm::Binding(local)
+                } else {
+                    for capture in contract_expression_referenced_names(argument) {
+                        if let Some(value) = context.values.get_retained(&capture) {
+                            locals.insert_retained(capture, value.clone());
+                        }
+                    }
+                    if parameter.click_type() == &ClickType::Integer {
+                        crate::surface::proof::surface_synthesis::integer_typed_expression(
+                            argument.clone(),
+                        )
+                    } else {
+                        argument.clone()
+                    }
+                };
+                bindings.insert(name.to_owned(), term);
+            }
+            (bindings, locals, types, pre, post)
+        });
     let lower = |proposition: &SyntaxProposition| {
+        if let Some((bindings, locals, types, pre, post)) = &callback_scope {
+            let instantiated = substitute_click_proposition(proposition, bindings)?;
+            return lower_fixed_state_proposition_through_kernel_with(
+                &instantiated,
+                lowering_assumptions,
+                ContractEnvironment::new(locals, context.array_refs)
+                    .with_parameters(context.parameters)
+                    .with_click_parameter_types(types),
+                FixedStateFrame::from_result(pre, post, context.result, context.recorded_states),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    algebraic_values: Some(context.algebraic_values),
+                    integer_values: Some(context.integer_values),
+                    pointer_element_widths: context.pointer_element_widths.clone(),
+                    ..Default::default()
+                },
+            );
+        }
         lower_fixed_state_proposition_through_kernel_with(
             proposition,
             lowering_assumptions,
@@ -478,23 +539,29 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         // from the requirements checked above. Instantiating that conclusion
         // reconstructs its term; it must not demand a second proof during
         // lowering. Argument evaluation retains its own use-site checks.
-        let conclusion = lower_fixed_state_proposition_retaining_requirements(
-            conclusion,
-            lowering_assumptions,
-            ContractEnvironment::new(&values, &array_refs)
-                .with_click_parameter_types(&theorem_parameter_types),
-            FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
-            spec_definitions,
-            FixedStateLoweringOptions {
-                algebraic_values: Some(&algebraic_values),
-                integer_values: Some(&integer_values),
-                resource_values: Some(&resource_bindings),
-                bound_array_memories: Some(&bound_array_memories),
-                pointer_element_widths: pointer_element_widths.clone(),
-                ..Default::default()
-            },
-        )
-        .map(|(proposition, _, _, _)| proposition)
+        // A callback body, however, was unknown to the proof. Check the
+        // instantiated clause with the ordinary evaluation obligations.
+        let conclusion = if callback_scope.is_some() {
+            lower(conclusion)
+        } else {
+            lower_fixed_state_proposition_retaining_requirements(
+                conclusion,
+                lowering_assumptions,
+                ContractEnvironment::new(&values, &array_refs)
+                    .with_click_parameter_types(&theorem_parameter_types),
+                FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    algebraic_values: Some(&algebraic_values),
+                    integer_values: Some(&integer_values),
+                    resource_values: Some(&resource_bindings),
+                    bound_array_memories: Some(&bound_array_memories),
+                    pointer_element_widths: pointer_element_widths.clone(),
+                    ..Default::default()
+                },
+            )
+            .map(|(proposition, _, _, _)| proposition)
+        }
         .map_err(|error| {
             theorem_application_error(
                 claim_label,
@@ -977,6 +1044,12 @@ fn theorem_application_argument_type(
     context: &TheoremApplicationContext<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Option<ClickType>, String> {
+    if let SyntaxTerm::Lambda {
+        parameters, result, ..
+    } = argument
+    {
+        return Ok(Some(lambdas::signature(parameters, result)));
+    }
     if let Some(cast_type) = generics::explicit_cast_click_type(argument) {
         return Ok(Some(cast_type));
     }
@@ -1170,6 +1243,16 @@ pub(super) fn theorem_argument_bindings<'p>(
     // parameter can capture a later argument with the same spelling.
     let mut integer_values = PersistentBinderMap::default();
     for (parameter, argument) in arguments {
+        if matches!(parameter.click_type(), ClickType::Function { .. }) {
+            lambdas::check_callback("theorem", theorem_name, parameter, argument)?;
+            validation::validate_theorem_callback(
+                argument,
+                context.values,
+                context.integer_values,
+                spec_definitions.functions,
+            )?;
+            continue;
+        }
         if parameter.click_type() == &ClickType::Resource {
             if !matches!(argument, SyntaxTerm::Resource(_)) {
                 return Err(format!(

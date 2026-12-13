@@ -368,6 +368,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
+pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
@@ -421,6 +422,7 @@ mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
 pub(super) use resource_algebra::*;
+pub(in crate::kernel) use term_operations::written_uint64_constant;
 pub(crate) use term_operations::{
     PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
     mirrored_equality, proposition_holds_without_facts, single_variable_of_program_value,

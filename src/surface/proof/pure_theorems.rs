@@ -206,6 +206,26 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
     #[cfg(test)]
     crate::kernel::search::record_discovery("verify_concrete_theorem_definition");
     debug_assert!(theorem.type_parameters().is_empty());
+    let mut functions;
+    let bound;
+    let (theorem, spec_definitions) = if theorem
+        .parameters()
+        .iter()
+        .any(|p| matches!(p.click_type(), ClickType::Function { .. }))
+    {
+        functions = spec_definitions.functions.clone();
+        bound = lambdas::abstract_theorem_callbacks(theorem, &mut functions)
+            .map_err(ClickError::new)?;
+        (
+            &bound,
+            SpecDefinitions {
+                functions: &functions,
+                ..spec_definitions
+            },
+        )
+    } else {
+        (theorem, spec_definitions)
+    };
     let context = pure_theorem_context(theorem, spec_definitions)?;
     theorem
         .ensures()
@@ -3834,14 +3854,12 @@ mod tests {
         let verified = verify_instantiation_theorem(source).unwrap();
         assert!(matches!(verified.proof_certificate().unwrap().steps(),
             [ProofStep::Induct { .. }, ProofStep::Match { arms, .. }] if arms.len() == 2));
+        let joining = source.replace("match xs {", "match xs ensuring { fact xs == xs; } {");
+        verify_instantiation_theorem(&joining).expect("structural match can export facts");
         for (bad, diagnostic) in [
             (
                 source.replace("match xs", "match ys"),
                 "immediate recursive field",
-            ),
-            (
-                source.replace("match xs {", "match xs ensuring { fact xs == xs; } {"),
-                "does not take `ensuring`",
             ),
             (
                 source.replace("apply(ih(tail));", "let inner = induct(tail);"),

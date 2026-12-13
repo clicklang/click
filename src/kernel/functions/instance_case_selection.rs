@@ -405,17 +405,10 @@ pub(super) fn selected_instance_resource_load_values(
                 return None;
             }
             let mut evaluation = ExecutionState::at_state(state);
-            for (parameter, argument) in definition.parameters.iter().zip(instance.arguments()) {
-                let value = argument.as_program_value()?;
-                if value.program_type() != parameter.program_type() {
-                    return None;
-                }
-                evaluation.locals.set_typed(
-                    parameter.binding_name().clone(),
-                    value.clone(),
-                    parameter.program_type(),
-                );
-            }
+            evaluation
+                .locals
+                .bind_resource_parameters(&definition.parameters, instance.arguments())
+                .ok()?;
             Some(evaluation)
         })() else {
             continue;
