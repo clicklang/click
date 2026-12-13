@@ -8754,8 +8754,9 @@ impl<'a> TermRewrite<'a> {
         if let Some(roots) = self.retained_comparison_rewrite_roots(format, operands) {
             return self.rewrite_retained_machine_comparison(format, relation, roots);
         }
-        // A stored old-tree operand enters the shared walker through its
-        // written import, which keeps a registered load variable as written.
+        // A stored old-tree operand enters the shared walker as its
+        // structural root.
+        // TODO(M5-delete): X — comparison operands are always roots.
         if operands
             .iter()
             .any(|operand| matches!(operand, MachineOperandView::Old(_)))
@@ -8763,7 +8764,7 @@ impl<'a> TermRewrite<'a> {
             let imported = operands.map(|operand| match operand {
                 MachineOperandView::Shared(root) => root.clone(),
                 MachineOperandView::Old(written) => {
-                    KernelTerm::written_machine_operand(format, written)
+                    KernelTermImport::default().machine(format, written)
                 }
             });
             if let Some(roots) = self.retained_comparison_rewrite_roots(
