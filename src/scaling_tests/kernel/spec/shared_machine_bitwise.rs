@@ -111,8 +111,9 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
                 true,
             );
         let inner = OldMachineTerm::uint64_bitwise_or(word, OldMachineTerm::uint64_from_int32(tag));
+        let inner = KernelTerm::retained_machine_operand(f, MachineOperandView::Old(&inner));
         let left = input(f, &inner, true);
-        let right = input(f, &OldMachineTerm::uint64_constant(!3), true);
+        let right = input(f, &crate::kernel::test_terms::uint64_literal(!3), true);
         let result = bitwise::apply(MachineBinaryOp::BitwiseAnd, &left, &right)
             .unwrap()
             .value;

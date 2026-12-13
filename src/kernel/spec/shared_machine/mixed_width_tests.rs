@@ -80,10 +80,7 @@ fn mixed_arithmetic_matches_native_terms_and_domains() {
                     for case in 0..4 {
                         let term = |format: MachineIntegerType, id| match case {
                             0 => roots::int32_var(Variable(id)),
-                            1 => OldMachineTerm::opaque_conversion(
-                                "mixed_operand",
-                                roots::int32_var(Variable(id)),
-                            ),
+                            1 => opaque(format, "mixed_operand", Variable(id)),
                             2 => constant_word(
                                 format,
                                 &0.into(),
