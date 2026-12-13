@@ -2981,24 +2981,51 @@ impl<'a> Proof<'a> {
                     view.fixed_state.recorded_states,
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
-            // The observation's own root, or its written word imported at its
-            // type; never a written-payload value.
-            let root = machine.written_root().cloned().unwrap_or_else(|| {
-                crate::kernel::KernelTermImport::default().machine(machine.ty(), machine.value())
-            });
-            let value = if unsigned {
-                crate::kernel::RetainedUInt32::from_exact_root(&root).map(ProgramValue::UInt32)
-            } else {
-                crate::kernel::RetainedInt32::from_exact_root(&root).map(ProgramValue::Int32)
+            // The observation imported at its own type: a retained payload
+            // imports to its root, a written word to the root it denotes.
+            let root =
+                crate::kernel::KernelTermImport::default().machine(machine.ty(), machine.value());
+            let exact = |root: &crate::kernel::KernelTerm| {
+                if unsigned {
+                    crate::kernel::RetainedUInt32::from_exact_root(root).map(ProgramValue::UInt32)
+                } else {
+                    crate::kernel::RetainedInt32::from_exact_root(root).map(ProgramValue::Int32)
+                }
             };
-            if let Some(value) = value
-                && let Some(value) =
-                    crate::surface::proof::surface_synthesis::synthesize_surface_value(
-                        &value,
-                        view.parameter_binding,
-                        view.fixed_state.state,
-                    )
-            {
+            // The word's own type: a conversion's destination or a read's
+            // kind. An observation at the other 32-bit signedness reads that
+            // word's bits at this type, the explicit reinterpreting conversion.
+            let own = match root.node() {
+                crate::kernel::KernelTermNode::MachineCast { destination, .. } => {
+                    Some(*destination)
+                }
+                _ => crate::kernel::MachineOperandView::Shared(&root)
+                    .read_kind()
+                    .and_then(|kind| match kind {
+                        crate::kernel::LoadKind::Int32 => Some(MachineIntegerType::Int32),
+                        crate::kernel::LoadKind::UInt32 => Some(MachineIntegerType::UInt32),
+                        _ => None,
+                    }),
+            }
+            .filter(|own| *own != machine.ty());
+            let value = match own {
+                Some(own) => exact(&crate::kernel::KernelTerm::machine_cast_shared(
+                    crate::kernel::MachineCastSpelling::Generic,
+                    own,
+                    machine.ty(),
+                    root.with_machine_observation_type(own),
+                )),
+                None => exact(&root),
+            }
+            .expect(
+                "an int32 or uint32 observation is exact at its own type or as the \
+                 reinterpreting conversion of its word",
+            );
+            if let Some(value) = crate::surface::proof::surface_synthesis::synthesize_surface_value(
+                &value,
+                view.parameter_binding,
+                view.fixed_state.state,
+            ) {
                 return Some(SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![if unsigned {
