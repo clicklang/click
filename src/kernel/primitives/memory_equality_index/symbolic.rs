@@ -488,17 +488,27 @@ impl ResourceContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::root_condition::{
+        int32_equal, signed_less_equal, signed_less_than,
+    };
+    use crate::kernel::test_terms::{folded_add, int32_literal, int32_var, int32_width_range};
 
-    fn range(base: &Address, start: OldMachineTerm, end: OldMachineTerm) -> MemoryRange {
-        MemoryRange::new_with_element_width(base.clone(), start, end, 1)
+    fn range(base: &Address, start: KernelTerm, end: KernelTerm) -> MemoryRange {
+        int32_width_range(base.clone(), start, end, 1)
+    }
+
+    /// The byte count `(end - start) * width` of an `int32` range whose
+    /// start is zero, as `memory_range_byte_count` folds it.
+    fn byte_count(end: &KernelTerm, width: u32) -> KernelTerm {
+        crate::kernel::test_terms::folded_multiply(end.clone(), int32_literal(width))
     }
 
     #[test]
     fn symbolic_support_selects_exact_footprints_and_checks_selected_bounds() {
         let base = Address::symbolic(Variable(910_000));
         let alias = Address::symbolic(Variable(910_001));
-        let n = OldMachineTerm::var(Variable(910_002));
-        let k = OldMachineTerm::var(Variable(910_003));
+        let n = int32_var(Variable(910_002));
+        let k = int32_var(Variable(910_003));
         let empty = PureFactContext::new();
         let facts = empty
             .clone()
@@ -506,19 +516,13 @@ mod tests {
                 StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
                 true,
             )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), k.clone()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_than(k.clone(), n.clone()),
-                true,
-            );
-        let held = ResourceFact::view_memory(range(&base, 0u32.into(), n.clone()));
+            .assume_condition_field(signed_less_equal(int32_literal(0), k.clone()), true)
+            .assume_condition_field(signed_less_than(k.clone(), n.clone()), true);
+        let held = ResourceFact::view_memory(range(&base, int32_literal(0), n.clone()));
         let resources =
             ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
-        let exact = range(&alias, 0u32.into(), n.clone());
-        let indexed = range(&alias, k.clone(), OldMachineTerm::add(k, 1u32.into()));
+        let exact = range(&alias, int32_literal(0), n.clone());
+        let indexed = range(&alias, k.clone(), folded_add(k, int32_literal(1)));
         assert_eq!(
             resources.symbolic_range_read_supported(&exact, &facts, None),
             Some(true)
@@ -531,11 +535,7 @@ mod tests {
             resources.symbolic_range_read_supported(&exact, &empty, None),
             None
         );
-        let outside = range(
-            &alias,
-            n.clone(),
-            OldMachineTerm::add(n.clone(), 1u32.into()),
-        );
+        let outside = range(&alias, n.clone(), folded_add(n.clone(), int32_literal(1)));
         assert_eq!(
             resources.symbolic_range_read_supported(&outside, &facts, None),
             Some(false)
@@ -543,8 +543,8 @@ mod tests {
         // Distinct symbolic spans cannot be ordered by a hidden candidate scan.
         let other = ResourceFact::view_memory(range(
             &base,
-            0u32.into(),
-            OldMachineTerm::add(n, 8u32.into()),
+            int32_literal(0),
+            folded_add(n, int32_literal(8)),
         ));
         let split = resources.clone().unchecked_with_fact(other);
         assert_eq!(
@@ -577,8 +577,8 @@ mod tests {
     fn symbolic_byte_read_consumer_preserves_width_bounds_and_authority() {
         let base = Address::symbolic(Variable(962_000));
         let alias = Address::symbolic(Variable(962_001));
-        let n = OldMachineTerm::var(Variable(962_002));
-        let k = OldMachineTerm::var(Variable(962_003));
+        let n = int32_var(Variable(962_002));
+        let k = int32_var(Variable(962_003));
         let empty = PureFactContext::new();
         let equal = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
@@ -586,22 +586,13 @@ mod tests {
         );
         let bounded = equal
             .clone()
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(0u32.into(), k.clone()),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(k.clone(), n.clone()),
-                true,
-            );
+            .assume_condition_field(signed_less_equal(int32_literal(0), k.clone()), true)
+            .assume_condition_field(signed_less_equal(k.clone(), n.clone()), true);
         for width in [1, 2, 4, 8] {
-            let range =
-                MemoryRange::new_with_element_width(base.clone(), 0u32.into(), n.clone(), width);
-            let bytes = crate::kernel::memory_range_byte_count(0u32.into(), n.clone(), width);
-            let smaller = crate::kernel::memory_range_byte_count(0u32.into(), k.clone(), width);
-            let captured = crate::kernel::KernelTermImport::default()
-                .machine(crate::kernel::MachineIntegerType::Int32, &bytes);
-            let captured = crate::kernel::MachineOperandView::Shared(&captured);
+            let range = int32_width_range(base.clone(), int32_literal(0), n.clone(), width);
+            let bytes = byte_count(&n, width);
+            let smaller = byte_count(&k, width);
+            let captured = crate::kernel::MachineOperandView::Shared(&bytes);
             for held in [
                 ResourceFact::view_memory(range.clone()),
                 ResourceFact::own_memory(range.clone()),
@@ -618,7 +609,7 @@ mod tests {
                     !crate::kernel::resource_context_has_symbolic_range_read(
                         &resources,
                         &alias,
-                        (&bytes).into(),
+                        crate::kernel::MachineOperandView::Shared(&bytes),
                         &empty,
                     ),
                     "sibling without alias evidence"
@@ -627,7 +618,7 @@ mod tests {
                     crate::kernel::resource_context_has_symbolic_range_read(
                         &resources,
                         &alias,
-                        (&smaller).into(),
+                        crate::kernel::MachineOperandView::Shared(&smaller),
                         &bounded,
                     ),
                     "selected supplier's bounds at width {width}"
@@ -636,7 +627,7 @@ mod tests {
                     !crate::kernel::resource_context_has_symbolic_range_read(
                         &resources,
                         &alias,
-                        (&smaller).into(),
+                        crate::kernel::MachineOperandView::Shared(&smaller),
                         &equal,
                     ),
                     "missing bounds at width {width}"
@@ -657,9 +648,9 @@ mod tests {
     #[test]
     fn symbolic_supplier_access_modes_remain_separate() {
         let base = Address::symbolic(Variable(930_000));
-        let n = OldMachineTerm::var(Variable(930_001));
+        let n = int32_var(Variable(930_001));
         let facts = PureFactContext::new();
-        let required = range(&base, 0u32.into(), n);
+        let required = range(&base, int32_literal(0), n);
         let view = ResourceFact::view_memory(required.clone());
         let owner = ResourceFact::own_memory(required.clone());
         let resources =
@@ -687,7 +678,7 @@ mod tests {
         let wrong = Address::symbolic(Variable(930_002));
         assert_eq!(
             resources.symbolic_range_read_supported(
-                &range(&wrong, 0u32.into(), 1u32.into()),
+                &range(&wrong, int32_literal(0), int32_literal(1)),
                 &facts,
                 Some(view_id)
             ),
@@ -703,8 +694,8 @@ mod tests {
     fn symbolic_footprints_follow_endpoint_equalities_and_state_origins() {
         let slot = Address::symbolic(Variable(940_000));
         let alias = Address::symbolic(Variable(940_001));
-        let n = OldMachineTerm::var(Variable(940_002));
-        let m = OldMachineTerm::var(Variable(940_003));
+        let n = int32_var(Variable(940_002));
+        let m = int32_var(Variable(940_003));
         let point = crate::kernel::ExecutionState::new().program_point();
         let loaded = Address::loaded_value_at(&point, &slot);
         let loaded_alias = Address::loaded_value_at(&point, &alias);
@@ -715,17 +706,17 @@ mod tests {
         );
         let facts = equal_base
             .clone()
-            .assume_condition_field(StoredConditionTerm::int32_equal(n.clone(), m.clone()), true);
-        let held = ResourceFact::view_memory(range(&loaded, 0u32.into(), n.clone()));
+            .assume_condition_field(int32_equal(n.clone(), m.clone()), true);
+        let held = ResourceFact::view_memory(range(&loaded, int32_literal(0), n.clone()));
         let other = ResourceFact::view_memory(range(
             &loaded,
-            0u32.into(),
-            OldMachineTerm::var(Variable(940_004)),
+            int32_literal(0),
+            int32_var(Variable(940_004)),
         ));
         let resources = ResourceContext::new_with_equalities(&empty)
             .unchecked_with_fact(held)
             .unchecked_with_fact(other);
-        let required = range(&loaded_alias, 0u32.into(), m);
+        let required = range(&loaded_alias, int32_literal(0), m);
         assert_eq!(
             resources.symbolic_range_read_supported(&required, &equal_base, None),
             None
@@ -757,10 +748,10 @@ mod wide_range_reader_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(985_200));
         let alias = Address::symbolic(Variable(985_201));
-        let wide = MemoryRange::new_wide(
+        let wide = crate::kernel::test_terms::uint64_range(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::var(Variable(985_202)),
+            crate::kernel::test_terms::uint64_literal(0),
+            crate::kernel::test_terms::uint64_var(Variable(985_202)),
             1,
         );
         let facts = PureFactContext::new().assume_condition_field(
