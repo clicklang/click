@@ -2734,8 +2734,12 @@ fn body_runs_no_code(body: &ProgramStatement) -> bool {
             true
         }
         ProgramStatement::Seq(statements) => {
-            matches!(statements.first().as_ref(), ProgramStatement::Skip)
-                && body_runs_no_code(&statements.rest())
+            let mut prefix = statements.iter();
+            let last = prefix
+                .next_back()
+                .expect("a sequence has at least two statements");
+            prefix.all(|statement| matches!(statement.as_ref(), ProgramStatement::Skip))
+                && body_runs_no_code(last)
         }
         _ => false,
     }
