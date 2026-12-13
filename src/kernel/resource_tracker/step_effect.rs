@@ -540,7 +540,7 @@ fn cell_effect(
                     assumptions,
                 )?;
                 let last_pointer = pointer.offset_by_elements(
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
                         bytes / width - 1,
                     )),
                     width,
@@ -608,7 +608,7 @@ fn cell_effect(
                     assumptions,
                 )?;
                 let last_pointer = pointer.offset_by_elements(
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
                         bytes / width - 1,
                     )),
                     width,

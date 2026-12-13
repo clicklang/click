@@ -5655,7 +5655,7 @@ impl SymbolicMemory {
         // retirement inside its own call's havoc keeps that havoc's mark
         // instead: see `retirement_keeps_its_call_havocs_forget_mark`.
         use crate::kernel::resource_tracker::cell_source::retirement_keeps_its_call_havocs_forget_mark;
-        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.bytes()) {
+        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.byte_operand()) {
             self.mark_forgotten_from(&prior);
         }
         record_memory_derivation(
