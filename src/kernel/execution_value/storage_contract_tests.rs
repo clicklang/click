@@ -1168,20 +1168,14 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
             expected_first.cmp(&expected_second)
         );
         assert_eq!(hash(stored), hash(&expected_first));
-        let StoredProgramPayload::Machine {
-            carrier,
-            written: WrittenMachineProducer::Read { read, .. },
-            output,
-        } = &stored.0.value
-        else {
+        let Some((carrier, read)) = stored.0.value.written_machine_read() else {
             panic!("stored read descriptor");
         };
-        assert_eq!(*carrier, MachineIntegerType::UInt64);
+        assert_eq!(carrier, MachineIntegerType::UInt64);
         assert_eq!(read.identity(), original.identity());
         let (selected, address, actual_kind) = read.written_read_parts();
         assert!(selected.written_read_key() == point.written_read_key());
         assert_eq!((address, actual_kind), (&source, kind));
-        assert!(output.get().is_none());
         assert!(!input.has_cached_exact_read_word());
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1214,10 +1208,10 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
         .store_retained(destination.clone(), root.into());
     let after = state.with_memory(memory);
     let stored = after.memory().cells.concrete().get(&destination).unwrap();
-    let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
-        panic!("stored written read");
-    };
-    assert!(output.get().is_none());
+    assert!(
+        stored.written_machine_read().is_some(),
+        "stored written read"
+    );
 
     let point = after.program_point();
     let loads = crate::kernel::interned_load_contents();
@@ -1235,7 +1229,6 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
 
     let selected = version.indexed_stored_value_for_cell(&destination).unwrap();
     assert!(std::sync::Arc::ptr_eq(&stored.0, &selected.0));
-    assert!(output.get().is_none());
     assert_eq!(crate::kernel::interned_load_contents(), loads);
 }
 
@@ -1259,20 +1252,14 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
         .store_retained(destination.clone(), root.clone().into());
     let state = state.with_memory(memory);
     let stored = state.memory().cells.concrete().get(&destination).unwrap();
-    let StoredProgramPayload::Machine {
-        carrier,
-        written: WrittenMachineProducer::Read { read, .. },
-        output,
-    } = &stored.0.value
-    else {
+    let Some((carrier, read)) = stored.0.value.written_machine_read() else {
         panic!("owned exact read after #5898");
     };
-    assert_eq!(*carrier, MachineIntegerType::UInt64);
-    assert!(output.get().is_none());
+    assert_eq!(carrier, MachineIntegerType::UInt64);
 
     // The landed UInt64 admission can own this complete descriptor.
     let held = StoredMachineTerm::from_uint64_read(read.clone());
-    assert_eq!(held.format(), *carrier);
+    assert_eq!(held.format(), carrier);
     assert!(!held.has_written_output());
     assert_eq!(written_read_observation(read).bytes, 8);
 
@@ -1288,7 +1275,7 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
         assert_eq!(canonical.identity(), read.identity());
         assert_eq!(written_read_observation(&canonical).bytes, 8);
         assert!(
-            output.get().is_none(),
+            stored.0.word_output.get().is_none(),
             "full read canonicalization must leave the source cell's native output cold"
         );
     };
@@ -1518,10 +1505,7 @@ fn check_wide_union_read_canonicalization(
         assert_eq!(actual.cmp(&expected), std::cmp::Ordering::Equal);
         assert_eq!(hash(actual), hash(&expected));
         for value in [original, actual] {
-            let StoredProgramPayload::Machine { output, .. } = &value.0.value else {
-                panic!("owned read");
-            };
-            assert!(output.get().is_none());
+            assert!(value.written_machine_read().is_some(), "owned read");
             assert!(value.0.word_output.get().is_none());
         }
         assert!(atomic_canonicalization_keeps_owned_read(
@@ -1593,20 +1577,10 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
         assert_eq!(first, second);
         assert_eq!(hash(&first), hash(&second));
         for (cell, expected) in [(second, !exact_first), (first, exact_first)] {
-            let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
-                panic!("stored read")
-            };
+            assert!(cell.written_machine_read().is_some(), "stored read");
             let source = RetainedProgramValue::from(word(expected));
             let exports = KernelTermExport::machine_export_count();
             let root = source.numeric_value().producer_root().unwrap();
-            let StoredProgramPayload::Machine {
-                output: source_output,
-                ..
-            } = &source.0.value
-            else {
-                panic!("retained read")
-            };
-            assert!(source_output.get().is_none());
             let (written, source_cell, kind) = MachineOperandView::Shared(&root)
                 .written_read_parts()
                 .unwrap();
@@ -1615,15 +1589,7 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
                 (expected, &address, LoadKind::Bits64)
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            let StoredProgramPayload::Machine {
-                output: source_output,
-                ..
-            } = &source.0.value
-            else {
-                panic!("stored source read")
-            };
-            assert!(source_output.get().is_none());
-            assert!(output.get().is_none());
+            assert!(cell.0.word_output.get().is_none());
             let ProgramValue::UInt64(word) = cell.native() else {
                 panic!("written word");
             };
@@ -2768,14 +2734,7 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
         else {
             panic!("stored read");
         };
-        let StoredProgramPayload::Machine {
-            written: WrittenMachineProducer::Read { .. },
-            output,
-            ..
-        } = &value.0.value
-        else {
-            panic!("held producer");
-        };
+        assert!(value.written_machine_read().is_some(), "held producer");
         let facts = crate::kernel::PureFactContext::new();
         let proves = |expected| {
             crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
@@ -2792,10 +2751,10 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
         }
         record_read_access_width(&point, &destination, kind, ty.byte_width());
         let loads = crate::kernel::interned_load_contents();
-        assert!(output.get().is_none());
+        assert!(value.0.word_output.get().is_none());
         assert!(proves(&original));
         assert!(
-            output.get().is_none(),
+            value.0.word_output.get().is_none(),
             "the exact read comparison keeps the store cold"
         );
         assert_eq!(crate::kernel::interned_load_contents(), loads);
@@ -2867,11 +2826,7 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
             }
             (memory, key)
         };
-        let output_is_cold = |value: &StoredMemoryValue| {
-            matches!(&value.0.value, StoredProgramPayload::Machine { output, .. }
-                if output.get().is_none())
-                && value.0.word_output.get().is_none()
-        };
+        let output_is_cold = |value: &StoredMemoryValue| value.0.word_output.get().is_none();
         let check_read = |actual: &StoredMemoryValue| {
             let read = actual.written_machine_read().unwrap();
             let (point, address, read_kind) = read.written_read_parts();
@@ -3001,11 +2956,7 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
             value.clone()
         };
         let is_cold = |stored: &StoredMemoryValue| {
-            matches!(&stored.0.value, StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read { root, .. },
-                output, ..
-            } if root.get().is_none() && output.get().is_none())
-                && stored.0.word_output.get().is_none()
+            stored.written_machine_read().is_some() && stored.0.word_output.get().is_none()
         };
         let cells = [&first, &second, &third].map(logged);
         let loads = crate::kernel::interned_load_contents();
