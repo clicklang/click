@@ -54,7 +54,15 @@ impl PureFactContext {
             };
             let node =
                 |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
-            let result = if let Some(bits) = facts.equality_graph.direct_scalar_constant(operand) {
+            // The scalar classes hold 32-bit words: their constant says nothing
+            // about the other bits of a wider or narrower observation.
+            let word32 = matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            );
+            let result = if word32
+                && let Some(bits) = facts.equality_graph.direct_scalar_constant(operand)
+            {
                 literal(format, u128::from(bits))
             } else if let KernelTermNode::BoolCast { operand, .. } = root.node() {
                 match facts.decide_boolean_operand(BooleanOperandView::Shared(operand)) {
