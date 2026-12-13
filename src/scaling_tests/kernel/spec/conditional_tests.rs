@@ -760,12 +760,16 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::var(Variable(1_010_000)),
-                                        &crate::kernel::machine_integer::range::constant_word(
-                                            format,
-                                            &0.into(),
-                                        )
-                                        .unwrap(),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &OldMachineTerm::var(Variable(1_010_000)),
+                                        ),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &crate::kernel::machine_integer::range::constant_word(
+                                                format,
+                                                &0.into(),
+                                            )
+                                            .unwrap(),
+                                        ),
                                     ],
                                 ),
                                 true,

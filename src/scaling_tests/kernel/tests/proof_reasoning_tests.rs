@@ -374,7 +374,12 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::constant(-3_i32 as u32), &reversed],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                            -3_i32 as u32,
+                        )),
+                        crate::kernel::MachineOperandView::Old(&reversed),
+                    ],
                 ),
                 true,
             )
@@ -382,7 +387,12 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
-                    [&wide, &OldMachineTerm::int64_constant(1 << 40)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&wide),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(
+                            1 << 40,
+                        )),
+                    ],
                 ),
                 true,
             );

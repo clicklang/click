@@ -211,7 +211,10 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                     MachineIntegerType::Int32,
                                     CompareRelation::Equal,
-                                    [&value, &0u32.into()],
+                                    [
+                                        crate::kernel::MachineOperandView::Old(&value),
+                                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                    ],
                                 ),
                                 true,
                             )),

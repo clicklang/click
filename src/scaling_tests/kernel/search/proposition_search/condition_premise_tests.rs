@@ -118,8 +118,8 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &word(20_000 + index as u64),
-                    &OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Old(&word(20_000 + index as u64)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                         ProgramPoint::at(&memory),
                         Box::new(Address::new(
                             "other".into(),
@@ -158,8 +158,8 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &word(90_000),
-                &OldMachineTerm::read_named(
+                crate::kernel::MachineOperandView::Old(&word(90_000)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     Box::new(Address::new("other".into(), AddressOffset::constant(0))),
                     crate::kernel::LoadKind::Int32,
@@ -294,7 +294,10 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [&word(10_000 + index), &1000.into()],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(10_000 + index)),
+                        crate::kernel::MachineOperandView::Old(&1000.into()),
+                    ],
                 ),
                 true,
             );

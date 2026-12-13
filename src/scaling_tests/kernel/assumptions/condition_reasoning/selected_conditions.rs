@@ -73,7 +73,10 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             format,
                             relation,
-                            [&term(left), &term(right)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&term(left)),
+                                crate::kernel::MachineOperandView::Old(&term(right)),
+                            ],
                         )
                     };
                     let mut context = PureFactContext::new();

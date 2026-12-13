@@ -247,7 +247,10 @@ fn written_order_queries_are_flat_beside_a_high_degree_bound() {
             } else {
                 CompareRelation::LessEqual
             },
-            [left, right],
+            [
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            ],
         )
     };
     for domain in [Domain::Int32, Domain::Int64, Domain::UInt64, Domain::UInt32] {

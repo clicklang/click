@@ -254,7 +254,10 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&x, &y],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&y),
+            ],
         ),
         true,
     );
@@ -280,7 +283,14 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
     });
     for (format, relation) in comparisons {
         let make = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [left, right])
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                ],
+            )
         };
         let signed_min = OldMachineTerm::int64_constant(i64::MIN);
         let unsigned_max = OldMachineTerm::uint64_constant(u64::MAX);
