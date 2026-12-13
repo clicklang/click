@@ -1012,18 +1012,17 @@ fn word_comparison_match_key_views(
 fn unchanged_side_word_key(root: &KernelTerm, equality: bool) -> Option<NumericWordKey> {
     let operand = MachineOperandView::Shared(root);
     match root.node() {
-        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => {
-            (!root.has_machine_reads()
-                && SharedMachineIntegerTerm::read_free_root_depth(root).is_some())
-            .then(|| {
-                NumericWordKey::Shared(
-                    crate::kernel::equality_graph::MachineAtom::from_numeric_operand(
-                        MachineIntegerType::Int32,
-                        operand,
-                    ),
-                )
-            })
-        }
+        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. } => (!root
+            .has_machine_reads()
+            && SharedMachineIntegerTerm::read_free_root_depth(root).is_some())
+        .then(|| {
+            NumericWordKey::Shared(
+                crate::kernel::equality_graph::MachineAtom::from_numeric_operand(
+                    MachineIntegerType::Int32,
+                    operand,
+                ),
+            )
+        }),
         KernelTermNode::MachineLiteral(_) => {
             let (format, bits) = operand.written_literal_bits()?;
             let format = if equality && format == MachineIntegerType::UInt32 {
@@ -16032,7 +16031,8 @@ mod shared_load_atom_comparison_tests {
         // proof's `rewrite(c as int32, v)` states it) decides the comparison.
         use crate::kernel::{KernelTerm, KernelType, ProgramType};
         let _session = crate::kernel::VerificationSession::enter();
-        let int32 = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+        let int32 =
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
         let compare = |relation, arguments| {
             KernelTerm::boolean_comparison(MachineIntegerType::Int32, relation, arguments)
         };
@@ -16045,7 +16045,10 @@ mod shared_load_atom_comparison_tests {
         for known in [0, 1] {
             let context = PureFactContext::new()
                 .assume_condition_field(
-                    field(compare(CompareRelation::Equal, [cast.clone(), int32(996_402)])),
+                    field(compare(
+                        CompareRelation::Equal,
+                        [cast.clone(), int32(996_402)],
+                    )),
                     true,
                 )
                 .assume_condition_field(
