@@ -45,6 +45,21 @@ pub(super) fn source_index(
 }
 
 /// Inspect a literal without asking opaque common calls for a native adapter.
+/// The written bits of the literal [`literal`] reads, without building it.
+pub(super) fn literal_bits(view: V<'_>) -> Option<(MachineIntegerType, u128)> {
+    match view {
+        V::Shared(root)
+            if !matches!(
+                root.node(),
+                N::MachineLiteral(_) | N::MachineObservationInput { .. } | N::WrittenMachine(_)
+            ) =>
+        {
+            None
+        }
+        view => view.written_literal_bits(),
+    }
+}
+
 pub(super) fn literal(view: V<'_>) -> Option<OldMachineTerm> {
     match view {
         V::Shared(root)

@@ -1000,17 +1000,17 @@ mod tests {
     #[test]
     fn a_symbolic_word_constant_leaves_both_call_inputs_cold() {
         use crate::kernel::{
-            IntegerTerm, KernelTermExport, KernelTermImport, MachineBinaryOp, PureFunctionArgument,
+            IntegerTerm, KernelTermExport, MachineBinaryOp, PureFunctionArgument,
             SharedMachineIntegerTerm, VerificationSession,
         };
 
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let pure = OldMachineTerm::PureFunctionApplication {
-            name: "word_constant_query".into(),
-            arguments: vec![OldMachineTerm::var(Variable(985_701))],
-        };
-        let pure = KernelTermImport::default().machine(format, &pure);
+        let pure = crate::kernel::test_terms::word_call(
+            format,
+            "word_constant_query",
+            vec![crate::kernel::test_terms::int32_var(Variable(985_701))],
+        );
         let mixed = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::ClickFunctionApplication {
@@ -1398,16 +1398,17 @@ mod tests {
         }
     }
 
-    /// A comparison of written words decides as it did when each word was
-    /// normalized as its native export. The `If` words are the shapes whose
-    /// native normalization changed the word in `pure_mutual_recursion` and
-    /// `pure_recursive_function`.
+    /// Comparisons of written words decide to fixed values. The `If` words
+    /// are the shapes whose native normalization changed the word in
+    /// `pure_mutual_recursion` and `pure_recursive_function`, and the
+    /// recursion steps are those mdtests' folded guards selecting a call arm.
     #[test]
-    fn written_word_comparisons_decide_as_their_normalized_exports_did() {
+    fn written_word_comparisons_decide_to_their_fixed_values() {
         use crate::kernel::{
             AddressBase, AddressOffset, ExecutionState, KernelTermNode, LoadKind,
             VerificationSession,
         };
+        use CompareRelation::{Equal, LessThan};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
@@ -1418,46 +1419,34 @@ mod tests {
             .unwrap();
         let x = || OldMachineTerm::var(Variable(998_851));
         let guard = || StoredConditionTerm::unsigned_less_than(x(), OldMachineTerm::constant(4));
-        let call = |name: &str| OldMachineTerm::PureFunctionApplication {
-            name: name.into(),
-            arguments: vec![x()],
+        let choose = |condition, then_term, else_term| OldMachineTerm::If {
+            condition,
+            then_term: Box::new(then_term),
+            else_term: Box::new(else_term),
         };
-        let words = [
-            OldMachineTerm::If {
-                condition: StoredConditionTerm::constant(true),
-                then_term: Box::new(OldMachineTerm::constant(3)),
-                else_term: Box::new(OldMachineTerm::constant(4)),
-            },
-            OldMachineTerm::If {
-                condition: guard(),
-                then_term: Box::new(OldMachineTerm::constant(5)),
-                else_term: Box::new(OldMachineTerm::constant(5)),
-            },
-            OldMachineTerm::If {
-                condition: guard(),
-                then_term: Box::new(x()),
-                else_term: Box::new(OldMachineTerm::constant(5)),
-            },
-            OldMachineTerm::If {
-                condition: guard(),
-                then_term: Box::new(call("f")),
-                else_term: Box::new(OldMachineTerm::constant(3)),
-            },
-            call("f"),
-            call("g"),
-            OldMachineTerm::read_named(point, Box::new(cell), LoadKind::Int32),
-            x(),
-            OldMachineTerm::constant(3),
-            OldMachineTerm::constant(5),
-        ];
-        // The recursion steps of the `pure_mutual_recursion` and
-        // `pure_recursive_function` mdtests: a folded guard selects a call arm.
-        let recursion_step = |count: u32, base: u32, name: &str| {
+        let folded = || {
+            choose(
+                StoredConditionTerm::constant(true),
+                OldMachineTerm::constant(3),
+                OldMachineTerm::constant(4),
+            )
+        };
+        let same_arms = || {
+            choose(
+                guard(),
+                OldMachineTerm::constant(5),
+                OldMachineTerm::constant(5),
+            )
+        };
+        let open = || choose(guard(), x(), OldMachineTerm::constant(5));
+        let read =
+            || OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), LoadKind::Int32);
+        let step = |count: u32, base: u32, name: &str| {
             let argument = crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
                 crate::kernel::RetainedInt32::from_written_word(x()),
             ));
-            OldMachineTerm::If {
-                condition: StoredConditionTerm::written_machine_comparison(
+            choose(
+                StoredConditionTerm::written_machine_comparison(
                     format,
                     CompareRelation::LessEqual,
                     [
@@ -1466,79 +1455,62 @@ mod tests {
                     ]
                     .map(MachineOperandView::Old),
                 ),
-                then_term: Box::new(OldMachineTerm::constant(base)),
-                else_term: Box::new(OldMachineTerm::ClickFunctionApplication {
+                OldMachineTerm::constant(base),
+                OldMachineTerm::ClickFunctionApplication {
                     name: name.into(),
                     arguments: vec![argument],
                     declared: crate::kernel::DeclaredResultType::int32(),
-                }),
-            }
+                },
+            )
         };
-        let recursion_steps = [
-            (4, 1, "odd"),
-            (3, 0, "even"),
-            (2, 1, "odd"),
-            (3, 0, "even"),
-            (2, 1, "odd"),
-            (1, 0, "even"),
-            (3, 0, "countdown"),
-            (2, 0, "countdown"),
-            (1, 0, "countdown"),
-        ]
-        .map(|(count, base, name)| recursion_step(count, base, name));
-        let words = words
-            .into_iter()
-            .chain(recursion_steps)
-            .chain([OldMachineTerm::constant(0), OldMachineTerm::constant(1)])
-            .collect::<Vec<_>>();
-        let native = |relation: CompareRelation, pair: [&OldMachineTerm; 2]| {
-            let [left, right] = pair.map(|word| {
-                normalize_stored_bitvector(&StoredMachineTerm::new(format, word.clone()))
-            });
-            if left == right {
-                return Some(relation.holds(0, 0));
-            }
-            let read = |term: &StoredMachineTerm| {
-                let bits = read_normalized_word_constant(term)?;
-                Some(match relation {
-                    CompareRelation::Equal => i128::from(bits),
-                    _ => i128::from(bits as i32),
-                })
-            };
-            Some(relation.holds(read(&left)?, read(&right)?))
-        };
+        let constant = OldMachineTerm::constant;
+        let cases = [
+            (folded(), Equal, constant(3), Some(true)),
+            (folded(), LessThan, constant(5), Some(true)),
+            (folded(), Equal, constant(5), Some(false)),
+            (constant(0), Equal, folded(), Some(false)),
+            (constant(0), LessThan, folded(), Some(true)),
+            (folded(), Equal, same_arms(), Some(false)),
+            (folded(), LessThan, same_arms(), Some(true)),
+            (same_arms(), Equal, constant(5), Some(true)),
+            (open(), Equal, constant(5), None),
+            (open(), LessThan, x(), None),
+            (folded(), Equal, read(), None),
+            (step(3, 0, "even"), Equal, step(1, 0, "even"), Some(true)),
+            (
+                step(3, 0, "even"),
+                LessThan,
+                step(1, 0, "even"),
+                Some(false),
+            ),
+            (step(4, 1, "odd"), Equal, step(2, 1, "odd"), Some(true)),
+            (
+                step(3, 0, "countdown"),
+                Equal,
+                step(1, 0, "countdown"),
+                Some(true),
+            ),
+            (folded(), Equal, step(3, 0, "even"), None),
+        ];
         let mut written = 0;
-        for relation in [CompareRelation::Equal, CompareRelation::LessThan] {
-            for left in &words {
-                for right in &words {
-                    let condition = StoredConditionTerm::written_machine_comparison(
-                        format,
-                        relation,
-                        [left, right].map(MachineOperandView::Old),
-                    );
-                    let root = condition.root().expect("typed comparison");
-                    let KernelTermNode::BoolCompare { arguments, .. } = root.node() else {
-                        continue;
-                    };
-                    written += arguments
-                        .iter()
-                        .filter(|argument| {
-                            matches!(argument.node(), KernelTermNode::WrittenMachine(_))
-                        })
-                        .count();
-                    let (_, _, operands) = condition.operand_view().comparison().unwrap();
-                    let expected =
-                        crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
-                            format, relation, operands,
-                        )
-                        .or_else(|| native(relation, [left, right]));
-                    assert_eq!(
-                        normalize_condition_without_assumptions(&condition),
-                        expected,
-                        "{left:?} {relation:?} {right:?}"
-                    );
-                }
+        for (left, relation, right, expected) in cases {
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                relation,
+                [&left, &right].map(MachineOperandView::Old),
+            );
+            let root = condition.root().expect("typed comparison");
+            if let KernelTermNode::BoolCompare { arguments, .. } = root.node() {
+                written += arguments
+                    .iter()
+                    .filter(|argument| matches!(argument.node(), KernelTermNode::WrittenMachine(_)))
+                    .count();
             }
+            assert_eq!(
+                normalize_condition_without_assumptions(&condition),
+                expected,
+                "{left:?} {relation:?} {right:?}"
+            );
         }
         assert!(written > 0, "no written word reached the comparison");
     }

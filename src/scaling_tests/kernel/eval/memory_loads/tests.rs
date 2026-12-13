@@ -44,8 +44,12 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         for _ in 0..depth {
             array = read(&array);
         }
-        let element =
-            |index: u64| array.offset_by_elements(OldMachineTerm::var(Variable(index)), 4);
+        let element = |index: u64| {
+            array.offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(index))),
+                4,
+            )
+        };
         let range = |start: Address| crate::kernel::test_terms::int32_literal_range(start, 0, 1);
         // The callee may write one element, and the caller keeps another,
         // each at an unrelated index: neither decides the cell.

@@ -534,8 +534,10 @@ mod tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    native.clone(),
-                    limit.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&native),
+                        crate::kernel::MachineOperandView::Old(&limit),
+                    ],
                 ),
                 true,
             );

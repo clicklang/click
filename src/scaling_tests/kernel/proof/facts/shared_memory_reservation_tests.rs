@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, stored};
 
 /// A function's entry states one loadability fact per object, each over the
 /// one entry memory that holds every object. Building the proof's fact set
@@ -30,7 +31,7 @@ fn facts_over_one_memory_reserve_its_variables_once() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             })
             .collect::<Vec<_>>();
@@ -71,7 +72,7 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             })
             .collect::<Vec<_>>();
@@ -88,7 +89,7 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
             point: Default::default(),
             memory: memory.clone(),
             base: pointer(0),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: stored(int32_literal(8)),
             wide: false,
         });
         assert_eq!(

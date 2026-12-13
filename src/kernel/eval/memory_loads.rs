@@ -5976,7 +5976,7 @@ impl RewrittenScalarRead {
 
     pub(in crate::kernel) fn operand(self, format: MachineIntegerType) -> KernelTerm {
         match self {
-            Self::Cell(cell, kind) => cell.scalar_operand(format, kind),
+            Self::Cell(cell, kind) => cell.selected_scalar_operand(format, kind),
             Self::Value(value) => {
                 KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
             }
@@ -13440,7 +13440,8 @@ mod tests {
             )
             .is_none()
         );
-        let scalar_indexed = address.offset_by_elements(cell_bits, 8);
+        let scalar_indexed =
+            address.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(&scalar_indexed).is_none()
         );
@@ -14652,7 +14653,8 @@ mod float_conversion_load_tests {
             let expression = OldMachineTerm::add(
                 OldMachineTerm::PureFunctionApplication {
                     name: "opaque_integer_source".into(),
-                    arguments: vec![source],
+                    // A typed `int32` argument: C call arguments have formats.
+                    arguments: vec![OldMachineTerm::add(source, OldMachineTerm::constant(2))],
                 },
                 OldMachineTerm::constant(1),
             );

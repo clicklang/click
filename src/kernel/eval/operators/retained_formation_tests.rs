@@ -233,8 +233,10 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
-                    variable.clone(),
-                    literal,
+                    [
+                        crate::kernel::MachineOperandView::Old(&variable),
+                        crate::kernel::MachineOperandView::Old(&literal),
+                    ],
                 ),
                 true,
             );
@@ -391,14 +393,18 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
-            OldMachineTerm::uint64_constant(10),
-            n.clone(),
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(10)),
+                crate::kernel::MachineOperandView::Old(&n),
+            ],
         ),
         StoredConditionTerm::machine_compare(
             T::UInt64,
             CompareRelation::LessEqual,
-            n,
-            OldMachineTerm::uint64_constant(100),
+            [
+                crate::kernel::MachineOperandView::Old(&n),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(100)),
+            ],
         ),
     ];
     let mut context = PureFactContext::new();

@@ -110,6 +110,20 @@ impl KernelMemoryRead {
         self.written_read(kind).into_word()
     }
 
+    /// The operand of a read a rewrite selected in place of an owned read.
+    /// A rewrite's selection is a read site: its load is interned as one,
+    /// as naming the read does ([`Self::written_read`]), so the descriptor
+    /// owns its read ([`KernelTerm::owned_integer_read`]) and a retained
+    /// word admits it as the original read was admitted.
+    pub(crate) fn selected_scalar_operand(
+        &self,
+        format: MachineIntegerType,
+        kind: LoadKind,
+    ) -> KernelTerm {
+        let _read_site = self.written_read(kind);
+        self.scalar_operand(format, kind)
+    }
+
     pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
         KernelTerm::shared_scalar_read_descriptor(format, &self.point, &self.address, kind)
     }

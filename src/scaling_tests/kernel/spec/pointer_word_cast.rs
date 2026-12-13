@@ -45,7 +45,8 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
         let word = OldMachineTerm::read_named(point.clone(), selected.clone(), kind);
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(word).expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+                .expect("test value reconstructs a numeric address"),
             ProgramType::UInt64Pointer,
             &point,
             &selected,

@@ -342,7 +342,10 @@ fn resource_satisfaction_uses_transitive_addresses_without_restoring_consumed_ow
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 1, 4), &facts));
     let alias = Address::symbolic(Variable(881_002));
     let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-        alias.offset_by_elements(OldMachineTerm::constant(1), 4),
+        alias.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            4,
+        ),
         0,
         2,
     ));

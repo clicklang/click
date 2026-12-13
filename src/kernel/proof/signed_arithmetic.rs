@@ -425,7 +425,9 @@ pub(crate) fn narrowed_word_cast(
 ) -> bool {
     source.format().bits() <= 32
         && crate::kernel::assumptions::narrowed_cast_identity(
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
+                source, 0,
+            )),
             source,
             destination,
         )

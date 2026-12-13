@@ -40,7 +40,7 @@ fn shared_bound_consumers_preserve_dag_operands() {
                     facts = facts
                         .assume_condition_field(first, true)
                         .assume_condition_field(second, true);
-                    assert!(facts.has_upper_bound_at_or_below(&x, &y));
+                    assert!(facts.has_upper_bound_at_or_below_views(V::Old(&x), V::Old(&y)));
                     assert!(shared_signed_const_add(operand.operand_view(), 1).is_none());
                     assert!(!shared_successor_of(operand.operand_view(), V::Old(&y)));
                     assert!(!operand.has_boxed_operand());
@@ -274,7 +274,8 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
                     point: Default::default(),
                     at: None,
                     memory: SymbolicMemory::new(),
-                    pointer: Address::symbolic(Variable(9_200_101)).offset_by_elements(index, 4),
+                    pointer: Address::symbolic(Variable(9_200_101))
+                        .offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
                     value_type: ProgramType::Int32,
                 }),
             ),

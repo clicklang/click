@@ -169,7 +169,14 @@ mod tests {
             let high_bit =
                 OldMachineTerm::narrow_constant(format, 1 << (format.format().bits() - 1));
             let compare = |left, right| {
-                StoredConditionTerm::machine_compare(format, CompareRelation::LessThan, left, right)
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::LessThan,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                )
             };
             assert_eq!(
                 compare(high_bit, zero.clone()).operand_view().constant(),
@@ -198,8 +205,16 @@ mod tests {
                     bits,
                 ))
             };
-            let compare =
-                |op, left, right| StoredConditionTerm::machine_compare(format, op, left, right);
+            let compare = |op, left, right| {
+                StoredConditionTerm::machine_compare(
+                    format,
+                    op,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                )
+            };
             let high_bit = 1_u128 << 127;
             let less = compare(
                 CompareRelation::LessThan,
@@ -464,8 +479,10 @@ mod tests {
                         let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
-                            left.clone(),
-                            right.clone(),
+                            [
+                                crate::kernel::MachineOperandView::Old(&left),
+                                crate::kernel::MachineOperandView::Old(&right),
+                            ],
                         );
                         if format.format().bits() == 64
                             && expected.producer_view().comparison().is_some()
@@ -631,8 +648,10 @@ mod tests {
                         let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
-                            left.clone(),
-                            right.clone(),
+                            [
+                                crate::kernel::MachineOperandView::Old(&left),
+                                crate::kernel::MachineOperandView::Old(&right),
+                            ],
                         );
                         let mut import = KernelTermImport::default();
                         let arguments =
@@ -702,7 +721,14 @@ mod tests {
                         [&mapped, &one].map(crate::kernel::MachineOperandView::Old),
                     )
                 } else {
-                    StoredConditionTerm::machine_compare(format, relation, mapped, one.clone())
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [
+                            crate::kernel::MachineOperandView::Old(&mapped),
+                            crate::kernel::MachineOperandView::Old(&one),
+                        ],
+                    )
                 };
                 let actual =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(

@@ -15284,7 +15284,7 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
         true,
     );
-    let at_i = base.offset_by_elements(i.clone(), 16);
+    let at_i = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 16);
     assert!(memory_range_covers(
         &owned,
         &required(at_i.offset_by_bytes(8), 8u32.into()),
@@ -15323,7 +15323,10 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &required(base.offset_by_bytes(8), 8u32.into()),
         &first
     ));
-    let negative = base.offset_by_elements(OldMachineTerm::constant(u32::MAX), 16);
+    let negative = base.offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+        16,
+    );
     assert!(!memory_range_covers(
         &owned,
         &required(negative.offset_by_bytes(8), 8u32.into()),

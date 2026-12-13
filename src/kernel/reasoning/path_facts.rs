@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
 #[cfg(test)]
-use crate::kernel::binary_term;
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 /// Whether a memory fact about `base` established in `range_memory` still
@@ -508,16 +507,6 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
 /// the index would have to be got right independently at each of the dozen
 /// consumers and at every certificate that re-checks them, while refusing
 /// costs an answer none of them can use.
-pub(in crate::kernel) fn element_index_from_offset(
-    offset: &AddressOffset,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset(offset, element_width)
-        .map(|index| index.structural_value().clone())
-}
 
 /// The same residue extraction retaining shared index operands. Native-output
 /// callers keep `element_index_from_offset`; evidence checking uses this view.
@@ -586,18 +575,6 @@ pub(in crate::kernel) fn shared_element_index_from_offset(
 /// unsigned symbolic values require their native upper bound. Checked scalar
 /// aliases preserve that bound, including a constant subtraction whose bound
 /// the proof establishes explicitly. No low-word fact establishes high bits.
-#[cfg(test)]
-pub(in crate::kernel) fn element_index_from_offset_with_facts(
-    offset: &AddressOffset,
-    element_width: u32,
-    assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, element_width).map(OldMachineTerm::constant);
-    }
-    shared_element_index_from_offset_with_facts(offset, element_width, assumptions)
-        .map(|index| index.structural_value().clone())
-}
 
 pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
     offset: &AddressOffset,
@@ -961,15 +938,6 @@ fn element_index_literal(bytes: i64, width: u32) -> Option<u32> {
         .map(|index| index as u32)
 }
 
-pub(in crate::kernel) fn byte_offset_from_pointer_offset(
-    offset: &AddressOffset,
-) -> Option<OldMachineTerm> {
-    if let OffsetView::Constant(bytes) = offset.view() {
-        return element_index_literal(bytes, 1).map(OldMachineTerm::constant);
-    }
-    shared_byte_offset_from_pointer_offset(offset).map(|index| index.structural_value().clone())
-}
-
 fn shared_offset_sum(
     a: crate::kernel::SharedMachineIntegerTerm,
     b: crate::kernel::SharedMachineIntegerTerm,
@@ -1028,18 +996,6 @@ pub(in crate::kernel) fn shared_byte_offset_from_pointer_offset(
     }
 }
 
-pub(in crate::kernel) fn element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    use crate::kernel::MachineOperandView as V;
-    let count = element_count_from_byte_operand(V::Old(bytes), element_width)?;
-    Some(V::Shared(&count).written_predicate_operand().into_owned())
-}
-
 /// Read the written 32-bit byte span as elements without rebuilding its word.
 pub(in crate::kernel) fn element_count_from_byte_operand(
     bytes: crate::kernel::MachineOperandView<'_>,
@@ -1077,33 +1033,6 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
-#[cfg(test)]
-pub(in crate::kernel) fn uint64_element_count_from_bytes(
-    bytes: &OldMachineTerm,
-    element_width: u32,
-) -> Option<OldMachineTerm> {
-    if element_width == 0 {
-        return None;
-    }
-    if element_width == 1 {
-        return Some(bytes.clone());
-    }
-    let width = OldMachineTerm::uint64_constant(u64::from(element_width));
-    match bytes {
-        binary_term!(UInt64, Multiply, left, right) if right.as_ref() == &width => {
-            Some(left.as_ref().clone())
-        }
-        binary_term!(UInt64, Multiply, left, right) if left.as_ref() == &width => {
-            Some(right.as_ref().clone())
-        }
-        _ => {
-            let bytes = bytes.uint64_as_const()?;
-            bytes
-                .is_multiple_of(u64::from(element_width))
-                .then(|| OldMachineTerm::uint64_constant(bytes / u64::from(element_width)))
-        }
-    }
-}
 
 /// Retain the exact element count of a checked unsigned allocation size.
 pub(in crate::kernel) fn uint64_element_count_from_byte_operand(
@@ -3283,8 +3212,10 @@ mod native_observation_guard_tests {
                 let native = StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    expression.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&expression),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 );
                 let observed = condition_for_operand_views(
                     format,
@@ -3462,13 +3393,17 @@ mod native_observation_guard_tests {
             let source = StoredConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,
-                OldMachineTerm::logical_machine_binary(
-                    ty,
-                    MachineBinaryOp::Multiply,
-                    OldMachineTerm::var(Variable(984001)),
-                    OldMachineTerm::var(Variable(984002)),
-                ),
-                OldMachineTerm::var(Variable(984003)),
+                [
+                    crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::logical_machine_binary(
+                            ty,
+                            MachineBinaryOp::Multiply,
+                            OldMachineTerm::var(Variable(984001)),
+                            OldMachineTerm::var(Variable(984002)),
+                        ),
+                    ),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(984003))),
+                ],
             );
             let exports = KernelTermExport::machine_export_count();
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();

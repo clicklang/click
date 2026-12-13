@@ -1,13 +1,14 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, int64_literal, retained_int64, retained_uint64};
 
 #[test]
 fn let_binding_chains_retain_shared_prefixes_beside_unrelated_locals() {
     for signed in [false, true] {
         let wrap = |value| {
             if signed {
-                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
+                ProgramValue::Int64(retained_int64(value))
             } else {
-                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
+                ProgramValue::UInt64(retained_uint64(value))
             }
         };
         for nested_values in [false, true] {
@@ -15,12 +16,12 @@ fn let_binding_chains_retain_shared_prefixes_beside_unrelated_locals() {
                 let mut previous = None;
                 for size in [16, 64, 256] {
                     let _session = VerificationSession::enter();
-                    let mut state = ExecutionState::new()
-                        .with_local("x", wrap(OldMachineTerm::var(Variable(992410))));
+                    let mut state =
+                        ExecutionState::new().with_local("x", wrap(int32_var(Variable(992410))));
                     for index in 0..unrelated {
                         state.locals.set(format!("other_{index}"), int32(index));
                     }
-                    let one = || SpecExpression::value(wrap(OldMachineTerm::int64_constant(1)));
+                    let one = || SpecExpression::value(wrap(int64_literal(1)));
                     let expression = if nested_values {
                         let mut value = name("x");
                         for _ in 0..size {

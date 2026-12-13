@@ -188,7 +188,9 @@ fn numeric_address_equations_select_the_written_comparison_node() {
     let _session = VerificationSession::enter();
     let word = |id: u64| OldMachineTerm::var(Variable(990_100 + id));
     let symbolic = pointer(50);
-    let numeric_word = Address::from_integer_address(word(1)).expect("numeric test address");
+    let numeric_word =
+        Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word(1)))
+            .expect("numeric test address");
     let addresses = [
         symbolic.clone(),
         symbolic.with_offset(AddressOffset::constant(8)),

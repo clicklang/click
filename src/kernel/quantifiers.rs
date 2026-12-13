@@ -65,8 +65,13 @@ fn rename_unreduced(
 ) -> Option<Proposition> {
     let rename_program_occurrences = |body: &Proposition, pointer: Address| {
         let renamed = substitute_int32_variable_in_proposition(body, from, OldMachineTerm::var(to));
-        let renamed =
-            proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::var(to));
+        let to_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), to);
+        let renamed = proof::restore_range_span_spelling(
+            body,
+            renamed,
+            from,
+            MachineOperandView::Shared(&to_root),
+        );
         // What is left of `from` after the machine-term rename is an address
         // base, possibly behind a load variable; without one, the body is done.
         if !mentions_possibly(&renamed, from) {
@@ -458,8 +463,8 @@ pub(crate) fn close_foralls(
         .map(|(var, height)| {
             (
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    Variable::bound(*height),
+                proof::term_rewrite::TypedProgramValueReplacement::Variable(Variable::bound(
+                    *height,
                 )),
             )
         })
@@ -532,9 +537,7 @@ pub(crate) fn close_guarded_foralls(
         } else {
             program.insert(
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
-                    bound,
-                )),
+                proof::term_rewrite::TypedProgramValueReplacement::Variable(bound),
             );
         }
     }

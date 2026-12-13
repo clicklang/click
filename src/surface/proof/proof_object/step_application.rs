@@ -1663,9 +1663,9 @@ impl<'a> Proof<'a> {
                 );
                 let domain = ProofObligation::verification_condition(nonnegative);
                 if !self.facts().contains(domain.proposition())
-                    && !current
-                        .export_written_word()
-                        .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
+                    && !self
+                        .facts()
+                        .has_nonnegative_induction_domain(current.operand_view())
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"

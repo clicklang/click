@@ -249,7 +249,18 @@ pub(crate) enum BindingCarrier {
 /// cannot be substituted accidentally.
 #[derive(Clone)]
 pub(crate) enum TypedProgramValueReplacement {
+    /// Transitional: an untyped written replacement, imported at the type of
+    /// each use. Its producers do not know the replaced variable's type yet.
+    // TODO(M5-delete): two producers remain. `comparison_read_batch_with_algebraic`
+    // takes Old sources and untyped slots (memory_loads lane caller), and
+    // `substitute_machine_constant_in_pure_proposition` takes an untyped
+    // constant (substitution lane).
     Bitvector(OldMachineTerm),
+    /// The bound variable is renamed; each use reads the new variable at its
+    /// own type.
+    Variable(Variable),
+    /// A Bool, float or machine value, as its root.
+    Root(KernelTerm),
     Machine(StoredMachineTerm),
     /// The whole value: a use of the bound variable's address adopts its
     /// subobject bounds.
@@ -257,12 +268,61 @@ pub(crate) enum TypedProgramValueReplacement {
 }
 
 impl TypedProgramValueReplacement {
-    fn written_word(&self) -> Option<&OldMachineTerm> {
+    /// Transitional, for `rewrite_leaf` until `bits()` goes.
+    fn written_word(&self) -> Option<OldMachineTerm> {
         match self {
-            Self::Bitvector(word) => Some(word),
-            Self::Machine(value) => Some(value.old_form()),
+            Self::Bitvector(word) => Some(word.clone()),
+            Self::Variable(variable) => Some(OldMachineTerm::var(*variable)),
+            Self::Root(root) => match FloatOperandView::from_shared(root) {
+                Some(float) => float.written_operand().cloned(),
+                None => KernelTermExport::condition_machine_operand(root).ok(),
+            },
+            Self::Machine(value) => Some(value.old_form().clone()),
             Self::Pointer(_) => None,
         }
+    }
+
+    /// The machine root that replaces a machine-typed use, if this
+    /// replacement is one.
+    fn machine_root(&self) -> Option<&KernelTerm> {
+        match self {
+            Self::Root(root) if FloatOperandView::from_shared(root).is_none() => Some(root),
+            Self::Machine(value) => value.root(),
+            _ => None,
+        }
+    }
+
+    /// The condition a `Bool` cast replacement converts.
+    fn bool_cast_condition(&self) -> Option<StoredConditionTerm> {
+        let KernelTermNode::BoolCast { operand, .. } = self.machine_root()?.node() else {
+            return None;
+        };
+        StoredConditionTerm::from_root(operand.clone())
+    }
+
+    /// The truth of this replacement read as a C `Bool`: its cast's condition,
+    /// a literal's value, or `w != 0` of its byte.
+    fn bool_truth(&self) -> Option<StoredConditionTerm> {
+        if let Some(condition) = self.bool_cast_condition() {
+            return Some(condition);
+        }
+        let byte = MachineIntegerType::UInt8;
+        let root = match self {
+            Self::Variable(variable) => {
+                KernelTerm::variable(KernelType::Program(ProgramType::UInt8), *variable)
+            }
+            Self::Bitvector(word) => return Some(StoredConditionTerm::truth_of_bool_word(word)),
+            _ => self.machine_root()?.clone(),
+        };
+        if let Some(value) = root
+            .machine_literal()
+            .and_then(|literal| literal.constant_at(byte))
+        {
+            return Some(StoredConditionTerm::constant(value.bits() != 0));
+        }
+        StoredConditionTerm::from_root(KernelTerm::nonzero_byte(
+            root.with_machine_observation_type(byte),
+        ))
     }
 }
 
@@ -443,15 +503,13 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     }
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
-        ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Bitvector(
-            term.old_form().clone(),
-        )),
-        ProgramValue::Float32(term) => Some(TypedProgramValueReplacement::Bitvector(
-            term.old_form().clone(),
-        )),
-        ProgramValue::Float64(term) => Some(TypedProgramValueReplacement::Bitvector(
-            term.old_form().clone(),
-        )),
+        ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Root(bool_root(term))),
+        ProgramValue::Float32(term) => {
+            Some(TypedProgramValueReplacement::Root(term.root().clone()))
+        }
+        ProgramValue::Float64(term) => {
+            Some(TypedProgramValueReplacement::Root(term.root().clone()))
+        }
         ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -522,20 +580,50 @@ fn typed_binding_variable(
 
 /// The integer a `bool` value converts, `w` in C's conversion `w != 0`
 /// (Stage 5: the cast of the `Bool` `not (w == 0)`), or `None`.
-fn bool_operand(term: &crate::kernel::RetainedBool) -> Option<MachineOperandView<'_>> {
+fn bool_operand(
+    term: &crate::kernel::RetainedBool,
+) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
     let [guard, yes, no] = BooleanOperandView::Shared(term.cast_operand()?.1).conditional()?;
     if yes.constant() != Some(false) || no.constant() != Some(true) {
         return None;
     }
     let (
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
         CompareRelation::Equal,
         [operand, zero],
     ) = guard.comparison()?
     else {
         return None;
     };
-    (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0))).then_some(operand)
+    (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0)))
+        .then_some((format, operand))
+}
+
+/// A machine literal root, for tests.
+#[cfg(test)]
+pub(in crate::kernel) fn machine_literal_root(
+    format: MachineIntegerType,
+    bits: u128,
+) -> KernelTerm {
+    KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
+        format.format(),
+        bits,
+    ))
+}
+
+/// The `uint8` cast of a condition, a `Bool` value's root, for tests.
+#[cfg(test)]
+pub(in crate::kernel) fn bool_cast_root(condition: &StoredConditionTerm) -> KernelTerm {
+    KernelTerm::bool_cast(MachineIntegerType::UInt8, condition.kernel_operand())
+        .expect("Boolean condition")
+}
+
+/// The root of a C `Bool` value.
+fn bool_root(term: &crate::kernel::RetainedBool) -> KernelTerm {
+    let MachineOperandView::Shared(root) = term.operand_view() else {
+        unreachable!("a Bool value is stored as its root")
+    };
+    root.clone()
 }
 
 /// The variable a `Bool` cast converts, `b as uint8` of a `Bool` variable `b`.
@@ -554,7 +642,7 @@ fn bool_binder_variable(value: &ProgramValue) -> Option<Variable> {
     if let Some(variable) = bool_cast_variable(term) {
         return Some(variable);
     }
-    bool_operand(term)?.variable().copied()
+    bool_operand(term)?.1.variable().copied()
 }
 
 /// What the variable of match binder `binding` is replaced by for constructor
@@ -575,25 +663,21 @@ fn typed_field_replacement(
         if let ProgramValue::Bool(binder) = binding
             && bool_cast_variable(binder).is_some()
         {
-            return Some(TypedProgramValueReplacement::Bitvector(
-                term.old_form().clone(),
-            ));
+            return Some(TypedProgramValueReplacement::Root(bool_root(term)));
         }
         let operand = match term {
             literal_word
                 if let Some((crate::kernel::MachineIntegerType::Int32, 0 | 1)) =
                     literal_word.written_literal_bits() =>
             {
-                term.old_form().clone()
+                bool_root(term)
             }
-            _ => match bool_operand(term)? {
-                MachineOperandView::Old(atom) => atom.clone(),
-                MachineOperandView::Shared(root) => {
-                    KernelTermExport::condition_machine_operand(root).ok()?
-                }
-            },
+            _ => {
+                let (format, operand) = bool_operand(term)?;
+                KernelTerm::retained_machine_operand(format, operand)
+            }
         };
-        return Some(TypedProgramValueReplacement::Bitvector(operand));
+        return Some(TypedProgramValueReplacement::Root(operand));
     }
     typed_program_replacement(field)
 }
@@ -669,8 +753,10 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    OldMachineTerm::var(variable),
-                    zero,
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&zero),
+                    ],
                 )
                 .negated()
             } else {
@@ -3275,13 +3361,16 @@ impl<'a> TermRewrite<'a> {
         result
     }
 
-    pub(crate) fn normalize_algebraic(term: &AlgebraicTerm) -> Option<AlgebraicTerm> {
+    pub(crate) fn normalize_algebraic(term: &StoredAlgebraicTerm) -> Option<StoredAlgebraicTerm> {
+        // TODO(M5-delete): V. The algebraic rewrite still walks the written
+        // form; it goes when `algebraic()` takes roots.
+        let term = term.old_form();
         if !term.is_well_formed() {
             return None;
         }
         let mut rewrite = Self::empty();
         let result = rewrite.algebraic(term);
-        (rewrite.refusal().is_none() && rewrite.changed).then_some(result)
+        (rewrite.refusal().is_none() && rewrite.changed).then(|| result.into())
     }
 
     pub(crate) fn new(from: &'a AlgebraicTerm, to: &'a AlgebraicTerm) -> Self {
@@ -4386,11 +4475,18 @@ impl<'a> TermRewrite<'a> {
         source: crate::kernel::MachineIntegerType,
         destination: crate::kernel::MachineIntegerType,
     ) -> Option<OldMachineTerm> {
-        let (bounds, carrier) =
-            crate::kernel::assumptions::narrowed_cast_identity(rewritten, source, destination)?;
+        let (bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+            crate::kernel::MachineOperandView::Old(rewritten),
+            source,
+            destination,
+        )?;
+        let carrier = crate::kernel::assumptions::narrowed_cast_written_carrier(rewritten, source);
         if let Some(collected) = &mut self.collected_conditions {
-            let (original_bounds, _) =
-                crate::kernel::assumptions::narrowed_cast_identity(original, source, destination)?;
+            let (original_bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+                crate::kernel::MachineOperandView::Old(original),
+                source,
+                destination,
+            )?;
             collected.extend(
                 original_bounds
                     .into_iter()
@@ -4404,8 +4500,11 @@ impl<'a> TermRewrite<'a> {
             return None;
         }
         self.conditions?;
-        let (original_bounds, _) =
-            crate::kernel::assumptions::narrowed_cast_identity(original, source, destination)?;
+        let (original_bounds, _) = crate::kernel::assumptions::narrowed_cast_identity(
+            crate::kernel::MachineOperandView::Old(original),
+            source,
+            destination,
+        )?;
         let holds = |condition: &StoredConditionTerm| {
             crate::instrumentation::record_deterministic_work(1);
             self.exact_guard_value(condition) == Some(true)
@@ -6081,18 +6180,11 @@ impl<'a> TermRewrite<'a> {
                 }) {
                     result
                 } else {
-                    let original = MachineOperandView::Shared(root).written_predicate_operand();
-                    let rewritten = self.bits(&original);
-                    if rewritten == *original || self.refusal_status().is_some() {
-                        v.clone()
-                    } else if let Some(result) =
-                        crate::kernel::wrap_exact_machine_value(format, rewritten)
-                    {
-                        result
-                    } else {
-                        self.unsupported_integer_scope = true;
-                        v.clone()
-                    }
+                    // The walker kept no root this format retains, such as a
+                    // read that names no registered site. Refuse rather than
+                    // keep a stale value.
+                    self.unsupported_integer_scope = true;
+                    v.clone()
                 }
             }
             ProgramValue::Float32(v) => {
@@ -7611,6 +7703,15 @@ impl<'a> TermRewrite<'a> {
                     TypedProgramValueReplacement::Bitvector(value) => {
                         collect_bitvector_carriers(value, &mut variables)
                     }
+                    TypedProgramValueReplacement::Variable(variable) => {
+                        if variables.visit() {
+                            variables.program_values.insert(*variable);
+                            collect_registered_load_carriers(*variable, &mut variables);
+                        }
+                    }
+                    TypedProgramValueReplacement::Root(root) => {
+                        collect_numeric_carriers(std::slice::from_ref(root), &mut variables)
+                    }
                     TypedProgramValueReplacement::Machine(value) => {
                         collect_machine_operand_carriers(value.operand_view(), &mut variables)
                     }
@@ -7935,7 +8036,9 @@ impl<'a> TermRewrite<'a> {
                     } else if let Some(bits) =
                         word.and_then(RetainedProgramValue::legacy_retained_word)
                     {
-                        let Some(address) = Address::from_integer_address(bits.clone()) else {
+                        let Some(address) = Address::from_integer_address(
+                            crate::kernel::MachineOperandView::Old(&bits),
+                        ) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
                         };
@@ -9499,7 +9602,12 @@ impl<'a> TermRewrite<'a> {
             let [left, right] =
                 [left, right].map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
             return Some(StoredConditionTerm::machine_compare(
-                format, relation, left, right,
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ));
         }
         if needs_index_guards
@@ -10355,7 +10463,7 @@ impl<'a> TermRewrite<'a> {
                 .and_then(TypedProgramValueReplacement::written_word)
         {
             self.changed = true;
-            return Some(replacement.clone());
+            return Some(replacement);
         }
         // A slice binder's count goes with its binder
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
@@ -12319,10 +12427,8 @@ mod tests {
             memory
         };
         let run = |condition: StoredConditionTerm, tactic: crate::instrumentation::TacticEvent| {
-            let program_replacements = BTreeMap::from([(
-                source,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(replacement)),
-            )]);
+            let program_replacements =
+                BTreeMap::from([(source, TypedProgramValueReplacement::Variable(replacement))]);
             let integer_replacements = BTreeMap::new();
             let algebraic_replacements = BTreeMap::new();
             crate::instrumentation::with_tactic_work_limits(limits, || {
@@ -12887,7 +12993,7 @@ mod tests {
         let pointer = Pointer::new(base, ProgramType::Int32Pointer);
         let cast = |word| {
             pointer.clone().with_address(
-                Address::from_integer_address(word)
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
                     .expect("test value reconstructs a numeric address"),
             )
         };
@@ -13067,7 +13173,7 @@ mod tests {
         let pointers = [&a, &b].map(|word| {
             base.clone()
                 .with_address(
-                    Address::from_integer_address(word.clone())
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
                         .expect("test value reconstructs a numeric address"),
                 )
                 .into_shared()
@@ -13220,9 +13326,10 @@ mod tests {
         });
         let claims = native_queries.each_ref().map(|pairs| {
             pairs.each_ref().map(|pair| {
-                let addresses = pair
-                    .clone()
-                    .map(|word| Address::from_integer_address(word).expect("numeric test address"));
+                let addresses = pair.clone().map(|word| {
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+                        .expect("numeric test address")
+                });
                 KernelTermImport::for_exact_field_inputs().integer_address_equality(
                     MachineIntegerType::Int64,
                     addresses.each_ref().map(Address::shared),
@@ -14061,7 +14168,7 @@ mod tests {
             };
             let program_values = BTreeMap::from([(
                 Variable(1_007_590),
-                TypedProgramValueReplacement::Bitvector(written(&b)),
+                TypedProgramValueReplacement::Root(b.clone()),
             )]);
             let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
             let mut rewrite =
@@ -14108,7 +14215,7 @@ mod tests {
             };
             let program_values = BTreeMap::from([(
                 Variable(1_007_595),
-                TypedProgramValueReplacement::Bitvector(written(&b)),
+                TypedProgramValueReplacement::Root(b.clone()),
             )]);
             let (integer, algebraic) = (BTreeMap::new(), BTreeMap::new());
             let mut rewrite =
@@ -14586,7 +14693,7 @@ mod tests {
         let mut program_replacements = BTreeMap::new();
         program_replacements.insert(
             c_source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(replacement)),
+            TypedProgramValueReplacement::Variable(replacement),
         );
         let mut integer_replacements = BTreeMap::new();
         integer_replacements.insert(integer_source, IntegerTerm::var(replacement));
@@ -15403,7 +15510,7 @@ mod tests {
         };
         let program_replacements = BTreeMap::from([(
             c_source,
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(collision_c)),
+            TypedProgramValueReplacement::Variable(collision_c),
         )]);
         let integer_replacements =
             BTreeMap::from([(integer_source, IntegerTerm::var(collision_integer))]);
@@ -15623,8 +15730,10 @@ mod tests {
             let c_bool = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                word,
-                OldMachineTerm::constant(0),
+                [
+                    crate::kernel::MachineOperandView::Old(&word),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             )
             .negated();
             [
@@ -15710,12 +15819,14 @@ mod tests {
         let program_replacements = BTreeMap::from([
             (
                 c_x,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(0)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (0) as u128,
+                    ),
+                ),
             ),
-            (
-                c_y,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(c_x)),
-            ),
+            (c_y, TypedProgramValueReplacement::Variable(c_x)),
         ]);
         let integer_replacements = BTreeMap::from([
             (integer_x, IntegerTerm::constant_i64(0)),
@@ -16720,8 +16831,14 @@ mod comparison_read_batch_tests {
                     let (_, _, operands) = view.comparison().unwrap();
                     let [left, right] =
                         pair.map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
-                    let expected =
-                        StoredConditionTerm::machine_compare(format, relation, left, right);
+                    let expected = StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [
+                            crate::kernel::MachineOperandView::Old(&left),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
+                    );
                     let mut rewrite = TermRewrite::empty();
                     rewrite.comparison_reads = Some(&replacements);
                     assert_eq!(

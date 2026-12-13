@@ -14,15 +14,13 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (range_bytes.clone()).into(),
+            bytes: stored(range_bytes.clone()),
             wide: false,
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
-            context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
-                true,
-            );
+            context = context
+                .assume_condition_field(conditions::int32_equal(var(index), var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -33,13 +31,13 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &goal_bytes.clone().into(),
+                    &stored(goal_bytes.clone())
                 ));
                 assert!(context.proves_loadable_region_from_range(
                     &base,
-                    (&range_bytes).into(),
+                    view(&range_bytes),
                     &base,
-                    (&goal_bytes).into(),
+                    view(&goal_bytes)
                 ));
             }
         });
@@ -59,7 +57,7 @@ fn filing_a_loadable_fact_in_a_fork_shares_every_other_block() {
         point: Default::default(),
         memory: memory.clone(),
         base: Address::symbolic(Variable(9_330_000 + id)),
-        bytes: (span(var(id))).into(),
+        bytes: stored(span(var(id))),
         wide: false,
     };
     let mut parent = PureFactContext::new();
@@ -118,7 +116,7 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
                 Box::new(pointer(id)),
                 crate::kernel::LoadKind::Float64,
             ),
-            var(id),
+            old_word(&var(id)),
             crate::kernel::ComparisonOperator::Equal,
         )
     };
@@ -178,16 +176,12 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let pointer = Address::symbolic(Variable(9_330_000));
-    let read = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
+    let read = int32_read(ProgramPoint::at(&memory), pointer.clone());
     for count in [16, 32, 64] {
         let mut facts = PureFactContext::new();
         for i in 0..count {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(read.clone(), var(9_331_000 + i)),
+                conditions::int32_equal(read.clone(), var(9_331_000 + i)),
                 true,
             );
         }
@@ -200,7 +194,7 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
         assert!(work <= 1);
         assert_eq!(
             facts.decide_boolean_operand(
-                StoredConditionTerm::int32_equal(read.clone(), var(9_331_000)).producer_view()
+                conditions::int32_equal(read.clone(), var(9_331_000)).producer_view()
             ),
             Some(true)
         );

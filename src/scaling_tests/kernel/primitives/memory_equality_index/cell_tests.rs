@@ -779,7 +779,7 @@ fn symbolic_write_permission_does_not_search_views() {
             StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
-    let query = base.offset_by_elements(i, 1);
+    let query = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
     let owned = MemoryRange::new_with_element_width(base.clone(), 1u32.into(), n.clone(), 1);
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
@@ -834,7 +834,7 @@ fn symbolic_partition_read_start_is_indexed_without_searching_other_ranges() {
             StoredConditionTerm::signed_less_than(i.clone(), split.clone()),
             true,
         );
-    let query = base.offset_by_elements(i, 1);
+    let query = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
         let mut resources = ResourceContext::new_with_equalities(&empty)
@@ -1157,7 +1157,7 @@ fn ordered_symbolic_subrange_selects_its_retained_residual_without_scanning() {
     let tail = own(next_i, n);
     let required = own(j.clone(), next_j);
     let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-        p.offset_by_int32_elements(j),
+        p.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&j)),
         0,
         1,
     ));
@@ -1410,7 +1410,7 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
         );
     let relation = StoredConditionTerm::address_equal(
         &captured.clone(),
-        &base.offset_by_elements(i.clone(), 4),
+        &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
     );
     let facts = bounds
         .clone()
@@ -1444,7 +1444,10 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
     );
     // A separate, noncontradictory context says only that the capture is at n.
     let end_only = bounds.clone().assume_condition_field(
-        StoredConditionTerm::address_equal(&captured.clone(), &base.offset_by_elements(n, 4)),
+        StoredConditionTerm::address_equal(
+            &captured.clone(),
+            &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&n), 4),
+        ),
         true,
     );
     assert!(
@@ -1504,7 +1507,7 @@ fn captured_interior_address_selects_its_base_beside_same_block_owners() {
         .assume_condition_field(
             StoredConditionTerm::address_equal(
                 &captured.clone(),
-                &base.offset_by_elements(i.clone(), 4),
+                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
             ),
             true,
         )

@@ -357,10 +357,12 @@ mod tests {
             .clone()
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
-        let base = Address::from_integer_address(OldMachineTerm::read_named(
-            ProgramPoint::at(&before),
-            Box::new(field),
-            LoadKind::Bits64,
+        let base = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::read_named(
+                ProgramPoint::at(&before),
+                Box::new(field),
+                LoadKind::Bits64,
+            ),
         ))
         .expect("numeric test address");
         for offset in [
@@ -399,10 +401,12 @@ mod tests {
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
         let source = Pointer::new(
-            Address::from_integer_address(OldMachineTerm::read_named(
-                ProgramPoint::at(&before),
-                Box::new(field.clone()),
-                LoadKind::Bits64,
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::read_named(
+                    ProgramPoint::at(&before),
+                    Box::new(field.clone()),
+                    LoadKind::Bits64,
+                ),
             ))
             .expect("test value reconstructs a numeric address"),
             ProgramType::VoidPointer,

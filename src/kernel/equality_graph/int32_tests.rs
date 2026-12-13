@@ -107,7 +107,10 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
     let parent = PureFactContext::new();
     let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert_eq!(
-        branch.decide_bitvector_equality_shallow(&plus_one(a.clone()), &plus_one(b.clone())),
+        branch.decide_bitvector_equality_shallow_views(
+            crate::kernel::MachineOperandView::Old(&plus_one(a.clone())),
+            crate::kernel::MachineOperandView::Old(&plus_one(b.clone()))
+        ),
         Some(true)
     );
     assert_eq!(
@@ -116,7 +119,10 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
         Some(true)
     );
     assert_ne!(
-        parent.decide_bitvector_equality_shallow(&plus_one(a.clone()), &plus_one(b.clone())),
+        parent.decide_bitvector_equality_shallow_views(
+            crate::kernel::MachineOperandView::Old(&plus_one(a.clone())),
+            crate::kernel::MachineOperandView::Old(&plus_one(b.clone()))
+        ),
         Some(true)
     );
     assert_ne!(

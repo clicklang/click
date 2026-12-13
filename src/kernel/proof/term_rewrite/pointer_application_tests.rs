@@ -670,7 +670,8 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
     for value in [0, 1, 2, 3, 4, 5, u64::MAX] {
         for displacement in [0, 8] {
             let mut input =
-                Address::from_integer_address(bits.clone()).expect("numeric test address");
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                    .expect("numeric test address");
             input.set_offset(AddressOffset::constant(displacement));
             let replacement = OldMachineTerm::uint64_constant(value);
             let mut rewrite = TermRewrite::for_bits(&word, &replacement);

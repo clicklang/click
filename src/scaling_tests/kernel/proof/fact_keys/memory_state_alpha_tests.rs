@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, retained_int32, shared_machine};
 
 #[test]
 fn state_alpha_work_ignores_unrelated_heap_size() {
@@ -48,10 +49,7 @@ fn state_alpha_registered_load_dags_scale_linearly() {
             IntegerTerm::constant_i64(0),
             Variable(321_000),
             Variable(321_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
         );
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             integer_equality_alpha_key(&equality(term)).expect("registered load DAG key")
@@ -76,10 +74,7 @@ fn state_alpha_registered_load_branching_dags_stay_linear() {
             IntegerTerm::constant_i64(0),
             Variable(323_000),
             Variable(323_001),
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(load),
-            )),
+            IntegerTerm::Machine(shared_machine(MachineIntegerType::Int32, int32_var(load))),
         );
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             integer_equality_alpha_key(&equality(term)).expect("branching load DAG key")
@@ -264,7 +259,7 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
                     AddressBase::Heap(993_000 + index),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+                ProgramValue::Int32(retained_int32(int32_literal(0))),
             );
         }
         let memory = crate::kernel::intern_memory(memory);

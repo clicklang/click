@@ -293,15 +293,30 @@ impl<'a> Proof<'a> {
                     )
                     .ok()
                     .and_then(|substitutions| {
-                        body.contains.iter().find_map(|clause| {
-                            let clause =
-                                instantiate_resource_clause(clause, &substitutions).ok()?;
-                            let fact = lower(&clause).ok()?;
-                            (!before
-                                .resources()
-                                .satisfies_fact(&fact, before_facts.assumptions()))
-                            .then(|| describe_resource_clause(&clause))
-                        })
+                        // The children are the compiled body's at the
+                        // selected member; the written clause only spells
+                        // the first one not held.
+                        let children = crate::kernel::lower_composite_resource_contained(
+                            selected.resource(),
+                            context.function.composite_resource_definitions(),
+                            before,
+                            before_facts.assumptions(),
+                        )
+                        .ok()?;
+                        body.contains
+                            .iter()
+                            .zip(children)
+                            .find_map(|(clause, fact)| {
+                                (!before
+                                    .resources()
+                                    .satisfies_fact(&fact, before_facts.assumptions()))
+                                .then(|| {
+                                    instantiate_resource_clause(clause, &substitutions)
+                                        .map(|clause| describe_resource_clause(&clause))
+                                        .ok()
+                                })
+                                .flatten()
+                            })
                     });
                     if let Some(missing) = missing {
                         return self

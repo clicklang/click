@@ -7349,7 +7349,7 @@ fn evaluate_resource_count_paths(
                             obligations,
                         });
                     };
-                    let operands = [symbolic.entry_count.operand_view(), (&quantity).into()];
+                    let operands = [symbolic.entry_count.operand_view(), quantity.operand_view()];
                     let [entry, quantity] = operands;
                     let operator = match produce {
                         true => {
@@ -7424,16 +7424,16 @@ fn evaluate_resource_count_paths(
                 if let Some((base, quantity)) = creation.observed_symbolic_batch(&anchor.base, name)
                 {
                     facts.push(ExecutionPureFact::certified(
-                        Proposition::signed_arithmetic_domain(
+                        Proposition::signed_arithmetic_domain_views(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
-                            &OldMachineTerm::constant(base),
-                            quantity.old_form(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(base)),
+                            quantity.operand_view(),
                         ),
                     ));
                 }
                 Ok(SpecExpressionPath {
-                    value: crate::kernel::int32(count).into(),
+                    value: count.into_value(),
                     facts,
                     obligations,
                 })
@@ -11477,17 +11477,12 @@ fn conditional_machine_format(
 
 fn native_boolean_conditional(
     proposition: &Proposition,
-    yes: &OldMachineTerm,
-    no: &OldMachineTerm,
+    yes: &crate::kernel::RetainedBool,
+    no: &crate::kernel::RetainedBool,
 ) -> Option<ProgramValue> {
     let (guard, expected) = conditional_guard(proposition)?;
     let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-    let mut import = KernelTermImport::for_exact_field_inputs();
-    let root = KernelTerm::boolean_if([
-        guard.kernel_operand(),
-        import.truth_of_bool_word(yes),
-        import.truth_of_bool_word(no),
-    ]);
+    let root = KernelTerm::boolean_if([guard.kernel_operand(), yes.truth(), no.truth()]);
     Some(ProgramValue::of_stored_bool(
         StoredConditionTerm::from_root(root).expect("Boolean conditional"),
     ))
@@ -11513,7 +11508,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, yes.old_form(), no.old_form())
+            native_boolean_conditional(proposition, &yes, &no)
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
@@ -11886,15 +11881,12 @@ pub(super) fn pointer_comparison_proposition(
         | ComparisonOperator::GreaterEqual
             if left.base == right.base =>
         {
-            let left = byte_offset_from_pointer_offset(&left.offset)?;
-            let right = byte_offset_from_pointer_offset(&right.offset)?;
-            // TODO(M5-delete): byte_offset_from_pointer_offset returns the old word.
+            let left =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&left.offset)?;
+            let right =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&right.offset)?;
             (
-                pointer_order_condition(
-                    MachineOperandView::Old(&left),
-                    MachineOperandView::Old(&right),
-                    operator,
-                ),
+                pointer_order_condition(left.operand_view(), right.operand_view(), operator),
                 true,
             )
         }
@@ -12462,9 +12454,9 @@ mod shared_fold_operand_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let tagged = ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_numeric_address_word(OldMachineTerm::var(
-                dependent_name,
-            ))
+            crate::kernel::RetainedUInt64::from_numeric_address_word(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(dependent_name)),
+            )
             .expect("written numeric address name"),
         )
         .complete_word(plain);

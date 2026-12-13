@@ -294,11 +294,13 @@ impl TermRewrite<'_> {
                 KernelTermNode::Variable(variable)
                     if !self.scope.program_values.contains_key(variable)
                         && let Some(replacements) = &self.typed_variables
-                        && let Some(TypedProgramValueReplacement::Machine(value)) =
-                            replacements.program_values.get(variable) =>
+                        && let Some(root) = replacements
+                            .program_values
+                            .get(variable)
+                            .and_then(TypedProgramValueReplacement::machine_root) =>
                 {
                     self.changed = true;
-                    value.root()?.with_machine_observation_type(format)
+                    root.with_machine_observation_type(format)
                 }
                 KernelTermNode::Variable(variable) => {
                     // Transitional, a deletion blocker: the old-type leaf goes
@@ -819,12 +821,15 @@ fn shared_narrowed_cast_identity(
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use MachineIntegerType as T;
     use MachineOperandView as V;
-    if let Some(literal) = literal(value) {
-        let (bounds, carrier) =
-            crate::kernel::assumptions::narrowed_cast_identity(&literal, source, destination)?;
+    if literal(value).is_some() {
+        let (bounds, carrier) = crate::kernel::assumptions::narrowed_cast_identity(
+            V::Shared(value),
+            source,
+            destination,
+        )?;
         return Some((
             bounds.into_iter().map(|b| b.conditions).collect(),
-            imported(T::Int32, carrier),
+            carrier.with_machine_observation_type(T::Int32),
         ));
     }
     let bits = destination.format().bits();
@@ -1676,9 +1681,11 @@ mod tests {
                 } else {
                     OldMachineTerm::var(Variable(985011))
                 };
-                let Some((bounds, _)) =
-                    crate::kernel::assumptions::narrowed_cast_identity(&value, source, destination)
-                else {
+                let Some((bounds, _)) = crate::kernel::assumptions::narrowed_cast_identity(
+                    MachineOperandView::Old(&value),
+                    source,
+                    destination,
+                ) else {
                     continue;
                 };
                 let native = OldMachineTerm::Cast {
@@ -1947,7 +1954,12 @@ mod tests {
         }
         let c = BTreeMap::from([(
             variable,
-            TypedProgramValueReplacement::Bitvector(9u32.into()),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    9,
+                ),
+            ),
         )]);
         let integer = BTreeMap::from([(variable, replacement)]);
         let algebraic = BTreeMap::new();

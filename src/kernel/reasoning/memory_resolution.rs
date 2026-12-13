@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::NumericWordKey;
-use crate::kernel::binary_term;
 
 /// A memory-resolution query in progress on this thread. The resolvers are
 /// mutually recursive over pointers, offsets, index terms, loads, stored
@@ -113,6 +112,13 @@ fn structural_slot_distinctness_does_not_depend_on_recursive_query_availability(
 /// the memo does not cache the answer the deadline cut short.
 pub(in crate::kernel) fn resolution_interrupted() -> bool {
     crate::kernel::assumptions::reasoning_interrupted()
+}
+
+/// The retained literal `bits` at `format`, the observation a written
+/// literal of that format interns as.
+fn literal_operand(format: MachineIntegerType, bits: u128) -> SharedMachineIntegerTerm {
+    SharedMachineIntegerTerm::from_shared(format, KernelTerm::written_machine_literal(format, bits))
+        .expect("machine literal")
 }
 
 /// One top-level memory-resolution equality query, keyed by fact-set content
@@ -1001,10 +1007,7 @@ fn wide_element_offsets_proven_distinct(
             },
         ) if byte_width >= 1 && bytes >= 0 && bytes % byte_width == 0 => (
             index,
-            crate::kernel::SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant((bytes / byte_width) as u64),
-            ),
+            literal_operand(MachineIntegerType::UInt64, (bytes / byte_width) as u128),
         ),
         _ => return None,
     };
@@ -1338,16 +1341,19 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
             {
                 return Some(pinned == (bytes / byte_width) as u64);
             }
-            let index = OldMachineTerm::uint64_constant((bytes / byte_width) as u64);
+            let index = KernelTerm::written_machine_literal(
+                MachineIntegerType::UInt64,
+                ((bytes / byte_width) as u64).into(),
+            );
             let stated = [
                 wide_index_comparison(
                     CompareRelation::Equal,
                     value.operand_view(),
-                    MachineOperandView::Old(&index),
+                    MachineOperandView::Shared(&index),
                 ),
                 wide_index_comparison(
                     CompareRelation::Equal,
-                    MachineOperandView::Old(&index),
+                    MachineOperandView::Shared(&index),
                     value.operand_view(),
                 ),
             ];
@@ -1398,7 +1404,10 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
         let advanced = wide_index_binary(
             MachineBinaryOp::Add,
             index.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(elements)),
+            MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                MachineIntegerType::UInt64,
+                elements.into(),
+            )),
         );
         let same = advanced == whole_index
             || assumptions.decide_boolean_operand(
@@ -1409,16 +1418,20 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
                 )
                 .producer_view(),
             ) == Some(true);
-        if same
-            && assumptions.decide_boolean_operand(
+        if same && {
+            let last = KernelTerm::written_machine_literal(
+                MachineIntegerType::UInt64,
+                (u64::MAX - elements).into(),
+            );
+            assumptions.decide_boolean_operand(
                 wide_index_comparison(
                     CompareRelation::LessEqual,
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - elements)),
+                    MachineOperandView::Shared(&last),
                 )
                 .producer_view(),
             ) == Some(true)
-        {
+        } {
             return Some(true);
         }
     }
@@ -1500,19 +1513,23 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
             let Ok(expected) = i32::try_from(expected) else {
                 return Some(false);
             };
-            let expected = OldMachineTerm::constant(expected as u32);
-            if delta.index.operand_view().word32_constant() == expected.as_const() {
+            let expected_bits = expected as u32;
+            if delta.index.operand_view().word32_constant() == Some(expected_bits) {
                 return Some(true);
             }
+            let expected = KernelTerm::written_machine_literal(
+                MachineIntegerType::Int32,
+                expected_bits.into(),
+            );
             if let Some(value) = assumptions.exact_int32_equality_value_views(
                 delta.index.operand_view(),
-                MachineOperandView::Old(&expected),
+                MachineOperandView::Shared(&expected),
             ) {
                 return Some(value);
             }
             if assumptions.equality_graph.are_int32_equal(
                 delta.index.operand_view(),
-                MachineOperandView::Old(&expected),
+                MachineOperandView::Shared(&expected),
             ) {
                 return Some(true);
             }
@@ -2094,132 +2111,6 @@ fn run_value_at_equal_displaced_pointer(
         })
 }
 
-fn bitvector_terms_equal_for_memory_resolution_unmemoized(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-    operands: Option<[NumericWordKey; 2]>,
-) -> bool {
-    if let (Some(left), Some(right)) = (
-        crate::kernel::assumptions::exact_signed_constant(left, assumptions),
-        crate::kernel::assumptions::exact_signed_constant(right, assumptions),
-    ) {
-        return left == right;
-    }
-    if resolution_interrupted() {
-        return false;
-    }
-    let operands = operands.unwrap_or_else(|| [left, right].map(NumericWordKey::written));
-    let Some(_query) = ResolutionQueryGuard::enter(ResolutionQuery::BitvectorEqual(operands))
-    else {
-        return false;
-    };
-    // A load variable is its load for equality reasoning: view it
-    // through the registry so memory-history reasoning fires exactly as it would
-    // for the load term, then fall through to the variable-form
-    // paths if the load view does not decide.
-    let canonical_view = |term: &OldMachineTerm| {
-        if let Some(variable) = term.written_variable() {
-            return crate::kernel::eval::registered_load_origin_term_for_variable(variable);
-        }
-        None
-    };
-    let left_view = canonical_view(left);
-    let right_view = canonical_view(right);
-    if (left_view.is_some() || right_view.is_some())
-        && bitvector_terms_proven_equal_for_memory_resolution(
-            left_view.as_ref().unwrap_or(left),
-            right_view.as_ref().unwrap_or(right),
-            assumptions,
-        )
-    {
-        return true;
-    }
-    // Maintained int32 equality first; no fact-component walk is needed.
-    if assumptions.int32_values_known_equal(left, right) {
-        return true;
-    }
-    // Two loads of one cell whose derivations resolve to the same source
-    // are equal after a bounded walk over named edges, with no state
-    // comparison at all (see `atomic_loads_equal_along_memory_derivations`). The
-    // walk applies only to two load terms of one pointer.
-    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left.into(), right.into()) {
-        return true;
-    }
-    // Do not construct scaled query operands when there are no exact offset
-    // equalities to select. Ordinary word equalities were queried above.
-    if assumptions.has_recorded_address_offset_equalities()
-        && [1, 4].into_iter().any(|byte_width| {
-            assumptions.exact_address_offset_equality_value(
-                &AddressOffset::scale_int32(left.clone(), byte_width),
-                &AddressOffset::scale_int32(right.clone(), byte_width),
-            ) == Some(true)
-        })
-    {
-        return true;
-    }
-    if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = left
-        && let Some(ProgramValue::Int32(value)) =
-            stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
-        && let Some(value) = value.export_written_word()
-        && &value != left
-        && bitvector_terms_proven_equal_for_memory_resolution(&value, right, assumptions)
-    {
-        return true;
-    }
-    if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = right
-        && let Some(ProgramValue::Int32(value)) =
-            stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
-        && let Some(value) = value.export_written_word()
-        && &value != right
-        && bitvector_terms_proven_equal_for_memory_resolution(left, &value, assumptions)
-    {
-        return true;
-    }
-    if let Some((left, right)) = bitvector_equality_after_additive_cancellation(left, right) {
-        return bitvector_terms_proven_equal_for_memory_resolution(&left, &right, assumptions);
-    }
-    let zero = OldMachineTerm::constant(0);
-    if let binary_term!(Int32, Add, base, addend) = left
-        && ((bitvector_terms_proven_equal_for_memory_resolution(base, right, assumptions)
-            && bitvector_terms_proven_equal_for_memory_resolution(addend, &zero, assumptions))
-            || (bitvector_terms_proven_equal_for_memory_resolution(addend, right, assumptions)
-                && bitvector_terms_proven_equal_for_memory_resolution(base, &zero, assumptions)))
-    {
-        return true;
-    }
-    if let binary_term!(Int32, Add, base, addend) = right
-        && ((bitvector_terms_proven_equal_for_memory_resolution(left, base, assumptions)
-            && bitvector_terms_proven_equal_for_memory_resolution(addend, &zero, assumptions))
-            || (bitvector_terms_proven_equal_for_memory_resolution(left, addend, assumptions)
-                && bitvector_terms_proven_equal_for_memory_resolution(base, &zero, assumptions)))
-    {
-        return true;
-    }
-
-    match (left, right) {
-        (
-            binary_term!(Bits32 @ left_format, Add, left_a, left_b),
-            binary_term!(Bits32 @ right_format, Add, right_a, right_b),
-        )
-        | (
-            binary_term!(Bits32 @ left_format, Subtract, left_a, left_b),
-            binary_term!(Bits32 @ right_format, Subtract, right_a, right_b),
-        )
-        | (
-            binary_term!(Bits32 @ left_format, Multiply, left_a, left_b),
-            binary_term!(Bits32 @ right_format, Multiply, right_a, right_b),
-        ) if left_format == right_format => {
-            bitvector_terms_proven_equal_for_memory_resolution(left_a, right_a, assumptions)
-                && bitvector_terms_proven_equal_for_memory_resolution(left_b, right_b, assumptions)
-        }
-        (OldMachineTerm::MemoryLoad(..), OldMachineTerm::MemoryLoad(..)) => {
-            selected_read_values_equal(left.into(), right.into(), assumptions)
-        }
-        _ => false,
-    }
-}
-
 /// A structural state comparison needs positive evidence for the two
 /// selected reads, including the full width recorded at either point.
 fn selected_read_values_equal(
@@ -2246,41 +2137,16 @@ fn selected_read_values_equal(
         )
 }
 
-pub(in crate::kernel) fn bitvector_terms_proven_equal_for_memory_resolution(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    if left == right {
-        return true;
-    }
-    let scope = resolution_query_memo_id(assumptions);
-    let operands = scope.map(|_| [left, right].map(NumericWordKey::written));
-    let key = scope
-        .zip(operands.as_ref())
-        .map(|((id, bridging), operands)| {
-            ResolutionQueryKey::BitvectorEqual(id, bridging, operands.clone())
-        });
-    memoized_resolution_query(key, || {
-        bitvector_terms_equal_for_memory_resolution_unmemoized(left, right, assumptions, operands)
-    })
-}
-
-/// [`bitvector_terms_proven_equal_for_memory_resolution`] over operands in
-/// either form. Two written words take that routine itself. Otherwise the
-/// same rules run, in the same order, on the operand views; a written
-/// sub-operand stays written. Identity is the predicate word's, which
-/// compares exact written keys first. Only the scaled offset rule exports,
-/// because address offsets are written-native.
+/// Whether two bit-vector words are equal by the memory-resolution rules,
+/// over operands in either form; a written sub-operand stays written.
+/// Identity is the predicate word's, which compares exact written keys
+/// first. Only the scaled offset rule exports, because address offsets are
+/// written-native.
 pub(in crate::kernel) fn bitvector_operands_proven_equal_for_memory_resolution(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::MachineOperandView as V;
-    if let (V::Old(left), V::Old(right)) = (left, right) {
-        return bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions);
-    }
     if same_operand(left, right) {
         return true;
     }
@@ -2318,21 +2184,17 @@ fn converted(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
     }
 }
 
-/// The point, address and kind of a load operand: a written `MemoryLoad`,
-/// or a typed read that is not a variable.
+/// The point, address and kind of a load operand: a written or typed read
+/// that is not a variable.
 fn load_operand(
     operand: MachineOperandView<'_>,
 ) -> Option<(crate::kernel::SharedMemory, &Address, LoadKind)> {
-    match operand {
-        MachineOperandView::Old(OldMachineTerm::MemoryLoad(memory, pointer, kind)) => {
-            Some((memory.seen_memory(), pointer, *kind))
-        }
-        MachineOperandView::Old(_) => None,
-        shared if shared.variable().is_some() => None,
-        shared => shared
-            .written_read_parts()
-            .map(|(point, pointer, kind)| (point.seen_memory(), pointer, kind)),
+    if operand.variable().is_some() {
+        return None;
     }
+    operand
+        .written_read_parts()
+        .map(|(point, pointer, kind)| (point.seen_memory(), pointer, kind))
 }
 
 fn bitvector_operands_equal_for_memory_resolution_unmemoized(
@@ -2400,12 +2262,11 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
         if let Some((memory, pointer, LoadKind::Int32)) = load_operand(load)
             && let Some(ProgramValue::Int32(value)) =
                 stored_value_at_equal_pointer(memory.memory(), pointer, assumptions)
-            && let Some(value) = value.export_written_word()
-            && !same_operand(V::Old(&value), load)
+            && !same_operand(value.operand_view(), load)
             && (if load_left {
-                equal(V::Old(&value), other)
+                equal(value.operand_view(), other)
             } else {
-                equal(other, V::Old(&value))
+                equal(other, value.operand_view())
             })
         {
             return true;
@@ -2414,8 +2275,8 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
     if let Some((left, right)) = operand_equality_after_additive_cancellation(left, right) {
         return equal(left.view(), right.view());
     }
-    let zero = OldMachineTerm::constant(0);
-    let zero = V::Old(&zero);
+    let zero = KernelTerm::written_machine_literal(crate::kernel::MachineIntegerType::Int32, 0);
+    let zero = V::Shared(&zero);
     if let Some((
         crate::kernel::MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
@@ -2467,14 +2328,14 @@ fn bitvector_operands_equal_for_memory_resolution_unmemoized(
 /// zero of the cancelled sum's format.
 enum CancelledSide<'a> {
     Operand(MachineOperandView<'a>),
-    Zero(OldMachineTerm),
+    Zero(KernelTerm),
 }
 
 impl CancelledSide<'_> {
     fn view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Operand(operand) => *operand,
-            Self::Zero(zero) => MachineOperandView::Old(zero),
+            Self::Zero(zero) => MachineOperandView::Shared(zero),
         }
     }
 }
@@ -2497,7 +2358,7 @@ fn operand_equality_after_additive_cancellation<'a>(
         }
         _ => None,
     };
-    let zero = |format| Zero(OldMachineTerm::constant_at32(format, 0));
+    let zero = |format| Zero(KernelTerm::written_machine_literal(format, 0));
     if let (
         Some((left_format, left_base, left_addend)),
         Some((right_format, right_base, right_addend)),
@@ -2546,7 +2407,7 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         comparison::{ComparisonOperand, NativeComparisonView},
     };
     use crate::kernel::{MachineIntegerType as T, MachineOperandView as V};
-    if let (V::Old(left), V::Old(right)) = (left, right) {
+    if let (V::Old(_), V::Old(_)) = (left, right) {
         return int32_values_proven_equal_for_memory_resolution(left, right, assumptions);
     }
     let _scope = assumptions.enter_id_scope();
@@ -2580,14 +2441,15 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
             matches!(operand, V::Shared(_)) && operand.written_read_parts().is_some()
         };
         if !borrowed_read(left) && !borrowed_read(right) && origins.iter().all(Option::is_none) {
-            fn leaf(v: V<'_>) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-                v.literal()
-                    .or_else(|| v.variable().copied().map(OldMachineTerm::var))
-                    .map(std::borrow::Cow::Owned)
-                    .or_else(|| v.read_source())
+            // A literal, a variable or a read leaf is decided by the leaf
+            // rules directly.
+            fn leaf(v: V<'_>) -> bool {
+                v.written_literal_bits().is_some()
+                    || v.variable().is_some()
+                    || v.read_source().is_some()
             }
-            if let (Some(left), Some(right)) = (leaf(left), leaf(right)) {
-                return int32_values_proven_equal_for_memory_resolution(&left, &right, assumptions);
+            if leaf(left) && leaf(right) {
+                return int32_values_proven_equal_for_memory_resolution(left, right, assumptions);
             }
         }
         if let (Some(a), Some(b)) = (
@@ -2656,11 +2518,11 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
                 cancelled.operands[1].operand_view(),
             );
         }
-        let zero = OldMachineTerm::constant(0);
+        let zero = KernelTerm::written_machine_literal(T::Int32, 0);
+        let zero = V::Shared(&zero);
         for (sum, other) in [(left, right), (right, left)] {
             if let Some((T::Int32, MachineBinaryOp::Add, [a, b])) = sum.binary()
-                && ((equal(a, other) && equal(b, V::Old(&zero)))
-                    || (equal(b, other) && equal(a, V::Old(&zero))))
+                && ((equal(a, other) && equal(b, zero)) || (equal(b, other) && equal(a, zero)))
             {
                 return true;
             }
@@ -2688,12 +2550,12 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
 /// resolution. Callers proving exact byte-offset equality must use the
 /// separate offset judgment rather than this wrapping value equality.
 pub(in crate::kernel) fn int32_values_proven_equal_for_memory_resolution(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    assumptions.int32_values_known_equal(left, right)
-        || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
+    assumptions.int32_values_known_equal_views(left, right)
+        || bitvector_operands_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
 /// Compare execution words after exact program-value equality has been tried.
@@ -2705,7 +2567,7 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
     right: crate::kernel::MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::{MachineIntegerType as T, MachineOperandView as V};
+    use crate::kernel::MachineIntegerType as T;
     match format {
         T::Int128 | T::UInt128 => return false,
         T::Int32 => {
@@ -2731,22 +2593,12 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
     {
         return true;
     }
-    // The remaining graph and memory queries require written word operands.
-    // A top-level call lends the execution-result spelling of its arguments.
-    fn operand(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {
-        let view = view.written_input_view();
-        if let V::Shared(root) = view
-            && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
-        {
-            return std::borrow::Cow::Borrowed(
-                root.machine_conversion_leaf().expect("machine result call"),
-            );
-        }
-        view.written_predicate_operand()
-    }
-    let (left, right) = (operand(left), operand(right));
-    (matches!(format, T::Int64 | T::UInt64) && assumptions.uint64_values_known_equal(&left, &right))
-        || bitvector_terms_proven_equal_for_memory_resolution(&left, &right, assumptions)
+    // The remaining graph and memory queries read the written words; a
+    // generic scalar or call argument lends its original word.
+    let (left, right) = (left.written_input_view(), right.written_input_view());
+    (matches!(format, T::Int64 | T::UInt64)
+        && assumptions.equality_graph.are_uint64_equal(left, right))
+        || bitvector_operands_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
 /// [`program_values_proven_equal_for_memory_resolution`] over retained
@@ -2799,17 +2651,19 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     }
     match (left, right) {
         (ProgramValue::Void, ProgramValue::Void) => true,
+        // TODO(M5-delete): a float has no integer operand view; its reads are
+        // compared through the written word until float reads have view accessors.
         (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            bitvector_terms_proven_equal_for_memory_resolution(
-                left.old_form(),
-                right.old_form(),
+            bitvector_operands_proven_equal_for_memory_resolution(
+                MachineOperandView::Old(left.old_form()),
+                MachineOperandView::Old(right.old_form()),
                 assumptions,
             )
         }
         (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            bitvector_terms_proven_equal_for_memory_resolution(
-                left.old_form(),
-                right.old_form(),
+            bitvector_operands_proven_equal_for_memory_resolution(
+                MachineOperandView::Old(left.old_form()),
+                MachineOperandView::Old(right.old_form()),
                 assumptions,
             )
         }
@@ -3057,11 +2911,11 @@ pub(in crate::kernel) fn loads_lack_recorded_equality(
 /// Gate structural comparisons of load terms on positive recorded evidence.
 /// Stated equalities use the fact graph independently of this gate.
 pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> bool {
-    with_fact_transport_read(left.into(), |(left_point, left_pointer, left_kind)| {
-        with_fact_transport_read(right.into(), |(right_point, right_pointer, right_kind)| {
+    with_fact_transport_read(left, |(left_point, left_pointer, left_kind)| {
+        with_fact_transport_read(right, |(right_point, right_pointer, right_kind)| {
             left_pointer != right_pointer
                 || left_kind != right_kind
                 || loads_lack_recorded_equality(left_point, right_point, left_pointer, left_kind)
@@ -3522,12 +3376,12 @@ fn wide_element_indices_of(
             return None;
         }
         let index = bytes / width;
-        let term = if unsigned {
-            OldMachineTerm::uint64_constant(u64::try_from(index).ok()?)
+        let bits = if unsigned {
+            u64::try_from(index).ok()?
         } else {
-            OldMachineTerm::int64_constant(index)
+            index as u64
         };
-        Some(SharedMachineIntegerTerm::intern(format(unsigned), term))
+        Some(literal_operand(format(unsigned), bits.into()))
     };
     let (left, right, unsigned) = match (scaled(left), scaled(right)) {
         (Some((left, left_width, left_unsigned)), Some((right, right_width, right_unsigned)))
@@ -5579,7 +5433,7 @@ impl StoreByteInterval {
 /// records. Materialization changes which cells are concrete, not what the
 /// load means.
 fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
-    let bits = match value.numeric_value() {
+    let operand = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         numeric @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
@@ -5594,24 +5448,12 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             return (pointer == *cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
-        ProgramValue::Int32(word) => {
-            let operand = crate::kernel::MachineOperandView::Shared(word.operand_root());
-            if let Some((point, pointer, kind)) = operand.written_read_parts() {
-                return (pointer == cell_pointer && kind.reads_value(value))
-                    .then(|| point.seen_memory());
-            }
-            let variable = operand.variable()?;
-            if !crate::kernel::eval::is_load_variable(variable) {
-                return None;
-            }
-            let source = crate::kernel::eval::registered_load_read_for_variable(variable)?;
-            let (point, pointer, kind) = source.written_read_parts();
-            return (pointer == cell_pointer && kind.reads_value(value))
-                .then(|| point.seen_memory());
-        }
-        ProgramValue::Bool(bits) => bits.old_form(),
-        ProgramValue::Float32(bits) => bits.old_form(),
-        ProgramValue::Float64(bits) => bits.old_form(),
+        ProgramValue::Int32(word) => word.operand_view(),
+        ProgramValue::Bool(bits) => bits.operand_view(),
+        // TODO(M5-delete): a float has no integer operand view; its read is
+        // found through the written word until float reads have view accessors.
+        ProgramValue::Float32(bits) => crate::kernel::MachineOperandView::Old(bits.old_form()),
+        ProgramValue::Float64(bits) => crate::kernel::MachineOperandView::Old(bits.old_form()),
         // A pointer cell is a materialization when it holds the pointer a
         // typed load of this same cell produces (`symbolic_pointer_load`):
         // that read's own name, which records the complete value and
@@ -5627,17 +5469,17 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         ProgramValue::Parameter(_) => return None,
         ProgramValue::Void | ProgramValue::UInt32(_) => return None,
     };
-    let operand = crate::kernel::MachineOperandView::Old(bits);
     let read;
-    let (point, pointer, kind) = match bits {
-        OldMachineTerm::MemoryLoad(..) => operand.written_read_parts()?,
-        OldMachineTerm::RetainedVariable(variable)
-            if crate::kernel::eval::is_load_variable(variable.variable()) =>
-        {
-            read = crate::kernel::eval::registered_load_read_for_variable(variable.variable())?;
+    let (point, pointer, kind) = match operand.written_read_parts() {
+        Some(parts) => parts,
+        None => {
+            let variable = operand.variable()?;
+            if !crate::kernel::eval::is_load_variable(variable) {
+                return None;
+            }
+            read = crate::kernel::eval::registered_load_read_for_variable(variable)?;
             read.written_read_parts()
         }
-        _ => return None,
     };
     // A narrower or differently signed read in the cell does not name its value.
     (pointer == cell_pointer && kind.reads_value(value)).then(|| point.seen_memory())
@@ -5954,8 +5796,11 @@ mod retained_endpoint_tests {
             let _scope = context.enter_id_scope();
             for (li, left) in terms.iter().enumerate() {
                 for (ri, right) in terms.iter().enumerate() {
-                    let expected =
-                        int32_values_proven_equal_for_memory_resolution(left, right, &context);
+                    let expected = int32_values_proven_equal_for_memory_resolution(
+                        V::Old(left),
+                        V::Old(right),
+                        &context,
+                    );
                     let shared = KernelTermImport::default()
                         .machine_arithmetic(T::Int32, left)
                         .unwrap();
@@ -6269,8 +6114,10 @@ mod operand_equality_view_tests {
             StoredConditionTerm::machine_compare(
                 Ty::Int32,
                 CompareRelation::Equal,
-                left.clone(),
-                right.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         };
         let contexts = [
@@ -6288,9 +6135,9 @@ mod operand_equality_view_tests {
                     .iter()
                     .chain(shapes.iter().map(|other| &other.word))
                 {
-                    let expected = bitvector_terms_proven_equal_for_memory_resolution(
-                        &shape.word,
-                        partner,
+                    let expected = bitvector_operands_proven_equal_for_memory_resolution(
+                        V::Old(&shape.word),
+                        V::Old(partner),
                         context,
                     );
                     for (left, right) in [
@@ -6309,9 +6156,9 @@ mod operand_equality_view_tests {
                     decided += usize::from(expected);
                 }
                 for other in &shapes {
-                    let expected = bitvector_terms_proven_equal_for_memory_resolution(
-                        &shape.word,
-                        &other.word,
+                    let expected = bitvector_operands_proven_equal_for_memory_resolution(
+                        V::Old(&shape.word),
+                        V::Old(&other.word),
                         context,
                     );
                     let exports = KernelTermExport::machine_export_count();

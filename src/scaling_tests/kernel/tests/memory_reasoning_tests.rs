@@ -419,7 +419,12 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
 #[test]
 fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
     let base = Address::new("chain".into(), AddressOffset::constant(0));
-    let cell = |index: usize| base.offset_by_elements(OldMachineTerm::constant(index as u32), 4);
+    let cell = |index: usize| {
+        base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index as u32)),
+            4,
+        )
+    };
     let mut samples = Vec::new();
     for length in [32usize, 64, 96, 128] {
         let mut memory = SymbolicMemory::new().store(
@@ -440,9 +445,9 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
             crate::kernel::LoadKind::Int32,
         );
         let (proven, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                &load,
-                &OldMachineTerm::constant(42),
+            crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                crate::kernel::MachineOperandView::Old(&load),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(42)),
                 &PureFactContext::new(),
             )
         });
@@ -561,9 +566,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
         OldMachineTerm::uint64_constant(1_073_741_822),
     );
     let equality = StoredConditionTerm::uint64_equal(alias.clone(), native.clone());
-    let project = |facts: &PureFactContext| {
-        crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
-    };
+    let project = |facts: &PureFactContext| shared_written_index_with_facts(&query, 4, facts);
     assert_eq!(project(&PureFactContext::new()), None);
     let bounded = PureFactContext::new().assume_condition_field(bound.clone(), true);
     assert_eq!(project(&bounded), None);
@@ -626,11 +629,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
     for value in [0, 1_073_741_823, 1u64 << 32, u64::MAX] {
         let actual = value.wrapping_sub(1);
         let offset = wide(last(OldMachineTerm::uint64_constant(value)));
-        let answer = crate::kernel::reasoning::element_index_from_offset_with_facts(
-            &offset,
-            4,
-            &PureFactContext::new(),
-        );
+        let answer = shared_written_index_with_facts(&offset, 4, &PureFactContext::new());
         assert_eq!(
             answer,
             i32::try_from(actual)
@@ -1046,7 +1045,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
     );
     let index = OldMachineTerm::var(Variable(99_701));
     let write = base.offset_by_bytes(12);
-    let read = base.offset_by_int32_elements(index.clone());
+    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let resources =

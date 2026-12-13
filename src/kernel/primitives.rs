@@ -240,6 +240,8 @@ pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
 #[cfg(test)]
+pub(in crate::kernel) use contracts::memory_range_byte_count_guard_views;
+#[cfg(test)]
 pub(crate) use contracts::memory_range_byte_count_guards;
 pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
@@ -10562,26 +10564,6 @@ impl AllocationSize {
                 count,
                 element_width,
             ),
-        }
-    }
-
-    /// The number of `element_width`-byte elements this size holds, in its
-    /// format, when its byte count spells it: an `int32` count through
-    /// [`crate::kernel::reasoning::element_count_from_bytes`], a `uint64` one
-    /// through [`crate::kernel::reasoning::uint64_element_count_from_bytes`].
-    #[cfg(test)]
-    pub(crate) fn element_count(&self, element_width: u32) -> Option<OldMachineTerm> {
-        match self.kind {
-            AllocationSizeKind::Int32 => crate::kernel::reasoning::element_count_from_bytes(
-                self.bytes.old_form(),
-                element_width,
-            ),
-            AllocationSizeKind::UInt64 => {
-                crate::kernel::reasoning::uint64_element_count_from_bytes(
-                    self.bytes.old_form(),
-                    element_width,
-                )
-            }
         }
     }
 

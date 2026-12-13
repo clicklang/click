@@ -468,13 +468,22 @@ mod tests {
     #[test]
     fn common_machine_fold_keys_agree_with_native_binders_and_free_variables() {
         let left = machine_fold(81, 82, OldMachineTerm::var(Variable(81)));
-        for right in [
-            machine_fold(91, 92, OldMachineTerm::var(Variable(91))),
-            machine_fold(91, 92, OldMachineTerm::var(Variable(81))),
-            machine_fold(91, 92, OldMachineTerm::var(Variable(92))),
+        // The accumulator body matches only the other fold's accumulator; a
+        // free variable of the same id, or the item binder, does not.
+        for (right, expected) in [
+            (
+                machine_fold(91, 92, OldMachineTerm::var(Variable(91))),
+                Some(true),
+            ),
+            (
+                machine_fold(91, 92, OldMachineTerm::var(Variable(81))),
+                Some(false),
+            ),
+            (
+                machine_fold(91, 92, OldMachineTerm::var(Variable(92))),
+                Some(false),
+            ),
         ] {
-            let expected = bitvector_folds_alpha_equivalent(&left, &right);
-            assert!(expected.is_some());
             let left = KernelFold::import_machine(&left).unwrap();
             let right = KernelFold::import_machine(&right).unwrap();
             assert_eq!(alpha_equivalent(&left, &right), expected);
