@@ -6621,7 +6621,8 @@ pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
 /// Keep an index's read structure at the producer boundary: the index as
 /// an `int32` word (a sign cast between the 32-bit formats peeled, a `uint32`
 /// literal named at `int32`), its reads selected by the root walk's selection
-/// pass when it mentions one. A 64-bit index (`int64`, `uint64`, or a
+/// pass, which also names a registered load variable by the read it names.
+/// A 64-bit index (`int64`, `uint64`, or a
 /// `uint32` widened to `uint64`) stays at its own format, as the written word
 /// does: it is never narrowed to `int32`.
 ///
@@ -6654,11 +6655,14 @@ pub(crate) fn canonicalized_offset_index(
         // selected before the import, which decides how it imports.
         MachineOperandView::Old(word) => return Some(written_offset_index(word.clone())),
     };
-    let selected = if operand_mentions_a_memory_load(MachineOperandView::Shared(&root)) {
-        crate::kernel::memory_history::select_stored_integer_expression(&root, canonical_stage_read)
-    } else {
-        root
-    };
+    // Selection names each read by its selected identity and each
+    // registered load variable by the read it names, so an index spelled
+    // with a load's variable and one spelled with the raw read select one
+    // root. A plain word (literals and unreserved names) is returned as is.
+    let selected = crate::kernel::memory_history::select_stored_integer_expression(
+        &root,
+        canonical_stage_read,
+    );
     // A 64-bit index keeps its own width, as the written word does; a
     // `uint32` index root is its word read at `int32`.
     if let Some(wide) = [MachineIntegerType::Int64, MachineIntegerType::UInt64]
@@ -9079,6 +9083,75 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_named_load_offset_index_selects_the_raw_reads_root() {
+        // An offset fact spelled with a load's registered variable matches a
+        // goal spelled with the raw read at the same state, and not one read
+        // at a changed state.
+        use crate::kernel::test_terms::{folded_add, int32_literal, int32_var, read_word};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(999_000));
+        let memory = SymbolicMemory::new();
+        let point =
+            |memory: &SymbolicMemory| ProgramPoint::at(&crate::kernel::intern_memory_ref(memory));
+        let raw = read_word(point(&memory), pointer.clone(), LoadKind::Int32);
+        let (name, _) = super::name_written_load(&WrittenMachineRead::named(
+            point(&memory),
+            Box::new(pointer.clone()),
+            LoadKind::Int32,
+        ));
+        let named = int32_var(name);
+        let changed = memory.clone().store(
+            pointer.clone(),
+            crate::kernel::test_terms::int32_literal_value(9),
+        );
+        let stale = read_word(point(&changed), pointer, LoadKind::Int32);
+        let index = |term: &KernelTerm| {
+            super::canonicalized_offset_index(MachineOperandView::Shared(&folded_add(
+                term.clone(),
+                int32_literal(1),
+            )))
+            .expect("an int32 index")
+        };
+        assert_eq!(index(&named), index(&raw));
+        assert_ne!(index(&named), index(&stale));
+        // Offsets are built as a producer builds them from a root index: the
+        // index selected by `canonicalized_offset_index`, then scaled.
+        let scaled = |index| <AddressOffset as crate::kernel::OffsetTree>::int32_scaled(index, 4);
+        let condition = |term: &KernelTerm| {
+            StoredConditionTerm::address_offset_equal(
+                &scaled(index(term)),
+                &scaled(
+                    super::canonicalized_offset_index(MachineOperandView::Shared(&int32_var(
+                        Variable(999_001),
+                    )))
+                    .expect("an int32 index"),
+                ),
+            )
+        };
+        for value in [false, true] {
+            let held = PureFactContext::new().assume_condition_field(condition(&named), value);
+            assert!(
+                held.has_matching_stored_condition_fact_for_memory_resolution(
+                    &condition(&raw),
+                    value
+                )
+            );
+            assert!(
+                !held.has_matching_stored_condition_fact_for_memory_resolution(
+                    &condition(&raw),
+                    !value
+                )
+            );
+            assert!(
+                !held.has_matching_stored_condition_fact_for_memory_resolution(
+                    &condition(&stale),
+                    value
+                )
+            );
+        }
+    }
 
     #[test]
     fn a_wide_offset_index_root_keeps_its_own_width() {
