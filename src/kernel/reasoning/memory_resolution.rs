@@ -2713,6 +2713,12 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
         }
         _ => {}
     }
+    // A 32-bit word is decided by its class first, as an `int32` word is:
+    // a stated equality joins the two classes, so the answer needs no walk
+    // of either word. A false answer is unknown and the rules below run.
+    if format == T::UInt32 && assumptions.equality_graph.are_int32_equal(left, right) {
+        return true;
+    }
     if matches!(format, T::Int64 | T::UInt64)
         && [left, right].into_iter().all(|operand| {
             crate::kernel::equality_graph::graph_word_read_parts(

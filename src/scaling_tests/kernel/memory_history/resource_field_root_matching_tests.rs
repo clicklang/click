@@ -67,9 +67,8 @@ fn field_root_matching_is_linear_in_the_field_count() {
 // with depth to the equality decision itself.
 //
 // The decision `machine_values_equal_for_memory_resolution` is measured on
-// its own. Its work grows with the depth of the two words; that predates
-// this matcher (the native matcher makes the same call) and is reported
-// separately.
+// its own. A stated equality joins the two words' classes, so the decision
+// reads those classes and does not grow with depth either.
 fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
     use crate::kernel::{
         CompareRelation, ResourceFieldRoot, ResourceFieldValues, StoredConditionTerm,
@@ -143,8 +142,14 @@ fn field_root_matching_adds_no_work_that_grows_with_field_depth() {
                     - deep_field_root_matching_work(depth, true)
             };
             let baseline = overhead(2);
+            let decision = deep_field_root_matching_work(2, true);
             for depth in [8, 32, 64] {
                 assert_eq!(overhead(depth), baseline, "depth {depth}");
+                assert_eq!(
+                    deep_field_root_matching_work(depth, true),
+                    decision,
+                    "decision at depth {depth}"
+                );
             }
         })
         .unwrap()
