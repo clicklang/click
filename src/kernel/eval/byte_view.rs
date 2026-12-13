@@ -161,7 +161,7 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
     let memory = seen_memory.memory();
     let declaration = memory.blocks.get(&pointer.base)?;
     if declaration.declared_scalar_type != Some(ProgramType::UInt32)
-        || declaration.size().as_const() != Some(4)
+        || declaration.constant_size() != Some(4)
         || memory.is_ended_local_address(pointer)
     {
         return None;
@@ -211,7 +211,7 @@ pub(in crate::kernel) fn indexed_uint32_byte_read(
     let seen_memory = point.seen_memory();
     let declaration = seen_memory.memory().blocks.get(&pointer.base)?;
     if declaration.declared_scalar_type != Some(ProgramType::UInt32)
-        || declaration.size().as_const() != Some(4)
+        || declaration.constant_size() != Some(4)
     {
         return None;
     }
@@ -263,7 +263,7 @@ pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
     crate::instrumentation::record_deterministic_work(1);
     let declaration = memory.blocks.get(&pointer.base)?;
     if declaration.declared_scalar_type != Some(ProgramType::UInt32)
-        || declaration.size().as_const() != Some(4)
+        || declaration.constant_size() != Some(4)
         || memory.is_ended_local_address(pointer)
     {
         return None;

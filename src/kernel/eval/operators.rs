@@ -4345,7 +4345,7 @@ fn address_base_bounds(
     // a block of `sizeof(L)` is in bounds by the layout's rule, by lookup.
     if let Some((None, layout, _)) =
         crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)
-        && *allocation_size.bytes() == layout.size_term()
+        && allocation_size.is_size_of(layout.value_type())
     {
         return Some(Vec::new());
     }

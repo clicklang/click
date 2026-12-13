@@ -2467,7 +2467,7 @@ impl RequestedAllocationSize {
     /// The size as a constant byte count, in either format.
     fn constant_bytes(&self) -> Option<u64> {
         match self.amount.kind() {
-            AllocationSizeKind::Int32 => self.amount.bytes().as_const().map(u64::from),
+            AllocationSizeKind::Int32 => self.amount.constant_bytes().map(u64::from),
             AllocationSizeKind::UInt64 => self.amount.byte_operand().written_unsigned64_constant(),
         }
     }
@@ -2540,7 +2540,7 @@ fn realloc_zeroed_prefix(
     assumptions: &PureFactContext,
 ) -> Option<u32> {
     let old_constant = match old_prefix.kind() {
-        AllocationSizeKind::Int32 => old_prefix.bytes().as_const().map(u64::from),
+        AllocationSizeKind::Int32 => old_prefix.constant_bytes().map(u64::from),
         AllocationSizeKind::UInt64 => old_prefix.byte_operand().written_unsigned64_constant(),
     };
     let prefix = match (old_constant, new_size.constant_bytes()) {
