@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::int32_literal_value;
 
 #[test]
 fn private_member_facts_cannot_use_ambient_cell_ownership() {
@@ -24,8 +25,8 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
     let memory = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 8)
         .store(
-            pointer.offset_by_elements(1.into(), 4),
-            crate::kernel::int32(0),
+            pointer.offset_by_elements(crate::kernel::MachineOperandView::Old(&1.into()), 4),
+            int32_literal_value(0),
         );
     let resources = ResourceContext::new().unchecked_with_facts([
         ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
@@ -57,7 +58,7 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
                 ),
             ),
             operator: crate::kernel::ComparisonOperator::Equal,
-            right: crate::kernel::SpecExpression::value(crate::kernel::int32(0)),
+            right: crate::kernel::SpecExpression::value(int32_literal_value(0)),
         }],
     );
     let assumptions = PureFactContext::default();
@@ -89,7 +90,7 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
             .with_memory(memory.clone())
             .with_resource_context(resources.clone());
         for index in 0..locals {
-            state = state.with_local(format!("unrelated_{index}"), crate::kernel::int32(index));
+            state = state.with_local(format!("unrelated_{index}"), int32_literal_value(index));
         }
         let (instantiated, work) = crate::persistent::measure_persistent_work(|| {
             crate::kernel::functions::instantiate_private_member_body_facts(
@@ -146,7 +147,7 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
         for index in 0..size {
             state = state.with_local(
                 format!("unrelated_{index}"),
-                crate::kernel::int32(index as u32),
+                int32_literal_value(index as u32),
             );
             resources = resources.unchecked_with_fact(ResourceFact::own_token(
                 format!("unrelated_{index}"),

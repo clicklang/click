@@ -154,6 +154,53 @@ fn connected_trial(
 
 /// Logical proposition discovery over the supplied kernel fact context.
 impl super::ProofSearch<PureFactContext> {
+    /// Extend a retained literal lower bound by one written int32 edge.
+    /// Searching forward from the literal would visit every earlier bound
+    /// each time a statement asks about the next index.
+    pub(crate) fn signed_lower_bound_extension(
+        context: &PureFactContext,
+        goal: &Proposition,
+    ) -> Option<Vec<Proposition>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("signed_lower_bound_extension");
+        use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return None;
+        };
+        let (MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, upper]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        lower.word32_constant()?;
+        let key = ScalarOperandKey::for_format(MachineIntegerType::Int32, upper);
+        for edge in context.order_facts_by_lower.written_to(&key) {
+            if crate::instrumentation::deadline_exceeded() {
+                return None;
+            }
+            let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [middle, _])) =
+                edge.producer_view().comparison()
+            else {
+                continue;
+            };
+            if context.condition_facts.stored_value(edge) != Some(true) {
+                continue;
+            }
+            let prefix = Proposition::condition_is(
+                StoredConditionTerm::signed_word32_comparison_views(
+                    CompareRelation::LessEqual,
+                    lower,
+                    middle,
+                ),
+                true,
+            );
+            if context.contains_assumed_exact(&prefix) {
+                return Some(vec![prefix, Proposition::condition_is(edge.clone(), true)]);
+            }
+        }
+        None
+    }
+
     pub(crate) fn signed_order_chain_premises(
         context: &PureFactContext,
         goal: &Proposition,
@@ -1509,7 +1556,7 @@ impl super::ProofSearch<PureFactContext> {
             if reasoning_interrupted() {
                 return None;
             }
-            let witness = OldMachineTerm::var(variable);
+            let witness = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
             let instantiated =
                 try_substitute_bitvector_variable_in_proposition(body, var, &witness)?;
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(
@@ -1820,20 +1867,29 @@ mod monotone_forall_tests {
         let other = Variable(101);
         let equality = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
                     ],
                 ),
                 true,
             )
         };
-        let old_is_zero = equality(OldMachineTerm::var(outer), OldMachineTerm::constant(0));
-        let old_equals_other = equality(OldMachineTerm::var(outer), OldMachineTerm::var(other));
-        let body = equality(OldMachineTerm::var(other), OldMachineTerm::constant(0));
+        let old_is_zero = equality(
+            crate::kernel::test_terms::int32_var(outer),
+            crate::kernel::test_terms::int32_literal(0),
+        );
+        let old_equals_other = equality(
+            crate::kernel::test_terms::int32_var(outer),
+            crate::kernel::test_terms::int32_var(other),
+        );
+        let body = equality(
+            crate::kernel::test_terms::int32_var(other),
+            crate::kernel::test_terms::int32_literal(0),
+        );
         let goal = crate::kernel::quantifiers::test_forall(
             Default::default(),
             outer,
@@ -1948,18 +2004,18 @@ mod condition_premise_tests {
     fn indexed_constant_selection_checks_only_its_cited_premises() {
         let equal = |left, right| {
             Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Shared(&left),
+                        crate::kernel::MachineOperandView::Shared(&right),
                     ],
                 ),
                 true,
             )
         };
-        let constant = OldMachineTerm::constant(7);
+        let constant = crate::kernel::test_terms::int32_literal(7);
         let left = equal(term(1), constant.clone());
         let right = equal(constant, term(2));
         let goal = equal(term(1), term(2));
@@ -1969,7 +2025,7 @@ mod condition_premise_tests {
         for index in 8..136 {
             context = context.assume_proposition(Proposition::Not(Box::new(equal(
                 term(1),
-                OldMachineTerm::constant(index),
+                crate::kernel::test_terms::int32_literal(index),
             ))));
         }
         reset_condition_selection_visits();
@@ -1991,7 +2047,7 @@ mod condition_premise_tests {
         assert!(
             crate::kernel::search::ProofSearch::derive_atomic_proposition(
                 &(context),
-                &equal(term(1), OldMachineTerm::constant(8))
+                &equal(term(1), crate::kernel::test_terms::int32_literal(8))
             )
             .is_none()
         );
@@ -2013,29 +2069,31 @@ mod condition_premise_tests {
         );
     }
 
-    fn term(index: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(index))
+    fn term(index: u64) -> crate::kernel::KernelTerm {
+        crate::kernel::test_terms::int32_var(Variable(index))
     }
 
     fn order(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&term(left)),
-                crate::kernel::MachineOperandView::Old(&term(right)),
+                crate::kernel::MachineOperandView::Shared(&term(left)),
+                crate::kernel::MachineOperandView::Shared(&term(right)),
             ],
         )
     }
 
     fn chain_fact(index: u64) -> crate::kernel::StoredConditionTerm {
         if index == 1 {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&term(1)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1000)),
+                    crate::kernel::MachineOperandView::Shared(&term(1)),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::int32_literal(1000),
+                    ),
                 ],
             )
         } else {
@@ -2054,12 +2112,14 @@ mod condition_premise_tests {
             context =
                 context.assume_condition_field(order(10_000 + index * 2, 10_001 + index * 2), true);
         }
-        let goal = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let goal = crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&term(size as u64)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1000)),
+                crate::kernel::MachineOperandView::Shared(&term(size as u64)),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(1000),
+                ),
             ],
         );
         (context, Proposition::condition_is(goal, true))
@@ -2126,22 +2186,24 @@ mod condition_premise_tests {
     /// point holds `70`, but a point names a place, not a term
     /// (`design/point-named-reads.md`, 4g), so `70 <= 71` is not selected.
     fn condition_component_keeps_load_address_variables() {
-        let pointer = Address::new("cell".into(), AddressOffset::scaled_int32_node(term(40), 4));
+        let pointer = Address::new(
+            "cell".into(),
+            crate::kernel::test_terms::scaled_int32_node(term(40), 4),
+        );
         let memory = SymbolicMemory::new().with_block("cell", 64).store(
             Address::new("cell".into(), AddressOffset::constant(0)),
-            crate::kernel::int32(term(70)),
+            crate::kernel::test_terms::int32_value(term(70)),
         );
-        let load = OldMachineTerm::read_named(
+        let load = crate::kernel::test_terms::int32_read(
             ProgramPoint::at(&(intern_memory(memory))),
-            Box::new(pointer),
-            LoadKind::Int32,
+            pointer,
         );
-        let fact = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        let fact = crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&load),
-                crate::kernel::MachineOperandView::Old(&term(50)),
+                crate::kernel::MachineOperandView::Shared(&load),
+                crate::kernel::MachineOperandView::Shared(&term(50)),
             ],
         );
         let context = PureFactContext::new()
@@ -2150,12 +2212,12 @@ mod condition_premise_tests {
             .assume_condition_field(order(70, 71), true)
             .assume_condition_field(order(90, 91), true);
         let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&load),
-                    crate::kernel::MachineOperandView::Old(&term(60)),
+                    crate::kernel::MachineOperandView::Shared(&load),
+                    crate::kernel::MachineOperandView::Shared(&term(60)),
                 ],
             ),
             true,
@@ -2633,9 +2695,10 @@ fn native_view_prefix_premises(
         return None;
     }
     let coverage = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_equal(
-            bytes.old_form().clone(),
-            source_bytes.old_form().clone(),
+        StoredConditionTerm::unsigned_word64_order_views(
+            CompareRelation::LessEqual,
+            bytes.operand_view(),
+            source_bytes.operand_view(),
         ),
         true,
     );
@@ -2706,50 +2769,40 @@ fn reduce_solve_atomic_premises(
             }
         }
 
-        _ if let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-            true,
-        )) = proposition.written_machine_comparison() =>
+        Proposition::ConditionIs(condition, true)
+            if let Some((format, relation, [left, right])) =
+                condition.producer_view().comparison() =>
         {
-            match (left.written_variable(), right.written_variable()) {
-                (Some(left), Some(right)) => {
-                    Some(AtomicReductionQuery::VariableEquality32(*left, *right))
-                }
-                _ => None,
-            }
-        }
-        _ if let Some((
-            MachineIntegerType::UInt64,
-            CompareRelation::LessThan,
-            [left, right],
-            true,
-        )) = proposition.written_machine_comparison() =>
-        {
-            match (left, right) {
+            match (format, relation) {
                 (
-                    OldMachineTerm::RetainedBinary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Subtract,
-                        left: base,
-                        right: amount,
-                    },
-                    OldMachineTerm::RetainedVariable(upper),
-                ) => {
-                    let upper = upper.variable();
-                    match (base.as_ref(), amount.as_ref()) {
-                        (OldMachineTerm::RetainedVariable(base), word)
-                            if let Some((MachineIntegerType::UInt64, amount)) =
-                                word.written_literal_bits() =>
-                        {
-                            let base = base.variable();
-                            Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
-                                *base,
-                                constant_u64(amount),
-                                *upper,
-                            ))
-                        }
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                ) => match (left.variable(), right.variable()) {
+                    (Some(left), Some(right)) => {
+                        Some(AtomicReductionQuery::VariableEquality32(*left, *right))
+                    }
+                    _ => None,
+                },
+                (MachineIntegerType::UInt64, CompareRelation::LessThan) => {
+                    let subtraction = left.binary().filter(|(format, op, _)| {
+                        *format == MachineIntegerType::UInt64 && *op == MachineBinaryOp::Subtract
+                    });
+                    match subtraction.map(|(_, _, [base, amount])| {
+                        (
+                            base.variable(),
+                            amount.written_literal_bits(),
+                            right.variable(),
+                        )
+                    }) {
+                        Some((
+                            Some(base),
+                            Some((MachineIntegerType::UInt64, amount)),
+                            Some(upper),
+                        )) => Some(AtomicReductionQuery::UnsignedSubtractionLessThan(
+                            *base,
+                            constant_u64(amount),
+                            *upper,
+                        )),
                         _ => None,
                     }
                 }
@@ -2886,12 +2939,9 @@ mod shared_atomic_premise_tests {
         for size in [8u64, 16, 32, 64] {
             let predicate = |index| Proposition::Predicate {
                 name: "wide-index".to_string(),
-                arguments: vec![Term::Bitvector32(
-                    crate::kernel::StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(Variable(800_000 + index)),
-                    ),
-                )],
+                arguments: vec![Term::Bitvector32(crate::kernel::test_terms::stored(
+                    crate::kernel::test_terms::int32_var(Variable(800_000 + index)),
+                ))],
             };
             let mut body = predicate(0);
             for index in 1..size {
@@ -2942,16 +2992,16 @@ mod atomic_reduction_tests {
     use super::*;
 
     fn selection(size: usize, middle: Variable) -> (PureFactContext, Proposition, u64) {
-        let left = OldMachineTerm::var(Variable(785_001));
-        let right = OldMachineTerm::var(Variable(785_002));
-        let middle = OldMachineTerm::var(middle);
+        let left = crate::kernel::test_terms::int32_var(Variable(785_001));
+        let right = crate::kernel::test_terms::int32_var(Variable(785_002));
+        let middle = crate::kernel::test_terms::int32_var(middle);
         let equal = |left, right| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
+                    crate::kernel::MachineOperandView::Shared(&left),
+                    crate::kernel::MachineOperandView::Shared(&right),
                 ],
             )
         };
@@ -2962,12 +3012,9 @@ mod atomic_reduction_tests {
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
                 name: format!("connected_{index}"),
-                arguments: vec![Term::Bitvector32(
-                    crate::kernel::StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        left.clone(),
-                    ),
-                )],
+                arguments: vec![Term::Bitvector32(crate::kernel::test_terms::stored(
+                    left.clone(),
+                ))],
             });
         }
         let (evidence, id) =

@@ -38,8 +38,8 @@ fn slice_cell_store_and_read_ignore_unrelated_cells() {
                 // Same block, after the slice's cell.
                 .store(
                     cell(16 + 8 * index),
-                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                        id + 3,
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(old_word(
+                        &count(id + 3),
                     ))),
                 );
         }

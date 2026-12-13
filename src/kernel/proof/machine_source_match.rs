@@ -537,7 +537,10 @@ mod tests {
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(var),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    var,
+                ),
             ))],
             declared: crate::kernel::DeclaredResultType::int32(),
         };
@@ -596,9 +599,9 @@ mod tests {
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
         let source_application = SharedPureApplication::intern_fixture(
             "written_float_argument".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::float32(
-                float.clone(),
-            ))],
+            vec![PureFunctionArgument::Value(
+                crate::kernel::KernelFloatType::Float32.value(float.clone()),
+            )],
         );
         let exports = KernelTermExport::machine_export_count();
         let arms = KernelMatch::scalar_output_count();
@@ -630,7 +633,9 @@ mod tests {
                         value: StoredConditionTerm::from_written_call(&guard),
                     },
                 )),
-                PureFunctionArgument::Value(crate::kernel::float32(float.clone())),
+                PureFunctionArgument::Value(
+                    crate::kernel::KernelFloatType::Float32.value(float.clone()),
+                ),
                 PureFunctionArgument::Integer(number.clone()),
             ],
             declared: crate::kernel::DeclaredResultType::int32(),

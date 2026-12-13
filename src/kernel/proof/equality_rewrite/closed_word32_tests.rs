@@ -30,8 +30,10 @@ fn rewrite_observation(
         crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            variable.clone(),
-            replacement,
+            [
+                crate::kernel::MachineOperandView::Old(&variable),
+                crate::kernel::MachineOperandView::Old(&replacement),
+            ],
         ),
         true,
     );
@@ -211,8 +213,10 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
                     condition: crate::kernel::StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        variable.clone(),
-                        word(10),
+                        [
+                            crate::kernel::MachineOperandView::Old(&variable),
+                            crate::kernel::MachineOperandView::Old(&word(10)),
+                        ],
                     ),
                     then_term: Box::new(variable),
                     else_term: Box::new(word(literal)),
@@ -229,8 +233,10 @@ fn selected_word32_literal_equality(format: MachineIntegerType) -> Proposition {
         crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            OldMachineTerm::var(Variable(992599)),
-            OldMachineTerm::constant(9),
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(992599))),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(9)),
+            ],
         ),
         true,
     )

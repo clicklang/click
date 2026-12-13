@@ -1203,12 +1203,9 @@ mod tests {
         let MachineOperandView::Shared(left) = operands[0] else {
             panic!("common comparison child")
         };
-        let actual_fold = KernelTermExport::machine(left).unwrap();
+        let expected = KernelTermImport::default().machine(MachineIntegerType::Int32, &expected);
         assert_eq!(
-            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
-                &actual_fold,
-                &expected
-            ),
+            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(left, &expected),
             Some(true)
         );
         assert!(matches!(actual.node(), KernelTermNode::If { .. }));
@@ -1471,7 +1468,10 @@ mod tests {
                 &SharedPureApplication::intern(
                     "predicate".into(),
                     vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(961_003)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(961_003),
+                        ),
                     ))],
                 ),
             )])

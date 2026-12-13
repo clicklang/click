@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var};
 use crate::kernel::{KernelFoldIndex, KernelTerm, MachineBinaryOp};
 
 #[test]
@@ -10,7 +11,7 @@ fn common_fold_alpha_keys_scale_with_selected_shared_bodies_without_exports() {
         let fold = |acc| {
             let mut body = KernelTerm::retained_machine_operand(
                 MachineIntegerType::Int32,
-                MachineOperandView::Old(&OldMachineTerm::var(Variable(acc))),
+                MachineOperandView::Shared(&int32_var(Variable(acc))),
             );
             for _ in 0..size {
                 body = KernelTerm::machine_binary_shared(
@@ -21,7 +22,7 @@ fn common_fold_alpha_keys_scale_with_selected_shared_bodies_without_exports() {
             }
             let zero = KernelTerm::retained_machine_operand(
                 MachineIntegerType::Int32,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal(0)),
             );
             KernelFold::new(
                 KernelFoldIndex::Int32,

@@ -556,9 +556,14 @@ impl BitvectorComparisonOp {
         right: OldMachineTerm,
     ) -> crate::kernel::StoredConditionTerm {
         match self {
-            Self::Compare(format, relation) => {
-                StoredConditionTerm::machine_compare(format, relation, left, right)
-            }
+            Self::Compare(format, relation) => StoredConditionTerm::machine_compare(
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
+            ),
             Self::Overflows(format, op) => {
                 StoredConditionTerm::machine_overflows(format, op, left, right)
             }

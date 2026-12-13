@@ -949,9 +949,7 @@ mod tests {
         let mut to = from.clone();
         to.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))],
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(7))],
         };
         let binding = KernelTerm::variable(ty.clone(), Variable(996_032));
         let original = KernelMatch::new(
@@ -1008,10 +1006,7 @@ mod tests {
 
         let replacement = KernelTerm::variable(ty, Variable(996_033));
         let mut exact = TermRewrite::new(&from, &to);
-        exact.bitvector = Some((
-            MachineOperandView::Shared(&original),
-            MachineOperandView::Shared(&replacement),
-        ));
+        exact.bitvector = Some((&original, &replacement));
         let result = exact.rewrite_written_field(&comparison);
         assert_eq!(
             result.producer_view().comparison().unwrap().2[0].variable(),
@@ -1351,10 +1346,16 @@ mod tests {
             for target in [Variable(1), Variable(2)] {
                 let source = OldMachineTerm::var(target);
                 let replacement = OldMachineTerm::var(Variable(2));
-                let mut old = TermRewrite::for_bits(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                let mut old = TermRewrite::for_bits(&source_root, &replacement_replacement);
                 let expected = old.bits(&native);
                 assert_eq!(old.refusal(), None);
-                let mut new = TermRewrite::for_bits(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                let mut new = TermRewrite::for_bits(&source_root, &replacement_replacement);
                 let exports = KernelTermExport::machine_export_count();
                 let actual = new.retained_match(&common).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1508,7 +1509,10 @@ mod tests {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
                 bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(2)),
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        Variable(2),
+                    ),
                 ))],
                 body: source.clone(),
             }],
@@ -1520,12 +1524,18 @@ mod tests {
         )
         .unwrap();
         let replacement = OldMachineTerm::constant(7);
-        let mut old = TermRewrite::for_bits(&source, &replacement);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let replacement_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+        let mut old = TermRewrite::for_bits(&source_root, &replacement_replacement);
         let _ = old.bits(&native);
         let expected = old
             .refusal()
             .expect("composite source under a C binder refuses");
-        let mut new = TermRewrite::for_bits(&source, &replacement);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let replacement_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+        let mut new = TermRewrite::for_bits(&source_root, &replacement_replacement);
         assert_eq!(new.retained_match(&common), Err(expected));
         assert!(new.scope.program_values.is_empty());
     }
@@ -1564,7 +1574,6 @@ mod tests {
             };
             let native = build(binder, payload);
             let retained = KernelTermImport::default().machine(format, &native);
-            let operand = MachineOperandView::Shared(&retained);
             let outputs = || {
                 (
                     KernelTermExport::algebraic_export_count(),
@@ -1574,9 +1583,9 @@ mod tests {
             };
             let before = outputs();
             let mut rewrite = TermRewrite::empty();
-            assert!(rewrite.matches_machine_source(&native, operand));
-            assert!(!rewrite.matches_machine_source(&build(Variable(996_028), payload), operand));
-            assert!(!rewrite.matches_machine_source(&build(binder, Variable(996_029)), operand));
+            assert!(rewrite.matches_machine_source(&native, &retained));
+            assert!(!rewrite.matches_machine_source(&build(Variable(996_028), payload), &retained));
+            assert!(!rewrite.matches_machine_source(&build(binder, Variable(996_029)), &retained));
             assert_eq!(outputs(), before);
         }
     }

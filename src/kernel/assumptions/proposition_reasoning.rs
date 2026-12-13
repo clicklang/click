@@ -561,18 +561,22 @@ impl PureFactContext {
         if atomic == Some(true) {
             return true;
         }
-        let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
-            return false;
-        };
+        if atomic.unwrap_or_else(|| {
+            crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
+        }) {
+            return true;
+        }
         // Deep canonicalization can discard stores the terms no longer record,
         // so equality by that route also needs the history check.
-        atomic.unwrap_or_else(|| {
-            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                left.into(),
-                right.into(),
-            )
-        }) || crate::kernel::api::canonicalize_atomic_loads(left)
-            == crate::kernel::api::canonicalize_atomic_loads(right)
+        // TODO(M5-delete): read-over-write canonicalization has only the written
+        // form (#70, memory lane), so this comparison alone reads written words.
+        let Some((_, [written_left, written_right])) =
+            condition.written_machine_predicate_operands()
+        else {
+            return false;
+        };
+        crate::kernel::api::canonicalize_atomic_loads(written_left)
+            == crate::kernel::api::canonicalize_atomic_loads(written_right)
             && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
@@ -680,8 +684,8 @@ impl PureFactContext {
                                     );
                             let bytes_match = crate::kernel::api::canonicalize_atomic_loads(fact_bytes.old_form())
                                 == crate::kernel::api::canonicalize_atomic_loads(bytes.old_form())
-                                || crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                                    fact_bytes.old_form(), bytes.old_form(), self,
+                                || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                                    fact_bytes.operand_view(), bytes.operand_view(), self,
                                 );
                             base_match
                                 && bytes_match
@@ -698,9 +702,22 @@ impl PureFactContext {
                     // Symbolic byte counts often fold to a constant width,
                     // unlocking the element-index coverage rules.
                     || {
-                        let simplified = self.simplify_bitvector_under_assumptions(bytes.old_form());
-                        simplified != *bytes.old_form()
-                            && self.proves_memory_loadable(memory, point, base, &crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, simplified))
+                        let simplified = self.simplify_machine_operand_under_assumptions(
+                            bytes.operand_view(),
+                            bytes.format(),
+                        );
+                        let simplified = match simplified.operand_view() {
+                            MachineOperandView::Shared(root) => {
+                                StoredMachineTerm::from_root(root.clone())
+                            }
+                            MachineOperandView::Old(word) => {
+                                Some(StoredMachineTerm::from_written_word(bytes.format(), word.clone()))
+                            }
+                        };
+                        simplified.is_some_and(|simplified| {
+                            simplified != *bytes
+                                && self.proves_memory_loadable(memory, point, base, &simplified)
+                        })
                     }
             }
             Proposition::MemoryCanStore {
@@ -881,7 +898,6 @@ impl PureFactContext {
         }
         let mut conjuncts = Vec::new();
         conjuncts_of(body, &mut conjuncts);
-        let bound = OldMachineTerm::var(var);
         let mut witnesses = Vec::new();
         for conjunct in &conjuncts {
             let Proposition::ConditionIs(condition, true) = conjunct else {
@@ -912,22 +928,34 @@ impl PureFactContext {
             if !matching_carrier {
                 continue;
             }
-            let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
-                unreachable!("written machine equality");
+            let Some((_, _, [left, right])) = condition.producer_view().comparison() else {
+                unreachable!("machine equality");
             };
             for (side, other) in [(left, right), (right, left)] {
-                let mentions_var =
-                    substitute_bitvector_variable(other, var, &OldMachineTerm::constant(0))
-                        != *other;
-                if *side == bound && !mentions_var {
-                    witnesses.push(other.clone());
+                if side.variable() != Some(&var) {
+                    continue;
+                }
+                let other = match other {
+                    MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
+                    MachineOperandView::Old(word) => {
+                        Some(StoredMachineTerm::from_written_word(format, word.clone()))
+                    }
+                }
+                .expect("machine equality operand");
+                let zero = KernelTerm::written_machine_literal(format, 0);
+                if substitute_bitvector_variable_in_word(&other, var, &zero) == other {
+                    witnesses.push(other);
                 }
             }
         }
         witnesses.iter().any(|witness| {
             conjuncts.iter().all(|conjunct| {
-                try_substitute_bitvector_variable_in_proposition(conjunct, var, witness)
-                    .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
+                try_substitute_bitvector_variable_in_proposition(
+                    conjunct,
+                    var,
+                    witness.operand_view(),
+                )
+                .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
             })
         })
     }
@@ -1327,7 +1355,10 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) if borrowed_equality.is_none() => self
-                .exact_bitvector_equality_path_evidence(left, right)
+                .exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
                 .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
         };
@@ -1339,9 +1370,12 @@ impl SelectedFacts<'_> {
             )) if self.equality_graph.exact_literal_sources(left).is_some()
                 || self.equality_graph.exact_literal_sources(right).is_some() =>
             {
-                self.direct_bitvector_equality_evidence(left, right)
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
+                self.direct_bitvector_equality_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
             }
             _ => None,
         };
@@ -1743,8 +1777,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => exact_predecessor_equal_zero_base(left, right).and_then(|value| {
-                self.exact_bitvector_equality_path_evidence(&value, &OldMachineTerm::constant(1))
-                    .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
+                self.exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                )
+                .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
             }),
             _ => None,
         };
@@ -2522,16 +2559,18 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality(evidence) = evidence
         {
+            let Proposition::ConditionIs(condition, true) = proposition else {
+                return false;
+            };
             let Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-                true,
-            )) = proposition.written_machine_comparison()
+            )) = condition.producer_view().comparison()
             else {
                 return false;
             };
-            return evidence.checks(left, right, self);
+            return evidence.checks_views(left, right, self);
         }
         if let AtomicPropositionDerivationEvidence::Int32LeAndNotLtImpliesEquality(evidence) =
             evidence
@@ -2606,26 +2645,11 @@ impl SelectedFacts<'_> {
 }
 
 impl PureFactContext {
-    /// The signed-order bound entries for a term, looked up under its own
-    /// term and, when different, its canonical form. Each entry yields the
-    /// fact's own endpoint term first, so callers can cite the exact fact
-    /// even when the query reached it through the canonical form.
-    pub(crate) fn signed_order_bound_entries(
-        &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (OldMachineTerm, OldMachineTerm, bool, bool)> + '_ {
-        self.signed_order_bound_views(MachineOperandView::Old(term))
-            .map(|(endpoint, other, strict, forward)| {
-                (
-                    endpoint.retain(MachineIntegerType::Int32).value().clone(),
-                    other.retain(MachineIntegerType::Int32).value().clone(),
-                    strict,
-                    forward,
-                )
-            })
-    }
-
-    pub(in crate::kernel) fn signed_order_bound_views<'a>(
+    /// The indexed signed `int32` order bounds on `term` and, when different,
+    /// its canonical form. Each entry yields the fact's own endpoint first, so
+    /// callers can cite the exact fact even when the query reached it through
+    /// the canonical form.
+    pub(crate) fn signed_order_bound_views<'a>(
         &'a self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
@@ -2647,37 +2671,28 @@ impl PureFactContext {
             .flat_map(|bounds| bounds.operand_keys())
     }
 
-    /// The `uint32` counterpart of [`Self::signed_order_bound_entries`],
-    /// read from `uint32_order_bounds`.
-    pub(crate) fn uint32_order_bound_entries(
-        &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (OldMachineTerm, OldMachineTerm, bool, bool)> + '_ {
-        let direct = self.uint32_order_bounds.get(term);
-        let alias = {
-            let canonical = crate::kernel::eval::canonical_term(term);
-            if &canonical == term {
-                None
-            } else {
-                self.uint32_order_bounds.get(&canonical)
-            }
-        };
+    /// The `uint32` counterpart of [`Self::signed_order_bound_views`], read
+    /// from `uint32_order_bounds`.
+    pub(crate) fn uint32_order_bound_views<'a>(
+        &'a self,
+        term: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = (MachineOperandView<'a>, MachineOperandView<'a>, bool, bool)> + use<'a>
+    {
+        use super::checked_scalar_facts::ScalarOperandKey as Key;
+        let direct = self.uint32_order_bounds.get_operand(term);
+        let format = MachineIntegerType::UInt32;
+        let key = Key::for_format(format, term);
+        let canonical = Key::canonical(format, term);
+        let alias = (canonical != key)
+            .then(|| {
+                self.uint32_order_bounds
+                    .get_operand(canonical.operand_view())
+            })
+            .flatten();
         direct
             .into_iter()
             .chain(alias)
             .flat_map(|bounds| bounds.operand_keys())
-            .map(|(fact_endpoint, other, strict, forward)| {
-                // This derivation API returns written endpoints for proof construction.
-                (
-                    fact_endpoint
-                        .retain(MachineIntegerType::UInt32)
-                        .value()
-                        .clone(),
-                    other.retain(MachineIntegerType::UInt32).value().clone(),
-                    strict,
-                    forward,
-                )
-            })
     }
 
     fn exact_direct_strict_upper_bound_step(
@@ -2779,12 +2794,13 @@ impl PureFactContext {
         ))
     }
 
-    pub(in crate::kernel) fn exact_direct_order_step(
+    pub(in crate::kernel) fn exact_direct_order_step<'a>(
         &self,
-        lower: &OldMachineTerm,
-        upper: &OldMachineTerm,
+        lower: impl Into<MachineOperandView<'a>>,
+        upper: impl Into<MachineOperandView<'a>>,
         strict: bool,
     ) -> Option<SignedOrderDerivationStep> {
+        let (lower, upper) = (lower.into(), upper.into());
         use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
         let candidates = if strict {
             [
@@ -2807,15 +2823,39 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 // Less-than and less-or-equal use the normalized, folding word constructors.
                 // The two greater-order candidates probe the exact written spelling.
-                let (source, _) = if matches!(relation, LessThan | LessEqual) {
-                    self.condition_facts
-                        .signed_word_comparison_fact(relation, left, right)
-                } else {
-                    self.condition_facts.retained_comparison_fact(
+                let (source, _) = match (relation, left, right) {
+                    (
+                        LessThan | LessEqual,
+                        MachineOperandView::Old(left),
+                        MachineOperandView::Old(right),
+                    ) => self
+                        .condition_facts
+                        .signed_word_comparison_fact(relation, left, right),
+                    // The signed word constructors read a `uint32` literal as
+                    // its `int32` word.
+                    (LessThan | LessEqual, ..) => {
+                        let word = |view: MachineOperandView<'_>| {
+                            view.written_literal_bits()
+                                .filter(|(format, _)| *format == MachineIntegerType::UInt32)
+                                .map(|(_, bits)| KernelTerm::int32_literal(bits as u32))
+                        };
+                        let (left_word, right_word) = (word(left), word(right));
+                        self.condition_facts.retained_comparison_fact(
+                            MachineIntegerType::Int32,
+                            relation,
+                            [
+                                left_word.as_ref().map_or(left, MachineOperandView::Shared),
+                                right_word
+                                    .as_ref()
+                                    .map_or(right, MachineOperandView::Shared),
+                            ],
+                        )
+                    }
+                    _ => self.condition_facts.retained_comparison_fact(
                         MachineIntegerType::Int32,
                         relation,
-                        [left, right].map(MachineOperandView::Old),
-                    )
+                        [left, right],
+                    ),
                 }?;
                 let fact = self
                     .execution_fact_projection
@@ -2825,24 +2865,22 @@ impl PureFactContext {
                     return None;
                 };
                 (*polarity == truth).then(|| {
-                    SignedOrderDerivationStep::from_views(
-                        MachineOperandView::Old(lower),
-                        MachineOperandView::Old(upper),
-                        strict,
-                        premise.clone(),
-                    )
+                    SignedOrderDerivationStep::from_views(lower, upper, strict, premise.clone())
                 })
             })
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {
-        self.exact_bitvector_equality_path_evidence(value, &OldMachineTerm::constant(1))
-            .map(Int32OneLeEvidence::EqualOne)
-            .or_else(|| {
-                self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
-                    .map(Box::new)
-                    .map(Int32OneLeEvidence::Direct)
-            })
+        self.exact_bitvector_equality_path_evidence_views(
+            crate::kernel::MachineOperandView::Old(value),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        )
+        .map(Int32OneLeEvidence::EqualOne)
+        .or_else(|| {
+            self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
+                .map(Box::new)
+                .map(Int32OneLeEvidence::Direct)
+        })
     }
 
     pub(in crate::kernel) fn checks_exact_bitvector_equality_path(
@@ -3283,6 +3321,9 @@ impl PureFactContext {
     /// cell. Exact conclusions take precedence; otherwise one retained value
     /// source may establish the guard. No candidate bucket is enumerated and
     /// no instantiated equality is replayed into the fact context.
+    // TODO(M5-delete): B: the iterated guard (`iterated.rs`) passes and reads
+    // written words; this returns one until its cell, bounds and
+    // `guard_holds_for` take roots.
     pub(in crate::kernel) fn selected_universal_equality_value(
         &self,
         var: Variable,
@@ -4056,17 +4097,18 @@ impl PureFactContext {
     /// Broader expression reasoning, including conditionals, folds, and
     /// checked memory resolution. Maintained int32 equality is queried through
     /// `int32_values_known_equal` without invoking these rules.
-    pub(in crate::kernel) fn bitvector_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        left == right
+        let (left, right) = (left.into(), right.into());
+        same_operand(left, right)
             || self.bitvector_if_terms_proven_equal(left, right)
             || self.bitvector_add_terms_proven_equal(left, right)
             || self.count_fold_split_terms_proven_equal(left, right)
             || self.range_fold_terms_alpha_equivalent(left, right)
-            || self.memory_loads_proven_equal(left, right)
+            || self.memory_load_operands_proven_equal(left, right)
     }
 
     /// Fact-transport equality, memoized by fact-set content identity.
@@ -4252,8 +4294,8 @@ impl PureFactContext {
                         if *remaining == num_bigint::BigUint::default() {
                             continue;
                         }
-                        let equal = if let (Some(a), Some(b)) = (leaf(a), leaf(*b)) {
-                            self.bitvector_addend_terms_proven_equal(&a, &b)
+                        let equal = if leaf(a).is_some() && leaf(*b).is_some() {
+                            self.bitvector_addend_terms_proven_equal(a, *b)
                         } else {
                             self.equality_graph.are_int32_equal(a, *b)
                         };
@@ -4300,8 +4342,10 @@ impl PureFactContext {
         // Transport compares int32 values, so wrapping equality from the
         // trusted graph is sufficient here. Broader proof reasoning remains
         // separate from this known-value query.
-        if self.int32_values_known_equal(left, right)
-            || self.bitvector_terms_proven_equal(left, right)
+        if self.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(left),
+            crate::kernel::MachineOperandView::Old(right),
+        ) || self.bitvector_terms_proven_equal(left, right)
         {
             return true;
         }
@@ -4516,63 +4560,62 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn bitvector_if_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_if_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
         let (
-            OldMachineTerm::If {
-                condition: left_condition,
-                then_term: left_then,
-                else_term: left_else,
-            },
-            OldMachineTerm::If {
-                condition: right_condition,
-                then_term: right_then,
-                else_term: right_else,
-            },
-        ) = (left, right)
+            Some((left_condition, [left_then, left_else])),
+            Some((right_condition, [right_then, right_else])),
+        ) = (
+            left.into().conditional_view(),
+            right.into().conditional_view(),
+        )
         else {
             return false;
         };
-
-        (left_condition == right_condition
-            || self.stored_condition_matches(left_condition, right_condition.producer_view())
-            || self.stored_condition_matches(right_condition, left_condition.producer_view()))
+        (left_condition.syntax_equal(right_condition)
+            || self.stored_condition_matches(&left_condition.stored_field(), right_condition)
+            || self.stored_condition_matches(&right_condition.stored_field(), left_condition))
             && self.bitvector_terms_proven_equal(left_then, right_then)
             && self.bitvector_terms_proven_equal(left_else, right_else)
     }
 
-    pub(in crate::kernel) fn bitvector_add_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_add_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
+        let (left, right) = (left.into(), right.into());
         // Two sums, or a sum and a term, of one 32-bit format: the format
         // of whichever side is a sum.
-        let format = match (left, right) {
-            (
-                binary_term!(Bits32 @ left_format, Add, _, _),
-                binary_term!(Bits32 @ right_format, Add, _, _),
-            ) => {
+        let sum_format = |view: MachineOperandView<'_>| match view.binary() {
+            Some((format, crate::kernel::MachineBinaryOp::Add, _))
+                if format.format().bits() == 32 =>
+            {
+                Some(format)
+            }
+            _ => None,
+        };
+        let format = match (sum_format(left), sum_format(right)) {
+            (Some(left_format), Some(right_format)) => {
                 if left_format != right_format {
                     return false;
                 }
-                *left_format
+                left_format
             }
-            (binary_term!(Bits32 @ format, Add, _, _), _)
-            | (_, binary_term!(Bits32 @ format, Add, _, _)) => *format,
-            _ => return false,
+            (Some(format), None) | (None, Some(format)) => format,
+            (None, None) => return false,
         };
 
         let mut left_terms = Vec::new();
         let mut left_constant = 0u32;
-        collect_bitvector_add_terms(format, left, &mut left_terms, &mut left_constant);
+        collect_operand_add_terms(format, left, &mut left_terms, &mut left_constant);
 
         let mut right_terms = Vec::new();
         let mut right_constant = 0u32;
-        collect_bitvector_add_terms(format, right, &mut right_terms, &mut right_constant);
+        collect_operand_add_terms(format, right, &mut right_terms, &mut right_constant);
 
         if left_constant != right_constant || left_terms.len() != right_terms.len() {
             return false;
@@ -4580,7 +4623,7 @@ impl PureFactContext {
 
         for left_term in left_terms {
             let Some(index) = right_terms.iter().position(|right_term| {
-                self.bitvector_addend_terms_proven_equal(&left_term, right_term)
+                self.bitvector_addend_terms_proven_equal(left_term, *right_term)
             }) else {
                 return false;
             };
@@ -4590,33 +4633,34 @@ impl PureFactContext {
         right_terms.is_empty()
     }
 
-    pub(in crate::kernel) fn bitvector_addend_terms_proven_equal(
+    pub(in crate::kernel) fn bitvector_addend_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        left == right
+        let (left, right) = (left.into(), right.into());
+        same_operand(left, right)
             || self.bitvector_if_terms_proven_equal(left, right)
             || self.range_fold_terms_alpha_equivalent(left, right)
-            || self.int32_values_known_equal(left, right)
-            || self.memory_loads_proven_equal(left, right)
+            || self.int32_values_known_equal_views(left, right)
+            || self.memory_load_operands_proven_equal(left, right)
     }
 
-    pub(in crate::kernel) fn count_fold_split_terms_proven_equal(
+    pub(in crate::kernel) fn count_fold_split_terms_proven_equal<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        let [left, right] = [left, right].map(MachineOperandView::Old);
+        let (left, right) = (left.into(), right.into());
         count_fold_split_matches(left, right, self) || count_fold_split_matches(right, left, self)
     }
 
-    pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
+    pub(in crate::kernel) fn range_fold_terms_alpha_equivalent<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        range_fold_terms_alpha_equivalent(left, right, self)
+        range_fold_terms_alpha_equivalent(left.into(), right.into(), self)
     }
 
     pub(in crate::kernel) fn proves_without_prop_facts(&self, proposition: &Proposition) -> bool {
@@ -4698,285 +4742,6 @@ impl PureFactContext {
                         .collect()
                 })
                 .is_contradictory()
-    }
-
-    /// Every contradiction rule applied to all of this context's facts at
-    /// once: the reference the contradiction index is tested against
-    /// (`contradictions.rs`).
-    #[cfg(test)]
-    pub(super) fn reference_inconsistency_scan(&self) -> bool {
-        if !self.algebraic_constructor_conflicts.is_empty() {
-            return true;
-        }
-        let fact_scan_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: fact scan and exact indexes",
-        );
-        let mut order_facts = Vec::new();
-        let mut equal_facts = Vec::new();
-        let mut disequal_facts = Vec::new();
-        let mut exact_equal_pairs = BTreeSet::new();
-        let mut exact_disequal_pairs = BTreeSet::new();
-        let mut exact_order_pairs = BTreeMap::<(OldMachineTerm, OldMachineTerm), bool>::new();
-        let mut condition_polarities = BTreeMap::new();
-        for (condition, value) in self.condition_facts.iter_stored() {
-            crate::instrumentation::record_deterministic_work(1);
-            let key = canonical_contradiction_condition(condition);
-            // Canonicalization folds a comparison of constants to its value.
-            if key
-                .producer_view()
-                .constant()
-                .is_some_and(|actual| actual != *value)
-            {
-                return true;
-            }
-            if condition_polarities
-                .insert(key, *value)
-                .is_some_and(|prior| prior != *value)
-            {
-                return true;
-            }
-            // Full pointer equality entails address equality, while its
-            // negation makes no claim about addresses.
-            if let Some([left, right]) = condition.operand_view().written_pointer_values()
-                && *value
-            {
-                let address = StoredConditionTerm::address_equal(
-                    &left.address().clone(),
-                    &right.address().clone(),
-                );
-                if condition_polarities.insert(canonical_contradiction_condition(&address), true)
-                    == Some(false)
-                {
-                    return true;
-                }
-            }
-            if let Some((
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                CompareRelation::Equal,
-                [left, right],
-            )) = condition.written_comparison_operands()
-            {
-                let operands = (left.clone(), right.clone());
-                let pair = if left <= right {
-                    operands.clone()
-                } else {
-                    (right.clone(), left.clone())
-                };
-                if *value {
-                    equal_facts.push(operands);
-                    exact_equal_pairs.insert(pair);
-                } else {
-                    disequal_facts.push(operands);
-                    exact_disequal_pairs.insert(pair);
-                }
-            } else if let Some(order_fact) =
-                condition_as_order_fact(condition.producer_view(), *value)
-            {
-                let pair = (order_fact.0.clone(), order_fact.1.clone());
-                exact_order_pairs
-                    .entry(pair)
-                    .and_modify(|strict| *strict |= order_fact.2)
-                    .or_insert(order_fact.2);
-                order_facts.push(order_fact);
-            }
-        }
-        drop(fact_scan_timing);
-
-        let exact_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: exact conflicts",
-        );
-        if exact_equal_pairs
-            .iter()
-            .any(|pair| exact_disequal_pairs.contains(pair))
-        {
-            return true;
-        }
-        if exact_order_pairs.iter().any(|((left, right), strict)| {
-            (left == right && *strict)
-                || exact_order_pairs
-                    .get(&(right.clone(), left.clone()))
-                    .is_some_and(|reverse_strict| *strict || *reverse_strict)
-                || (*strict
-                    && exact_equal_pairs.contains(&if left <= right {
-                        (left.clone(), right.clone())
-                    } else {
-                        (right.clone(), left.clone())
-                    }))
-        }) {
-            return true;
-        }
-        drop(exact_timing);
-
-        let derived_pair_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: derived pair conflicts",
-        );
-        let equality_conflict_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: derived equality conflicts",
-        );
-        for (equal_left, equal_right) in &equal_facts {
-            crate::instrumentation::record_deterministic_work(1);
-            if disequal_facts
-                .iter()
-                .any(|(disequal_left, disequal_right)| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    (equal_left == disequal_left && equal_right == disequal_right)
-                        || (equal_left == disequal_right && equal_right == disequal_left)
-                })
-            {
-                return true;
-            }
-        }
-        drop(equality_conflict_timing);
-
-        let class_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: order equality classes",
-        );
-
-        /// Union-find over component labels, so canonical-form identities can
-        /// merge equality-graph components without rebuilding them.
-        struct ClassMerge(Vec<usize>);
-        impl ClassMerge {
-            fn find(&mut self, id: usize) -> usize {
-                while self.0.len() <= id {
-                    let next = self.0.len();
-                    self.0.push(next);
-                }
-                let mut id = id;
-                while self.0[id] != id {
-                    self.0[id] = self.0[self.0[id]];
-                    id = self.0[id];
-                }
-                id
-            }
-            fn union(&mut self, left: usize, right: usize) {
-                let left = self.find(left);
-                let right = self.find(right);
-                if left != right {
-                    self.0[right] = left;
-                }
-            }
-        }
-
-        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
-
-        /// The component label of one key, walking its equality-graph
-        /// component on first use. A key with no equality fact becomes its
-        /// own singleton, and a component no relevant term touches is never
-        /// walked.
-        fn key_component(
-            key: OldMachineTerm,
-            equality_graph: &crate::kernel::equality_graph::EqualityGraph,
-            class_of_key: &mut BTreeMap<ScalarStorageKey, usize>,
-            next_class: &mut usize,
-        ) -> usize {
-            let lookup = ScalarStorageKey::native(&key);
-            if let Some(class) = class_of_key.get(&lookup) {
-                return *class;
-            }
-            let class = *next_class;
-            *next_class += 1;
-            let members = equality_graph.scalar_evidence_class(&key);
-            crate::instrumentation::record_deterministic_work(1);
-            class_of_key.insert(lookup, class);
-            for term in members {
-                crate::instrumentation::record_deterministic_work(1);
-                class_of_key.insert(ScalarStorageKey::native(&term), class);
-            }
-            class
-        }
-
-        let equality_index = &self.equality_graph;
-        let mut class_of_key = BTreeMap::<ScalarStorageKey, usize>::new();
-        let mut next_class = 0usize;
-        let mut merged = ClassMerge(Vec::new());
-        let mut registered = BTreeMap::<ScalarStorageKey, usize>::new();
-        let mut register = |term: &OldMachineTerm| {
-            *registered
-                .entry(ScalarStorageKey::native(term))
-                .or_insert_with(|| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let graph_component = key_component(
-                        equality_graph_term_key(term),
-                        equality_index,
-                        &mut class_of_key,
-                        &mut next_class,
-                    );
-                    let bucket_component = key_component(
-                        order_endpoint_key(term),
-                        equality_index,
-                        &mut class_of_key,
-                        &mut next_class,
-                    );
-                    merged.union(graph_component, bucket_component);
-                    bucket_component
-                })
-        };
-        let mut order_classes: Vec<_> = order_facts
-            .iter()
-            .map(|(left, right, _)| (register(left), register(right)))
-            .collect();
-        for (left, right) in &equal_facts {
-            register(left);
-            register(right);
-        }
-        for (left, right) in &mut order_classes {
-            *left = merged.find(*left);
-            *right = merged.find(*right);
-        }
-        drop(class_timing);
-
-        let order_conflict_timing = crate::instrumentation::OperationTiming::new(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: derived order conflicts",
-        );
-        // A strict edge inside one class contradicts the equality chain that
-        // built the class, and a reverse edge between two classes contradicts
-        // this one when either edge is strict. Both are map lookups, so a
-        // consistent context costs one pass rather than an all-pairs scan.
-        let mut class_order = BTreeMap::<(usize, usize), bool>::new();
-        for ((left_class, right_class), (_, _, strict)) in
-            order_classes.iter().zip(order_facts.iter())
-        {
-            crate::instrumentation::record_deterministic_work(1);
-            if *strict && left_class == right_class {
-                return true;
-            }
-            if class_order
-                .get(&(*right_class, *left_class))
-                .is_some_and(|reverse_strict| *strict || *reverse_strict)
-            {
-                return true;
-            }
-            class_order
-                .entry((*left_class, *right_class))
-                .and_modify(|existing| *existing |= *strict)
-                .or_insert(*strict);
-        }
-
-        drop(order_conflict_timing);
-        drop(derived_pair_timing);
-
-        if crate::instrumentation::measure_operation(
-            "kernel",
-            "context inconsistency",
-            "context inconsistency: finite range",
-            || finite_integer_range_exhausted(&order_facts, &equal_facts, &disequal_facts),
-        ) {
-            return true;
-        }
-
-        false
     }
 }
 
@@ -6037,8 +5802,10 @@ mod shared_wide_order_evidence_tests {
                         StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
-                            native(987001),
-                            native(987002),
+                            [
+                                crate::kernel::MachineOperandView::Old(&native(987001)),
+                                crate::kernel::MachineOperandView::Old(&native(987002)),
+                            ],
                         )
                     } else {
                         crate::kernel::IntegerComparisonOperator::LessEqual
@@ -6226,8 +5993,10 @@ mod shared_wide_order_evidence_tests {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    a.clone(),
-                    native,
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&native),
+                    ],
                 ),
                 true,
             );
@@ -6358,8 +6127,10 @@ mod contradiction_condition_order_tests {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    left.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 )
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
@@ -6476,5 +6247,34 @@ mod atomic_memo_determinism_tests {
             charges.iter().all(|work| *work == charges[0]),
             "{charges:?}"
         );
+    }
+}
+
+/// The same operand in one form: one shared root, or one written word.
+fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+    match (left, right) {
+        (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) => left == right,
+        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// The addends of a `format` sum, with its literal addends folded into one
+/// wrapping constant.
+fn collect_operand_add_terms<'a>(
+    format: MachineIntegerType,
+    term: MachineOperandView<'a>,
+    terms: &mut Vec<MachineOperandView<'a>>,
+    constant: &mut u32,
+) {
+    if let Some((found, crate::kernel::MachineBinaryOp::Add, [left, right])) = term.binary()
+        && found == format
+    {
+        collect_operand_add_terms(format, left, terms, constant);
+        collect_operand_add_terms(format, right, terms, constant);
+    } else if let Some(value) = term.written_word32_bits() {
+        *constant = constant.wrapping_add(constant_u32(value));
+    } else {
+        terms.push(term);
     }
 }

@@ -4,6 +4,12 @@
 
 use super::*;
 use crate::kernel::binary_node;
+
+// TODO(M5-delete): these regressions measure written inputs: filing written
+// arithmetic, written reads, and `load_variable_for_term` (eval lane).
+fn word(index: u64) -> OldMachineTerm {
+    OldMachineTerm::var(Variable(index))
+}
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -41,7 +47,7 @@ fn wide_condition_index_construction_charges_its_variable_entries() {
     let mut samples = Vec::new();
     for size in [4, 8, 16, 32] {
         let mut terms = (0..size)
-            .map(|index| term(40_000 + (size * 100 + index) as u64))
+            .map(|index| word(40_000 + (size * 100 + index) as u64))
             .collect::<Vec<_>>();
         while terms.len() > 1 {
             terms = terms
@@ -112,8 +118,8 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&term(20_000 + index as u64)),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+                    &word(20_000 + index as u64),
+                    &OldMachineTerm::read_named(
                         ProgramPoint::at(&memory),
                         Box::new(Address::new(
                             "other".into(),
@@ -152,8 +158,8 @@ fn state_condition_index_builds_once_and_survives_scalar_updates() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&term(90_000)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
+                &word(90_000),
+                &OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     Box::new(Address::new("other".into(), AddressOffset::constant(0))),
                     crate::kernel::LoadKind::Int32,
@@ -265,7 +271,7 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
         let pointer = |index| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(term(index), 4),
+                crate::kernel::test_terms::scale_int32(term(index), 4),
             )
         };
         let source = Proposition::MemoryLoadable {
@@ -288,10 +294,7 @@ fn covering_loadability_avoids_unrelated_adjacency_search() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    [
-                        crate::kernel::MachineOperandView::Old(&term(10_000 + index)),
-                        crate::kernel::MachineOperandView::Old(&1000.into()),
-                    ],
+                    [&word(10_000 + index), &1000.into()],
                 ),
                 true,
             );

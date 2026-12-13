@@ -8,8 +8,9 @@ use super::{Anchor, AuthorityState, Holder, Refusal};
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::{
     AddressBase, AddressOffset, AlgebraicValue, CompositeResourceDefinition, ExecutionState,
-    MachineOperandView, OldMachineTerm, ProgramValue, PureFactContext, Resource,
-    ResourceDescription, ResourceFact, ResourceReference, StoredMachineTerm, Variable,
+    KernelTerm, MachineBinaryOp, MachineIntegerType, MachineOperandView, ProgramValue,
+    PureFactContext, Resource, ResourceDescription, ResourceFact, ResourceReference,
+    StoredMachineTerm, Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -24,61 +25,113 @@ fn fresh_identity() -> u64 {
         .expect("C population creation identity exhausted")
 }
 
+/// Whether two int32 quantities are equal: the same operand, or a checked
+/// equality between them.
 fn same_quantity(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    left == right
-        || crate::kernel::quantity_comparison_holds(
+    crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
+        || crate::kernel::quantity_comparison_holds_views(
             assumptions,
-            crate::kernel::MachineIntegerType::Int32,
+            MachineIntegerType::Int32,
             crate::kernel::CompareRelation::Equal,
-            left,
-            right,
+            [left, right],
         )
 }
 
 /// Check the selected stored quantity before transferring or retiring its batch.
 fn same_stored_quantity(
     stored: &StoredMachineTerm,
-    requested: &OldMachineTerm,
+    requested: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
     let root = stored.producer_root();
     let left = root
         .as_ref()
         .map_or_else(|| stored.operand_view(), MachineOperandView::Shared);
-    let right = MachineOperandView::Old(requested);
-    crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
-        || crate::kernel::quantity_comparison_holds_views(
-            assumptions,
-            crate::kernel::MachineIntegerType::Int32,
-            crate::kernel::CompareRelation::Equal,
-            [left, right],
-        )
+    same_quantity(left, requested, assumptions)
+}
+
+/// A quantity's root, read at `int32`.
+fn quantity_root(quantity: MachineOperandView<'_>) -> KernelTerm {
+    KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, quantity)
+}
+
+/// A quantity retained as a stored `int32` term.
+fn stored_quantity(quantity: MachineOperandView<'_>) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(quantity_root(quantity)).expect("an int32 quantity")
+}
+
+/// `left op right` as C `int32` arithmetic over two quantities.
+fn quantity_arithmetic(
+    op: MachineBinaryOp,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(KernelTerm::machine_binary_folded(
+        MachineIntegerType::Int32,
+        op,
+        [left, right],
+    ))
+    .expect("an int32 quantity")
+}
+
+/// `entry + delta`, or `entry - |delta|` for a negative delta.
+fn offset_count(entry: MachineOperandView<'_>, delta: i64) -> StoredMachineTerm {
+    let (op, magnitude) = if delta >= 0 {
+        (MachineBinaryOp::Add, delta as u32)
+    } else {
+        (MachineBinaryOp::Subtract, delta.unsigned_abs() as u32)
+    };
+    let magnitude = KernelTerm::int32_literal(magnitude);
+    quantity_arithmetic(op, entry, MachineOperandView::Shared(&magnitude))
+}
+
+/// Whether `left + right` overflows `int32`, decided exactly: by two
+/// literals, or by the context's exact overflow reading.
+fn exact_signed_add_overflow(
+    assumptions: &PureFactContext,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Option<bool> {
+    if let (Some(a), Some(b)) = (left.word32_constant(), right.word32_constant()) {
+        return Some((a as i32).overflowing_add(b as i32).1);
+    }
+    let field = crate::kernel::StoredConditionTerm::machine_overflows_views(
+        MachineIntegerType::Int32,
+        crate::kernel::OverflowOperation::Add,
+        [left, right],
+    );
+    field
+        .producer_view()
+        .constant()
+        .or_else(|| assumptions.exact_overflow_as_written(&field))
 }
 
 /// Resolve a numerical request from its literal or exact recorded value, or
 /// an equality with the sender's complete batch. The caller checks custody;
 /// neither a global count nor a bound can supply missing member rights.
 fn numerical_batch_quantity(
-    quantity: &OldMachineTerm,
+    quantity: MachineOperandView<'_>,
     held: u32,
     assumptions: &PureFactContext,
 ) -> Option<u32> {
     quantity
-        .as_const()
+        .word32_constant()
         .or_else(|| {
-            crate::kernel::assumptions::exact_signed_constant(quantity, assumptions)
+            crate::kernel::assumptions::exact_signed_constant_view(quantity, assumptions)
                 .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
                 .map(|value| value as u32)
         })
         .or_else(|| {
+            let held_word = KernelTerm::int32_literal(held);
             (assumptions.exact_written_condition_value(
-                &crate::kernel::StoredConditionTerm::int32_equal(
-                    quantity.clone(),
-                    OldMachineTerm::constant(held),
+                &crate::kernel::StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::Equal,
+                    [quantity, MachineOperandView::Shared(&held_word)],
                 ),
             ) == Some(true))
             .then_some(held)
@@ -237,38 +290,34 @@ impl SymbolicPopulationCount {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn written_entry_count(&self) -> OldMachineTerm {
-        self.entry_count.old_form().clone()
+    pub(in crate::kernel) fn written_entry_count(&self) -> &StoredMachineTerm {
+        &self.entry_count
     }
 
     /// Preserve both components of a checked symbolic birth followed by
     /// numerical births. Other mixed directions are not admitted by the ledger.
-    pub(in crate::kernel) fn combined_delta(&self) -> Option<(bool, OldMachineTerm)> {
+    pub(in crate::kernel) fn combined_delta(&self) -> Option<(bool, StoredMachineTerm)> {
         match (&self.symbolic_delta, self.delta) {
             (Some((true, quantity)), delta) if delta > 0 => Some((
                 true,
-                OldMachineTerm::add(
-                    quantity.old_form().clone(),
-                    OldMachineTerm::constant(delta as u32),
-                ),
+                offset_count(quantity.operand_view(), i64::from(delta)),
             )),
-            (Some((produce, quantity)), _) => Some((*produce, quantity.old_form().clone())),
-            (None, delta) if delta != 0 => {
-                Some((delta > 0, OldMachineTerm::constant(delta.unsigned_abs())))
-            }
+            (Some((produce, quantity)), _) => Some((*produce, quantity.clone())),
+            (None, delta) if delta != 0 => Some((delta > 0, delta.unsigned_abs().into())),
             (None, _) => None,
         }
     }
 
     pub(in crate::kernel) fn into_current_count(self) -> StoredMachineTerm {
         match self.combined_delta() {
-            Some((true, quantity)) => crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::add(self.entry_count.old_form().clone(), quantity),
-            ),
-            Some((false, quantity)) => crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::subtract(self.entry_count.old_form().clone(), quantity),
+            Some((produce, quantity)) => quantity_arithmetic(
+                if produce {
+                    MachineBinaryOp::Add
+                } else {
+                    MachineBinaryOp::Subtract
+                },
+                self.entry_count.operand_view(),
+                quantity.operand_view(),
             ),
             None => self.entry_count,
         }
@@ -282,17 +331,12 @@ impl OpaqueImport {
             .checked_sub(i32::try_from(self.entry_owned_members).ok()?)
     }
 
-    fn entry_word(&self) -> Option<&OldMachineTerm> {
-        self.entry_count.as_ref().map(StoredMachineTerm::old_form)
+    fn entry_word(&self) -> Option<&StoredMachineTerm> {
+        self.entry_count.as_ref()
     }
 
-    fn matches_entry_count(&self, entry: Option<&OldMachineTerm>) -> bool {
-        match (self.entry_count.as_ref(), entry) {
-            (Some(stored), Some(word @ OldMachineTerm::MemoryLoad(..))) => {
-                stored.storage_key().matches_native(word)
-            }
-            _ => self.entry_word() == entry,
-        }
+    fn matches_entry_count(&self, entry: Option<&StoredMachineTerm>) -> bool {
+        self.entry_count.as_ref() == entry
     }
 
     fn entry_count_variable(&self) -> Option<Variable> {
@@ -303,9 +347,8 @@ impl OpaqueImport {
             .copied()
     }
 
-    fn symbolic_delta_word(&self) -> Option<(bool, OldMachineTerm)> {
-        let (produce, word) = self.symbolic_delta.as_ref()?;
-        Some((*produce, word.old_form().clone()))
+    fn symbolic_delta_word(&self) -> Option<(bool, StoredMachineTerm)> {
+        self.symbolic_delta.clone()
     }
 
     fn has_composable_symbolic_birth(&self) -> bool {
@@ -687,9 +730,10 @@ impl CreationEvents {
         description: &ResourceDescription,
         owned_members: u32,
     ) -> Result<Self, CreationRefusal> {
+        let owned = KernelTerm::int32_literal(owned_members);
         self.import_observable_contract_population_quantity(
             description,
-            &OldMachineTerm::constant(owned_members),
+            MachineOperandView::Shared(&owned),
         )
     }
 
@@ -698,7 +742,7 @@ impl CreationEvents {
     fn fresh_opaque_entry_count(
         &self,
         description: &ResourceDescription,
-    ) -> Result<OldMachineTerm, CreationRefusal> {
+    ) -> Result<StoredMachineTerm, CreationRefusal> {
         if let Some(import) = self.0.opaque_imports.get(description) {
             return import
                 .entry_word()
@@ -714,18 +758,22 @@ impl CreationEvents {
             .or_insert_with(|| {
                 Variable::allocate_fresh().expect("opaque count identity exhausted")
             });
-        Ok(OldMachineTerm::var(variable))
+        Ok(StoredMachineTerm::variable(
+            MachineIntegerType::Int32,
+            variable,
+        ))
     }
 
-    pub(in crate::kernel) fn import_observable_contract_population_quantity(
+    pub(in crate::kernel) fn import_observable_contract_population_quantity<'q>(
         &self,
         description: &ResourceDescription,
-        quantity: &OldMachineTerm,
+        quantity: impl Into<MachineOperandView<'q>>,
     ) -> Result<Self, CreationRefusal> {
-        let (owned_members, symbolic_members) = match quantity.as_const() {
+        let quantity = quantity.into();
+        let (owned_members, symbolic_members) = match quantity.word32_constant() {
             Some(value) if value <= i32::MAX as u32 => (value, None),
             Some(_) => return Err(CreationRefusal::InvalidQuantity),
-            None => (0, Some(quantity.clone())),
+            None => (0, Some(stored_quantity(quantity))),
         };
         let count = self.fresh_opaque_entry_count(description)?;
         self.import_opaque_contract_population_inner(
@@ -850,12 +898,12 @@ impl CreationEvents {
                             .lock()
                             .expect("opaque entry count cache");
                         if let Some(&variable) = counts.get(&description) {
-                            OldMachineTerm::var(variable)
+                            StoredMachineTerm::variable(MachineIntegerType::Int32, variable)
                         } else {
                             let variable = crate::kernel::Variable::allocate_fresh()
                                 .ok_or("opaque entry count identity exhausted")?;
                             counts.insert(description.clone(), variable);
-                            OldMachineTerm::var(variable)
+                            StoredMachineTerm::variable(MachineIntegerType::Int32, variable)
                         }
                     }
                 }
@@ -902,7 +950,7 @@ impl CreationEvents {
                 .resources()
                 .exact_resource_facts(&member)
                 .into_iter()
-                .filter_map(|fact| fact.owned_quantity_term().cloned())
+                .filter_map(|fact| fact.owned_quantity_stored().cloned())
                 .collect::<Vec<_>>();
             let numeric_members = owned
                 .iter()
@@ -937,8 +985,8 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
         owned_members: u32,
-        entry_count: Option<OldMachineTerm>,
-        symbolic_members: Option<OldMachineTerm>,
+        entry_count: Option<StoredMachineTerm>,
+        symbolic_members: Option<StoredMachineTerm>,
         control: Option<(ResourceFact, Arc<CompositeResourceDefinition>)>,
     ) -> Result<Self, CreationRefusal> {
         if description.population_arity().is_some() {
@@ -958,8 +1006,8 @@ impl CreationEvents {
         &self,
         description: &ResourceDescription,
         owned_members: u32,
-        entry_count: Option<OldMachineTerm>,
-        symbolic_members: Option<OldMachineTerm>,
+        entry_count: Option<StoredMachineTerm>,
+        symbolic_members: Option<StoredMachineTerm>,
         control: Option<(ResourceFact, Arc<CompositeResourceDefinition>)>,
         members: OpaqueMemberInputs,
     ) -> Result<Self, CreationRefusal> {
@@ -995,11 +1043,7 @@ impl CreationEvents {
         if let Some(existing) = self.0.opaque_imports.get(description) {
             if existing.owned_members == owned_members
                 && existing.matches_entry_count(entry_count.as_ref())
-                && existing
-                    .entry_symbolic_members
-                    .as_ref()
-                    .map(StoredMachineTerm::old_form)
-                    == symbolic_members.as_ref()
+                && existing.entry_symbolic_members.as_ref() == symbolic_members.as_ref()
                 && existing.control == control
                 && existing.wildcard_member == wildcard_member
             {
@@ -1047,24 +1091,14 @@ impl CreationEvents {
                 entry_owned_members: owned_members,
                 owned_members,
                 symbolic_member_holder: has_symbolic_members.then_some(self.0.opaque_actor),
-                entry_symbolic_members: symbolic_members.map(|word| {
-                    StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        word,
-                    )
-                }),
+                entry_symbolic_members: symbolic_members,
                 symbolic_delta: None,
                 consumed_named: PersistentMap::default(),
                 born_named: PersistentMap::default(),
                 named_counts: PersistentMap::default(),
                 named_selection: None,
                 named_ambiguous: false,
-                entry_count: entry_count.map(|word| {
-                    StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        word,
-                    )
-                }),
+                entry_count,
                 acquired_at,
                 retired_authority: false,
             },
@@ -1345,7 +1379,7 @@ impl CreationEvents {
     pub(in crate::kernel) fn imported_member_delta_since_entry(
         &self,
         description: &ResourceDescription,
-    ) -> Option<(bool, OldMachineTerm)> {
+    ) -> Option<(bool, StoredMachineTerm)> {
         // Retirement preserves authenticated transition accounting. Reporting
         // the spent batch here grants no live count read or member custody.
         let scope = self.governing_authority(description)?;
@@ -1355,12 +1389,7 @@ impl CreationEvents {
             .get(&Self::exact_count_key(description))
         {
             return (!import.retired_authority && import.authority_holder == self.0.opaque_actor)
-                .then(|| {
-                    (
-                        true,
-                        OldMachineTerm::constant(u32::from(member.owner.is_some())),
-                    )
-                });
+                .then(|| (true, u32::from(member.owner.is_some()).into()));
         }
         if (scope.population_arity().is_some()
             && import.wildcard_member.as_ref() != Some(description))
@@ -1372,9 +1401,9 @@ impl CreationEvents {
         if import.has_composable_symbolic_birth() {
             return Some((
                 true,
-                OldMachineTerm::add(
-                    import.symbolic_delta.as_ref()?.1.old_form().clone(),
-                    OldMachineTerm::constant(import.owned_members),
+                offset_count(
+                    import.symbolic_delta.as_ref()?.1.operand_view(),
+                    i64::from(import.owned_members),
                 ),
             ));
         }
@@ -1388,15 +1417,16 @@ impl CreationEvents {
                 return None;
             }
             if import.entry_owned_members.checked_add(1) == Some(import.owned_members) {
-                Some((true, OldMachineTerm::constant(1)))
+                Some((true, 1.into()))
             } else if import.owned_members.checked_add(1) == Some(import.entry_owned_members) {
-                Some((false, OldMachineTerm::constant(1)))
+                Some((false, 1.into()))
             } else {
                 Some((
                     import.owned_members >= import.entry_owned_members,
-                    OldMachineTerm::constant(
-                        import.owned_members.abs_diff(import.entry_owned_members),
-                    ),
+                    import
+                        .owned_members
+                        .abs_diff(import.entry_owned_members)
+                        .into(),
                 ))
             }
         })
@@ -1640,7 +1670,7 @@ impl CreationEvents {
         description: &ResourceDescription,
         member_description: &ResourceDescription,
         authority_fact: bool,
-        quantity: &OldMachineTerm,
+        quantity: MachineOperandView<'_>,
         assumptions: &PureFactContext,
     ) -> Result<Self, CreationRefusal> {
         let import = self
@@ -1662,7 +1692,7 @@ impl CreationEvents {
         } else {
             None
         };
-        let numeric_custody = quantity.as_const().is_some_and(|quantity| {
+        let numeric_custody = quantity.word32_constant().is_some_and(|quantity| {
             quantity > 0
                 && quantity
                     <= import
@@ -1681,7 +1711,7 @@ impl CreationEvents {
             u32::MAX
         } else {
             quantity
-                .as_const()
+                .word32_constant()
                 .filter(|q| *q > 0 && *q <= i32::MAX as u32)
                 .ok_or(if authority_fact {
                     CreationRefusal::InvalidQuantity
@@ -1977,7 +2007,8 @@ impl CreationEvents {
                 {
                     return Err(CreationRefusal::InvalidMember);
                 }
-                let entry_count = OldMachineTerm::var(
+                let entry_count = StoredMachineTerm::variable(
+                    MachineIntegerType::Int32,
                     *import
                         .exact_entry_counts
                         .lock()
@@ -1989,10 +2020,7 @@ impl CreationEvents {
                 );
                 let change = import.named_counts.get(&key).cloned().unwrap_or_default();
                 return Ok(SymbolicPopulationCount {
-                    entry_count: crate::kernel::StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        entry_count,
-                    ),
+                    entry_count,
                     delta: change.delta,
                     entry_owned_members: change.entry_deaths,
                     entry_symbolic_members: None,
@@ -2043,7 +2071,8 @@ impl CreationEvents {
             }
             let member = selected.filter(|_| matches).unwrap_or(description);
             let key = Self::exact_count_key(member);
-            let entry_count = OldMachineTerm::var(
+            let entry_count = StoredMachineTerm::variable(
+                MachineIntegerType::Int32,
                 *import
                     .exact_entry_counts
                     .lock()
@@ -2054,10 +2083,7 @@ impl CreationEvents {
                     }),
             );
             return Ok(SymbolicPopulationCount {
-                entry_count: crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    entry_count,
-                ),
+                entry_count,
                 delta: if matches {
                     i32::try_from(import.owned_members)
                         .ok()
@@ -2135,15 +2161,8 @@ impl CreationEvents {
     }
 
     fn exact_count_index(value: &crate::kernel::RetainedInt32) -> crate::kernel::RetainedInt32 {
-        use crate::kernel::{KernelTermExport, RetainedInt32};
+        use crate::kernel::RetainedInt32;
 
-        let normalize_word = |word: OldMachineTerm| {
-            RetainedInt32::from_written_word(
-                word.as_const()
-                    .map(OldMachineTerm::constant)
-                    .unwrap_or(word),
-            )
-        };
         let input = MachineOperandView::Shared(value.operand_root());
         // An exact stored read contributes its value at the time the member
         // was created, while unresolved reads keep their selected spelling.
@@ -2152,17 +2171,7 @@ impl CreationEvents {
                 if let Some(bits) = operand.written_word32() {
                     return Some(RetainedInt32::literal(bits.into()));
                 }
-                match operand {
-                    MachineOperandView::Old(word) => Some(normalize_word(word.clone())),
-                    MachineOperandView::Shared(root) => {
-                        if operand.read_kind().is_some()
-                            && let Some(read) = RetainedInt32::from_exact_root(root)
-                        {
-                            return Some(read);
-                        }
-                        KernelTermExport::machine(root).ok().map(normalize_word)
-                    }
-                }
+                RetainedInt32::from_exact_root(&quantity_root(operand))
             })
         {
             return resolved;
@@ -2170,13 +2179,7 @@ impl CreationEvents {
         if let Some(bits) = input.written_word32() {
             return RetainedInt32::literal(bits.into());
         }
-        if input.read_kind().is_some() {
-            return value.clone();
-        }
-        value
-            .export_written_word()
-            .map(normalize_word)
-            .unwrap_or_else(|| value.clone())
+        value.clone()
     }
 
     fn has_concrete_indices(description: &ResourceDescription) -> bool {
@@ -2205,7 +2208,7 @@ impl CreationEvents {
         &self,
         block: &AddressBase,
         family: &str,
-    ) -> Result<OldMachineTerm, CreationRefusal> {
+    ) -> Result<StoredMachineTerm, CreationRefusal> {
         let anchor = *self
             .0
             .anchors
@@ -2221,10 +2224,14 @@ impl CreationEvents {
             .authority
             .observe(self.0.invocation, population)
             .map_err(CreationRefusal::from)?;
-        let base = OldMachineTerm::constant(base);
+        let base = KernelTerm::int32_literal(base);
         Ok(match self.0.symbolic_batches.get(&population) {
-            Some(batch) => OldMachineTerm::add(base, batch.quantity.old_form().clone()),
-            None => base,
+            Some(batch) => quantity_arithmetic(
+                MachineBinaryOp::Add,
+                MachineOperandView::Shared(&base),
+                batch.quantity.operand_view(),
+            ),
+            None => StoredMachineTerm::from_root(base).expect("an int32 count"),
         })
     }
 
@@ -2249,15 +2256,15 @@ impl CreationEvents {
     /// exact cardinality engine below.
     /// The caller checks the ordinary body exchange and a fixed positive
     /// exclusive footprint. That footprint rules out a second equal instance.
-    pub(in crate::kernel) fn checked_exclusive_member_exchange_quantity(
+    pub(in crate::kernel) fn checked_exclusive_member_exchange_quantity<'q>(
         &self,
         block: &AddressBase,
         description: &ResourceDescription,
         produce: bool,
-        quantity: &OldMachineTerm,
+        quantity: impl Into<MachineOperandView<'q>>,
         assumptions: &PureFactContext,
     ) -> Result<(Self, CheckedPopulationMemberExchange), CreationRefusal> {
-        if quantity.as_const() != Some(1) {
+        if quantity.into().word32_constant() != Some(1) {
             return Err(CreationRefusal::InvalidQuantity);
         }
         self.checked_member_exchange_with_context(
@@ -2272,14 +2279,15 @@ impl CreationEvents {
         )
     }
 
-    pub(in crate::kernel) fn checked_member_exchange_quantity(
+    pub(in crate::kernel) fn checked_member_exchange_quantity<'q>(
         &self,
         block: &AddressBase,
         description: &ResourceDescription,
         produce: bool,
-        quantity: &OldMachineTerm,
+        quantity: impl Into<MachineOperandView<'q>>,
         assumptions: &PureFactContext,
     ) -> Result<(Self, CheckedPopulationMemberExchange), CreationRefusal> {
+        let quantity = quantity.into();
         if !description.schema().is_fieldless() {
             // Named occurrences carry independent fields, not an anonymous
             // quantity that can be produced without those owned instances.
@@ -2289,14 +2297,16 @@ impl CreationEvents {
         // ledger. Bounds alone cannot choose a member quantity, and existing
         // symbolic input custody keeps its original representation on spend.
         let exact_numeric = produce
-            .then(|| crate::kernel::assumptions::exact_signed_constant(quantity, assumptions))
+            .then(|| crate::kernel::assumptions::exact_signed_constant_view(quantity, assumptions))
             .flatten()
             .filter(|value| (0..=i64::from(i32::MAX)).contains(value))
-            .map(|value| OldMachineTerm::constant(value as u32));
-        let quantity = exact_numeric.as_ref().unwrap_or(quantity);
+            .map(|value| KernelTerm::int32_literal(value as u32));
+        let quantity = exact_numeric
+            .as_ref()
+            .map_or(quantity, MachineOperandView::Shared);
         // A helper may select the complete numerical batch by an entry field
         // rather than a literal. Keep the symbolic-batch path unchanged.
-        let numerical = (!produce && quantity.as_const().is_none())
+        let numerical = (!produce && quantity.word32_constant().is_none())
             .then(|| self.0.opaque_imports.get(description))
             .flatten()
             .filter(|import| {
@@ -2313,9 +2323,11 @@ impl CreationEvents {
                     assumptions,
                 )
             })
-            .map(OldMachineTerm::constant);
-        let quantity = numerical.as_ref().unwrap_or(quantity);
-        if quantity.as_const() == Some(1) {
+            .map(KernelTerm::int32_literal);
+        let quantity = numerical
+            .as_ref()
+            .map_or(quantity, MachineOperandView::Shared);
+        if quantity.word32_constant() == Some(1) {
             return self.checked_member_exchange_with_context(
                 block,
                 description,
@@ -2330,7 +2342,7 @@ impl CreationEvents {
         // Locally established concrete batches use the same numerical custody
         // as unit exchanges. A literal batch must not become indivisible
         // symbolic custody just because its amount is greater than one.
-        if let Some(amount) = quantity.as_const().filter(|n| *n <= i32::MAX as u32)
+        if let Some(amount) = quantity.word32_constant().filter(|n| *n <= i32::MAX as u32)
             && self
                 .governing_authority(description)
                 .is_some_and(|scope| !self.0.opaque_imports.contains_key(&scope))
@@ -2350,7 +2362,7 @@ impl CreationEvents {
         // ledger with unit operations. Updating a batch is constant work, not
         // one exchange per unit, and may be followed by checked helper calls.
         if let Some(amount) = quantity
-            .as_const()
+            .word32_constant()
             .filter(|amount| *amount <= i32::MAX as u32)
             && let Some(import) = self.0.opaque_imports.get(description)
             && (import.entry_symbolic_members.is_none() && import.symbolic_delta.is_none()
@@ -2360,34 +2372,31 @@ impl CreationEvents {
             if produce && amount > 0 && !import.has_composable_symbolic_birth() {
                 let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
                 let delta = i64::from(import.owned_members) - i64::from(import.entry_owned_members);
+                let entry = entry.operand_view();
+                let zero = KernelTerm::int32_literal(0);
                 let zero_entry = assumptions.exact_written_condition_value(
-                    &crate::kernel::StoredConditionTerm::int32_equal(
-                        entry.clone(),
-                        OldMachineTerm::constant(0),
+                    &crate::kernel::StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        [entry, MachineOperandView::Shared(&zero)],
                     ),
                 ) == Some(true);
                 let upper = entry
-                    .as_const()
+                    .word32_constant()
                     .map(|value| i64::from(value as i32))
                     .or_else(|| {
                         assumptions
-                            .indexed_constant_interval(entry)
+                            .indexed_constant_interval_view(entry, false)
                             .map(|(_, high)| high)
                     });
                 let bounded = (zero_entry && delta + i64::from(amount) <= i64::from(i32::MAX))
                     || upper.is_some_and(|high| {
                         high + delta + i64::from(amount) <= i64::from(i32::MAX)
                     });
-                let current = if delta >= 0 {
-                    OldMachineTerm::add(entry.clone(), OldMachineTerm::constant(delta as u32))
-                } else {
-                    OldMachineTerm::subtract(
-                        entry.clone(),
-                        OldMachineTerm::constant((-delta) as u32),
-                    )
-                };
+                let current = offset_count(entry, delta);
                 if !bounded
-                    && assumptions.exact_signed_add_overflow(&current, quantity) != Some(false)
+                    && exact_signed_add_overflow(assumptions, current.operand_view(), quantity)
+                        != Some(false)
                 {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
@@ -2405,9 +2414,9 @@ impl CreationEvents {
         }
         if !crate::kernel::quantity_condition_holds(
             assumptions,
-            crate::kernel::StoredConditionTerm::signed_int32_at_least(
+            crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
                 quantity,
-                &OldMachineTerm::constant(0),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             ),
         ) {
             return Err(CreationRefusal::InvalidQuantity);
@@ -2442,10 +2451,13 @@ impl CreationEvents {
                     .authority
                     .observe(self.0.invocation, population)
                     .map_err(CreationRefusal::from)?;
-                let maximum = OldMachineTerm::constant(i32::MAX as u32 - base);
+                let maximum = KernelTerm::int32_literal(i32::MAX as u32 - base);
                 if !crate::kernel::quantity_condition_holds(
                     assumptions,
-                    crate::kernel::StoredConditionTerm::signed_int32_at_least(&maximum, quantity),
+                    crate::kernel::StoredConditionTerm::signed_int32_at_least_views(
+                        MachineOperandView::Shared(&maximum),
+                        quantity,
+                    ),
                 ) {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
@@ -2453,10 +2465,7 @@ impl CreationEvents {
                     population,
                     SymbolicBatch {
                         owner: self.0.invocation,
-                        quantity: crate::kernel::StoredMachineTerm::from_written_word(
-                            crate::kernel::MachineIntegerType::Int32,
-                            quantity.clone(),
-                        ),
+                        quantity: stored_quantity(quantity),
                     },
                 );
                 let held = holders.get(&self.0.invocation).copied().unwrap_or(0);
@@ -2530,21 +2539,21 @@ impl CreationEvents {
                 let current = self
                     .observe_symbolic(description)
                     .and_then(|count| {
-                        Some(OldMachineTerm::add(
-                            count.entry_count.old_form().clone(),
-                            count.combined_delta()?.1,
+                        Some(quantity_arithmetic(
+                            MachineBinaryOp::Add,
+                            count.entry_count.operand_view(),
+                            count.combined_delta()?.1.operand_view(),
                         ))
                     })
                     .ok_or(CreationRefusal::MissingAuthority)?;
-                if assumptions.exact_signed_add_overflow(&current, quantity) != Some(false) {
+                if exact_signed_add_overflow(assumptions, current.operand_view(), quantity)
+                    != Some(false)
+                {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
                 Some((
                     true,
-                    crate::kernel::StoredMachineTerm::from_written_word(
-                        crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::add(prior.old_form().clone(), quantity.clone()),
-                    ),
+                    quantity_arithmetic(MachineBinaryOp::Add, prior.operand_view(), quantity),
                 ))
             } else {
                 if !same_stored_quantity(prior, quantity, assumptions) {
@@ -2555,13 +2564,7 @@ impl CreationEvents {
                 None
             }
         } else {
-            Some((
-                produce,
-                crate::kernel::StoredMachineTerm::from_written_word(
-                    crate::kernel::MachineIntegerType::Int32,
-                    quantity.clone(),
-                ),
-            ))
+            Some((produce, stored_quantity(quantity)))
         };
         let Some(pointer) = description.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);
@@ -2573,11 +2576,12 @@ impl CreationEvents {
             if import.owned_members != 0 || import.entry_symbolic_members.is_some() {
                 return Err(CreationRefusal::MissingMembers);
             }
-        } else if (import
+        } else if (!import
             .entry_symbolic_members
             .as_ref()
-            .map(StoredMachineTerm::old_form)
-            != Some(quantity)
+            .is_some_and(|members| {
+                crate::kernel::machine_operand_syntax_cmp(members.operand_view(), quantity).is_eq()
+            })
             && !import.has_composable_symbolic_birth())
             || import.symbolic_member_holder != Some(self.0.opaque_actor)
         {
@@ -2683,21 +2687,16 @@ impl CreationEvents {
         let aggregate = import.named_counts.get(&scope).cloned().unwrap_or_default();
         if produce {
             let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
-            let current = if aggregate.delta >= 0 {
-                OldMachineTerm::add(
-                    entry.clone(),
-                    OldMachineTerm::constant(aggregate.delta as u32),
-                )
-            } else {
-                OldMachineTerm::subtract(
-                    entry.clone(),
-                    OldMachineTerm::constant(aggregate.delta.unsigned_abs()),
-                )
-            };
-            if assumptions.exact_signed_add_overflow(&current, &OldMachineTerm::constant(1))
-                != Some(false)
+            let entry = entry.operand_view();
+            let current = offset_count(entry, i64::from(aggregate.delta));
+            let one = KernelTerm::int32_literal(1);
+            if exact_signed_add_overflow(
+                assumptions,
+                current.operand_view(),
+                MachineOperandView::Shared(&one),
+            ) != Some(false)
                 && !assumptions
-                    .indexed_constant_interval(entry)
+                    .indexed_constant_interval_view(entry, false)
                     .is_some_and(|(_, high)| {
                         high + i64::from(aggregate.delta) < i64::from(i32::MAX)
                     })
@@ -2900,26 +2899,24 @@ impl CreationEvents {
                     let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
                     let delta =
                         i64::from(import.owned_members) - i64::from(import.entry_owned_members);
-                    let total = if delta >= 0 {
-                        OldMachineTerm::add(entry.clone(), OldMachineTerm::constant(delta as u32))
-                    } else {
-                        OldMachineTerm::subtract(
-                            entry.clone(),
-                            OldMachineTerm::constant((-delta) as u32),
-                        )
-                    };
+                    let entry = entry.operand_view();
+                    let total = offset_count(entry, delta);
+                    let one = KernelTerm::int32_literal(1);
                     if !assumptions.is_some_and(|facts| {
-                        facts.exact_signed_add_overflow(&total, &OldMachineTerm::constant(1))
-                            == Some(false)
+                        exact_signed_add_overflow(
+                            facts,
+                            total.operand_view(),
+                            MachineOperandView::Shared(&one),
+                        ) == Some(false)
                             || facts
                                 .equality_graph
                                 .signed_int32_interval(entry)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || facts
-                                .indexed_constant_interval(entry)
+                                .indexed_constant_interval_view(entry, false)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || entry
-                                .as_const()
+                                .word32_constant()
                                 .is_some_and(|n| i64::from(n as i32) + delta < i64::from(i32::MAX))
                     }) {
                         return Err(CreationRefusal::InvalidQuantity);
@@ -2936,24 +2933,30 @@ impl CreationEvents {
                     let current = self
                         .observe_symbolic(&scope)
                         .and_then(|count| {
-                            Some(OldMachineTerm::add(
-                                count.entry_count.old_form().clone(),
-                                count.combined_delta()?.1,
+                            Some(quantity_arithmetic(
+                                MachineBinaryOp::Add,
+                                count.entry_count.operand_view(),
+                                count.combined_delta()?.1.operand_view(),
                             ))
                         })
                         .ok_or(CreationRefusal::MissingAuthority)?;
-                    let amount_word = OldMachineTerm::constant(amount);
+                    let amount_word = KernelTerm::int32_literal(amount);
+                    let operands = [
+                        current.operand_view(),
+                        MachineOperandView::Shared(&amount_word),
+                    ];
                     if !assumptions.is_some_and(|facts| {
-                        facts.exact_signed_add_overflow(&current, &amount_word) == Some(false)
+                        exact_signed_add_overflow(facts, operands[0], operands[1]) == Some(false)
                             || facts
-                                .indexed_constant_interval(&current)
+                                .indexed_constant_interval_view(operands[0], false)
                                 .is_some_and(|(_, high)| {
                                     high + i64::from(amount) <= i64::from(i32::MAX)
                                 })
                             || PureFactContext::decide_intrinsic_operand(
-                                crate::kernel::StoredConditionTerm::signed_add_overflows(
-                                    current.clone(),
-                                    amount_word,
+                                crate::kernel::StoredConditionTerm::machine_overflows_views(
+                                    MachineIntegerType::Int32,
+                                    crate::kernel::OverflowOperation::Add,
+                                    operands,
                                 )
                                 .producer_view(),
                             ) == Some(false)
@@ -3207,22 +3210,23 @@ impl CreationEvents {
             to,
             description,
             authority_fact,
-            &OldMachineTerm::constant(1),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
             &PureFactContext::new(),
         )
     }
 
-    pub(in crate::kernel) fn transfer_call_fact_quantity(
+    pub(in crate::kernel) fn transfer_call_fact_quantity<'q>(
         &self,
         from: &Self,
         to: &Self,
         description: &ResourceDescription,
         authority_fact: bool,
-        quantity: &OldMachineTerm,
+        quantity: impl Into<MachineOperandView<'q>>,
         assumptions: &PureFactContext,
     ) -> Result<Self, CreationRefusal> {
+        let quantity = quantity.into();
         let scope = self.governing_authority(description);
-        let numerical = (!authority_fact && quantity.as_const().is_none())
+        let numerical = (!authority_fact && quantity.word32_constant().is_none())
             .then(|| {
                 scope
                     .as_ref()
@@ -3243,12 +3247,17 @@ impl CreationEvents {
                     assumptions,
                 )
             })
-            .map(OldMachineTerm::constant);
-        let quantity = numerical.as_ref().unwrap_or(quantity);
+            .map(KernelTerm::int32_literal);
+        let quantity = numerical
+            .as_ref()
+            .map_or(quantity, MachineOperandView::Shared);
+        let zero = KernelTerm::int32_literal(0);
         // Zero ownership transports no member capability, including when a
         // checked contract equality establishes that a field-valued quantity
         // is zero. It cannot move the authority or justify a unit operation.
-        if !authority_fact && same_quantity(quantity, &OldMachineTerm::constant(0), assumptions) {
+        if !authority_fact
+            && same_quantity(quantity, MachineOperandView::Shared(&zero), assumptions)
+        {
             return Ok(self.clone());
         }
         if let Some(scope) = scope
@@ -3295,7 +3304,7 @@ impl CreationEvents {
             to.0.invocation,
             population,
             authority_fact,
-            ScalarStorageKey::native(quantity),
+            stored_quantity(quantity).storage_key().clone(),
         );
         if !authority_fact
             && let Some(batch) = self.0.symbolic_batches.get(&population)
@@ -3310,7 +3319,7 @@ impl CreationEvents {
         let mut batches = self.0.symbolic_batches.clone();
         let mut holders = self.0.symbolic_holders.clone();
         let authority = if authority_fact {
-            if quantity.as_const() != Some(1) {
+            if quantity.word32_constant() != Some(1) {
                 return Err(CreationRefusal::InvalidQuantity);
             }
             self.0
@@ -3342,7 +3351,7 @@ impl CreationEvents {
             }
             self.0.authority.clone()
         } else if let Some(exact) = quantity
-            .as_const()
+            .word32_constant()
             .filter(|q| *q > 0 && *q <= i32::MAX as u32)
         {
             self.0
@@ -3754,13 +3763,22 @@ impl CreationEvents {
         // direct zero proof; an explicit current-count-zero fact also works.
         let consumed = symbolic
             .symbolic_delta
-            .map(|(_, quantity)| quantity.old_form().clone())
-            .unwrap_or_else(|| OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
-        if same_stored_quantity(&symbolic.entry_count, &consumed, assumptions) {
+            .map(|(_, quantity)| quantity)
+            .unwrap_or_else(|| symbolic.delta.unsigned_abs().into());
+        if same_stored_quantity(&symbolic.entry_count, consumed.operand_view(), assumptions) {
             return Ok(());
         }
-        let current = OldMachineTerm::subtract(symbolic.entry_count.old_form().clone(), consumed);
-        if !same_quantity(&current, &OldMachineTerm::constant(0), assumptions) {
+        let current = quantity_arithmetic(
+            MachineBinaryOp::Subtract,
+            symbolic.entry_count.operand_view(),
+            consumed.operand_view(),
+        );
+        let zero = KernelTerm::int32_literal(0);
+        if !same_quantity(
+            current.operand_view(),
+            MachineOperandView::Shared(&zero),
+            assumptions,
+        ) {
             return Err(CreationRefusal::UnknownTotal);
         }
         Ok(())

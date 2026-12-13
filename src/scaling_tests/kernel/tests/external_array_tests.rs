@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, retained_uint32};
 
 #[test]
 fn external_array_unknown_states_and_noop_maps_scale_with_representation() {
@@ -38,9 +39,7 @@ fn external_array_unknown_states_and_noop_maps_scale_with_representation() {
         let saved = typed_load(&memory, &target);
         let changed = memory.store(
             source.clone(),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                99u32.into(),
-            )),
+            ProgramValue::UInt32(retained_uint32(int32_literal(99))),
         );
         assert_eq!(typed_load(&changed, &target), saved);
         samples.push((count, work));
@@ -179,16 +178,12 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
             .with_block(target.base.clone(), 16)
             .store(
                 source.clone(),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    9u32.into(),
-                )),
+                ProgramValue::UInt32(retained_uint32(int32_literal(9))),
             );
         for index in 0..siblings {
             memory = memory.store(
                 external(936_000 + index),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    11u32.into(),
-                )),
+                ProgramValue::UInt32(retained_uint32(int32_literal(11))),
             );
         }
         // The copy reads its source where it runs, a point held before it.
@@ -209,9 +204,7 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
         });
         assert_eq!(
             typed_load(&copied, &target),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                9u32.into()
-            ))
+            ProgramValue::UInt32(retained_uint32(int32_literal(9)))
         );
         samples.push((siblings, work));
     }

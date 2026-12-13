@@ -1444,10 +1444,12 @@ impl PureFactStore {
     /// Numeric induction enters once per theorem. Check its domain from
     /// exact signed bounds on this measure, without searching other facts
     /// or deriving a replacement proof state.
-    pub(crate) fn has_nonnegative_induction_domain(&self, measure: &OldMachineTerm) -> bool {
-        use crate::kernel::MachineOperandView as V;
+    pub(crate) fn has_nonnegative_induction_domain<'a>(
+        &self,
+        measure: impl Into<crate::kernel::MachineOperandView<'a>>,
+    ) -> bool {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
-        let measure = Key::new(V::Old(measure));
+        let measure = Key::new(measure.into());
         self.assumptions
             .signed_order_bound_views(measure.operand_view())
             .any(|(endpoint, bound, strict, forward)| {
@@ -2666,7 +2668,7 @@ pub(crate) fn restore_range_span_spelling(
     original: &Proposition,
     renamed: Proposition,
     from: Variable,
-    to: &OldMachineTerm,
+    to: MachineOperandView<'_>,
 ) -> Proposition {
     let recurse = |original: &Proposition, renamed: Proposition| {
         Box::new(restore_range_span_spelling(original, renamed, from, to))
@@ -2729,7 +2731,7 @@ pub(crate) fn restore_range_span_spelling(
 fn substituted_range_span(
     bytes: MachineOperandView<'_>,
     from: Variable,
-    to: &OldMachineTerm,
+    to: MachineOperandView<'_>,
 ) -> Option<StoredMachineTerm> {
     use MachineBinaryOp::{Multiply, Subtract};
     use MachineIntegerType::Int32;
@@ -2746,30 +2748,15 @@ fn substituted_range_span(
     let (Int32, Subtract, endpoints) = count.binary()? else {
         return None;
     };
-    let substitute = |term: &OldMachineTerm| {
-        crate::kernel::reasoning::substitute_bitvector_variable(term, from, to)
-    };
-    if let [Old(end), Old(start)] = endpoints {
-        let count = binary_node!(Int32, Subtract, substitute(end), substitute(start));
-        return Some(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::Int32,
-            match width {
-                Some(width) => {
-                    binary_node!(Int32, Multiply, count, width.literal()?)
-                }
-                None => count,
-            },
-        ));
-    }
     let endpoints = endpoints.map(|endpoint| {
         let word = match endpoint {
-            Old(term) => StoredMachineTerm::from_written_word(Int32, substitute(term)),
-            Shared(root) => crate::kernel::reasoning::substitute_bitvector_variable_in_word(
-                &StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint"),
-                from,
-                to,
-            ),
+            // TODO(M5-delete): a rootless byte count's endpoints (S).
+            Old(term) => StoredMachineTerm::from_written_word(Int32, term.clone()),
+            Shared(root) => {
+                StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint")
+            }
         };
+        let word = crate::kernel::reasoning::substitute_bitvector_variable_in_word(&word, from, to);
         word.root().cloned().unwrap_or_else(|| {
             KernelTermImport::for_exact_field_inputs().machine(Int32, word.old_form())
         })
@@ -2817,7 +2804,7 @@ fn renaming_a_shared_range_preserves_both_written_endpoints() {
     let result = substituted_range_span(
         MachineOperandView::Shared(&original),
         Variable(991943),
-        &OldMachineTerm::var(Variable(991944)),
+        MachineOperandView::Shared(&variable(991944)),
     )
     .unwrap();
     assert_eq!(result.root(), Some(&expected));
@@ -4256,7 +4243,7 @@ mod integer_equality_fact_index_tests {
                 assert_eq!(
                     facts
                         .assumptions()
-                        .signed_order_bound_entries(&measure)
+                        .signed_order_bound_views(MachineOperandView::Old(&measure))
                         .count(),
                     1
                 );

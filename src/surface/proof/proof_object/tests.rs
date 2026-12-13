@@ -151,11 +151,9 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         assert!(!root.has_cached_native_argument());
     }
     // A supplied word can carry a different load kind than its program envelope.
-    let supplied = ExecutionValue::Native(crate::kernel::float64(OldMachineTerm::read_named(
-        points[0].clone(),
-        Box::new(address),
-        LoadKind::Int32,
-    )));
+    let supplied = ExecutionValue::Native(crate::kernel::KernelFloatType::Float64.value(
+        OldMachineTerm::read_named(points[0].clone(), Box::new(address), LoadKind::Int32),
+    ));
     assert!(matches!(
         DiagnosticSourceValue::of(&supplied),
         Some(DiagnosticSourceValue::Read((_, LoadKind::Int32)))
@@ -4502,7 +4500,10 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
         substitute_int32_variable_in_proposition(
             body,
             **var,
-            OldMachineTerm::var(available_variable),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(available_variable),
+            ),
         ),
     );
     let selected_implication = Proposition::Implies(
@@ -11648,7 +11649,13 @@ fn close_invariants_is_a_transactional_constant_local_proof_step() {
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn proof_condition_split_filters_conflicts_without_rebuilding_facts() {
     let symbolic = Variable(50_000);
-    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(symbolic)));
+    let state = ExecutionState::new().with_local(
+        "x",
+        int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            symbolic,
+        )),
+    );
     let condition = ProgramExpression::LessThan(
         Box::new(ProgramExpression::Variable(("x".to_string()).into())),
         Box::new(ProgramExpression::value(int32(0))),
@@ -13402,7 +13409,7 @@ fn branch_interface_is_checked_per_arm_and_scales_with_its_delta() {
             name: "marker".to_string(),
             arguments: Vec::new().into(),
         },
-        OldMachineTerm::constant(2),
+        crate::kernel::StoredMachineTerm::from(2),
     );
     let mut normalized_quantity_samples = Vec::new();
     for size in [16_u32, 64, 256, 1024, 4096] {
@@ -13735,8 +13742,14 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
     )
     .with_prelowered_kernel_function(function.clone());
     let arguments = vec![
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_011)))),
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_012)))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_011),
+        ))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_012),
+        ))),
     ];
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
@@ -14290,6 +14303,7 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                 tactic: PostExecutionTactic::If {
                     condition: unknown.clone(),
                     disjunction: false,
+                    local_join: false,
                     execution_route: None,
                     ensuring: None,
                     then_tactics: Default::default(),
@@ -15646,7 +15660,10 @@ fn proof_binding_names_keep_typed_scopes_when_a_generic_alias_leaves() {
     locals.set_values(locals.values.with_inserted(
         "number",
         SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            ),
         ))),
     ));
     locals.set_integer_values(locals.integer_values.with_inserted(

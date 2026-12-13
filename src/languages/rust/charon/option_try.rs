@@ -8,14 +8,8 @@
 //! `Option<!>`. So the `ControlFlow` local is the option itself, its
 //! `Continue` field is `Some`'s, and the call on the `Break` edge is `None`.
 use super::protocol::path;
+use super::try_flow::{self, TryCall, VariantOrder, forbidden_use};
 use super::*;
-
-/// One of the two library functions a `?` on an `Option` calls.
-#[derive(Clone, Copy, PartialEq)]
-enum TryCall {
-    Branch,
-    FromResidual,
-}
 
 fn bound_parameter(ty: &a::Ty) -> bool {
     matches!(ty.kind(), a::TyKind::TypeVar(a::DeBruijnVar::Bound(depth, id))
@@ -167,31 +161,18 @@ impl Adapter<'_> {
         &self,
         body: &u::ExprBody,
     ) -> Result<Option<u::ExprBody>, String> {
-        // Each flow, `flow = branch(o)`, with the option type it becomes.
-        let mut flows = BTreeMap::new();
-        for block in &body.body {
-            if let u::TerminatorKind::Call { call, .. } = &block.terminator.kind
-                && self.try_call(call)? == Some(TryCall::Branch)
-            {
-                let (Some(local), [a::Operand::Move(source) | a::Operand::Copy(source)]) =
-                    (call.dest.as_local(), call.args.as_slice())
-                else {
-                    return Err(unsupported("`?` operand or destination"));
-                };
+        let flows = try_flow::branch_flows(
+            body,
+            |call| self.try_call(call),
+            |destination, source| {
                 let payload = self
-                    .option_control_flow(&call.dest.ty)
+                    .option_control_flow(destination)
                     .ok_or_else(|| unsupported("`?` destination type"))?;
-                if !self.option_of(&source.ty, |p| p == payload)
-                    || (self.option_payload(&source.ty).is_none()
-                        && self.option_box_payload(&source.ty).is_none())
-                    || flows
-                        .insert(local, source.ty.clone())
-                        .is_some_and(|ty| ty != source.ty)
-                {
-                    return Err(unsupported("`?` operand type"));
-                }
-            }
-        }
+                Ok(self.option_of(source, |p| p == payload)
+                    && (self.option_payload(source).is_some()
+                        || self.option_box_payload(source).is_some()))
+            },
+        )?;
         if flows.is_empty() {
             return Ok(None);
         }
@@ -202,37 +183,9 @@ impl Adapter<'_> {
             .filter(|local| self.option_residual(&local.ty))
             .map(|local| local.index)
             .collect();
-        // The locals holding a flow's discriminant, `d = @discriminant(flow)`.
-        let mut discriminants = BTreeSet::new();
-        for block in &body.body {
-            for statement in &block.statements {
-                if let u::StatementKind::Assign(target, a::Rvalue::Discriminant(place)) =
-                    &statement.kind
-                    && place.as_local().is_some_and(|l| flows.contains_key(&l))
-                    && !target
-                        .as_local()
-                        .is_some_and(|local| discriminants.insert(local))
-                {
-                    return Err(unsupported("`?` discriminant"));
-                }
-            }
-        }
-        // A use of these locals other than the ones rewritten below is
-        // refused.
-        let forbidden = |item: &dyn Fn(&mut dyn FnMut(&a::LocalId))| {
-            let mut found = false;
-            item(&mut |local| {
-                found |= flows.contains_key(local)
-                    || residuals.contains(local)
-                    || discriminants.contains(local);
-            });
-            found
-        };
-        let field_of = |place: &a::Place, variant: usize| {
-            matches!(&place.kind,
-                a::PlaceKind::Projection(inner, a::ProjectionElem::Field(Some(v), field))
-                    if inner.as_local().is_some_and(|l| flows.contains_key(&l))
-                        && v.index() == variant && field.index() == 0)
+        let discriminants = try_flow::discriminants(body, &flows)?;
+        let forbidden = |local: &a::LocalId| {
+            flows.contains_key(local) || residuals.contains(local) || discriminants.contains(local)
         };
         let mut body = body.clone();
         for (local, option) in &flows {
@@ -258,7 +211,7 @@ impl Adapter<'_> {
                         target,
                         a::Rvalue::Use(a::Operand::Copy(source) | a::Operand::Move(source), _),
                     ) if target.as_local().is_some_and(|l| residuals.contains(&l)) => {
-                        if !field_of(source, 1)
+                        if try_flow::field_of(&flows, source, 1).is_none()
                             && !source.as_local().is_some_and(|l| residuals.contains(&l))
                         {
                             return Err(unsupported("`?` residual use"));
@@ -275,8 +228,8 @@ impl Adapter<'_> {
                     u::StatementKind::Assign(
                         target,
                         a::Rvalue::Use(a::Operand::Copy(source) | a::Operand::Move(source), _),
-                    ) if field_of(source, 0) => {
-                        if forbidden(&|visit| target.dyn_visit(|l: &a::LocalId| visit(l))) {
+                    ) if try_flow::field_of(&flows, source, 0).is_some() => {
+                        if forbidden_use(target, &forbidden) {
                             return Err(unsupported("`?` result use"));
                         }
                         let a::PlaceKind::Projection(inner, a::ProjectionElem::Field(variant, _)) =
@@ -289,7 +242,7 @@ impl Adapter<'_> {
                     }
                     _ => unchecked = true,
                 }
-                if unchecked && forbidden(&|visit| statement.dyn_visit(|l: &a::LocalId| visit(l))) {
+                if unchecked && forbidden_use(&statement, &forbidden) {
                     return Err(unsupported("`?` result use"));
                 }
                 statements.push(statement);
@@ -324,7 +277,7 @@ impl Adapter<'_> {
                         };
                         if !source.as_local().is_some_and(|l| residuals.contains(&l))
                             || self.option_payload(&call.dest.ty).is_none()
-                            || forbidden(&|visit| call.dest.dyn_visit(|l: &a::LocalId| visit(l)))
+                            || forbidden_use(&call.dest, &forbidden)
                         {
                             return Err(unsupported("`?` residual use"));
                         }
@@ -350,32 +303,13 @@ impl Adapter<'_> {
                 // option's: `Continue`, 0, is `Some`, 1, and `Break`, 1, is
                 // `None`, 0.
                 u::TerminatorKind::Switch { data, .. }
-                    if matches!(&data.scrutinee,
-                        a::SwitchScrutinee::Value(a::Operand::Move(p) | a::Operand::Copy(p))
-                            if p.as_local().is_some_and(|l| discriminants.contains(&l))) =>
+                    if try_flow::is_flow_switch(data, &discriminants) =>
                 {
-                    for (constant, _) in &mut data.branches {
-                        let a::ConstantExprKind::Integer(a::IntegerValue::Signed(
-                            a::IntTy::Isize,
-                            value @ (0 | 1),
-                        )) = *constant.kind()
-                        else {
-                            return Err(unsupported("`?` switch constant"));
-                        };
-                        *constant = a::ConstantExpr::new(
-                            a::ConstantExprKind::Integer(a::IntegerValue::Signed(
-                                a::IntTy::Isize,
-                                1 - value,
-                            )),
-                            constant.ty().clone(),
-                        );
-                    }
+                    try_flow::rewrite_switch(data, VariantOrder::Reversed)?
                 }
                 _ => unchecked = true,
             }
-            if unchecked
-                && forbidden(&|visit| block.terminator.dyn_visit(|l: &a::LocalId| visit(l)))
-            {
+            if unchecked && forbidden_use(&block.terminator, &forbidden) {
                 return Err(unsupported("`?` result use"));
             }
         }

@@ -141,12 +141,16 @@ fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
     let conditional = IntegerTerm::if_then_else_stored(is_zero(7), successor(1), integer(2));
     let variable = OldMachineTerm::var(Variable(7));
     let (zero, one) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let zero_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
     assert_eq!(
-        TermRewrite::for_bits(&variable, &zero).integer(&conditional),
+        TermRewrite::for_bits(&variable_root, &zero_replacement).integer(&conditional),
         successor(1)
     );
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let one_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&one);
     assert_eq!(
-        TermRewrite::for_bits(&variable, &one).integer(&conditional),
+        TermRewrite::for_bits(&variable_root, &one_replacement).integer(&conditional),
         integer(2)
     );
     // A known condition decides it, as it decides a machine conditional.

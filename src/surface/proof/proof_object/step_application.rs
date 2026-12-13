@@ -633,8 +633,8 @@ impl<'a> Proof<'a> {
             // initialization and resource preparation, which the frontier alone
             // need not represent.
             if let (Some(old), Some(new)) = (
-                before.core.execution_evidence.get(0),
-                after.core.execution_evidence.get(0),
+                before.core.execution_evidence().get(0),
+                after.core.execution_evidence().get(0),
             ) {
                 for event in new.recent(new.len().saturating_sub(old.len())) {
                     let crate::kernel::proof::CheckedExecutionEvent::Statement(theorem) = event
@@ -1663,9 +1663,9 @@ impl<'a> Proof<'a> {
                 );
                 let domain = ProofObligation::verification_condition(nonnegative);
                 if !self.facts().contains(domain.proposition())
-                    && !current
-                        .export_written_word()
-                        .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
+                    && !self
+                        .facts()
+                        .has_nonnegative_induction_domain(current.operand_view())
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"

@@ -125,7 +125,9 @@ fn algebraic_match_normalization_substitutes_simultaneously_and_reduces_nested_m
 fn algebraic_match_normalization_avoids_capturing_a_field_under_a_nested_binder() {
     let inner = select(var(8), 3, 4, pair(var(1), var(3)));
     let input = select(pair(var(3), empty()), 1, 2, inner);
-    let reduced = TermRewrite::normalize_algebraic(&input).unwrap();
+    let reduced = TermRewrite::normalize_algebraic(&input.into())
+        .unwrap()
+        .into_native_compat();
     let AlgebraicTermNode::Match { arms, .. } = reduced.node else {
         panic!("symbolic match must remain")
     };
@@ -171,7 +173,7 @@ fn algebraic_match_normalization_refuses_malformed_matches() {
             _ => unreachable!(),
         }
         assert!(
-            TermRewrite::normalize_algebraic(&malformed).is_none(),
+            TermRewrite::normalize_algebraic(&malformed.clone().into()).is_none(),
             "mutation {mutation}"
         );
         assert!(!normalizes(malformed, empty()), "mutation {mutation}");
@@ -278,9 +280,15 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     // rewrite leaves the selected branch.
     let variable = OldMachineTerm::var(Variable(7));
     let (zero_value, one_value) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
-    let mut zero = TermRewrite::for_bits(&variable, &zero_value);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let zero_value_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&zero_value);
+    let mut zero = TermRewrite::for_bits(&variable_root, &zero_value_replacement);
     assert_eq!(zero.algebraic(&conditional), empty());
-    let mut one = TermRewrite::for_bits(&variable, &one_value);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let one_value_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&one_value);
+    let mut one = TermRewrite::for_bits(&variable_root, &one_value_replacement);
     assert_eq!(one.algebraic(&conditional), pair(var(1), var(2)));
     assert!(!normalizes(conditional.clone(), empty()));
     assert!(normalizes(conditional.clone(), conditional));

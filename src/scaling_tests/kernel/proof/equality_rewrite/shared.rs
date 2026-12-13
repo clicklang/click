@@ -117,14 +117,21 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                 let exports = KernelTermExport::machine_export_count();
                 let (mut result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &x, &to, |leaf, format| {
+                        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
+                        let to_replacement =
+                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+                        rewrite(&root, &x_root, &to_replacement, |leaf, format| {
                             super::super::super::rewrite_term_at(leaf, format, &x, &to)
                         })
                         .unwrap()
                     } else {
+                        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
+                        let to_replacement =
+                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
                         let mut rewrite =
                             crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &x, &to,
+                                &x_root,
+                                &to_replacement,
                             );
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
@@ -183,14 +190,23 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 let exports = KernelTermExport::machine_export_count();
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &source, &to, |leaf, format| {
+                        let source_root =
+                            crate::kernel::proof::term_rewrite::written_source_root(&source);
+                        let to_replacement =
+                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+                        rewrite(&root, &source_root, &to_replacement, |leaf, format| {
                             super::super::super::rewrite_term_at(leaf, format, &source, &to)
                         })
                         .unwrap()
                     } else {
+                        let source_root =
+                            crate::kernel::proof::term_rewrite::written_source_root(&source);
+                        let to_replacement =
+                            crate::kernel::proof::term_rewrite::written_replacement_root(&to);
                         let mut rewrite =
                             crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                                &source, &to,
+                                &source_root,
+                                &to_replacement,
                             );
                         let IntegerTerm::Machine(value) = rewrite.integer(&input) else {
                             panic!("observation")
@@ -223,19 +239,10 @@ fn unrelated_leaf_rewrite_is_linear_in_the_leaves() {
         let root = variable_sum(997_000, leaves);
         let from = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_000));
         let to = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998_001));
-        let leaf = super::super::super::written_leaf_rewrite(
-            MachineOperandView::Shared(&from),
-            MachineOperandView::Shared(&to),
-        );
+        let leaf = super::super::super::written_leaf_rewrite(&from, &to);
         let conversions = crate::omt_census::conversion_count();
         let (result, measured) = crate::instrumentation::measure_deterministic_work(|| {
-            rewrite(
-                &root,
-                MachineOperandView::Shared(&from),
-                MachineOperandView::Shared(&to),
-                &leaf,
-            )
-            .unwrap()
+            rewrite(&root, &from, &to, &leaf).unwrap()
         });
         assert_eq!(result, root);
         assert_eq!(crate::omt_census::conversion_count(), conversions);

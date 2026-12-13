@@ -1270,7 +1270,7 @@ fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
                     resource
                 }),
                 ..
-            }] if resource.owned_quantity_term() == Some(&OldMachineTerm::constant(2))
+            }] if resource.owned_quantity_stored().and_then(|quantity| quantity.as_const()) == Some(2)
         ),
         "the refusal names the whole demand: {paths:?}"
     );

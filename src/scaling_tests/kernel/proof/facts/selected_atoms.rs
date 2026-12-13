@@ -1,3 +1,5 @@
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
+
 #[test]
 fn shared_selected_atoms_reuse_growing_prefixes_and_cold_dags() {
     for prefixes in [false, true] {
@@ -43,11 +45,10 @@ fn predicate_atom_selection_visits_shared_conditional_arms_once() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let variable = Variable(1_005_436);
-        let guard =
-            KernelTermImport::default().stored_condition(&StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(variable),
-                OldMachineTerm::constant(0),
-            ));
+        let guard = KernelTermImport::default().stored_condition(&root_condition::int32_equal(
+            int32_var(variable),
+            int32_literal(0),
+        ));
         let mut choice = KernelTerm::bool_cast(format, guard.clone()).unwrap();
         for _ in 0..depth {
             let cast = KernelTerm::machine_cast_shared(
@@ -58,13 +59,13 @@ fn predicate_atom_selection_visits_shared_conditional_arms_once() {
             );
             choice = KernelTerm::machine_if_shared(format, [guard.clone(), cast, choice]);
         }
-        let zero = OldMachineTerm::constant(0);
+        let zero = int32_literal(0);
         let condition = StoredConditionTerm::written_machine_comparison(
             format,
             CompareRelation::Equal,
             [
                 MachineOperandView::Shared(&choice),
-                MachineOperandView::Old(&zero),
+                MachineOperandView::Shared(&zero),
             ],
         );
         let exports = KernelTermExport::machine_export_count();

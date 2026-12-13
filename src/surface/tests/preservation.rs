@@ -1,5 +1,6 @@
 use super::expansion_tests::mdtest_sources;
 use super::*;
+use crate::kernel::test_terms::{int32_literal, retained_int32};
 
 // Smart transport fixtures keep their source and target explicit, but let
 // search choose the derivation. Already-retained facts may expand to close();
@@ -162,7 +163,7 @@ fn region_footprint_refuses_unrecorded_memory_changes() {
     let before = ExecutionState::new();
     let after = before.clone().with_memory(before.memory().clone().store(
         crate::kernel::Address::symbolic(Variable(8_390_200)),
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        ProgramValue::Int32(retained_int32(int32_literal(7))),
     ));
     let mut retained_states = RecordedStates::new();
     retained_states.insert(

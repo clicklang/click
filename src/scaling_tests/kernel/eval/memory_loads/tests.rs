@@ -44,8 +44,12 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         for _ in 0..depth {
             array = read(&array);
         }
-        let element =
-            |index: u64| array.offset_by_elements(OldMachineTerm::var(Variable(index)), 4);
+        let element = |index: u64| {
+            array.offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(index))),
+                4,
+            )
+        };
         let range = |start: Address| crate::kernel::test_terms::int32_literal_range(start, 0, 1);
         // The callee may write one element, and the caller keeps another,
         // each at an unrelated index: neither decides the cell.
@@ -2111,10 +2115,12 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
     let start =
         ExecutionState::new().with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 32));
     let write = |state: &ExecutionState, offset, value| {
-        state.clone().with_memory(state.memory().clone().store(
-            cell.offset_by_bytes(offset),
-            crate::kernel::uint8(OldMachineTerm::constant(value)),
-        ))
+        state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(cell.offset_by_bytes(offset), crate::kernel::uint8(value)),
+        )
     };
     let low = write(&start, 0, 1);
     let high_pointer_byte = write(&low, 7, 2);

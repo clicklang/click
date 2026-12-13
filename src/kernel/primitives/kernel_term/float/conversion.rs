@@ -251,16 +251,24 @@ mod tests {
 
     #[test]
     fn float_to_machine_import_preserves_unrecognized_signatures() {
+        // A name that is not a C float conversion is an opaque word call.
         for (name, target) in [
             ("c_float64_to_int128", MachineIntegerType::Int128),
             ("c_int32_to_int64", MachineIntegerType::Int64),
         ] {
+            // A typed `int32` argument: C call arguments have formats.
             let native = OldMachineTerm::PureFunctionApplication {
                 name: name.into(),
-                arguments: vec![OldMachineTerm::var(Variable(999971))],
+                arguments: vec![OldMachineTerm::add(
+                    OldMachineTerm::var(Variable(999971)),
+                    OldMachineTerm::constant(1),
+                )],
             };
             let root = KernelTermImport::default().machine(target, &native);
-            assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+            assert!(matches!(
+                root.node(),
+                KernelTermNode::MachineWordCall { .. }
+            ));
             assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
         }
     }
@@ -355,7 +363,7 @@ mod tests {
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
             assert_eq!(
                 KernelTermExport::float(&root).unwrap(),
-                crate::kernel::float32(native)
+                crate::kernel::KernelFloatType::Float32.value(native)
             );
         }
         let operand =

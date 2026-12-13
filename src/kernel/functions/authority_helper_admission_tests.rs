@@ -17,7 +17,8 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
             name: "member".into(),
             arguments: vec![pointer.clone().into()].into(),
         };
-        let member = ResourceFact::own_quantity(resource, OldMachineTerm::constant(amount));
+        let member =
+            ResourceFact::own_quantity(resource, crate::kernel::StoredMachineTerm::from(amount));
         let mut entry = ExecutionState::new()
             .with_population_creation_tracking()
             .with_local("p", pointer)
@@ -116,19 +117,32 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
         let count = events
             .observe_symbolic(&description)
             .unwrap()
-            .written_entry_count();
+            .written_entry_count()
+            .clone();
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    count.clone(),
-                    OldMachineTerm::constant(amount),
+                StoredConditionTerm::word32_compare_views(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::GreaterEqual,
+                    [
+                        count.operand_view(),
+                        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
+                            amount,
+                        )),
+                    ],
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    count,
-                    OldMachineTerm::constant((i32::MAX - 1) as u32),
+                StoredConditionTerm::word32_compare_views(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::LessEqual,
+                    [
+                        count.operand_view(),
+                        crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
+                            (i32::MAX - 1) as u32,
+                        )),
+                    ],
                 ),
                 true,
             );

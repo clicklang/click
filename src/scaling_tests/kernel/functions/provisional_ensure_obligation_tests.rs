@@ -48,7 +48,9 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
     let element_loadable = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: data.offset_by_int32_elements(OldMachineTerm::constant(1)),
+        base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1),
+        )),
         bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };

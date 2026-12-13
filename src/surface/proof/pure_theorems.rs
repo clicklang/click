@@ -1053,8 +1053,8 @@ fn theorem_symbolic_value(
         InterfaceType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
         InterfaceType::Int64(_) => MachineIntegerType::Int64.symbolic_value(variable),
         InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
-        InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        InterfaceType::Float32 => crate::kernel::float32(variable),
+        InterfaceType::Float64 => crate::kernel::float64(variable),
         InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
             Address::symbolic_function(variable),
             interface_type.to_kernel_type(),
@@ -2649,12 +2649,9 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt64(value)) => value.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint64 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt64(value)) => Ok(crate::kernel::MachineOperandView::Shared(
+                    value.operand_root(),
+                )),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint64",
                     parameter.name()
@@ -2672,12 +2669,7 @@ fn verify_kernel_standard_theorem_axiom(
         let uint32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint32",
                     parameter.name()
@@ -2720,12 +2712,7 @@ fn verify_kernel_standard_theorem_axiom(
         let int32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::Int32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written int32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::Int32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be int32",
                     parameter.name()
@@ -5042,12 +5029,8 @@ pub(super) fn largest_constant_argument(application: &ClickFunctionApplication) 
 fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTerm> {
     let value = match ty {
         None => return Some(SyntaxTerm::IntegerLiteral(value.to_string())),
-        Some(ConstantType::Int8) => {
-            crate::kernel::int8(OldMachineTerm::constant(i8::try_from(value).ok()? as u32))
-        }
-        Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
-            u8::try_from(value).ok()?,
-        ))),
+        Some(ConstantType::Int8) => crate::kernel::int8(i8::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt8) => crate::kernel::uint8(u32::from(u8::try_from(value).ok()?)),
         Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
         Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
         Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),

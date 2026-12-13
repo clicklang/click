@@ -56,6 +56,40 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
 }
 
 use super::*;
+
+#[test]
+fn checked_path_extension_preserves_facts_and_uses_the_destination_policy() {
+    let base = PureFactContext::new();
+    let prepared = base.clone().retaining_required_obligations();
+    let exact = base
+        .clone()
+        .defer_non_exact_loadability_obligations()
+        .defer_non_exact_condition_reasoning()
+        .prefer_symbolic_external_loads();
+    let condition = |id| {
+        crate::kernel::StoredConditionTerm::signed_add_overflows(
+            OldMachineTerm::var(Variable(id)),
+            OldMachineTerm::constant(1),
+        )
+    };
+    for (previous, next) in [(&prepared, &exact), (&exact, &prepared)] {
+        let built = previous
+            .clone()
+            .assume_condition_field(condition(40), false);
+        let next = next.clone().assume_condition_field(condition(41), false);
+        let extended = path_context_extended_by(&built, previous, &next, 1).unwrap();
+        assert_eq!(extended.reasoning_policy, next.reasoning_policy);
+        for id in [40, 41] {
+            assert!(
+                extended.contains_assumed_exact(&Proposition::condition_is(condition(id), false))
+            );
+        }
+        assert!(path_context_extended_by(&extended, &next, previous, 1).is_none());
+    }
+    let written = prepared.clone().retaining_written_statement_domains();
+    assert!(path_context_extended_by(&prepared, &prepared, &written, 0).is_none());
+}
+
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 // These operation tests also exercise kernel proposition search explicitly.
@@ -249,7 +283,10 @@ fn constructor_partition_fixture_with_type(
         "entry",
         vec![],
         ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(algebraic_binder(0)),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ),
         ))),
     );
     let mut core = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
@@ -394,8 +431,13 @@ fn case_binders_are_never_reissued_across_regions_of_a_session() {
         .algebraic_case_partition(&root, &value, &[], None, &binders)
         .unwrap();
     let escaped = issued_binders(&in_body)[0];
-    let exit_state = ExecutionState::new()
-        .with_local("model", crate::kernel::int32(OldMachineTerm::var(escaped)));
+    let exit_state = ExecutionState::new().with_local(
+        "model",
+        crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int32,
+            escaped,
+        )),
+    );
     let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
     let (_, after) = after_loop
         .algebraic_case_partition(&root, &value, &[], None, &binders)
@@ -418,7 +460,11 @@ fn case_binders_stay_above_every_written_binder_index() {
     value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            crate::kernel::int32(OldMachineTerm::var(algebraic_binder(0))).into(),
+            crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                algebraic_binder(0),
+            ))
+            .into(),
         ),
         crate::kernel::Term::ProgramValue(int32(0).into()),
     )]);
@@ -2158,15 +2204,14 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2180,7 +2225,6 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
@@ -2211,6 +2255,29 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
     // was proved under.
     assert_eq!(checked.arm_events(0).len(), 2);
     assert_eq!(checked.arm_events(1).len(), 2);
+
+    // The surface boundary alone cannot authorize a join. Even a
+    // matching condition and state must have a live, exact successor.
+    let mut exited = then_arm.clone();
+    exited.evidence_completed = true;
+    let mut wrong_tail = then_arm.clone();
+    wrong_tail.evidence_source = None;
+    for invalid in [&exited, &wrong_tail] {
+        assert!(
+            CheckedExecutionBranch::check(
+                split.clone(),
+                &root_facts,
+                [&then_theorem, &else_theorem],
+                [&root_facts, &root_facts],
+                &parent,
+                [invalid, &else_arm],
+                &function,
+                &[],
+                [&[], &[]],
+            )
+            .is_err()
+        );
+    }
 
     assert!(
         CheckedExecutionBranch::check(
@@ -2553,15 +2620,14 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
             },
         ],
     };
-    let parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
-    let at_branch = FrontierPosition::StatementEntry {
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
         remaining: Arc::new(crate::kernel::program_seq(
             split.branch_statement.clone(),
             split.continuation.clone().expect("a continuation"),
         )),
     };
     let mut then_arm = parent.clone();
-    then_arm.frontier.position = at_branch.clone();
     then_arm
         .record_condition_transition(
             &function,
@@ -2575,7 +2641,6 @@ fn interface_branch_constructs_resources_and_rejects_unproved_facts() {
     then_arm.frontier.region = ExecutionRegionKind::BranchArm;
     then_arm.frontier.position = FrontierPosition::RegionBoundary;
     let mut else_arm = parent.clone();
-    else_arm.frontier.position = at_branch;
     else_arm
         .record_condition_transition(
             &function,
@@ -2841,8 +2906,10 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        expression.clone(),
-                        right.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&expression),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
                     ),
                     truth,
                 );
@@ -3056,11 +3123,13 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(crate::kernel::float32(OldMachineTerm::read_named(
-            point.for_exact_read(),
-            Box::new(slot),
-            LoadKind::Float32
-        )))
+        Some(
+            crate::kernel::KernelFloatType::Float32.value(OldMachineTerm::read_named(
+                point.for_exact_read(),
+                Box::new(slot),
+                LoadKind::Float32
+            ))
+        )
     );
 }
 

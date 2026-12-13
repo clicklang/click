@@ -17,8 +17,14 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(index(999_201), 1),
         );
-        let computed = base.offset_by_elements(index(999_202), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_203), 1, true, true);
+        let computed =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_202)), 1);
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_203)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&computed.offset, &wide.offset));
         assert_eq!(graph.additive_address(&computed), Some(computed.clone()));
         assert_eq!(graph.wide_additive_address(&computed), Some(wide.clone()));

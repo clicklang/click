@@ -2197,15 +2197,8 @@ fn collect_resource_fact_reads_from_proposition(
             )
         }
         SyntaxProposition::Loadable { segment } => {
-            collect_resource_fact_reads_from_contract_segment(
-                segment,
-                predicate_definitions,
-                click_function_definitions,
-                visited_predicates,
-                visited_functions,
-                reads,
-                resource_name,
-            )
+            collect_resource_fact_reads_from_contract_segment(segment, reads);
+            Ok(())
         }
         SyntaxProposition::Defined { expression }
         | SyntaxProposition::IsA {
@@ -2513,7 +2506,7 @@ fn quantified_index_interval(
 fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
     let value = match binder_type.interface_type()? {
         InterfaceType::UInt8 => crate::kernel::uint8(0),
-        InterfaceType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(0)),
+        InterfaceType::UInt32 => crate::kernel::uint32(0),
         InterfaceType::UInt64(_) => {
             return Some(crate::kernel::program_expression::uint64_literal(0));
         }
@@ -2524,25 +2517,11 @@ fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
 
 fn collect_resource_fact_reads_from_contract_segment(
     segment: &ContractSegment,
-    predicate_definitions: &BTreeMap<&str, &PredicateDefinition>,
-    click_function_definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
-    visited_predicates: &mut Vec<String>,
-    visited_functions: &mut ResourceFunctionReadEffects,
     reads: &mut Vec<ResourceFactRead>,
-    resource_name: &str,
-) -> Result<(), ClickError> {
+) {
     for expression in [&segment.base, &segment.start, &segment.end] {
-        collect_resource_fact_reads_from_contract_expression(
-            &SyntaxTerm::ProgramExpression(expression.clone()),
-            predicate_definitions,
-            click_function_definitions,
-            visited_predicates,
-            visited_functions,
-            reads,
-            resource_name,
-        )?;
+        collect_resource_fact_reads_from_program_expression(expression, reads);
     }
-    Ok(())
 }
 
 fn collect_resource_fact_reads_from_resource_subject(
@@ -2591,15 +2570,10 @@ fn collect_resource_fact_reads_from_resource_subject(
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),
-        ResourceSubject::Memory(segment) => collect_resource_fact_reads_from_contract_segment(
-            segment,
-            predicate_definitions,
-            click_function_definitions,
-            visited_predicates,
-            visited_functions,
-            reads,
-            resource_name,
-        ),
+        ResourceSubject::Memory(segment) => {
+            collect_resource_fact_reads_from_contract_segment(segment, reads);
+            Ok(())
+        }
         ResourceSubject::SavedMemory { base, start, end } => {
             for argument in [base, start].into_iter().chain(end.iter()) {
                 collect_resource_fact_reads_from_contract_expression(
@@ -3194,7 +3168,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(crate::kernel::int32(0)),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: None,
@@ -3208,7 +3182,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(crate::kernel::int32(0)),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),

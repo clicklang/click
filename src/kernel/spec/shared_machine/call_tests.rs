@@ -171,12 +171,8 @@ fn common_call_arithmetic_preserves_native_values_and_domains() {
             let r = call(b, "right_call");
             // The parity oracle needs fully materialized native inputs;
             // production handoffs intentionally retain argument handles.
-            let native_l = a
-                .value_from_term(KernelTermExport::machine(&l).unwrap())
-                .expect("written test value");
-            let native_r = b
-                .value_from_term(KernelTermExport::machine(&r).unwrap())
-                .expect("written test value");
+            let native_l = value_of(a, l.clone());
+            let native_r = value_of(b, r.clone());
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -551,9 +547,7 @@ fn actual_call_comparisons_preserve_native_fact_forms() {
         let actual = produced_paths(&expression, false).pop().unwrap().value;
         let expected = produced_paths(&expression, true).pop().unwrap().value;
         let other = SpecValue::Native(
-            format
-                .value_from_term(OldMachineTerm::var(Variable(995832)))
-                .expect("test value admits its written operand"),
+            value_of(format, roots::int32_var(Variable(995832))),
         );
         for op in [
             ComparisonOperator::Equal,
@@ -791,10 +785,10 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
         assert_eq!(repeated.len(), 1);
         assert_eq!(repeated[0].is_true, path.is_true);
     }
-    let wide = crate::kernel::int32(OldMachineTerm::bool_word_as(
+    let wide = roots::int32_value(KernelTerm::boolean_cast(
         MachineIntegerType::Int32,
         match &value {
-            ProgramValue::Bool(word) => word.old_form(),
+            ProgramValue::Bool(word) => word.truth(),
             _ => unreachable!(),
         },
     ));

@@ -226,8 +226,18 @@ mod tests {
                     literal(1),
                     OldMachineTerm::var(Variable(998101)),
                 ] {
-                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
-                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let replacement_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                    let mut baseline =
+                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let replacement_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                    let mut rewrite =
+                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                     for scoped in [false, true, false, false] {
                         let a = scoped.then(|| {
                             baseline.push_program_substitution_scope(from, Variable(998102))
@@ -339,8 +349,14 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
             let source = OldMachineTerm::var(from);
             for raw_first in [false, true] {
-                let mut baseline = TermRewrite::for_bits_checked(&source, &zero);
-                let mut rewrite = TermRewrite::for_bits_checked(&source, &zero);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let zero_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
+                let mut baseline = TermRewrite::for_bits_checked(&source_root, &zero_replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let zero_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
+                let mut rewrite = TermRewrite::for_bits_checked(&source_root, &zero_replacement);
                 for raw in if raw_first {
                     [true, false, true]
                 } else {
@@ -428,12 +444,17 @@ mod tests {
                 predicate.producer_view().comparison(),
                 Some((MachineIntegerType::Int64, _, _))
             ) {
-                OldMachineTerm::int64_constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int64,
+                    0,
+                )
             } else {
-                OldMachineTerm::constant(0)
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                )
             };
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integers = BTreeMap::from([(integer_from, IntegerTerm::constant_i64(0))]);
             let algebraic = BTreeMap::new();
             let (expected, native_refusal) =
@@ -536,10 +557,11 @@ mod tests {
             let atom = KernelTerm::variable(KernelType::Bool, Variable(998183));
             let program = BTreeMap::from([(
                 Variable(998183),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_root(root.clone()).unwrap(),
-                )),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::bool_cast_root(
+                        &StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    ),
+                ),
             )]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();

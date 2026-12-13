@@ -2137,8 +2137,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     StoredConditionTerm::machine_compare(
                         machine.ty(),
                         CompareRelation::Equal,
-                        machine.value().clone(),
-                        constant,
+                        [
+                            crate::kernel::MachineOperandView::Old(&machine.value().clone()),
+                            crate::kernel::MachineOperandView::Old(&constant),
+                        ],
                     )
                     .producer_view(),
                 ) == Some(false)
@@ -3286,7 +3288,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let Some(witnessed) = attempt::candidate_outcome(search_input.driver().apply_step(
             ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                ProgramExpression::value(crate::kernel::int32(0)),
             ))),
         ))?
         else {
@@ -4228,7 +4230,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         == Some(bound) =>
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::uint32(
-                    OldMachineTerm::uint32_constant(bound + 1),
+                    bound + 1,
                 )))
             }
             SyntaxTerm::IntegerLiteral(literal)
@@ -6657,15 +6659,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             let assumptions = search_input.facts().assumptions();
-            let term = OldMachineTerm::var(variable);
+            let term = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                variable,
+            );
             // A `uint32` goal's bounds are `uint32` orders, filed in their
             // own index.
             let entries = assumptions
-                .signed_order_bound_entries(&term)
+                .signed_order_bound_views(MachineOperandView::Shared(&term))
                 .map(|entry| (MachineIntegerType::Int32, entry))
                 .chain(
                     unsigned_goal
-                        .then(|| assumptions.uint32_order_bound_entries(&term))
+                        .then(|| {
+                            assumptions.uint32_order_bound_views(MachineOperandView::Shared(&term))
+                        })
                         .into_iter()
                         .flatten()
                         .map(|entry| (MachineIntegerType::UInt32, entry)),
@@ -6684,7 +6691,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     } else {
                         CompareRelation::LessEqual
                     },
-                    [&left, &right].map(MachineOperandView::Old),
+                    [left, right],
                 );
                 let fact = Proposition::condition_is(condition, true);
                 let mut found = false;
@@ -7830,10 +7837,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // costs work in the whole context at each atomic leaf.
             let mut seen = BTreeSet::new();
             for variable in &goal_variables {
-                for (endpoint, other, strict, forward) in search_input
-                    .facts()
-                    .assumptions()
-                    .signed_order_bound_entries(&OldMachineTerm::var(*variable))
+                for (endpoint, other, strict, forward) in
+                    search_input.facts().assumptions().signed_order_bound_views(
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::variable(
+                            crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                            *variable,
+                        )),
+                    )
                 {
                     let (left, right) = if forward {
                         (endpoint, other)
@@ -7847,7 +7857,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         } else {
                             CompareRelation::LessEqual
                         },
-                        [&left, &right].map(MachineOperandView::Old),
+                        [left, right],
                     );
                     let fact = Proposition::condition_is(condition, true);
                     for bound in
@@ -10385,7 +10395,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // source-backed existential requirements without searching ambient
         // facts.
         candidates.push(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(0),
         )));
         for value in candidates {
             check_verification_deadline()?;
@@ -11055,7 +11065,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for (endpoint, other, strict, forward) in search_input
             .facts()
             .assumptions()
-            .signed_order_bound_entries(pivot)
+            .signed_order_bound_views(MachineOperandView::Old(pivot))
         {
             if premises.len() == MAX_INCREMENT_HEADROOM_PREMISES {
                 break;
@@ -11077,7 +11087,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     } else {
                         CompareRelation::LessEqual
                     },
-                    [&endpoint, &other].map(MachineOperandView::Old),
+                    [endpoint, other],
                 ),
                 true,
             );
@@ -11354,7 +11364,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left: source.clone(),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::int32(OldMachineTerm::constant(constant_u32(*value))),
+                    crate::kernel::int32(constant_u32(*value)),
                 )),
             };
             let scope = search_input.driver().open_have(surface.clone()).ok()?;
@@ -11964,7 +11974,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         };
                         let positive = SyntaxProposition::Comparison {
                             left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::uint32(OldMachineTerm::uint32_constant(0)),
+                                crate::kernel::uint32(0),
                             )),
                             operator: ComparisonOperator::LessThan,
                             right: difference.clone(),
@@ -12953,7 +12963,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             crate::kernel::MachineOperandView::from(word).written_word32() =>
                         {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                crate::kernel::int32(OldMachineTerm::constant(bits)),
+                                crate::kernel::int32(bits),
                             )))
                         }
                         word if let Some((MachineIntegerType::UInt64, bits)) =

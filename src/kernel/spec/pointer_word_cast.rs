@@ -180,7 +180,8 @@ mod tests {
                     right,
                 );
                 let cast = Pointer::from_read_at(
-                    Address::from_integer_address(bits).expect("written numeric pointer address"),
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                        .expect("written numeric pointer address"),
                     ProgramType::UInt64Pointer,
                     &point,
                     &cell,
@@ -203,8 +204,10 @@ mod tests {
             }
             let declared =
                 crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, kind, 8);
-            let address = Address::from_integer_address(OldMachineTerm::var(declared))
-                .expect("raw declared address spelling");
+            let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(declared),
+            ))
+            .expect("raw declared address spelling");
             let cast =
                 Pointer::from_read_at(address.clone(), ProgramType::UInt64Pointer, &point, &cell);
             let root = cast
@@ -254,7 +257,8 @@ mod tests {
             let word_kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
             let bits = OldMachineTerm::read_named(point.clone(), selected.clone(), word_kind);
             let cast = Pointer::from_read_at(
-                Address::from_integer_address(bits).expect("written numeric pointer address"),
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                    .expect("written numeric pointer address"),
                 pointee,
                 &point,
                 &selected,

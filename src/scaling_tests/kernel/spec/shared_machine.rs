@@ -107,8 +107,12 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let leaf =
-                || SpecExpression::value(wrap(format, OldMachineTerm::var(Variable(986000))));
+            let leaf = || {
+                SpecExpression::value(wrap(
+                    format,
+                    crate::kernel::test_terms::int32_var(Variable(986000)),
+                ))
+            };
             let mut expression = leaf();
             for _ in 0..size {
                 expression = SpecExpression::Add(Box::new(expression), Box::new(leaf()));

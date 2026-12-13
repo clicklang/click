@@ -1601,7 +1601,11 @@ fn a_case_partition_after_many_sequential_matches_does_not_scan_them() {
             for (binder, _) in earlier.iter().flatten() {
                 facts = facts.with_fact(Proposition::Equal(
                     crate::kernel::Term::ProgramValue(
-                        crate::kernel::int32(OldMachineTerm::var(*binder)).into(),
+                        crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            *binder,
+                        ))
+                        .into(),
                     ),
                     crate::kernel::Term::ProgramValue(int32(0).into()),
                 ));

@@ -558,7 +558,7 @@ pub(super) struct TermClasses {
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.
-    algebraic_constructors: PersistentMap<u64, Arc<crate::kernel::AlgebraicTerm>>,
+    algebraic_constructors: PersistentMap<u64, Arc<crate::kernel::StoredAlgebraicTerm>>,
     // Constructor heads by variant and arity, and one interned constructor
     // application per class. Union compares the two classes' applications:
     // one variant joins their fields (injectivity), two variants make the
@@ -3477,7 +3477,9 @@ mod tests {
                 OldMachineTerm::var(Variable(991_303)),
                 OldMachineTerm::uint64_constant(8),
             );
-            let address = Address::from_integer_address(bits.clone()).unwrap();
+            let address =
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                    .unwrap();
             let AddressBase::PureFunctionApplication(application) = &address.base else {
                 panic!("reconstructed address");
             };

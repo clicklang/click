@@ -235,8 +235,7 @@ impl SpecValue {
             return Ok(if left == right {
                 Some(Self::Native(left))
             } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
-                native_boolean_conditional(proposition, yes.old_form(), no.old_form())
-                    .map(Self::Native)
+                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
             } else {
                 None
             });
@@ -426,7 +425,14 @@ impl SpecValue {
             narrow_read_bound(right, self).map(|(format, read, bound)| (format, bound, read))
         }) {
             return Ok(Some(Proposition::condition_is(
-                StoredConditionTerm::machine_compare(format, relation, left, right),
+                StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                ),
                 op != ComparisonOperator::NotEqual,
             )));
         }
@@ -461,11 +467,12 @@ impl SpecValue {
             if format == MachineIntegerType::Int32
                 && let Some((MachineIntegerType::Int32, bits)) = operand.written_literal_bits()
             {
-                return Some(KernelTerm::retained_machine_operand(
+                let literal = KernelTerm::written_machine_literal(MachineIntegerType::Int32, bits);
+                return Some(KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::UInt64FromInt32,
+                    MachineIntegerType::Int32,
                     MachineIntegerType::UInt64,
-                    MachineOperandView::Old(&OldMachineTerm::uint64_from_int32(
-                        OldMachineTerm::constant(bits as u32),
-                    )),
+                    MachineOperandView::Shared(&literal),
                 ));
             }
             let term = KernelTerm::retained_machine_operand(format, operand);
@@ -649,7 +656,13 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
+                // A raw C word keeps its written byte test.
+                Some(KernelTerm::nonzero_byte(
+                    KernelTerm::written_machine_operand_view(
+                        MachineIntegerType::UInt8,
+                        word.operand_view(),
+                    ),
+                ))
             };
             let truth = KernelTerm::boolean_equal([
                 byte_truth(self).ok_or(ExecutionLimit::Paths)?,
@@ -669,10 +682,9 @@ impl SpecValue {
             {
                 Some(root.clone())
             }
-            Self::Native(ProgramValue::Bool(word)) => word
-                .old_form()
-                .bool_cast_operand()
-                .map(StoredConditionTerm::kernel_operand),
+            Self::Native(ProgramValue::Bool(word)) => {
+                word.cast_operand().map(|(_, condition)| condition.clone())
+            }
             _ => None,
         };
         if matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual)
@@ -1065,7 +1077,7 @@ impl crate::kernel::StoredProgramValue {
         if self.value().written_machine().is_some() {
             return SpecCallArgument::from_value(self.value().clone()).into_payload();
         }
-        PureFunctionArgument::Value(self.old_form().clone())
+        PureFunctionArgument::Value(self.value().clone().into_native())
     }
 }
 
@@ -1129,8 +1141,8 @@ mod pointer_observation_tests {
     fn shared_float_atoms_keep_mixed_call_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for value in [
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7f800123)),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7f800123)),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ] {
             let expected = PureFunctionArgument::Value(value.clone());
             let root = KernelTermImport::default().argument(&expected);
@@ -1591,8 +1603,10 @@ mod condition_output_tests {
                     StoredConditionTerm::machine_compare(
                         *format,
                         relation,
-                        written_left.clone(),
-                        written_right.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&written_left),
+                            crate::kernel::MachineOperandView::Old(&written_right),
+                        ],
                     ),
                     value,
                 );

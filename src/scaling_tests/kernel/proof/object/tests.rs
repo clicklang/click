@@ -869,8 +869,10 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    left,
-                    right,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             )
@@ -926,7 +928,14 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
         let divisor = OldMachineTerm::var(Variable(975_501));
         let relation = |relation, left, right| {
             Proposition::condition_is(
-                StoredConditionTerm::machine_compare(ty, relation, left, right),
+                StoredConditionTerm::machine_compare(
+                    ty,
+                    relation,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                ),
                 true,
             )
         };
@@ -999,7 +1008,14 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
         let zero = OldMachineTerm::constant(0);
         let relation = |relation, left, right, truth| {
             Proposition::condition_is(
-                StoredConditionTerm::machine_compare(ty, relation, left, right),
+                StoredConditionTerm::machine_compare(
+                    ty,
+                    relation,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                ),
                 truth,
             )
         };
@@ -1063,7 +1079,14 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
     let item = Variable(984_004);
     let comparison = |relation, left, right| {
         Proposition::condition_is(
-            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right),
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
+            ),
             true,
         )
     };
@@ -1119,8 +1142,10 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
     let guard = StoredConditionTerm::machine_compare(
         ty,
         CompareRelation::LessThan,
-        input.clone(),
-        word(10),
+        [
+            crate::kernel::MachineOperandView::Old(&input),
+            crate::kernel::MachineOperandView::Old(&word(10)),
+        ],
     );
     let decimal_length = OldMachineTerm::logical_machine_binary(
         ty,
@@ -1140,8 +1165,10 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
                         StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
-                            input.clone(),
-                            word(100 + i),
+                            [
+                                crate::kernel::MachineOperandView::Old(&input),
+                                crate::kernel::MachineOperandView::Old(&word(100 + i)),
+                            ],
                         ),
                         true,
                     ),
@@ -1158,8 +1185,10 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    decimal_length.clone(),
-                    word(bound),
+                    [
+                        crate::kernel::MachineOperandView::Old(&decimal_length),
+                        crate::kernel::MachineOperandView::Old(&word(bound)),
+                    ],
                 ),
                 true,
             );
@@ -1594,7 +1623,14 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
     let payload = OldMachineTerm::var(Variable(986_000));
     let expected = OldMachineTerm::var(Variable(986_001));
     let compare = |relation, left, right| {
-        StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::Int32,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
+        )
     };
     let conditional = |left, right, then_term| OldMachineTerm::If {
         condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -1770,11 +1806,17 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
             context
                 .clone()
                 .assume_proposition(written)
-                .indexed_constant_interval(&payload)
+                .indexed_constant_interval_view(
+                    crate::kernel::MachineOperandView::Old(&payload),
+                    false,
+                )
         });
         assert_eq!(interval, Some((i64::from(i32::MIN), 8)));
         assert_eq!(
-            context.indexed_constant_interval(&payload),
+            context.indexed_constant_interval_view(
+                crate::kernel::MachineOperandView::Old(&payload),
+                false
+            ),
             Some((i64::from(i32::MIN), 99))
         );
         let facts = PureFactStore::from_ordered(&premises);

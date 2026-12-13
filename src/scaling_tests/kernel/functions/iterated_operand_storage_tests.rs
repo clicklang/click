@@ -87,7 +87,7 @@ fn owned_resource_quantity_handoffs_share_growing_machine_dags() {
                 quantity: quantity.clone(),
                 exclusive: false,
             };
-            let fact = ResourceFact::own_quantity_stored(Resource::Emp, quantity);
+            let fact = ResourceFact::own_quantity(Resource::Emp, quantity);
             for _ in 0..32 {
                 let copy = deferred.clone();
                 assert_eq!(copy.quantity.root(), Some(&root));

@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, scaled_int32_root, stored};
 
 #[test]
 fn aliased_read_validity_lookup_ignores_unrelated_facts() {
@@ -113,7 +114,7 @@ fn read_validity_lookup_ignores_unrelated_cells() {
 fn unknown_read_validity_does_not_resolve_unrelated_cells() {
     let target = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(770)), 4),
+        scaled_int32_root(int32_var(Variable(770)), 4),
     );
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
@@ -694,7 +695,7 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
             point: Default::default(),
             memory: memory.clone(),
             base: query.clone(),
-            bytes: crate::kernel::StoredMachineTerm::from(8),
+            bytes: stored(int32_literal(8)),
             wide: false,
         });
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {

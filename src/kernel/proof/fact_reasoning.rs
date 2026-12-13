@@ -28,17 +28,12 @@ pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
         return true;
     }
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal {
-        // TODO(M5-delete): TermRewrite::normalize_algebraic still takes the written algebraic form.
-        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left.old_form());
-        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right.old_form());
+        let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left);
+        let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right);
         if reduced_left.is_some() || reduced_right.is_some() {
             return normalizes_context_free_reduced(&Proposition::Equal(
-                Term::Algebraic(reduced_left.map(Into::into).unwrap_or_else(|| left.clone())),
-                Term::Algebraic(
-                    reduced_right
-                        .map(Into::into)
-                        .unwrap_or_else(|| right.clone()),
-                ),
+                Term::Algebraic(reduced_left.unwrap_or_else(|| left.clone())),
+                Term::Algebraic(reduced_right.unwrap_or_else(|| right.clone())),
             ));
         }
     }
@@ -2678,8 +2673,14 @@ mod tests {
                 };
                 assert_eq!(mirrored.root(), expected.root());
                 let unused = OldMachineTerm::var(Variable(895014));
-                let rewritten = super::super::term_rewrite::TermRewrite::for_bits(&unused, &unused)
-                    .proposition(&claim);
+                let unused_root = crate::kernel::proof::term_rewrite::written_source_root(&unused);
+                let unused_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&unused);
+                let rewritten = super::super::term_rewrite::TermRewrite::for_bits(
+                    &unused_root,
+                    &unused_replacement,
+                )
+                .proposition(&claim);
                 let (result, false) = condition_claim(&rewritten).unwrap() else {
                     panic!("expected original claim")
                 };
@@ -2959,8 +2960,10 @@ mod tests {
                     StoredConditionTerm::machine_compare(
                         format,
                         relation,
-                        native.clone(),
-                        bound.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&native),
+                            crate::kernel::MachineOperandView::Old(&bound),
+                        ],
                     ),
                     true,
                 );
@@ -4138,7 +4141,12 @@ mod integer_reflexivity_tests {
             let accumulator = Variable(seed);
             let item = Variable(seed + 1);
             let pointer = Address::new("listed-fold".into(), AddressOffset::constant(0))
-                .offset_by_typed_elements(OldMachineTerm::var(item), 4, false, false);
+                .offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(item)),
+                    4,
+                    false,
+                    false,
+                );
             integer_fold(
                 int32_index(),
                 accumulator,

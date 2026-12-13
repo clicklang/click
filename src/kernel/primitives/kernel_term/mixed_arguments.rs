@@ -46,10 +46,11 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
                 .unwrap(),
             ),
         )),
-        PureFunctionArgument::Value(crate::kernel::float64(
+        PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float64.value(
             OldMachineTerm::ClickFunctionApplication {
                 name: "mixed_float".into(),
-                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
+                arguments:
+                    vec![PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float32.value(
                     OldMachineTerm::uint32_constant(0x7fc00123),
                 ))],
                 declared: crate::kernel::DeclaredResultType::int32(),
@@ -123,11 +124,13 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         format!("{:?}", KernelTermExport::float(&float).unwrap()),
         format!(
             "{:?}",
-            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
-                name: "mixed_result".into(),
-                arguments,
-                declared: crate::kernel::DeclaredResultType::int32(),
-            })
+            crate::kernel::KernelFloatType::Float64.value(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "mixed_result".into(),
+                    arguments,
+                    declared: crate::kernel::DeclaredResultType::int32(),
+                }
+            )
         )
     );
 }
@@ -546,7 +549,7 @@ fn exact_call_float_slots_use_their_selected_producers() {
         KernelType::Program(ProgramType::Float64),
         variable,
     ));
-    let integer = crate::kernel::int16(OldMachineTerm::literal_word(MachineIntegerType::Int16, 7));
+    let integer = crate::kernel::int16(7);
     let arguments = [concrete, symbolic, integer].map(PureFunctionArgument::Value);
     let application =
         SharedPureApplication::intern_fixture("selected_scalar".into(), arguments.to_vec());

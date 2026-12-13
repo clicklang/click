@@ -112,9 +112,12 @@ fn scalar_array_copy_after_call_captures_unknown_initialized_values_compactly() 
             ));
             assert_ne!(
                 held,
-                ExpressionOutcome::Value(crate::kernel::uint32(OldMachineTerm::var(Variable(
-                    912_345
-                )),))
+                ExpressionOutcome::Value(crate::kernel::uint32(
+                    crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::UInt32,
+                        Variable(912_345)
+                    )
+                ))
             );
             let changed = copied.clone().store(
                 pointer("local:array-source", i64::from(index) * 4),

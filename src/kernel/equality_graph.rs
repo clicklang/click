@@ -496,6 +496,50 @@ pub(in crate::kernel) enum IntegerOperand<'a> {
     Root(&'a crate::kernel::KernelTerm),
 }
 
+/// An algebraic operand of an equality-graph query or assertion: a written
+/// term, or the root it was lowered to, read from that root.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum AlgebraicOperand<'a> {
+    Written(&'a AlgebraicTerm),
+    Root(&'a crate::kernel::KernelTerm),
+}
+
+impl<'a> From<&'a AlgebraicTerm> for AlgebraicOperand<'a> {
+    fn from(term: &'a AlgebraicTerm) -> Self {
+        Self::Written(term)
+    }
+}
+
+impl<'a> AlgebraicOperand<'a> {
+    /// The operand's root when it has one, else its written term.
+    pub(in crate::kernel) fn stored(term: &'a crate::kernel::StoredAlgebraicTerm) -> Self {
+        match term.root() {
+            Some(root) => Self::Root(root),
+            // TODO(M5-delete): a rootless algebraic term has only its written form.
+            None => Self::Written(term.old_form()),
+        }
+    }
+
+    pub(in crate::kernel) fn algebraic_type(self) -> &'a crate::kernel::AlgebraicType {
+        match self {
+            Self::Written(term) => &term.algebraic_type,
+            Self::Root(root) => match root.ty() {
+                crate::kernel::KernelType::Algebraic(ty) => ty,
+                _ => unreachable!("algebraic root"),
+            },
+        }
+    }
+}
+
+/// Whether an asserted algebraic operand is well formed. A lowered root is
+/// formed by construction, so only a written term is checked.
+pub(in crate::kernel) fn algebraic_operand_well_formed(operand: AlgebraicOperand<'_>) -> bool {
+    match operand {
+        AlgebraicOperand::Written(term) => term.is_well_formed(),
+        AlgebraicOperand::Root(_) => true,
+    }
+}
+
 impl<'a> From<&'a crate::kernel::IntegerTerm> for IntegerOperand<'a> {
     fn from(term: &'a crate::kernel::IntegerTerm) -> Self {
         Self::Native(term)
@@ -1208,7 +1252,9 @@ impl EqualityGraph {
             } else {
                 index.clone()
             };
-            return self.address_class(&base.offset_by_elements(index, width));
+            return self.address_class(
+                &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), width),
+            );
         }
         let V::Shared(index) = index else {
             unreachable!()
@@ -1462,18 +1508,23 @@ impl EqualityGraph {
                 )));
             }
         }
-        if let Some(spelling) = self.wide_additive_address(pointer)
-            && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
+        let pointer_spelling = self.wide_additive_address(pointer);
+        if let Some(spelling) = pointer_spelling
+            .as_ref()
+            .filter(|spelling| spelling.base == base.base)
+            && let Some(aligned) = self.pointer_at_base_with_spelling(spelling, base, false)
         {
             return Some(aligned);
         }
-        // A byte lane of a symbolic cursor has a constant offset but no
-        // additive producer of its own. Align the cursor's retained producer,
-        // then restore the exact byte displacement. Containment still checks
-        // the resulting native index and its non-wrapping addition.
+        // A byte lane of a symbolic cursor has a constant offset. Prefer the
+        // cursor's retained producer at the supplier base over an incidental
+        // intermediate-base alias of the lane itself, then restore the exact
+        // byte displacement. Containment still checks the resulting native
+        // index and its non-wrapping addition.
         if let Some(bytes) = pointer.offset.as_const().filter(|bytes| *bytes != 0) {
             let cursor = pointer.with_offset(AddressOffset::constant(0));
             if let Some(spelling) = self.wide_additive_address(&cursor)
+                && (pointer_spelling.is_none() || spelling.base == base.base)
                 && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
             {
                 return Some(aligned.with_offset(AddressOffset::add(
@@ -1481,6 +1532,11 @@ impl EqualityGraph {
                     AddressOffset::constant(bytes),
                 )));
             }
+        }
+        if let Some(spelling) = pointer_spelling
+            && let Some(aligned) = self.pointer_at_base_with_spelling(&spelling, base, false)
+        {
+            return Some(aligned);
         }
         self.pointer_at_base(pointer, base)
     }
@@ -1715,11 +1771,12 @@ impl EqualityGraph {
         state.terms.are_equal(left, right)
     }
 
-    pub(in crate::kernel) fn are_algebraic_equal(
+    pub(in crate::kernel) fn are_algebraic_equal<'a>(
         &self,
-        left: &AlgebraicTerm,
-        right: &AlgebraicTerm,
+        left: impl Into<AlgebraicOperand<'a>>,
+        right: impl Into<AlgebraicOperand<'a>>,
     ) -> bool {
+        let (left, right) = (left.into(), right.into());
         let mut state = self.state.lock().expect("equality graph");
         self.register_expression_operands(&mut state, [], [left, right], []);
         let equal = state.terms.are_algebraic_equal(left, right);
@@ -1768,18 +1825,19 @@ impl EqualityGraph {
         model: &AlgebraicTerm,
     ) -> Option<AlgebraicTerm> {
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [model], []);
+        self.register_expression_operands(&mut state, [], [model.into()], []);
         let constructor = state.terms.known_algebraic_constructor(model);
         state.close(Vec::new());
         constructor
     }
 
-    pub(in crate::kernel) fn add_algebraic_equality(
+    pub(in crate::kernel) fn add_algebraic_equality<'a>(
         &mut self,
-        left: &AlgebraicTerm,
-        right: &AlgebraicTerm,
+        left: impl Into<AlgebraicOperand<'a>>,
+        right: impl Into<AlgebraicOperand<'a>>,
     ) -> bool {
-        if !left.is_well_formed() || !right.is_well_formed() {
+        let (left, right) = (left.into(), right.into());
+        if !algebraic_operand_well_formed(left) || !algebraic_operand_well_formed(right) {
             return false;
         }
         let mut state = self.state.lock().expect("equality graph");
@@ -1788,7 +1846,10 @@ impl EqualityGraph {
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
         if changed {
-            state.remember_input(inputs::Input::Algebraic(left.clone(), right.clone()));
+            state.remember_input(inputs::Input::Algebraic(
+                inputs::AlgebraicSide::new(left),
+                inputs::AlgebraicSide::new(right),
+            ));
         }
         changed
     }
@@ -1848,7 +1909,7 @@ impl EqualityGraph {
 
     fn expression_pointer_operands<'a>(
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
-        algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
+        algebraic: impl IntoIterator<Item = AlgebraicOperand<'a>>,
         integer: impl IntoIterator<Item = IntegerOperand<'a>>,
         pointer_calls: impl IntoIterator<Item = &'a SharedPureApplication>,
         shared_seen: &mut crate::persistent::PersistentSet<u64>,
@@ -1864,7 +1925,7 @@ impl EqualityGraph {
         }
         // Arithmetic literals and ordinary binders cannot name a read or an
         // address. Only enqueue children that the pointer walk can register.
-        let machine_child = |operand: MachineOperandView<'a>| {
+        fn machine_child(operand: MachineOperandView<'_>) -> Option<Work<'_>> {
             if let MachineOperandView::Shared(root) = operand
                 && root.plain_word_depth().is_some()
             {
@@ -1880,9 +1941,38 @@ impl EqualityGraph {
                 MachineOperandView::Old(term) => Work::Machine(term),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),
             })
-        };
-        let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
-        pending.extend(algebraic.into_iter().map(Work::Algebraic));
+        }
+        // An algebraic root is walked at its root; one with no root reading
+        // here walks its export instead.
+        let (mut root_work, mut pointers, mut unread) = (Vec::new(), Vec::new(), Vec::new());
+        let mut written = Vec::new();
+        for operand in algebraic {
+            match operand {
+                AlgebraicOperand::Written(term) => written.push(term),
+                AlgebraicOperand::Root(root) => {
+                    let (start, registered) = (root_work.len(), pointers.len());
+                    if algebraic_root_work(root, &mut root_work, &mut pointers).is_none() {
+                        root_work.truncate(start);
+                        pointers.truncate(registered);
+                        unread.push(root);
+                    }
+                }
+            }
+        }
+        // TODO(M5-delete): read match, conditional and call subroots at their roots.
+        let exported: Vec<AlgebraicTerm> = unread
+            .into_iter()
+            .map(|root| {
+                crate::kernel::KernelTermExport::default()
+                    .algebraic(root)
+                    .expect("algebraic root")
+            })
+            .collect();
+        let pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
+        let mut pending: Vec<Work<'_>> = pending;
+        pending.extend(written.into_iter().map(Work::Algebraic));
+        pending.extend(root_work);
+        pending.extend(exported.iter().map(Work::Algebraic));
         // Every Integer root is walked from its root, one item per node as
         // the native walk does, never through a native reading.
         fn integer_child(root: &crate::kernel::KernelTerm) -> Work<'_> {
@@ -1959,7 +2049,6 @@ impl EqualityGraph {
             Some(())
         }
         let mut integer_seen = std::collections::BTreeSet::new();
-        let mut pointers = Vec::new();
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
@@ -2173,6 +2262,13 @@ impl EqualityGraph {
                                 pending.push(integer_child(integer));
                             }
                         }
+                        // A call carrying its application walks the application's
+                        // arguments, as its written form's are walked.
+                        N::Call { .. } if let Some(call) = term.captured_machine_application() => {
+                            pending.extend(call.arguments().iter().map(Work::Argument))
+                        }
+                        // TODO(M5-delete): X. Written wrappers and calls without an
+                        // application still walk their conversion leaf.
                         N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
                         | N::Call { .. }
@@ -2215,7 +2311,7 @@ impl EqualityGraph {
         &self,
         state: &mut EqualityGraphState,
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
-        algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
+        algebraic: impl IntoIterator<Item = AlgebraicOperand<'a>>,
         integer: impl IntoIterator<Item = IntegerOperand<'a>>,
     ) {
         let pointers = Self::expression_pointer_operands(
@@ -2622,12 +2718,11 @@ impl EqualityGraph {
         if view.float_predicate().is_some() {
             return false;
         }
-        // TODO(M5) consumer still written: e-graph algebraic interning reads
-        // the written sides until congruence interns an algebraic root.
-        if let Some(operands) = view.written_algebraic_equality() {
+        if let Some(operands) = view.algebraic_equality_operands() {
             if value {
                 return false;
             }
+            let operands = operands.map(AlgebraicOperand::Root);
             let mut state = self.state.lock().expect("equality graph");
             self.register_expression_operands(&mut state, [], operands, []);
             let supported = state.terms.admit_algebraic_disequality(operands);
@@ -2872,6 +2967,7 @@ impl EqualityGraph {
         if !state.terms.may_know_algebraic_disequality() {
             return false;
         }
+        let (a, b) = (a.into(), b.into());
         self.register_expression_operands(&mut state, [], [a, b], []);
         let known = state.terms.knows_algebraic_disequality([a, b]);
         state.close(Vec::new());
@@ -4164,7 +4260,7 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             if format == T::Int32 {
                 crate::kernel::test_terms::int32_literal_value(n)
             } else {
-                crate::kernel::uint64(OldMachineTerm::uint64_constant(n.into())).unwrap()
+                ProgramValue::uint64_literal(n.into())
             }
         };
         let store = |state: &ExecutionState, n| {
@@ -4312,7 +4408,7 @@ mod tests {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_101));
         let index = OldMachineTerm::var(Variable(999_102));
-        let address = base.offset_by_elements(index, 4);
+        let address = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));
         assert!(graph.pointer_at_base(&base, &unrelated).is_none());
@@ -4326,9 +4422,19 @@ mod tests {
             AddressOffset::scale_int32(index(999_400), 1),
         );
         let mixed = bytes
-            .offset_by_typed_elements(index(999_401), 1, true, true)
-            .offset_by_elements(index(999_402), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_403), 1, true, true);
+            .offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index(999_401)),
+                1,
+                true,
+                true,
+            )
+            .offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_402)), 1);
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_403)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&mixed.offset, &wide.offset));
         assert_eq!(
             graph.pointer_at_base_with_wide_index(&mixed, &bytes),
@@ -4337,12 +4443,59 @@ mod tests {
     }
 
     #[test]
+    fn wide_byte_lane_prefers_cursor_producer_at_supplier_base_over_intermediate_alias() {
+        let mut graph = EqualityGraph::default();
+        let bytes = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(index(999_410), 1),
+        );
+        let entry = Address::symbolic(Variable(999_411));
+        let cursor = Address::symbolic(Variable(999_412));
+        let entry_from_bytes = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_413)),
+            1,
+            true,
+            true,
+        );
+        let cursor_from_bytes = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_414)),
+            1,
+            true,
+            true,
+        );
+        let cursor_from_entry = entry.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_415)),
+            1,
+            true,
+            true,
+        );
+        assert!(graph.add_equality(&entry, &entry_from_bytes));
+        assert!(graph.add_equality(&cursor, &cursor_from_bytes));
+        assert!(graph.add_equality(&cursor, &cursor_from_entry));
+        // An incidental read on the byte lane through the intermediate symbolic
+        // base must not shadow the cursor's direct supplier-base coordinate.
+        let lane = cursor.offset_by_bytes(1);
+        let intermediate_lane = cursor_from_entry.offset_by_bytes(1);
+        assert!(graph.add_equality(&lane, &intermediate_lane));
+        assert_eq!(
+            graph.pointer_at_base_with_wide_index(&lane, &bytes),
+            Some(cursor_from_bytes.offset_by_bytes(1))
+        );
+    }
+
+    #[test]
     fn retained_offset_spelling_does_not_identify_unrelated_address_bases() {
         let mut graph = EqualityGraph::default();
         let base = Address::symbolic(Variable(999_300));
         let bytes = Address::symbolic(Variable(999_301));
-        let computed = base.offset_by_elements(index(999_302), 1);
-        let wide = bytes.offset_by_typed_elements(index(999_303), 1, true, true);
+        let computed =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index(999_302)), 1);
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index(999_303)),
+            1,
+            true,
+            true,
+        );
         assert!(graph.add_offset_equality(&computed.offset, &wide.offset));
         assert!(!graph.are_equal(&computed, &wide));
         assert!(
@@ -4822,7 +4975,8 @@ mod tests {
         let read = named_read.as_loaded_value().expect("a typed pointer read");
         assert_eq!(read.defining_address, p);
         assert_eq!(read.displacement, AddressOffset::constant(0));
-        let scalar_indexed_address = p.offset_by_elements(cell_bits, 8);
+        let scalar_indexed_address =
+            p.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(scalar_indexed_address.as_loaded_value().is_none());
         assert_ne!(scalar_indexed_address, named_read);
         assert_ne!(scalar_indexed_address, from_p);
@@ -5041,8 +5195,8 @@ mod tests {
                 crate::kernel::LoadKind::Int32,
             )
         };
-        assert!(!crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
-            &load(&left), &load(&right), &separated,
+        assert!(!crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
+            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &separated,
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
@@ -5050,8 +5204,8 @@ mod tests {
             StoredConditionTerm::int32_equal(load(&left), load(&right)),
             true,
         );
-        assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
-            &load(&left), &load(&right), &supplied,
+        assert!(crate::kernel::reasoning::memory_resolution::bitvector_operands_proven_equal_for_memory_resolution(
+            MachineOperandView::Old(&load(&left)), MachineOperandView::Old(&load(&right)), &supplied,
         ));
         assert!(!classes.are_equal(&left, &right));
         // A checked caller can contribute that conclusion explicitly.
@@ -5246,7 +5400,8 @@ mod tests {
         ));
         // Arithmetic resemblance supplies no read identity: an address
         // indexed by the cell's scalar is not the read.
-        let scalar_indexed = base.offset_by_elements(cell_bits, 8);
+        let scalar_indexed =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(!graph.are_equal(
             &scalar_indexed.offset_by_bytes(24),
             &model.offset_by_bytes(24)

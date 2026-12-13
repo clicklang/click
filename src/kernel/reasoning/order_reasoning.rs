@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::{IntegerFoldNode, IntegerNode};
 
 #[cfg(test)]
@@ -42,19 +41,6 @@ pub(in crate::kernel) fn condition_as_order_fact<'a>(
         upper.written_predicate_operand().into_owned(),
         strict,
     ))
-}
-
-/// The signed condition `lower < upper` (strict) or `lower <= upper`.
-pub(in crate::kernel) fn order_condition(
-    lower: OldMachineTerm,
-    upper: OldMachineTerm,
-    strict: bool,
-) -> crate::kernel::StoredConditionTerm {
-    if strict {
-        StoredConditionTerm::signed_less_than(lower, upper)
-    } else {
-        StoredConditionTerm::signed_less_equal(lower, upper)
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,9 +86,12 @@ impl FiniteForAllRange {
     }
 
     /// One value of the range as the constant its variable takes.
-    pub(crate) fn constant(&self, value: i64) -> OldMachineTerm {
+    pub(crate) fn constant(&self, value: i64) -> crate::kernel::KernelTerm {
         if self.unsigned64 {
-            OldMachineTerm::uint64_constant(value as u64)
+            crate::kernel::KernelTerm::written_machine_literal(
+                crate::kernel::MachineIntegerType::UInt64,
+                u128::from(value as u64),
+            )
         } else {
             signed_i64_bitvector_constant(value)
         }
@@ -617,92 +606,16 @@ pub(in crate::kernel) fn propagate_variable_order_bounds(
     Some(())
 }
 
-pub(crate) fn signed_i64_bitvector_constant(value: i64) -> OldMachineTerm {
+/// The `int32` literal root of a value in the signed 32-bit range.
+pub(crate) fn signed_i64_bitvector_constant(value: i64) -> crate::kernel::KernelTerm {
     debug_assert!((i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&value));
-    OldMachineTerm::constant(value as i32 as u32)
+    crate::kernel::KernelTerm::int32_literal(value as i32 as u32)
 }
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct IntegerRangeFacts {
     pub(in crate::kernel) lower: Option<i64>,
     pub(in crate::kernel) upper: Option<i64>,
-    #[cfg(test)]
-    pub(in crate::kernel) excluded: BTreeSet<i64>,
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn finite_integer_range_exhausted(
-    order_facts: &[(OldMachineTerm, OldMachineTerm, bool)],
-    equal_facts: &[(OldMachineTerm, OldMachineTerm)],
-    disequal_facts: &[(OldMachineTerm, OldMachineTerm)],
-) -> bool {
-    integer_range_facts(order_facts, equal_facts, disequal_facts)
-        .values()
-        .any(integer_range_exhausted)
-}
-
-#[cfg(test)]
-/// Each variable's constant bounds and excluded values, as the order,
-/// equality and disequality facts state them.
-pub(in crate::kernel) fn integer_range_facts(
-    order_facts: &[(OldMachineTerm, OldMachineTerm, bool)],
-    equal_facts: &[(OldMachineTerm, OldMachineTerm)],
-    disequal_facts: &[(OldMachineTerm, OldMachineTerm)],
-) -> BTreeMap<Variable, IntegerRangeFacts> {
-    let mut ranges: BTreeMap<Variable, IntegerRangeFacts> = BTreeMap::new();
-
-    for (left, right, strict) in order_facts {
-        if let (Some(variable), Some(bound)) =
-            (bitvector_variable(left), signed_bitvector_constant(right))
-        {
-            let upper = if *strict { bound - 1 } else { bound };
-            let range = ranges.entry(variable).or_default();
-            range.upper = Some(range.upper.map_or(upper, |current| current.min(upper)));
-        }
-        if let (Some(bound), Some(variable)) =
-            (signed_bitvector_constant(left), bitvector_variable(right))
-        {
-            let lower = if *strict { bound + 1 } else { bound };
-            let range = ranges.entry(variable).or_default();
-            range.lower = Some(range.lower.map_or(lower, |current| current.max(lower)));
-        }
-    }
-
-    for (left, right) in equal_facts {
-        if let Some((variable, value)) = bitvector_variable_and_constant(left, right) {
-            let range = ranges.entry(variable).or_default();
-            range.lower = Some(range.lower.map_or(value, |current| current.max(value)));
-            range.upper = Some(range.upper.map_or(value, |current| current.min(value)));
-        }
-    }
-
-    for (left, right) in disequal_facts {
-        if let Some((variable, value)) = bitvector_variable_and_constant(left, right) {
-            ranges.entry(variable).or_default().excluded.insert(value);
-        }
-    }
-    ranges
-}
-
-#[cfg(test)]
-/// Whether one variable's bounds admit no value: they cross, or a short
-/// interval has every value excluded.
-pub(in crate::kernel) fn integer_range_exhausted(range: &IntegerRangeFacts) -> bool {
-    let (Some(lower), Some(upper)) = (range.lower, range.upper) else {
-        return false;
-    };
-    if lower > upper {
-        return true;
-    }
-    upper - lower <= 256 && (lower..=upper).all(|value| range.excluded.contains(&value))
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn bitvector_variable(term: &OldMachineTerm) -> Option<Variable> {
-    match term {
-        OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-        _ => None,
-    }
 }
 
 /// **The** reader for the signed value of a constant `int32` term.
@@ -734,18 +647,11 @@ pub(in crate::kernel) fn nonnegative_int32_value(word: u32) -> Option<i64> {
     i32::try_from(word).ok().map(i64::from)
 }
 
-#[cfg(test)]
-pub(in crate::kernel) fn bitvector_variable_and_constant(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> Option<(Variable, i64)> {
-    bitvector_variable(left)
-        .zip(signed_bitvector_constant(right))
-        .or_else(|| bitvector_variable(right).zip(signed_bitvector_constant(left)))
-}
-
 /// The existing cancellation rule with retained endpoints.
+/// `format` is the 32-bit carrier the equality compares at; each retained
+/// side is observed at it.
 pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
+    format: crate::kernel::MachineIntegerType,
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
 ) -> Option<(
@@ -756,7 +662,7 @@ pub(in crate::kernel) fn shared_bitvector_equality_cancellation(
         Relation,
         comparison::{ComparisonOperand, NativeComparisonView},
     };
-    let ty = crate::kernel::MachineIntegerType::Int32;
+    let ty = format;
     let view = NativeComparisonView {
         format: ty,
         relation: Relation::Equal,
@@ -830,26 +736,6 @@ pub(in crate::kernel) fn bitvector_equality_after_additive_cancellation(
         }
     }
     None
-}
-
-/// The addends of a sum of the 32-bit `format`, and the sum of its
-/// constants; a sum of the other format is an addend of its own.
-pub(in crate::kernel) fn collect_bitvector_add_terms(
-    format: crate::kernel::MachineIntegerType,
-    term: &OldMachineTerm,
-    terms: &mut Vec<OldMachineTerm>,
-    constant: &mut u32,
-) {
-    match term {
-        binary_term!(Bits32 @ found, Add, left, right) if *found == format => {
-            collect_bitvector_add_terms(format, left, terms, constant);
-            collect_bitvector_add_terms(format, right, terms, constant);
-        }
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            *constant = constant.wrapping_add(constant_u32(*value));
-        }
-        term => terms.push(term.clone()),
-    }
 }
 
 struct CountFoldParts<'a> {
@@ -987,19 +873,13 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
 /// one alpha key per fold, linear in the fold term under that key builder's
 /// own work budget. Nothing scans the ambient facts.
 pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::MachineOperandView as V;
-    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(
-        V::Old(left),
-        V::Old(right),
-        |left, right| match (left, right) {
-            (V::Old(left), V::Old(right)) => assumptions.bitvector_terms_proven_equal(left, right),
-            _ => false,
-        },
-    ) == Some(true)
+    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(left, right, |left, right| {
+        assumptions.bitvector_terms_proven_equal(left, right)
+    }) == Some(true)
 }
 
 /// Endpoint congruence for an `Integer`-carrier range fold.
@@ -1410,52 +1290,7 @@ fn integer_fold_endpoint_terms_proven_equal(
         || integer_affine_forms_equal(left.as_ref(), right.as_ref())
 }
 
-/// Flatten `term` into signed atoms and a wrapping 32-bit constant.
-///
-/// Only `Add`, `Subtract`, and `Constant` are interpreted; every other node,
-/// including the 64-bit constants and arithmetic that share this arena, is an
-/// opaque atom. The walk visits each node of `term` once.
-#[cfg(test)]
-fn collect_bitvector_affine_atoms(
-    term: &OldMachineTerm,
-    positive: bool,
-    atoms: &mut Vec<(bool, OldMachineTerm)>,
-    constant: &mut u32,
-) {
-    match term {
-        binary_term!(Int32, Add, left, right) => {
-            collect_bitvector_affine_atoms(left, positive, atoms, constant);
-            collect_bitvector_affine_atoms(right, positive, atoms, constant);
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            collect_bitvector_affine_atoms(left, positive, atoms, constant);
-            collect_bitvector_affine_atoms(right, !positive, atoms, constant);
-        }
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            *constant = if positive {
-                constant.wrapping_add(constant_u32(*value))
-            } else {
-                constant.wrapping_sub(constant_u32(*value))
-            };
-        }
-        term => atoms.push((positive, term.clone())),
-    }
-}
-
-#[cfg(test)]
-fn bitvector_affine_forms_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let mut left_atoms = Vec::new();
-    let mut left_constant = 0u32;
-    collect_bitvector_affine_atoms(left, true, &mut left_atoms, &mut left_constant);
-
-    let mut right_atoms = Vec::new();
-    let mut right_constant = 0u32;
-    collect_bitvector_affine_atoms(right, true, &mut right_atoms, &mut right_constant);
-
-    left_constant == right_constant && affine_atom_multisets_equal(left_atoms, right_atoms)
-}
-
-/// The Integer counterpart of [`collect_bitvector_affine_atoms`]; `Negate`
+/// Signed atoms of an Integer term with an exact constant; `Negate`
 /// flips the sign of its whole operand and the constant is exact.
 fn collect_integer_affine_atoms(
     term: &IntegerTerm,
@@ -1690,14 +1525,11 @@ mod retained_fold_endpoint_tests {
         VerificationSession,
     };
 
-    fn raw(op: Op, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::written_binary(MachineIntegerType::Int32, op, left, right)
+    fn raw(op: Op, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        crate::kernel::test_terms::binary(MachineIntegerType::Int32, op, left, right)
     }
-    fn retained(format: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, term)
-            .unwrap();
-        let result = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+    fn retained(format: MachineIntegerType, root: &KernelTerm) -> SharedMachineIntegerTerm {
+        let result = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         assert!(!result.has_boxed_operand());
         result
     }
@@ -1705,10 +1537,12 @@ mod retained_fold_endpoint_tests {
     #[test]
     fn shared_fold_affine_matching_preserves_the_native_multiset_rule() {
         let _session = VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(999001));
-        let y = OldMachineTerm::var(Variable(999002));
-        let one = OldMachineTerm::constant(1);
+        let x = crate::kernel::test_terms::int32_var(Variable(999001));
+        let y = crate::kernel::test_terms::int32_var(Variable(999002));
+        let one = crate::kernel::test_terms::int32_literal(1);
         let sum = raw(Op::Add, x.clone(), y.clone());
+        // Signed atoms compare as multisets, with the wrapping constant;
+        // only constants fold.
         let cases = [
             (
                 raw(
@@ -1717,22 +1551,25 @@ mod retained_fold_endpoint_tests {
                     one.clone(),
                 ),
                 x.clone(),
+                true,
             ),
-            (sum.clone(), raw(Op::Add, y.clone(), x.clone())),
-            (raw(Op::Subtract, sum.clone(), y.clone()), x.clone()),
-            (raw(Op::Add, sum.clone(), one.clone()), sum.clone()),
+            (sum.clone(), raw(Op::Add, y.clone(), x.clone()), true),
+            // Opposite atoms are not cancelled: `(x + y) - y` keeps `+y` and `-y`.
+            (raw(Op::Subtract, sum.clone(), y.clone()), x.clone(), false),
+            (raw(Op::Add, sum.clone(), one.clone()), sum.clone(), false),
             (
                 raw(Op::Add, sum.clone(), sum.clone()),
                 raw(Op::Add, sum.clone(), x.clone()),
+                false,
             ),
         ];
-        for (left, right) in cases {
+        for (left, right, expected) in cases {
             let a = retained(MachineIntegerType::Int32, &left);
             let b = retained(MachineIntegerType::Int32, &right);
             let exports = KernelTermExport::machine_export_count();
             let actual = retained_fold_affine_form(a.operand_view())
                 == retained_fold_affine_form(b.operand_view());
-            assert_eq!(actual, bitvector_affine_forms_equal(&left, &right));
+            assert_eq!(actual, expected, "{left:?} = {right:?}");
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
@@ -1756,19 +1593,11 @@ mod retained_fold_endpoint_tests {
             )
             .unwrap();
             assert!(!left.has_boxed_operand() && !right.has_boxed_operand());
-            let native = |variable| {
-                OldMachineTerm::written_binary(
-                    format,
-                    Op::Add,
-                    OldMachineTerm::var(variable),
-                    OldMachineTerm::var(variable),
-                )
-            };
-            let source = StoredConditionTerm::machine_compare(
+            let source = crate::kernel::test_terms::conditions::compare(
                 format,
                 CompareRelation::Equal,
-                native(Variable(999102)),
-                native(Variable(999101)),
+                right.shared_operand().expect("shared sum"),
+                left.shared_operand().expect("shared sum"),
             );
             let empty = PureFactContext::new();
             let cold_exports = KernelTermExport::machine_export_count();

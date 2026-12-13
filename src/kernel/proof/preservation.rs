@@ -1515,8 +1515,10 @@ mod tests {
             _ => StoredConditionTerm::machine_compare(
                 comparison,
                 CompareRelation::Equal,
-                operand(after_read.clone()),
-                operand(before_read.clone()),
+                [
+                    crate::kernel::MachineOperandView::Old(&operand(after_read.clone())),
+                    crate::kernel::MachineOperandView::Old(&operand(before_read.clone())),
+                ],
             ),
         };
         let expected = Proposition::condition_is(condition, true);

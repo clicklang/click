@@ -9,9 +9,10 @@
 //! that learned the constructor are revisited, and each match fires once.
 //! Nothing is scanned: a union folds the smaller waiting set into the larger.
 use super::TermClasses;
+use crate::kernel::equality_graph::AlgebraicOperand;
 use crate::kernel::{
-    AlgebraicTerm, AlgebraicTermNode, CarrierWidth as W, KernelTerm, KernelTermExport,
-    KernelTermImport, KernelTermNode,
+    AlgebraicTermNode, CarrierWidth as W, KernelTerm, KernelTermExport, KernelTermNode,
+    StoredAlgebraicTerm,
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 use std::sync::Arc;
@@ -33,7 +34,7 @@ pub(super) struct ConstructorMatches {
     /// Matches interned but not yet filed under their scrutinee's class.
     registrations: Vec<(u64, KernelTerm, MatchCarrier)>,
     /// Matches whose scrutinee's class holds this constructor.
-    firings: Vec<(u64, Arc<AlgebraicTerm>)>,
+    firings: Vec<(u64, Arc<StoredAlgebraicTerm>)>,
     firing: bool,
 }
 
@@ -69,7 +70,7 @@ impl TermClasses {
         };
         let scrutinee_node = self.intern_algebraic(&scrutinee);
         if matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. }) {
-            self.retain_algebraic_constructor(scrutinee_node, &scrutinee);
+            self.retain_algebraic_constructor(scrutinee_node, scrutinee.into());
         }
         let class = self.root(scrutinee_node);
         self.constructor_matches
@@ -90,19 +91,21 @@ impl TermClasses {
         true
     }
 
-    /// Record `term`, a constructor, as the witness of `node`'s class when it
-    /// has none, and queue the matches waiting on that class.
-    pub(super) fn retain_algebraic_constructor(&mut self, node: u64, term: &AlgebraicTerm) {
+    /// Record `witness`, a constructor, as the witness of `node`'s class when
+    /// it has none, and queue the matches waiting on that class. A root
+    /// witness keeps its root; its written form is built only if a caller
+    /// asks for it.
+    pub(super) fn retain_algebraic_constructor(&mut self, node: u64, witness: StoredAlgebraicTerm) {
         let class = self.root(node);
         if self.algebraic_constructors.contains_key(&class) {
             return;
         }
-        let witness = Arc::new(term.clone());
+        let witness = Arc::new(witness);
         self.algebraic_constructors.insert(class, witness.clone());
         self.queue_waiting_matches(class, &witness);
     }
 
-    fn queue_waiting_matches(&mut self, class: u64, witness: &Arc<AlgebraicTerm>) {
+    fn queue_waiting_matches(&mut self, class: u64, witness: &Arc<StoredAlgebraicTerm>) {
         let Some(waiting) = self.constructor_matches.waiting.get(&class).cloned() else {
             return;
         };
@@ -170,10 +173,9 @@ impl TermClasses {
                     .integer(&arm)
                     .ok()
                     .map(|value| self.intern_shared_integer(&value)),
-                MatchCarrier::Algebraic => KernelTermExport::default()
-                    .algebraic(&arm)
-                    .ok()
-                    .map(|value| self.intern_algebraic(&value)),
+                MatchCarrier::Algebraic => {
+                    Some(self.intern_algebraic_operand(AlgebraicOperand::Root(&arm)))
+                }
             };
             let Some(arm_node) = arm_node else {
                 continue;
@@ -187,11 +189,11 @@ impl TermClasses {
 
 /// The arm of the match `term` that the constructor `witness` selects, with
 /// the constructor's fields substituted for the arm's bindings.
-fn taken_arm(term: &KernelTerm, witness: &AlgebraicTerm) -> Option<KernelTerm> {
+fn taken_arm(term: &KernelTerm, witness: &StoredAlgebraicTerm) -> Option<KernelTerm> {
     let KernelTermNode::Match(matched) = term.node() else {
         return None;
     };
     let mut matched = matched.clone();
-    matched.arguments[0] = KernelTermImport::default().algebraic(witness);
+    matched.arguments[0] = witness.kernel_operand();
     crate::kernel::proof::term_rewrite::TermRewrite::reduce_constructor_match(&matched)
 }

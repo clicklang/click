@@ -216,8 +216,10 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let value = Variable(1024003);
-        let pointer = Address::from_integer_address(OldMachineTerm::var(value))
-            .expect("numeric test address");
+        let pointer = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::var(value),
+        ))
+        .expect("numeric test address");
         let word = KernelTerm::integer_pointer_word(&pointer);
         assert_eq!(MachineOperandView::Shared(&word).variable(), Some(&value));
 

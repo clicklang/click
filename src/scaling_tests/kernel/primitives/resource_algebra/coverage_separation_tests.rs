@@ -20,7 +20,12 @@ fn range_coverage_ignores_related_separations() {
         let count = OldMachineTerm::var(Variable(9_889_003));
         let window = |offset: OldMachineTerm, length: OldMachineTerm| {
             MemoryRange::new_wide(
-                base.offset_by_typed_elements(offset, 1, true, true),
+                base.offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&offset),
+                    1,
+                    true,
+                    true,
+                ),
                 OldMachineTerm::uint64_constant(0),
                 length,
                 1,

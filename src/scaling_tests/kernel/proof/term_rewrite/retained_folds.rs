@@ -50,7 +50,9 @@ fn common_fold_rewrite_scales_with_shared_children_without_machine_exports() {
             .unwrap();
             let from = OldMachineTerm::var(Variable(90));
             let to = OldMachineTerm::var(Variable(91));
-            let mut rewrite = TermRewrite::for_bits(&from, &to);
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
+            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
+            let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
             let exports = KernelTermExport::machine_export_count();
             let (result, work) =
                 crate::instrumentation::measure_deterministic_work(|| rewrite.retained_fold(&fold));
@@ -328,10 +330,12 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
         ] {
             let program = BTreeMap::from([(
                 variable,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
-                    MachineIntegerType::UInt8,
-                    truth,
-                )),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::UInt8,
+                        u128::from(truth),
+                    ),
+                ),
             )]);
             let integers = BTreeMap::new();
             let algebraic = BTreeMap::new();
@@ -452,7 +456,10 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
         let application = SharedPureApplication::intern("mixed_integer_scaling".into(), arguments);
         let input = IntegerTerm::PureFunctionApplication(application);
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
             let result = rewrite.integer(&input);
             assert_eq!(rewrite.refusal(), None);
             result

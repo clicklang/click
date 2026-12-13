@@ -560,9 +560,11 @@ fn retained_values_equal_for_memory_resolution(
         if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
             return true;
         }
-        return crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-            &float_bits_for_resolution(a),
-            &float_bits_for_resolution(b),
+        // TODO(M5-delete): a float has no integer operand view; its bits are
+        // compared through the written word until float reads have view accessors.
+        return crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+            crate::kernel::MachineOperandView::Old(&float_bits_for_resolution(a)),
+            crate::kernel::MachineOperandView::Old(&float_bits_for_resolution(b)),
             assumptions,
         );
     }
@@ -986,14 +988,16 @@ fn memory_range_lists_definitionally_equal(
                         right.base(),
                         assumptions,
                     )
+                    // TODO(M5-delete): range endpoints are written words
+                    // until `MemoryRange` exposes operand views.
                     && int32_values_proven_equal_for_memory_resolution(
-                        left.start(),
-                        right.start(),
+                        left.start().into(),
+                        right.start().into(),
                         assumptions,
                     )
                     && int32_values_proven_equal_for_memory_resolution(
-                        left.end(),
-                        right.end(),
+                        left.end().into(),
+                        right.end().into(),
                         assumptions,
                     ))
         })

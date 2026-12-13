@@ -1,13 +1,64 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    binary, click_call, int32_binary, int32_literal, int32_var, integer_observation,
+    integer_to_machine, legacy_cast, machine_value, machine_variable, uint32_literal,
+};
 use crate::kernel::{
     BitvectorBinaryOp as B, BitvectorUnaryOp as U, CarrierWidth as W, IntegerTerm as I,
-    MachineIntegerType as M,
+    MachineIntegerType as M, MachineOperandView as V,
 };
 
-fn word(v: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(v))
+/// The variable `v` at `format`.
+fn word(format: M, v: u64) -> KernelTerm {
+    machine_variable(format, Variable(v))
+}
+
+/// The format of a machine binary operator's operands.
+fn binary_format(op: B) -> M {
+    let B::Machine(format, _) = op else {
+        panic!("a machine operator");
+    };
+    format
+}
+
+/// The bare operator node over two roots, the node `build_raw` builds.
+fn build_binary(op: B, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    let B::Machine(format, op) = op else {
+        panic!("a machine operator");
+    };
+    binary(format, op, left, right)
+}
+
+/// The format a unary machine operator reads its operand at.
+fn unary_source(op: U) -> M {
+    match op {
+        U::Machine(format, _) => format,
+        U::Cast { from, .. } => from,
+        _ => panic!("a machine operator"),
+    }
+}
+
+/// The bare unary node over a root, the node `build_raw` builds.
+fn build_unary(op: U, value: KernelTerm) -> KernelTerm {
+    match op {
+        U::Machine(format, op) => KernelTerm::machine_unary_shared(
+            format,
+            op,
+            value.with_machine_observation_type(format),
+        ),
+        U::Cast {
+            spelling: MachineCastSpelling::Generic,
+            from,
+            to,
+        } => crate::kernel::test_terms::machine_cast(
+            from,
+            to,
+            value.with_machine_observation_type(from),
+        ),
+        U::Cast { spelling, .. } => legacy_cast(spelling, value),
+        _ => panic!("a machine operator"),
+    }
 }
 fn binary_operations() -> Vec<B> {
     vec![
@@ -153,16 +204,23 @@ fn unary_operations() -> Vec<(U, bool, bool)> {
 }
 /// The width of two sides when either is an 8- or 16-bit value, which is
 /// equated at its own width.
-fn narrow_width(a: &OldMachineTerm, b: &OldMachineTerm) -> Option<W> {
-    match crate::kernel::root_width(a).or_else(|| crate::kernel::root_width(b)) {
-        Some(width @ (W::Bits8 | W::Bits16)) => Some(width),
-        _ => None,
-    }
+fn narrow_width(a: &KernelTerm, b: &KernelTerm) -> Option<W> {
+    let width = |term: &KernelTerm| {
+        let crate::kernel::KernelType::Program(program) = term.ty() else {
+            return None;
+        };
+        let format = M::from_program_type(*program)?;
+        matches!(format.format().bits(), 8 | 16).then(|| W::native(format))
+    };
+    width(a).or_else(|| width(b))
 }
-fn equal(graph: &EqualityGraph, a: &OldMachineTerm, b: &OldMachineTerm, wide: bool) -> bool {
+fn equal(graph: &EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) -> bool {
     if let Some(width) = narrow_width(a, b) {
         let mut state = graph.state.lock().expect("equality graph");
-        return state.terms.are_typed_equal(width, a, b);
+        let [a, b] = state
+            .terms
+            .machine_classes(width, [V::Shared(a), V::Shared(b)]);
+        return state.terms.class_root(a) == state.terms.class_root(b);
     }
     if wide {
         graph.are_uint64_equal(a, b)
@@ -170,10 +228,12 @@ fn equal(graph: &EqualityGraph, a: &OldMachineTerm, b: &OldMachineTerm, wide: bo
         graph.are_int32_equal(a, b)
     }
 }
-fn merge(graph: &mut EqualityGraph, a: &OldMachineTerm, b: &OldMachineTerm, wide: bool) {
+fn merge(graph: &mut EqualityGraph, a: &KernelTerm, b: &KernelTerm, wide: bool) {
     if let Some(width) = narrow_width(a, b) {
         let mut state = graph.state.lock().expect("equality graph");
-        state.terms.add_typed_equality(width, a, b);
+        state
+            .terms
+            .add_machine_equality(width, [V::Shared(a), V::Shared(b)]);
         return;
     }
     if wide {
@@ -188,46 +248,40 @@ fn every_integer_operator_propagates_early_and_late_aliases() {
     for early in [false, true] {
         for op in binary_operations() {
             let wide = !op.is_bitvector32();
-            let a = op.build_raw(word(940_001), word(940_003));
-            let b = op.build_raw(word(940_002), word(940_003));
+            let f = binary_format(op);
+            let a = build_binary(op, word(f, 940_001), word(f, 940_003));
+            let b = build_binary(op, word(f, 940_002), word(f, 940_003));
             let mut graph = EqualityGraph::default();
             if !early {
                 assert!(!equal(&graph, &a, &b, wide), "{op:?}");
             }
             let sibling = graph.clone();
-            merge(&mut graph, &word(940_001), &word(940_002), wide);
+            merge(&mut graph, &word(f, 940_001), &word(f, 940_002), wide);
             assert!(equal(&graph, &a, &b, wide), "{op:?} early={early}");
             assert!(!equal(&sibling, &a, &b, wide));
             if op.is_bitvector32() {
-                let c = op.build_raw(word(940_002), word(940_004));
+                let c = build_binary(op, word(f, 940_002), word(f, 940_004));
                 assert!(!equal(&graph, &a, &c, wide));
-                merge(&mut graph, &word(940_003), &word(940_004), false);
+                merge(&mut graph, &word(f, 940_003), &word(f, 940_004), false);
                 assert!(equal(&graph, &a, &c, wide));
             }
         }
         for (op, source_wide, destination_wide) in unary_operations() {
-            let a = op.build_raw(word(940_011));
-            let b = op.build_raw(word(940_012));
+            let f = unary_source(op);
+            let a = build_unary(op, word(f, 940_011));
+            let b = build_unary(op, word(f, 940_012));
             let mut graph = EqualityGraph::default();
             if !early {
                 assert!(!equal(&graph, &a, &b, destination_wide));
             }
-            // An 8- or 16-bit operand is a value of its width, equated at it.
-            match &a {
-                OldMachineTerm::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: source,
-                    ..
-                } if source.format().bits() < 32 => {
-                    let mut state = graph.state.lock().expect("equality graph");
-                    state.terms.add_typed_equality(
-                        W::of_machine_type(*source),
-                        &word(940_011),
-                        &word(940_012),
-                    );
-                }
-                _ => merge(&mut graph, &word(940_011), &word(940_012), source_wide),
-            }
+            // An 8- or 16-bit operand is a value of its width, equated at it
+            // (`merge` reads the width from the operands' format).
+            merge(
+                &mut graph,
+                &word(f, 940_011),
+                &word(f, 940_012),
+                source_wide,
+            );
             assert!(
                 equal(&graph, &a, &b, destination_wide),
                 "{op:?} early={early}"
@@ -245,17 +299,25 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
     let x = super::algebraic_tests::variable(&ty, 940_021);
     let y = super::algebraic_tests::variable(&ty, 940_022);
     let arg = |ty: M, model: &AlgebraicTerm| {
-        ty.value_from_term(OldMachineTerm::ClickFunctionApplication {
-            name: "inner".into(),
-            arguments: vec![PureFunctionArgument::algebraic(model.clone())],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        })
-        .expect("written test value")
+        let inner = click_call(
+            "inner",
+            vec![PureFunctionArgument::algebraic(model.clone())],
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        // A 128-bit value admits a call only through its conversion.
+        let inner = if ty.format().bits() == 128 {
+            crate::kernel::test_terms::machine_cast(M::Int32, ty, inner)
+        } else {
+            inner
+        };
+        machine_value(ty, inner)
     };
-    let call = |arg| OldMachineTerm::ClickFunctionApplication {
-        name: "outer".into(),
-        arguments: vec![PureFunctionArgument::Value(arg)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let call = |arg| {
+        click_call(
+            "outer",
+            vec![PureFunctionArgument::Value(arg)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let mut graph = EqualityGraph::default();
     let types = [
@@ -291,7 +353,9 @@ fn casts_from_integer_share_aliases_and_preserve_conversion_identity() {
     let _session = crate::kernel::VerificationSession::enter();
     let x: crate::kernel::SharedIntegerTerm = I::Variable(Variable(940_031)).into();
     let y: crate::kernel::SharedIntegerTerm = I::Variable(Variable(940_032)).into();
-    let cast = |value, destination| OldMachineTerm::IntegerToMachine { value, destination };
+    let cast = |value: crate::kernel::SharedIntegerTerm, destination| {
+        integer_to_machine(destination, value)
+    };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&cast(x.clone(), M::Int32), &cast(y.clone(), M::Int32)));
     graph.add_integer_equality(&x, &y);
@@ -305,8 +369,8 @@ fn casts_from_integer_share_aliases_and_preserve_conversion_identity() {
     }
     assert!(!graph.are_int32_equal(&cast(x.clone(), M::Int8), &cast(y.clone(), M::UInt8)));
     assert!(!graph.are_uint64_equal(
-        &BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32).build_raw(word(940_033)),
-        &BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32).build_raw(word(940_033))
+        &legacy_cast(MachineCastSpelling::Int64From32, word(M::Int32, 940_033)),
+        &legacy_cast(MachineCastSpelling::UInt64From32, word(M::Int32, 940_033))
     ));
 }
 #[test]
@@ -328,18 +392,18 @@ fn machine_literal_aliases_reach_canonical_integer_observations() {
                 t.format(),
                 &num_bigint::BigInt::from(n),
             )
-            .and_then(|c| t.constant_term(c)) else {
+            .map(|c| crate::kernel::test_terms::machine_literal(t, c.bits())) else {
                 continue;
             };
             for early in [false, true] {
                 let mut graph = EqualityGraph::default();
-                let observed = I::from_machine(t, word(940_041)).unwrap();
+                let observed = integer_observation(t, word(t, 940_041)).unwrap();
                 if !early {
                     assert!(!graph.are_integer_equal(&observed, &integer));
                 }
                 merge(
                     &mut graph,
-                    &word(940_041),
+                    &word(t, 940_041),
                     &literal,
                     W::of_machine_type(t) == W::Bits64,
                 );
@@ -357,26 +421,29 @@ fn nested_operators_register_the_pointer_arguments_they_use() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = Address::symbolic(Variable(940_051));
     let q = Address::symbolic(Variable(940_052));
-    let call = |pointer| OldMachineTerm::ClickFunctionApplication {
-        name: "pointer_getter".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
-            crate::kernel::Pointer::new(pointer, ProgramType::Int32Pointer),
-        ))],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let call = |pointer| {
+        click_call(
+            "pointer_getter",
+            vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                crate::kernel::Pointer::new(pointer, ProgramType::Int32Pointer),
+            ))],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let expression = |pointer| {
-        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32).build_raw(
-            B::Machine(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::MachineBinaryOp::BitwiseAnd,
-            )
-            .build_raw(
-                B::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineBinaryOp::Multiply,
-                )
-                .build_raw(call(pointer), word(940_053)),
-                OldMachineTerm::constant(7),
+        use crate::kernel::MachineBinaryOp as Op;
+        legacy_cast(
+            MachineCastSpelling::UInt64From32,
+            binary(
+                M::Int32,
+                Op::BitwiseAnd,
+                binary(
+                    M::Int32,
+                    Op::Multiply,
+                    call(pointer),
+                    word(M::Int32, 940_053),
+                ),
+                int32_literal(7),
             ),
         )
     };
@@ -407,19 +474,20 @@ fn a_uint32_constant_is_one_class_with_its_word() {
     let _session = crate::kernel::VerificationSession::enter();
     let graph = EqualityGraph::default();
     for bits in [0u32, 7, 0x7FFF_FFFF, 0x8000_0000, u32::MAX] {
-        let word = OldMachineTerm::constant(bits);
-        let formatted = OldMachineTerm::uint32_constant(bits);
+        let word = int32_literal(bits);
+        let formatted = uint32_literal(bits);
         assert!(graph.are_int32_equal(&word, &formatted), "{bits}");
-        let x = OldMachineTerm::var(Variable(961_001));
+        let x = int32_var(Variable(961_001));
+        let xor = crate::kernel::MachineBinaryOp::BitwiseXor;
         assert!(
             graph.are_int32_equal(
-                &binary_node!(Int32, BitwiseXor, x.clone(), word.clone()),
-                &binary_node!(Int32, BitwiseXor, x, formatted.clone()),
+                &int32_binary(xor, x.clone(), word.clone()),
+                &int32_binary(xor, x, formatted.clone()),
             ),
             "{bits} as an operand"
         );
         assert!(
-            !graph.are_int32_equal(&formatted, &OldMachineTerm::constant(bits.wrapping_add(1))),
+            !graph.are_int32_equal(&formatted, &int32_literal(bits.wrapping_add(1))),
             "{bits}"
         );
     }

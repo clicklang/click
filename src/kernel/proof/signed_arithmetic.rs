@@ -100,6 +100,9 @@ impl PartialOrd for SignedArithmeticAtom {
 }
 
 impl SignedArithmeticAtom {
+    // TODO(M5-delete): written leaves inside shared roots
+    // (`atom_keys::shape`, `canonical_arithmetic`) and the `Old` operand
+    // arms still key through the written engine below.
     pub(crate) fn from_term(term: &OldMachineTerm) -> Option<Self> {
         signed_arithmetic_atom_key(term)
     }
@@ -404,18 +407,6 @@ pub(crate) fn widened_narrowed_operand(
     ))
 }
 
-/// The surface planner still keeps its pending native operands by reference.
-pub(crate) fn widened_narrowed_cast(
-    term: &OldMachineTerm,
-) -> Option<(&OldMachineTerm, MachineIntegerType, MachineIntegerType)> {
-    let (MachineOperandView::Old(value), source, destination) =
-        widened_narrowed_operand(MachineOperandView::Old(term))?
-    else {
-        return None;
-    };
-    Some((value, source, destination))
-}
-
 /// A conversion `IntervalNarrowedCast` may relate to its operand: from a
 /// type carried exactly in a 32-bit word into a one- or two-byte type that
 /// does not contain it.
@@ -425,7 +416,9 @@ pub(crate) fn narrowed_word_cast(
 ) -> bool {
     source.format().bits() <= 32
         && crate::kernel::assumptions::narrowed_cast_identity(
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Shared(&crate::kernel::KernelTerm::machine_word(
+                source, 0,
+            )),
             source,
             destination,
         )
@@ -481,7 +474,7 @@ pub(crate) enum SignedArithmeticNode {
     /// Obtain an interval for an exact one-atom affine bound.
     IntervalFromAffine {
         source: usize,
-        term: OldMachineTerm,
+        term: crate::kernel::KernelTerm,
         lower: i64,
         upper: i64,
     },
@@ -491,7 +484,7 @@ pub(crate) enum SignedArithmeticNode {
     /// that exact term identity.
     IntervalFromAffineDirect {
         source: usize,
-        term: OldMachineTerm,
+        term: crate::kernel::KernelTerm,
         lower: i64,
         upper: i64,
     },
@@ -503,14 +496,14 @@ pub(crate) enum SignedArithmeticNode {
     /// An opaque atom has the complete signed-int32 interval.
     IntervalAtom {
         carrier: SignedArithmeticCarrier,
-        term: OldMachineTerm,
+        term: crate::kernel::KernelTerm,
         lower: i64,
         upper: i64,
     },
     DefinedPremise {
         index: usize,
         carrier: SignedArithmeticCarrier,
-        term: OldMachineTerm,
+        term: crate::kernel::KernelTerm,
     },
     IntervalAdd {
         left: usize,

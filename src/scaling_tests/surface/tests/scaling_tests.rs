@@ -3068,7 +3068,10 @@ fn shadowed_values_are_kept_and_found_by_keyed_lookups() {
             vec![].into(),
             schema.clone(),
             vec![AlgebraicValue::Program(crate::kernel::int32(
-                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(value)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    crate::kernel::Variable(value),
+                ),
             ))]
             .into(),
         )
@@ -6843,9 +6846,8 @@ fn signed_store_order_expansion_reuses_bounds() {
                 &selected_claim,
             )
             .unwrap_or_else(|error| panic!("{stores} stores: {}", error.report()));
-            let applications = expanded
-                .matches("apply(click::integer::int32_less_")
-                .count();
+            let applications = expanded.matches("apply(click::integer::int32_le_").count()
+                + expanded.matches("apply(click::integer::int32_lt_").count();
             assert!(
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"
@@ -7735,7 +7737,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     let equal = |left: u64, right: u64| {
@@ -7807,7 +7809,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
                                 format!("other{index}").as_str().into(),
                                 AddressOffset::constant(0),
                             ),
-                            bytes: (OldMachineTerm::constant(16)).into(),
+                            bytes: crate::kernel::StoredMachineTerm::from(16),
                             wide: false,
                         });
                 }
@@ -8050,7 +8052,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                         format!("other{index}").as_str().into(),
                         AddressOffset::scaled_int32_node(variable(482_000 + index), 4),
                     ),
-                    bytes: (OldMachineTerm::constant(16)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(16),
                     wide: false,
                 });
         }
@@ -8130,7 +8132,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
                             format!("extension{step}").as_str().into(),
                             AddressOffset::constant(0),
                         ),
-                        bytes: (OldMachineTerm::constant(16)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from(16),
                         wide: false,
                     });
                 let proof = crate::kernel::search::ProofSearch::derive_atomic_proposition(

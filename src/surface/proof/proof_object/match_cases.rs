@@ -147,15 +147,13 @@ pub(in crate::surface::proof) fn match_arm_group_condition(
                         .map(SurfaceBinder::from)
                         .collect(),
                     body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::int32(OldMachineTerm::constant(u32::from(selected[index]))),
+                        crate::kernel::int32(u32::from(selected[index])),
                     )),
                 })
                 .collect(),
         },
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::constant(1),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(1))),
     }
 }
 
@@ -677,6 +675,61 @@ impl<'a> Proof<'a> {
         }
     }
 
+    pub(in crate::surface::proof) fn check_return_restoration(
+        &self,
+        entry: &Self,
+        split: &str,
+    ) -> Result<(), ClickError> {
+        let before = entry
+            .focused_outcome_data()
+            .ok_or_else(|| entry.step_error("return join requires an outcome"))?;
+        let after = self
+            .focused_outcome_data()
+            .ok_or_else(|| self.step_error("return arm left its outcome"))?;
+        if !after
+            .core
+            .state
+            .restores_outcome_resource_state(&before.core.state)
+        {
+            return Err(self.step_error(format!(
+                "return {split} arm must restore its resource state before rejoining"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Check coverage before granting either arm its hypothesis.
+    pub(in crate::surface::proof) fn return_binary_arms(
+        &self,
+        condition: &SyntaxProposition,
+        disjunction: bool,
+    ) -> Result<Option<[Self; 2]>, ClickError> {
+        let lowered = self.lower_surface_proposition(condition, "return split")?;
+        let [left, right] = if disjunction {
+            let Proposition::Or(left, right) = lowered else {
+                return Err(self.step_error("expected a disjunction for cases"));
+            };
+            [*left, *right]
+        } else {
+            [
+                crate::kernel::canonical_condition_fact(&lowered),
+                crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(lowered))),
+            ]
+        };
+        let Some(partition) =
+            crate::kernel::proof::CheckedProofCasePartition::check(self.facts(), left, right)
+        else {
+            return Ok(None);
+        };
+        let enter = |index| {
+            let facts = partition
+                .facts_for_case(index)
+                .ok_or_else(|| self.step_error("missing return case"))?;
+            self.enter_return_case(self.state.locals().clone(), facts)
+        };
+        Ok(Some([enter(0)?, enter(1)?]))
+    }
+
     /// Check a return match whose arms make temporary resource changes.
     /// Every live constructor is checked against its own facts. Each arm
     /// restores the input state before the shared continuation can run.
@@ -717,26 +770,16 @@ impl<'a> Proof<'a> {
                 .enter_outcome_match_case(arm, facts)?
                 .with_surface_local_scope(&arm.bindings);
             let checked = check_arm(entered, arm.written)?;
-            let state = &checked
-                .focused_outcome_data()
-                .ok_or_else(|| checked.step_error("return match arm left its outcome"))?
-                .core
-                .state;
-            if !state.restores_outcome_resource_state(&data.core.state) {
-                return Err(checked.step_error(
-                    "return match arm must restore its resource state before rejoining",
-                ));
-            }
             proofs[arm.written] = checked.certificate_since(&marker)?;
         }
         Ok(Some(ProofCertificate::from_validated_steps(vec![
-            source.certificate_step(None, proofs),
+            source.certificate_step(source.ensuring.clone(), proofs),
         ])))
     }
 
     /// Install the facts shared by every checked arm after the resource
     /// state has been restored, keeping only their enclosing spellings.
-    pub(in crate::surface::proof) fn publish_restored_return_match_facts(
+    pub(in crate::surface::proof) fn publish_restored_return_facts(
         &self,
         common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
     ) -> Result<Self, ClickError> {
@@ -809,11 +852,19 @@ impl<'a> Proof<'a> {
         arm: &OutcomeMatchArm,
         facts: PureFactStore,
     ) -> Result<Self, ClickError> {
-        let additions = facts
-            .introduced_since(self.facts())
-            .ok_or_else(|| self.step_error("the match case has a different outcome fact root"))?;
         let mut locals = self.state.locals().clone();
         locals.set_integer_values(arm.integer_bindings.clone());
+        self.enter_return_case(locals, facts)
+    }
+
+    fn enter_return_case(
+        &self,
+        locals: ProofLocals,
+        facts: PureFactStore,
+    ) -> Result<Self, ClickError> {
+        let additions = facts
+            .introduced_since(self.facts())
+            .ok_or_else(|| self.step_error("the case has a different outcome fact root"))?;
         let transition =
             self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
         Ok(self.with_kernel_state(self.publish_checked_transition(transition)?))

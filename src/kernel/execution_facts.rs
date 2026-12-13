@@ -117,6 +117,56 @@ struct ExecutionFactsData {
     // Every fact of this projection is present in the stream. Append-only
     // publications extend this checkpoint by persistent-map differences.
     covered_context: Option<ContextFacts>,
+    // Only the two open trace streams maintain these projections. Their
+    // children are ordinary streams sharing the original fact objects.
+    publication: Option<Box<Publication>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Publication {
+    public: ExecutionFacts,
+    effects: ExecutionFacts,
+    has_private: bool,
+    has_public: bool,
+    interleaved: bool,
+}
+
+impl Publication {
+    fn observe_effect(&mut self, fact: &ExecutionPureFact) {
+        self.interleaved |= self.has_private && fact.is_public();
+        self.has_private |= !fact.is_public();
+        self.has_public |= fact.is_public();
+    }
+
+    fn push(&mut self, fact: &Arc<ExecutionPureFact>) {
+        if fact.is_public() {
+            self.public.push_shared(fact.clone());
+        }
+        if fact.is_memory_effect() {
+            self.observe_effect(fact);
+            self.effects.push_shared(fact.clone());
+        }
+    }
+
+    fn extend(&mut self, suffix: &ExecutionFacts) {
+        if let Some(other) = &suffix.data.publication {
+            self.interleaved |= other.interleaved || (self.has_private && other.has_public);
+            self.has_private |= other.has_private;
+            self.has_public |= other.has_public;
+            self.public.extend_shared(&other.public);
+            self.effects.extend_shared(&other.effects);
+        } else {
+            // A statement-local delta can also arrive as a plain stream.
+            // Classify only that delta, preserving its occurrence order.
+            self.public
+                .extend_shared(&suffix.filtered(ExecutionPureFact::is_public));
+            let effects = suffix.filtered(ExecutionPureFact::is_memory_effect);
+            for fact in &effects {
+                self.observe_effect(fact);
+            }
+            self.effects.extend_shared(&effects);
+        }
+    }
 }
 /// Membership indexes, each counting the occurrences of its key, so a
 /// filtered stream can drop exactly its removed occurrences: a fact or
@@ -330,6 +380,28 @@ fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, M
 }
 
 impl ExecutionFacts {
+    pub(in crate::kernel) fn for_open_trace() -> Self {
+        let mut facts = Self::new();
+        let views = Publication::default();
+        // A fork can query either projection immediately. Build the empty
+        // indexes here so every later occurrence is indexed only once.
+        views.public.ensure_indexed();
+        views.effects.ensure_indexed();
+        Arc::make_mut(&mut facts.data).publication = Some(Box::new(views));
+        facts
+    }
+
+    /// Public premises and memory evidence can overlap. Preserve the
+    /// original order within each stream, including repeated occurrences.
+    pub(in crate::kernel) fn publication_parts(&self) -> Option<(Self, Self, bool)> {
+        let views = self.data.publication.as_ref()?;
+        Some((
+            views.public.clone(),
+            views.effects.clone(),
+            !views.interleaved,
+        ))
+    }
+
     fn indexes(&self) -> &MembershipIndexes {
         self.data
             .indexes
@@ -456,6 +528,9 @@ impl ExecutionFacts {
     }
     fn push_shared(&mut self, fact: Arc<ExecutionPureFact>) {
         let data = Arc::make_mut(&mut self.data);
+        if let Some(views) = &mut data.publication {
+            views.push(&fact);
+        }
         if let Some(indexes) = data.indexes.get_mut() {
             indexes.insert(&fact);
         }
@@ -488,7 +563,11 @@ impl ExecutionFacts {
             .is_some()
             .then(|| other.indexes().clone());
         let data = Arc::make_mut(&mut self.data);
+        if let Some(views) = &mut data.publication {
+            views.extend(other);
+        }
         let other = Arc::make_mut(&mut other.data);
+        other.publication = None;
         data.len += other.len;
         if other.covered_context.is_some() {
             data.covered_context = other.covered_context.take();
@@ -531,6 +610,9 @@ impl ExecutionFacts {
         let data = Arc::make_mut(&mut self.data);
         data.covered_context = Some(facts.clone());
         if let Some(excluded) = excluded {
+            // Context blocks carry exclusion and coverage metadata. Keep
+            // the ordinary block filter for streams with such blocks.
+            data.publication = None;
             data.len += fresh.len();
             if let Some(indexes) = data.indexes.get_mut() {
                 for fact in &fresh {
@@ -574,7 +656,16 @@ impl ExecutionFacts {
         for fact in fresh {
             self.push_shared(fact);
         }
-        Arc::make_mut(&mut self.data).covered_context = Some(facts.clone());
+        let data = Arc::make_mut(&mut self.data);
+        data.covered_context = Some(facts.clone());
+        // A public case prefix covers exactly the same context after
+        // projection. Keep that checkpoint through later private appends
+        // so theorem completion compares only the returning path's delta.
+        if let Some(views) = &mut data.publication
+            && views.public.len() == data.len
+        {
+            Arc::make_mut(&mut views.public.data).covered_context = Some(facts.clone());
+        }
     }
 
     /// Facts missing from an exact checked context. Context publications
@@ -775,6 +866,7 @@ impl ExecutionFacts {
         data.len -= 1;
         data.indexes = std::sync::OnceLock::new();
         data.covered_context = None;
+        data.publication = None;
         let FactBlock::Facts(facts) = &mut data.blocks[0] else {
             unreachable!()
         };
@@ -787,6 +879,7 @@ impl ExecutionFacts {
         let data = Arc::make_mut(&mut self.data);
         data.indexes = std::sync::OnceLock::new();
         data.covered_context = None;
+        data.publication = None;
         let FactBlock::Facts(facts) = &mut data.blocks[0] else {
             unreachable!()
         };

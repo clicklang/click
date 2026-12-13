@@ -92,7 +92,11 @@ fn checked_program_substitution_reserves_free_integer_in_registered_load_pointer
         OldMachineTerm::var(load),
         OldMachineTerm::constant(1),
     );
-    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
+    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
+    let replacement_term_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
+    let mut rewrite =
+        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&Term::Integer(fold.into()));
     assert!(!rewrite.integer_work_exhausted);
@@ -141,7 +145,11 @@ fn checked_program_substitution_reserves_free_program_in_registered_load_pointer
     let fold = int32_fold(accumulator, free_c, machine_variable(source));
     let source_term = OldMachineTerm::var(source);
     let replacement_term = OldMachineTerm::var(load);
-    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
+    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
+    let replacement_term_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
+    let mut rewrite =
+        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&Term::Integer(fold.into()));
     assert!(!rewrite.integer_work_exhausted);
@@ -183,7 +191,11 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
     let input = Term::Integer(machine_variable(outer).into());
     let source_term = OldMachineTerm::var(source);
     let replacement_term = OldMachineTerm::constant(9);
-    let mut rewrite = TermRewrite::for_bits_checked(&source_term, &replacement_term);
+    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
+    let replacement_term_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement_term);
+    let mut rewrite =
+        TermRewrite::for_bits_checked(&source_term_root, &replacement_term_replacement);
     rewrite.enable_registered_load_resolution();
     let output = rewrite.term(&input);
     assert!(!rewrite.integer_work_exhausted);
@@ -326,7 +338,10 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
         unreachable!()
     };
     assert!(machine.shared_operand().unwrap().has_machine_reads());
-    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+    let replacement_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
     let result = rewrite.integer(&observed);
     assert_eq!(rewrite.refusal(), None);
     assert!(rewrite.changed);

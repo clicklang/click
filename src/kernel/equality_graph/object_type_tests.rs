@@ -65,17 +65,20 @@ fn model_source(pointer: &Address, condition: bool) -> Proposition {
 #[test]
 fn integer_address_word_aliases_do_not_supply_an_object_type() {
     let _session = VerificationSession::enter();
-    let a = OldMachineTerm::var(Variable(880_010));
-    let b = OldMachineTerm::var(Variable(880_011));
-    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
-    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
+    use crate::kernel::test_terms::{numeric_address, root_condition, uint64_var};
+    let a = uint64_var(Variable(880_010));
+    let b = uint64_var(Variable(880_011));
+    let p = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&a))
+        .expect("numeric test address");
+    let q = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&b))
+        .expect("numeric test address");
     let context = PureFactContext::new()
         .assume_proposition(source("typed", &p))
-        .assume_condition_field(StoredConditionTerm::uint64_equal(a, b), true);
+        .assume_condition_field(root_condition::uint64_equal(a, b), true);
     assert!(can_type(&context, &p));
     assert!(context.equality_graph.are_uint64_equal(
-        &OldMachineTerm::IntegerAddress(Box::new(p), AddressObjectClass::NONE),
-        &OldMachineTerm::IntegerAddress(Box::new(q.clone()), AddressObjectClass::NONE),
+        &numeric_address(&p, AddressObjectClass::NONE),
+        &numeric_address(&q, AddressObjectClass::NONE),
     ));
     assert!(!can_type(&context, &q));
 }
@@ -164,7 +167,7 @@ fn goals_alternatives_and_weak_cast_metadata_do_not_admit_type_evidence() {
     let context = PureFactContext::new();
     context
         .equality_graph
-        .are_algebraic_equal(a.old_form(), b.old_form());
+        .are_algebraic_equal(AlgebraicOperand::stored(a), AlgebraicOperand::stored(b));
     assert!(!can_type(&context, &p));
     let alternatives = context.clone().assume_proposition(Proposition::Or(
         Box::new(model),

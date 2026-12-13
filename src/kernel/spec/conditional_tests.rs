@@ -255,8 +255,10 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let condition = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
-        OldMachineTerm::var(Variable(998130)),
-        OldMachineTerm::constant(0),
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998130))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        ],
     );
     for truth in [false, true] {
         assert_eq!(
@@ -357,8 +359,10 @@ fn pointer_comparisons_preserve_written_operands_under_either_guard_fact() {
     let guard = StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         CompareRelation::GreaterThan,
-        OldMachineTerm::var(Variable(998130)),
-        OldMachineTerm::constant(0),
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998130))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        ],
     );
     let other = expr(998132);
     for facts in [

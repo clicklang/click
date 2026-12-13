@@ -9,6 +9,7 @@
 //! not depend on the range at all.
 
 use super::*;
+use crate::kernel::test_terms::*;
 
 const SIZES: [u32; 4] = [64, 256, 1024, 4096];
 
@@ -26,7 +27,7 @@ fn heap_base(identity: u64) -> Address {
 }
 
 fn cell(base: u64, index: u32) -> Address {
-    heap_base(base).offset_by_elements(OldMachineTerm::constant(index), 4)
+    heap_base(base).offset_by_root_elements(int32_literal(index).clone(), 4)
 }
 
 fn range(base: u64, start: u32, end: u32) -> MemoryRange {
@@ -42,14 +43,14 @@ fn cells_fact(capacity: u32) -> IteratedMemory {
         1,
         0,
         1,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(capacity),
+        old_word(&int32_literal(0)),
+        old_word(&int32_literal(capacity)),
         IteratedGuard::new(
             heap_base(OCCUPIED),
             ProgramType::Int32,
             4,
             true,
-            OldMachineTerm::constant(0),
+            old_word(&int32_literal(0)),
         ),
     )
     .expect("a one-cell element with stride one is a valid shape")
@@ -61,7 +62,7 @@ fn cells_fact(capacity: u32) -> IteratedMemory {
 fn cells_state(capacity: u32, free: u32) -> ExecutionState {
     let mut memory = SymbolicMemory::new();
     for index in 0..capacity.min(free + 2) {
-        memory = memory.store(cell(OCCUPIED, index), int32(u32::from(index >= free)));
+        memory = memory.store(cell(OCCUPIED, index), int32_value(u32::from(index >= free)));
     }
     ExecutionState::new()
         .with_memory(memory)
@@ -98,7 +99,7 @@ fn close_slot(state: &ExecutionState, capacity: u32, index: u32) -> Result<Execu
 /// rule exactly as the statement evaluator applies it.
 fn store_guard(state: &ExecutionState, index: u32, value: u32) -> Result<ExecutionState, String> {
     let pointer = cell(OCCUPIED, index);
-    let value = int32(value);
+    let value = int32_value(value);
     let assumptions = PureFactContext::new();
     let plan = crate::kernel::plan_iterated_guard_store(
         state,
@@ -197,12 +198,18 @@ fn a_store_that_escapes_the_store_rule_drops_the_fact() {
     let state = cells_state(16, 8);
     // An unchecked store to a guard cell the fact still claims.
     let mut next = state.clone();
-    let memory = next.memory().clone().store(cell(OCCUPIED, 2), int32(1));
+    let memory = next
+        .memory()
+        .clone()
+        .store(cell(OCCUPIED, 2), int32_value(1));
     next.set_memory(memory);
     assert!(next.resources().iterated_facts().is_empty());
     // An unchecked store to an unrelated block keeps it.
     let mut next = state.clone();
-    let memory = next.memory().clone().store(cell(UNRELATED, 0), int32(1));
+    let memory = next
+        .memory()
+        .clone()
+        .store(cell(UNRELATED, 0), int32_value(1));
     next.set_memory(memory);
     assert_eq!(next.resources().iterated_facts().len(), 1);
 }
@@ -281,16 +288,19 @@ fn indexed_slots_use_the_selected_clause_across_states() {
     let source = Address::new("iterated-pointer-slot".into(), AddressOffset::constant(0));
     let before = SymbolicMemory::new()
         .with_block("iterated-pointer-slot", 8)
-        .store(cell(OCCUPIED, 0), int32(0));
-    let after = before.clone().store(cell(UNRELATED, 0), int32(1));
+        .store(cell(OCCUPIED, 0), int32_value(0));
+    let after = before.clone().store(cell(UNRELATED, 0), int32_value(1));
     let read = |memory: &SymbolicMemory, address: &Address| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-                    Box::new(address.clone()),
-                    LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
+            scaled_int32_node(
+                old_root(
+                    MachineIntegerType::Int32,
+                    &OldMachineTerm::read_named(
+                        ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
+                        Box::new(address.clone()),
+                        LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
+                    ),
                 ),
                 4,
             ),

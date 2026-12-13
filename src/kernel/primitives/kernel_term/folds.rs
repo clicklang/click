@@ -187,10 +187,7 @@ impl KernelFold {
         let accumulator = KernelTerm::variable(ty.clone(), self.accumulator);
         let item = KernelTerm::variable(ty, self.item);
         let substitute = |body: &KernelTerm, binder: &KernelTerm, value: &KernelTerm| {
-            let mut rewrite = TermRewrite::for_bits(
-                MachineOperandView::Shared(binder),
-                MachineOperandView::Shared(value),
-            );
+            let mut rewrite = TermRewrite::for_bits(binder, value);
             rewrite.enable_registered_load_resolution();
             let result = rewrite.shared_machine_operand(body);
             let refusal = rewrite.refusal();
@@ -645,9 +642,12 @@ mod producer_tests {
         let crate::kernel::OffsetView::Int32Scaled { index: value, .. } = result.view() else {
             panic!("fold index")
         };
-        let actual = KernelTermExport::machine(value.shared_operand().unwrap()).unwrap();
+        let expected = KernelTermImport::default().machine(MachineIntegerType::Int32, &expected);
         assert_eq!(
-            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&actual, &expected),
+            crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(
+                value.shared_operand().unwrap(),
+                &expected
+            ),
             Some(true)
         );
     }

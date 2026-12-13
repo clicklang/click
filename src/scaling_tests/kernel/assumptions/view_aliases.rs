@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, stored_at, uint64_literal};
 #[test]
 fn view_misses_do_not_enumerate_pointer_alias_classes() {
     let mut samples = Vec::new();
@@ -45,16 +46,16 @@ fn selected_view_checks_alias_coordinates_without_enumerating_the_class() {
             let query = Address::symbolic(Variable(820_002));
             let span = |n| {
                 if wide {
-                    OldMachineTerm::uint64_constant(n)
+                    uint64_literal(n)
                 } else {
-                    OldMachineTerm::constant(n as u32)
+                    int32_literal(n as u32)
                 }
             };
             let fact = Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: source.clone(),
-                bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                bytes: stored_at(
                     if wide {
                         crate::kernel::MachineIntegerType::UInt64
                     } else {
@@ -77,7 +78,7 @@ fn selected_view_checks_alias_coordinates_without_enumerating_the_class() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: pointer.clone(),
-                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                    bytes: stored_at(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {
@@ -251,9 +252,9 @@ fn selected_views_follow_same_block_aliases_without_walking_the_star() {
             let memory = SymbolicMemory::new();
             let span = |n| {
                 if wide {
-                    OldMachineTerm::uint64_constant(n)
+                    uint64_literal(n)
                 } else {
-                    OldMachineTerm::constant(n as u32)
+                    int32_literal(n as u32)
                 }
             };
             let mut context =
@@ -261,7 +262,7 @@ fn selected_views_follow_same_block_aliases_without_walking_the_star() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: source.clone(),
-                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                    bytes: stored_at(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {
@@ -286,7 +287,7 @@ fn selected_views_follow_same_block_aliases_without_walking_the_star() {
                                 point: Default::default(),
                                 memory: memory.clone(),
                                 base: query.clone(),
-                                bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                                bytes: stored_at(
                                     if wide {
                                         crate::kernel::MachineIntegerType::UInt64
                                     } else {

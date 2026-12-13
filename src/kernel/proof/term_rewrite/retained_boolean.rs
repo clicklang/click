@@ -15,11 +15,11 @@ impl TermRewrite<'_> {
             .as_ref()
             .and_then(|replacements| replacements.program_values.get(&variable));
         if !self.scope.program_values.contains_key(&variable)
-            && let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word)
-            && let Some(condition) = word.bool_cast_operand()
+            && let Some(condition) =
+                replacement.and_then(TypedProgramValueReplacement::bool_cast_condition)
         {
             self.changed = true;
-            return condition.clone();
+            return condition;
         }
         if let Some(value) = self.cited_logical_value(&field) {
             return StoredConditionTerm::constant(value);
@@ -36,9 +36,9 @@ impl TermRewrite<'_> {
         if let Some(mapped) = self.scope.program_values.get(&variable) {
             return StoredConditionTerm::variable(*mapped);
         }
-        if let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word) {
+        if let Some(truth) = replacement.and_then(TypedProgramValueReplacement::bool_truth) {
             self.changed = true;
-            return StoredConditionTerm::truth_of_bool_word(word);
+            return truth;
         }
         field
     }
@@ -429,7 +429,12 @@ mod tests {
                     } else {
                         field.clone()
                     };
-                    let mut rewrite = TermRewrite::for_bits_checked(&subject, &zero);
+                    let subject_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&subject);
+                    let zero_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
+                    let mut rewrite =
+                        TermRewrite::for_bits_checked(&subject_root, &zero_replacement);
                     let claim = Proposition::condition_is(field.clone(), false);
                     let Proposition::ConditionIs(result, false) = rewrite.proposition(&claim)
                     else {
@@ -581,7 +586,14 @@ mod tests {
         );
         let premise = Proposition::condition_is(field, false);
         let two = OldMachineTerm::constant(2);
-        let rewritten = TermRewrite::comparison_read_batch(&premise, [(read, two.clone())]);
+        let (selected, kind) = MachineOperandView::Old(&read).written_cell().unwrap();
+        let rewritten = TermRewrite::comparison_read_batch(
+            &premise,
+            [(
+                super::super::ComparisonReadSource::Read(selected, kind),
+                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(2)),
+            )],
+        );
         let expected = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Subtract,
@@ -607,12 +619,14 @@ mod tests {
                     .unwrap()
             });
             let bits = 1 << (format.format().bits() - 1);
-            let replacement = OldMachineTerm::literal_word(format, bits);
+            let replacement = crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::machine_literal(format, bits),
+            );
             for selected in [0, 1] {
                 let sibling = 1 - selected;
-                let source = OldMachineTerm::read_named(
+                let source = super::super::ComparisonReadSource::read_at(
                     points[selected].clone(),
-                    addresses[selected].clone(),
+                    &addresses[selected],
                     kind,
                 );
                 for choice in [false, true] {
@@ -717,15 +731,13 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(992100);
         for replacement in [
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
-            OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                crate::kernel::StoredConditionTerm::variable(Variable(992102)),
+            crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 0),
+            crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 1),
+            crate::kernel::proof::term_rewrite::bool_cast_root(
+                &crate::kernel::StoredConditionTerm::variable(Variable(992102)),
             ),
         ] {
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();
             for a in [
@@ -899,14 +911,21 @@ mod tests {
         let integer = BTreeMap::new();
         let algebraic = BTreeMap::new();
         for replacement in [
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(Variable(992121)),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                ),
+            ),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    1,
+                ),
+            ),
+            TypedProgramValueReplacement::Variable(Variable(992121)),
         ] {
-            let program = BTreeMap::from([(
-                Variable(992120),
-                TypedProgramValueReplacement::Bitvector(replacement),
-            )]);
+            let program = BTreeMap::from([(Variable(992120), replacement)]);
             let mut baseline = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
             let expected = baseline.rewrite_boolean_field(&from).unwrap();
             assert!(

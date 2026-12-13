@@ -931,7 +931,12 @@ pub(crate) fn checked_cell_run_value(
 ) -> Option<ProgramValue> {
     let value = match element_type {
         // The byte rule (Stage 5): the `Bool` `load != 0`.
-        ProgramType::Bool => crate::kernel::bool_value(load),
+        ProgramType::Bool => {
+            crate::kernel::bool_value(crate::kernel::StoredMachineTerm::from_written_word(
+                super::MachineIntegerType::UInt8,
+                load,
+            ))
+        }
         ProgramType::Int8 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::Int8, load);
         }
@@ -960,8 +965,8 @@ pub(crate) fn checked_cell_run_value(
         ProgramType::UInt128 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::UInt128, load);
         }
-        ProgramType::Float32 => crate::kernel::float32(load),
-        ProgramType::Float64 => crate::kernel::float64(load),
+        ProgramType::Float32 => crate::kernel::KernelFloatType::Float32.value(load),
+        ProgramType::Float64 => crate::kernel::KernelFloatType::Float64.value(load),
         program_type if program_type.is_pointer() => {
             // A seeded pointer cell is already a typed read, even before a
             // C load observes it. Retain its exact producer definition so a
@@ -1677,6 +1682,7 @@ impl CellStore {
         resources: Option<&crate::kernel::ResourceContext>,
         candidates: &AliasCandidates,
         cells_kept: &[(Address, Address)],
+        through_pointer: bool,
     ) -> Option<CallHavocSelection> {
         let Some(resources) = resources else {
             return (!cells_kept.is_empty()).then(|| CallHavocSelection {
@@ -1687,7 +1693,14 @@ impl CellStore {
         let guard = self.prepare_parameter_partition(resources, None);
         let index = guard.as_ref().expect("prepared partition");
         let ordinary = candidates.excluding_external_arguments();
-        let mut cells = self.concrete_candidate_keys(&ordinary, cells_kept);
+        let mut cells = if through_pointer && cells_kept.is_empty() {
+            ordinary
+                .entries(&self.caught_up_pointer_reachable())
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else {
+            self.concrete_candidate_keys(&ordinary, cells_kept)
+        };
         cells.extend(
             candidates
                 .entries(&index.unknown)

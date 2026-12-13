@@ -323,8 +323,13 @@ fn shared_call_argument_readers_keep_dags_through_collection_and_rewrite() {
             assert_eq!(arguments[0], root);
             let source = OldMachineTerm::var(variable);
             let target = OldMachineTerm::var(replacement_variable);
-            let mut rewrite =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &target);
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let target_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&target);
+            let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                &source_root,
+                &target_replacement,
+            );
             let result = rewrite.term(&Term::Integer(original.into()));
             assert!(rewrite.refusal().is_none());
             let Term::Integer(result) = result else {

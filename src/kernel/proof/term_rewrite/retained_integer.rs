@@ -755,10 +755,20 @@ mod tests {
                     OldMachineTerm::var(from),
                     OldMachineTerm::var(Variable(991973)),
                 ] {
-                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let replacement_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                    let mut baseline =
+                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                     let expected = baseline.integer(&input);
                     let expected_debug = format!("{expected:?}");
-                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                    let source_root =
+                        crate::kernel::proof::term_rewrite::written_source_root(&source);
+                    let replacement_replacement =
+                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                    let mut rewrite =
+                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                     let exports = KernelTermExport::machine_export_count();
                     let was_cached = root.has_cached_native_argument();
                     let actual = rewrite.shared_integer_operand(&root);
@@ -821,10 +831,9 @@ mod conditional_tests {
                 ] {
                     let program = BTreeMap::from([(
                         guard,
-                        TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
-                            MachineIntegerType::UInt8,
-                            truth,
-                        )),
+                        TypedProgramValueReplacement::Root(
+                            crate::kernel::proof::term_rewrite::bool_cast_root(&truth),
+                        ),
                     )]);
                     let integers = BTreeMap::from([(from, IntegerTerm::Variable(other))]);
                     let algebraic = BTreeMap::new();
@@ -969,10 +978,12 @@ mod conditional_tests {
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 let program = BTreeMap::from([(
                     guard,
-                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
-                        MachineIntegerType::UInt8,
-                        truth,
-                    )),
+                    TypedProgramValueReplacement::Root(
+                        crate::kernel::proof::term_rewrite::machine_literal_root(
+                            MachineIntegerType::UInt8,
+                            u128::from(truth),
+                        ),
+                    ),
                 )]);
                 let integer = BTreeMap::new();
                 let algebraic = BTreeMap::new();

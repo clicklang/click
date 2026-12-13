@@ -368,9 +368,9 @@ fn held_abstract_loads_keep_their_store_point_in_equality() {
     ));
     assert_eq!(read(&disjoint), first);
     let mut graph = crate::kernel::equality_graph::EqualityGraph::default();
-    assert!(!graph.are_algebraic_equal(&first, &second));
-    assert!(graph.add_algebraic_equality(&first, &second));
-    assert!(graph.are_algebraic_equal(&first, &second));
+    assert!(!graph.are_algebraic_equal(&*first, &*second));
+    assert!(graph.add_algebraic_equality(&*first, &*second));
+    assert!(graph.are_algebraic_equal(&*first, &*second));
 }
 
 #[test]

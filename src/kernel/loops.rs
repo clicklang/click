@@ -3269,7 +3269,7 @@ fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> 
             match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
                     ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
-                    _ => uint32(OldMachineTerm::constant(constant as u32)),
+                    _ => uint32(constant as u32),
                 },
                 None => value.clone(),
             }
@@ -3320,20 +3320,35 @@ fn fresh_loop_local_value(
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
         ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
-        ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
-        ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
+        ProgramType::Int8 => int8(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int8,
+            variable,
+        )),
+        ProgramType::Int16 => int16(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::Int16,
+            variable,
+        )),
         ProgramType::Int32 => ProgramValue::int32_variable(variable),
-        ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
-        ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
-        ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
+        ProgramType::UInt8 => uint8(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            variable,
+        )),
+        ProgramType::UInt16 => uint16(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt16,
+            variable,
+        )),
+        ProgramType::UInt32 => uint32(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt32,
+            variable,
+        )),
         ProgramType::Int64 => MachineIntegerType::Int64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => crate::kernel::float32(variable),
+        ProgramType::Float64 => crate::kernel::float64(variable),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
@@ -8610,8 +8625,10 @@ fn run_slots_clear_of_loop_summaries(
             // This run optimization uses signed intervals. A native summary
             // falls back to forgetting the run rather than reading its low word.
             let (start, end) = range.int32_bounds()?;
-            let (start_low, _) = assumptions.signed_interval(start)?;
-            let (_, end_high) = assumptions.signed_interval(end)?;
+            let (start_low, _) =
+                assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(start))?;
+            let (_, end_high) =
+                assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(end))?;
             let clamp = |value: i64| value.clamp(0, i64::from(count)) as u32;
             let mut missed = IndexIntervals::default();
             missed.insert_range(0, clamp(start_low));
@@ -8997,123 +9014,13 @@ pub(super) fn collect_address_taken_in_expression(
         ProgramExpression::AddressOf(target) | ProgramExpression::CheckedObjectAddress(target) => {
             collect_variable_names(target, names)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_address_taken_in_expression(condition, names);
-            collect_address_taken_in_expression(then_branch, names);
-            collect_address_taken_in_expression(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            collect_address_taken_in_expression(expression, names)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_address_taken_in_expression(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        ProgramExpression::Not(inner) | ProgramExpression::Load(inner) => {
-            collect_address_taken_in_expression(inner, names)
-        }
-        ProgramExpression::TypedLoad { pointer, .. } => {
-            collect_address_taken_in_expression(pointer, names)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_address_taken_in_expression(left, names);
-            collect_address_taken_in_expression(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_address_taken_in_expression(expression, names);
-        }
+        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
+            collect_address_taken_in_expression(child, names)
+        }),
     }
 }
 
-pub(super) fn collect_variable_names(
-    expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
-) {
-    match expression {
-        ProgramExpression::Variable(name) => {
-            names.insert(name.clone());
-        }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => {}
-        ProgramExpression::Cast { expression, .. } => collect_variable_names(expression, names),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            collect_variable_names(condition, names);
-            collect_variable_names(then_branch, names);
-            collect_variable_names(else_branch, names);
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => collect_variable_names(expression, names),
-        ProgramExpression::EnumConstruct { fields, .. } => {
-            for field in fields {
-                collect_variable_names(field, names);
-            }
-        }
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. } => collect_variable_names(pointer, names),
-        ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::Load(inner) => collect_variable_names(inner, names),
-        ProgramExpression::TypedLoad { pointer, .. } => collect_variable_names(pointer, names),
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            collect_variable_names(left, names);
-            collect_variable_names(right, names);
-        }
-        ProgramExpression::BitwiseNot(expression) => {
-            collect_variable_names(expression, names);
-        }
-    }
-}
+pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;
 
 #[cfg(test)]
 mod wide_range_reader_tests;

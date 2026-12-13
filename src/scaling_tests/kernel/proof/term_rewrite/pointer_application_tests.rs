@@ -53,7 +53,10 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
         let mut input = call(
             "scalar",
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    variable,
+                ),
             ))],
         );
         let mut expected = call(
@@ -236,16 +239,18 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
     let replacement = OldMachineTerm::uint64_constant(1);
     let mut costs = Vec::new();
     for depth in [8, 16, 32] {
-        let mut input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let mut input = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
         ))
         .expect("numeric test address");
         for _ in 0..depth {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
         }
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut rewrite = TermRewrite::for_bits(&word, &replacement);
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement_replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             output
@@ -288,9 +293,8 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
         // Compare cold queries at each size, and repeated queries separately.
         // Typed application keys populate the session's observation cache.
         let _session = crate::kernel::VerificationSession::enter();
-        let input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let input = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
         ))
         .expect("numeric test address");
         let _unrelated = (0..size)
@@ -302,12 +306,18 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
             })
             .collect::<Vec<_>>();
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         costs.push(work);
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits(&word, &replacement).pointer(&input)
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits(&word_root, &replacement_replacement).pointer(&input)
         });
         assert_eq!(output, Address::null());
         repeated_costs.push(work);

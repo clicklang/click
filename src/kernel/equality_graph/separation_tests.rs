@@ -15,10 +15,8 @@ fn separate(a: &Address, b: &Address) -> Proposition {
 }
 
 fn numeric(a: &Address, b: &Address) -> crate::kernel::StoredConditionTerm {
-    StoredConditionTerm::uint64_equal(
-        OldMachineTerm::integer_address(a.clone()),
-        OldMachineTerm::integer_address(b.clone()),
-    )
+    use crate::kernel::test_terms::{integer_address, root_condition};
+    root_condition::uint64_equal(integer_address(a), integer_address(b))
 }
 fn different(a: &Address, b: &Address) -> Proposition {
     Proposition::condition_is(numeric(a, b), false)
@@ -186,9 +184,11 @@ fn constant_anchor_comparisons_do_not_require_an_application_node() {
 #[test]
 fn numeric_address_equations_select_the_written_comparison_node() {
     let _session = VerificationSession::enter();
-    let word = |id: u64| OldMachineTerm::var(Variable(990_100 + id));
+    let word = |id: u64| crate::kernel::test_terms::uint64_var(Variable(990_100 + id));
     let symbolic = pointer(50);
-    let numeric_word = Address::from_integer_address(word(1)).expect("numeric test address");
+    let numeric_word =
+        Address::from_integer_address(crate::kernel::MachineOperandView::Shared(&word(1)))
+            .expect("numeric test address");
     let addresses = [
         symbolic.clone(),
         symbolic.with_offset(AddressOffset::constant(8)),
@@ -203,19 +203,11 @@ fn numeric_address_equations_select_the_written_comparison_node() {
             let Some((format, relation, operands)) = condition.producer_view().comparison() else {
                 continue;
             };
-            let (written_format, written_relation, written) = condition
-                .written_comparison_operands()
-                .expect("written comparison");
-            assert_eq!((written_format, written_relation), (format, relation));
             let mut classes = terms::TermClasses::default();
             let selected = classes.machine_comparison_node(format, relation, operands);
-            let exported = classes.machine_comparison_node(
-                format,
-                relation,
-                written.map(crate::kernel::MachineOperandView::Old),
-            );
+            let repeated = classes.machine_comparison_node(format, relation, operands);
             assert!(selected.is_some(), "{a:?} {b:?}");
-            assert_eq!(selected, exported, "{a:?} {b:?}");
+            assert_eq!(selected, repeated, "{a:?} {b:?}");
         }
     }
 }

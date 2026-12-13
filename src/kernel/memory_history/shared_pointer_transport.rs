@@ -209,9 +209,9 @@ mod tests {
         );
         let context = PureFactContext::new();
         for wide in [None, Some(false), Some(true)] {
-            let load = OldMachineTerm::read_named(
+            let load = crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&before),
-                Box::new(field.clone()),
+                field.clone(),
                 if wide.is_some() {
                     LoadKind::Bits64
                 } else {
@@ -219,8 +219,8 @@ mod tests {
                 },
             );
             let scaled = match wide {
-                None => AddressOffset::scaled_int32_node(load, 4),
-                Some(unsigned) => AddressOffset::scaled_int64_node(load, 8, unsigned),
+                None => crate::kernel::test_terms::scaled_int32_node(load, 4),
+                Some(unsigned) => crate::kernel::test_terms::scaled_int64_node(load, 8, unsigned),
             };
             let source = Address::new(
                 AddressBase::Symbolic(Variable(1007000)),
@@ -270,25 +270,26 @@ mod tests {
     #[test]
     fn shared_transport_keeps_native_constant_chain_and_carrier_policy() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{
+            int32_literal, int32_var, scaled_int32_node, scaled_int64_node, uint64_literal,
+            uint64_var, view,
+        };
         let after = SymbolicMemory::new();
         let cases = [
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1007020)), 4),
+                    scaled_int32_node(int32_var(Variable(1007020)), 4),
                     AddressOffset::constant(2),
                 ),
                 AddressOffset::constant(3),
             ),
-            AddressOffset::scaled_int32_node(OldMachineTerm::constant(u32::MAX), -4),
+            scaled_int32_node(int32_literal(u32::MAX), -4),
             AddressOffset::int64_scaled(
-                SharedMachineIntegerTerm::index(
-                    MachineIntegerType::UInt64,
-                    OldMachineTerm::var(Variable(1007021)),
-                ),
+                view(&uint64_var(Variable(1007021))).retain(MachineIntegerType::UInt64),
                 8,
                 true,
             ),
-            AddressOffset::scaled_int64_node(OldMachineTerm::uint64_constant(u64::MAX), 8, true),
+            scaled_int64_node(uint64_literal(u64::MAX), 8, true),
         ];
         for offset in cases {
             let source = Address::new(
@@ -327,7 +328,12 @@ mod tests {
         )
         .with_bounds(Some(SubobjectBounds::new(
             field.clone(),
-            OldMachineTerm::read_named(ProgramPoint::at(&before), Box::new(field), LoadKind::Int32),
+            // TODO(M5-delete): X — `SubobjectBounds::new` takes a written word.
+            crate::kernel::test_terms::old_word(&crate::kernel::test_terms::read_word(
+                ProgramPoint::at(&before),
+                field,
+                LoadKind::Int32,
+            )),
         )));
         let shared = source.shared().clone();
         let output = transport_pointer(
@@ -357,10 +363,12 @@ mod tests {
             .clone()
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
-        let base = Address::from_integer_address(OldMachineTerm::read_named(
-            ProgramPoint::at(&before),
-            Box::new(field),
-            LoadKind::Bits64,
+        let base = Address::from_integer_address(crate::kernel::MachineOperandView::Shared(
+            &crate::kernel::test_terms::read_word(
+                ProgramPoint::at(&before),
+                field,
+                LoadKind::Bits64,
+            ),
         ))
         .expect("numeric test address");
         for offset in [
@@ -399,10 +407,12 @@ mod tests {
             .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
         let source = Pointer::new(
-            Address::from_integer_address(OldMachineTerm::read_named(
-                ProgramPoint::at(&before),
-                Box::new(field.clone()),
-                LoadKind::Bits64,
+            Address::from_integer_address(crate::kernel::MachineOperandView::Shared(
+                &crate::kernel::test_terms::read_word(
+                    ProgramPoint::at(&before),
+                    field.clone(),
+                    LoadKind::Bits64,
+                ),
             ))
             .expect("test value reconstructs a numeric address"),
             ProgramType::VoidPointer,

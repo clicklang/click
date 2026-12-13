@@ -184,12 +184,11 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
         } else {
             3u8.hash(&mut hash);
             // The exact spelling also identifies scoped matches in both indexes.
-            let native = value.written_operand().expect("float fingerprint operand");
-            match policy {
-                OperandFingerprintPolicy::MemoryBlind => {
-                    hash_memory_blind_bitvector(native, &mut hash)
-                }
-                OperandFingerprintPolicy::MemoryState(_) => native.hash(&mut hash),
+            // Without memory states a float leaf is identified only by this
+            // tag; each candidate is checked exactly after lookup.
+            if let OperandFingerprintPolicy::MemoryState(_) = policy {
+                let native = value.written_operand().expect("float fingerprint operand");
+                native.hash(&mut hash);
             }
             Vec::new()
         };
@@ -407,7 +406,9 @@ mod tests {
         let mixed_name = "opaque_transport_argument";
         let mixed_arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-            PureFunctionArgument::Value(crate::kernel::float64(read(opaque, LoadKind::Float64))),
+            PureFunctionArgument::Value(
+                crate::kernel::KernelFloatType::Float64.value(read(opaque, LoadKind::Float64)),
+            ),
         ];
         let application =
             SharedPureApplication::intern_fixture(mixed_name.into(), mixed_arguments.clone());
@@ -522,7 +523,11 @@ mod tests {
             (
                 OldMachineTerm::PureFunctionApplication {
                     name: "integer_source".into(),
-                    arguments: vec![variable.clone()],
+                    // A typed `int32` argument: C call arguments have formats.
+                    arguments: vec![OldMachineTerm::add(
+                        variable.clone(),
+                        OldMachineTerm::constant(1),
+                    )],
                 },
                 false,
             ),
@@ -578,7 +583,10 @@ mod tests {
         let call = SharedPureApplication::intern_fixture(
             "slice".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(999985)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(999985),
+                ),
             ))],
         );
         let native = OldMachineTerm::opaque_conversion(
@@ -734,9 +742,10 @@ mod float_call_tests {
             "c_float32_to_int32",
             OldMachineTerm::ClickFunctionApplication {
                 name: "float_index".into(),
-                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
-                    OldMachineTerm::var(Variable(1008209)),
-                ))],
+                arguments: vec![PureFunctionArgument::Value(
+                    crate::kernel::KernelFloatType::Float32
+                        .value(OldMachineTerm::var(Variable(1008209))),
+                )],
                 declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
@@ -770,15 +779,17 @@ mod float_call_identity_tests {
                 "c_float32_to_int32",
                 OldMachineTerm::ClickFunctionApplication {
                     name: "float_identity".into(),
-                    arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
-                        crate::kernel::KernelFloatType::Float32.written_binary(
-                            operator,
-                            [
-                                &OldMachineTerm::var(Variable(1008213)),
-                                &OldMachineTerm::var(Variable(1008214)),
-                            ],
+                    arguments: vec![PureFunctionArgument::Value(
+                        crate::kernel::KernelFloatType::Float32.value(
+                            crate::kernel::KernelFloatType::Float32.written_binary(
+                                operator,
+                                [
+                                    &OldMachineTerm::var(Variable(1008213)),
+                                    &OldMachineTerm::var(Variable(1008214)),
+                                ],
+                            ),
                         ),
-                    ))],
+                    )],
                     declared: crate::kernel::DeclaredResultType::int32(),
                 },
             )

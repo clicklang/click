@@ -34,8 +34,10 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
                 crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    variable.clone(),
-                    replacement,
+                    [
+                        crate::kernel::MachineOperandView::Old(&variable),
+                        crate::kernel::MachineOperandView::Old(&replacement),
+                    ],
                 ),
                 true,
             );
@@ -79,8 +81,10 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
                 crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    variable.clone(),
-                    word(9),
+                    [
+                        crate::kernel::MachineOperandView::Old(&variable),
+                        crate::kernel::MachineOperandView::Old(&word(9)),
+                    ],
                 ),
                 true,
             );

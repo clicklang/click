@@ -85,9 +85,6 @@ pub(in crate::kernel) struct OrderBoundIndex {
     endpoints: PersistentMap<Key, Bounds>,
 }
 impl OrderBoundIndex {
-    pub(in crate::kernel) fn get(&self, term: &OldMachineTerm) -> Option<&Bounds> {
-        self.get_operand(V::Old(term))
-    }
     pub(in crate::kernel) fn get_operand(&self, term: V<'_>) -> Option<&Bounds> {
         self.endpoints.get(&Key::for_format(self.format?, term))
     }
@@ -289,7 +286,9 @@ fn equal_order_bound_keys_keep_each_branch_admitted_read() {
         let mut sibling = OrderBoundIndex::default();
         adjust(&mut sibling, &second, &second_source);
         for (index, expected) in [(&sibling, !exact_first), (&original, exact_first)] {
-            let bound = index.get(&second).expect("equal bound endpoint");
+            let bound = index
+                .get_operand(V::Old(&second))
+                .expect("equal bound endpoint");
             let (left, _, strict, forward, premise) =
                 bound.sourced_operands().next().expect("admitted bound");
             assert!(strict && forward);

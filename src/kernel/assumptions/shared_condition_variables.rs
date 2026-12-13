@@ -233,7 +233,8 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::assumptions::test_terms::*;
+    use crate::kernel::test_terms::root_condition::*;
+    use crate::kernel::test_terms::*;
 
     fn source_identity(condition: &StoredConditionTerm) -> (u8, usize) {
         AtomicConnectedFact::Condition(condition, true).identity()
@@ -285,12 +286,7 @@ mod tests {
         let first = bound(xy.clone(), 7);
         let second = bound(product(xy.clone(), variable(994702)), 8);
         let third = bound(product(xy.clone(), xy), 9);
-        let native = compare(
-            MachineIntegerType::Int32,
-            CompareRelation::LessEqual,
-            int32_var(Variable(994700)),
-            lit32(10),
-        );
+        let native = signed_less_equal(int32_variable(994700), int32_literal(10));
         let parent = PureFactContext::new().assume_condition_field(first.clone(), true);
         let call =
             KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
@@ -359,11 +355,9 @@ mod tests {
     fn selected_premises_preserve_the_admitted_condition_handle() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(994799);
-        let condition = compare(
-            MachineIntegerType::Int32,
-            CompareRelation::LessEqual,
-            int32_var(variable),
-            lit32(10),
+        let condition = signed_less_equal(
+            machine_variable(MachineIntegerType::Int32, variable),
+            int32_literal(10),
         );
         for stored in [condition.clone()] {
             let context = PureFactContext::new()
@@ -394,7 +388,10 @@ mod tests {
             LoadKind::Int32,
             4,
         );
-        let condition = int32_equal(int32_var(load), int32_var(Variable(994811)));
+        let condition = int32_equal(
+            machine_variable(MachineIntegerType::Int32, load),
+            int32_variable(994811),
+        );
         for stored in [condition.clone()] {
             for truth in [true, false] {
                 let context = PureFactContext::new()

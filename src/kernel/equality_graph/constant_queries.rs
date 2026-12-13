@@ -396,9 +396,9 @@ mod tests {
                 Some(expected)
             );
             assert_eq!(
-                capture_implicit_consulted_premises(
-                    || context.wide_constant_from_equalities(&written)
-                ),
+                capture_implicit_consulted_premises(|| context.wide_constant_from_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&written)
+                )),
                 Some(expected)
             );
             assert!(!shared.has_boxed_operand());
@@ -442,9 +442,9 @@ mod tests {
             assert_eq!(actual, expected, "{ty:?} {op:?}");
             assert!(!shared.has_boxed_operand());
             assert_eq!(
-                capture_implicit_consulted_premises(
-                    || context.wide_constant_from_equalities(&written)
-                ),
+                capture_implicit_consulted_premises(|| context.wide_constant_from_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&written)
+                )),
                 expected
             );
         }
@@ -486,14 +486,28 @@ mod tests {
             OldMachineTerm::multiply_at(ty, m.clone(), OldMachineTerm::uint64_constant(2));
         let query = OldMachineTerm::add_at(ty, doubled.clone(), one);
         EqualityGraph::clear_constant_query_memos();
-        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+        assert_eq!(
+            context()
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(&query)),
+            Some(5)
+        );
         EqualityGraph::clear_constant_query_memos();
         // Evaluating p first reaches m through p's own definition, where the
         // cycle back to p is cut; m's miss there is specific to that path.
         let facts_context = context();
-        facts_context.wide_constant_from_equalities(&OldMachineTerm::add_at(ty, p, doubled));
-        assert_eq!(facts_context.wide_constant_from_equalities(&query), Some(5));
-        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+        facts_context.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::add_at(ty, p, doubled),
+        ));
+        assert_eq!(
+            facts_context
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(&query)),
+            Some(5)
+        );
+        assert_eq!(
+            context()
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(&query)),
+            Some(5)
+        );
     }
 
     /// A cycle cut inside one query is that query's own: it keeps the cut
@@ -535,13 +549,21 @@ mod tests {
         );
         EqualityGraph::clear_constant_query_memos();
         let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
-        assert_eq!(context.wide_constant_from_equalities(&query), None);
+        assert_eq!(
+            context
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(&query)),
+            None
+        );
         assert_eq!(
             crate::kernel::assumptions::incomplete_reasoning_epoch(),
             epoch,
             "a query's own cycle cut must not reach enclosing memos"
         );
-        assert_eq!(context.wide_constant_from_equalities(&query), None);
+        assert_eq!(
+            context
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(&query)),
+            None
+        );
     }
 }
 

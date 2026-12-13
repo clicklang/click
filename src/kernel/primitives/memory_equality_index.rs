@@ -1761,7 +1761,12 @@ impl ResourceContext {
                     let value = i64::from(value as i32);
                     (value, value)
                 })
-                .or_else(|| assumptions.indexed_constant_interval(term))
+                .or_else(|| {
+                    assumptions.indexed_constant_interval_view(
+                        crate::kernel::MachineOperandView::Old(term),
+                        false,
+                    )
+                })
         };
         let (Some((start_lo, start_hi)), Some((end_lo, end_hi))) = (bound(start), bound(end))
         else {
@@ -1917,7 +1922,12 @@ impl ResourceContext {
                             let value = i64::from(value as i32);
                             (value, value)
                         })
-                        .or_else(|| assumptions.indexed_constant_interval(term))
+                        .or_else(|| {
+                            assumptions.indexed_constant_interval_view(
+                                crate::kernel::MachineOperandView::Old(term),
+                                false,
+                            )
+                        })
                 };
                 matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
             };
@@ -1962,7 +1972,7 @@ impl ResourceContext {
             if held.base() == range.base()
                 && held.element_width() == range.element_width()
                 && let (Some((left_start, left_end)), Some((right_start, right_end))) =
-                    (held.int32_bounds(), range.int32_bounds())
+                    (int32_stored_bounds(held), int32_stored_bounds(range))
                 && (direct_endpoint_separation(left_end, right_start, assumptions)
                     || direct_endpoint_separation(right_end, left_start, assumptions))
             {
@@ -3015,27 +3025,40 @@ impl ResourceContext {
     }
 }
 
+/// The stored bounds of an `Int32` range, or nothing for a wide one.
+fn int32_stored_bounds(range: &MemoryRange) -> Option<(&StoredMachineTerm, &StoredMachineTerm)> {
+    (range.kind() == RangeIndexKind::Int32).then(|| range.retained_bounds())
+}
+
+/// The constant interval a signed 32-bit stored bound lies in: its own
+/// constant, else one indexed interval lookup.
+fn int32_bound_interval(
+    term: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    term.as_const()
+        .map(|value| {
+            let value = i64::from(value as i32);
+            (value, value)
+        })
+        .or_else(|| assumptions.indexed_constant_interval_view(term.operand_view(), false))
+}
+
 fn direct_endpoint_separation(
-    end: &OldMachineTerm,
-    start: &OldMachineTerm,
+    end: &StoredMachineTerm,
+    start: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
     if end == start
-        || assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
-            end.clone(),
-            start.clone(),
+        || assumptions.exact_written_condition_value(&StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [end.operand_view(), start.operand_view()],
         )) == Some(true)
     {
         return true;
     }
-    let interval = |term: &OldMachineTerm| {
-        term.as_const()
-            .map(|value| {
-                let value = i64::from(value as i32);
-                (value, value)
-            })
-            .or_else(|| assumptions.indexed_constant_interval(term))
-    };
+    let interval = |term: &StoredMachineTerm| int32_bound_interval(term, assumptions);
     match (interval(end), interval(start)) {
         (Some((_, upper)), Some((lower, _))) => upper <= lower,
         _ => false,
@@ -3155,9 +3178,17 @@ mod tests {
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_100)), 1),
         );
-        let narrow = base.offset_by_elements(OldMachineTerm::var(Variable(989_101)), 1);
+        let narrow = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(989_101))),
+            1,
+        );
         let index = OldMachineTerm::var(Variable(989_102));
-        let wide = base.offset_by_typed_elements(index.clone(), 1, true, true);
+        let wide = base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index),
+            1,
+            true,
+            true,
+        );
         let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
             .assume_condition_field(
@@ -3231,7 +3262,10 @@ mod tests {
     fn native_suffix_view_authorizes_its_first_byte() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
-            .offset_by_elements(OldMachineTerm::var(Variable(983_710)), 1);
+            .offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(983_710))),
+                1,
+            );
         let whole = OldMachineTerm::var(Variable(983_711));
         let remaining = OldMachineTerm::var(Variable(983_712));
         let available = MemoryRange::new_wide(
@@ -3241,7 +3275,10 @@ mod tests {
             1,
         );
         let selected = base.offset_by_typed_elements(
-            OldMachineTerm::uint64_subtract(whole.clone(), remaining.clone()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                whole.clone(),
+                remaining.clone(),
+            )),
             1,
             true,
             true,

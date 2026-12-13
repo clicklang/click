@@ -10,7 +10,13 @@ fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
         (OldMachineTerm::var(Variable(8_991_701)), false),
         (OldMachineTerm::constant(1), true),
     ] {
-        let supplied = ResourceFact::own_quantity(Resource::Memory(range.clone()), quantity);
+        let supplied = ResourceFact::own_quantity(
+            Resource::Memory(range.clone()),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                quantity,
+            ),
+        );
         let supply =
             resource_clause_section_supply(&ExecutionState::new(), &[supplied], &[], &facts);
         assert_eq!(supply.permits_memory_read(&base, 4, &facts), readable);

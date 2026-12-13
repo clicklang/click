@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, retained_int32};
 
 fn opaque(id: u64) -> Pointer {
     Pointer::new(Address::symbolic(Variable(id)), ProgramType::Int32Pointer)
@@ -110,7 +111,7 @@ fn an_unregistered_pointer_domain_does_not_recover_memory_history() {
         for i in 0..stores {
             memory = memory.store(
                 Address::symbolic(Variable(1_000_000 + i)),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+                ProgramValue::Int32(retained_int32(int32_literal(7))),
             );
         }
         let memory = crate::kernel::intern_memory(memory);

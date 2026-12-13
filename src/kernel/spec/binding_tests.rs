@@ -196,7 +196,11 @@ fn generated_pointer_integer_bindings_compare_by_their_numeric_words() {
     let tagged = |variable, block| {
         ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(
-                crate::kernel::uint64(OldMachineTerm::var(Variable(variable))).unwrap(),
+                crate::kernel::uint64(crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::UInt64,
+                    Variable(variable),
+                ))
+                .unwrap(),
             ),
             pointer: Box::new(Pointer::new(
                 Address::symbolic(Variable(block)),

@@ -1033,19 +1033,6 @@ impl SignedConstantEvidence {
 }
 
 impl DirectBitvectorEqualityEvidence {
-    pub(in crate::kernel) fn checks(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        self.checks_views(
-            crate::kernel::MachineOperandView::Old(left),
-            crate::kernel::MachineOperandView::Old(right),
-            assumptions,
-        )
-    }
-
     pub(in crate::kernel) fn checks_views(
         &self,
         left: crate::kernel::MachineOperandView<'_>,
@@ -1058,8 +1045,11 @@ impl DirectBitvectorEqualityEvidence {
                 right: reduced_right,
                 equality,
             } => {
-                crate::kernel::reasoning::shared_bitvector_equality_cancellation(left, right)
-                    == Some((reduced_left.clone(), reduced_right.clone()))
+                crate::kernel::reasoning::shared_bitvector_equality_cancellation(
+                    crate::kernel::MachineIntegerType::Int32,
+                    left,
+                    right,
+                ) == Some((reduced_left.clone(), reduced_right.clone()))
                     && equality.checks_views(
                         reduced_left.operand_view(),
                         reduced_right.operand_view(),

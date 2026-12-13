@@ -66,7 +66,8 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
             } else {
                 PureFactContext::new()
             };
-            let write = source.offset_by_elements(index, 4);
+            let write =
+                source.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
             let (forgotten, work) = crate::instrumentation::measure_deterministic_work(|| {
                 memory.without_possible_aliasing_cells(&write, 4, &assumptions)
             });
@@ -611,7 +612,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     crate::kernel::RetainedUInt64::from_test_word(index.clone()),
                 ))),
             ),
-            value: ProgramExpression::value(crate::kernel::uint32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(crate::kernel::uint32(9)),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -987,7 +988,12 @@ fn owned_parameter_objects_and_a_region_store(
     let data = parameter(97_901);
     let length = OldMachineTerm::var(Variable(97_902));
     let index = OldMachineTerm::var(Variable(97_903));
-    let field = |object: &Address| object.offset_by_elements(OldMachineTerm::constant(1), 4);
+    let field = |object: &Address| {
+        object.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            4,
+        )
+    };
     let mut cells = objects.iter().map(field).collect::<Vec<_>>();
     cells.push(field(&region));
     let memory = cells
@@ -1021,7 +1027,7 @@ fn owned_parameter_objects_and_a_region_store(
             true,
         )
         .assume_proposition(Proposition::ResourceComposition(composition));
-    let write = data.offset_by_elements(index, 4);
+    let write = data.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
     (memory, assumptions, write, cells)
 }
 
@@ -1732,7 +1738,7 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
         let index = OldMachineTerm::var(Variable(94_101));
         let end = OldMachineTerm::var(Variable(94_102));
         let range = memory_range(base.clone(), 0, end.clone());
-        let pointer = base.offset_by_int32_elements(index.clone());
+        let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
         let mut facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(0.into(), index.clone()),
@@ -1770,7 +1776,11 @@ fn symbolic_range_membership_ignores_unrelated_index_bounds() {
             };
             (
                 contains(&pointer),
-                contains(&base.offset_by_int32_elements(OldMachineTerm::var(Variable(99_999)))),
+                contains(
+                    &base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::var(Variable(99_999)),
+                    )),
+                ),
             )
         });
         assert_eq!(verdicts, (true, false));
@@ -1803,7 +1813,14 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
             end.clone(),
             4,
         );
-        let at = |index: OldMachineTerm| base.offset_by_typed_elements(index, 4, true, true);
+        let at = |index: OldMachineTerm| {
+            base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                4,
+                true,
+                true,
+            )
+        };
         let mut facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::uint64_less_than(index.clone(), end.clone()),
@@ -2067,7 +2084,10 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         );
         let required = MemoryRange::new_wide(
             base.offset_by_typed_elements(
-                OldMachineTerm::uint64_subtract(n.clone(), count.clone()),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                    n.clone(),
+                    count.clone(),
+                )),
                 4,
                 true,
                 true,
@@ -2089,7 +2109,12 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
                 true,
             );
         let offset_suffix = MemoryRange::new_wide(
-            base.offset_by_typed_elements(count.clone(), 4, true, true),
+            base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&count),
+                4,
+                true,
+                true,
+            ),
             OldMachineTerm::uint64_constant(0),
             OldMachineTerm::uint64_subtract(n.clone(), count),
             4,
@@ -2455,10 +2480,15 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
-                        facts.bitvector_constant_from_direct_equalities(&query),
+                        facts.bitvector_constant_from_direct_equalities_view(
+                            crate::kernel::MachineOperandView::Old(&query)
+                        ),
                         expected
                     );
-                    let _ = facts.decide_bitvector_equality_shallow(&query, &9u32.into());
+                    let _ = facts.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&query),
+                        crate::kernel::MachineOperandView::Old(&9u32.into()),
+                    );
                     let _ = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
                         &pointer(query.clone()), &pointer(9u32.into()), &facts);
                 }
@@ -2473,11 +2503,16 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                 let (_, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
                     for _ in 0..4 {
                         assert_eq!(
-                            explicit.bitvector_constant_from_direct_equalities(&query),
+                            explicit.bitvector_constant_from_direct_equalities_view(
+                                crate::kernel::MachineOperandView::Old(&query)
+                            ),
                             Some(7)
                         );
                         assert_eq!(
-                            explicit.decide_bitvector_equality_shallow(&query, &9u32.into()),
+                            explicit.decide_bitvector_equality_shallow_views(
+                                crate::kernel::MachineOperandView::Old(&query),
+                                crate::kernel::MachineOperandView::Old(&9u32.into())
+                            ),
                             Some(false)
                         );
                         assert!(crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
@@ -2650,7 +2685,14 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
             )
         };
         let differ = |i: u64, j: u64| {
-            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, index(i), index(j))
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Old(&index(i)),
+                    crate::kernel::MachineOperandView::Old(&index(j)),
+                ],
+            )
         };
         let mut lookups = Vec::new();
         let mut stores = Vec::new();
@@ -2667,8 +2709,10 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessThan,
-                            index(3 * k + 5000),
-                            index(3 * k + 5001),
+                            [
+                                crate::kernel::MachineOperandView::Old(&index(3 * k + 5000)),
+                                crate::kernel::MachineOperandView::Old(&index(3 * k + 5001)),
+                            ],
                         ),
                         true,
                     )
@@ -2680,8 +2724,10 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    index(1),
-                    index(0),
+                    [
+                        crate::kernel::MachineOperandView::Old(&index(1)),
+                        crate::kernel::MachineOperandView::Old(&index(0)),
+                    ],
                 ),
                 true,
             );
@@ -3285,7 +3331,7 @@ fn symbolic_store_into_loaded_run_bounds_logical_slot_work() {
             } else {
                 PureFactContext::new()
             };
-            let write = base.offset_by_elements(index, 4);
+            let write = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
             let mut work = Vec::new();
             for _ in 0..3 {
                 let (after, units) = crate::instrumentation::measure_deterministic_work(|| {

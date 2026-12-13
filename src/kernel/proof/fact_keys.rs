@@ -1899,34 +1899,22 @@ pub(crate) fn integer_fold_alpha_key(term: &SharedIntegerTerm) -> Option<Integer
     })
 }
 
-/// Whether two int32-carrier range folds are the same term up to their bound
-/// accumulator and item variables.
-///
-/// This is [`integer_terms_alpha_equivalent`]'s int32 counterpart and shares
-/// its whole implementation: the state-aware alpha key builder. That
-/// builder gives every binder occurrence a structural ordinal
-/// ([`AlphaVariableKey::Bound`]) and every free occurrence its own identity
-/// ([`AlphaVariableKey::Free`]), so a variable bound in one fold can never
-/// match a free variable of the same id in the other — which is exactly the
-/// distinction a `left == right` name comparison loses. Binders are restored
-/// when a nested fold's body is finished, so shadowing is handled too.
-///
-/// Only a root `OldMachineTerm::RangeFold` on each side is admitted. A
-/// caller with anything else, or a term outside the key builder's supported
-/// fragment (an opaque Click function application, an algebraic match), or
-/// one whose key exhausts the work budget, gets `None` and keeps its ordinary
-/// proof path rather than treating a partial key as authority.
+/// Whether two int32 range-fold roots are alpha-equivalent: the fold alpha
+/// identity [`fold_keys::alpha_equivalent`] gives every binder occurrence a
+/// structural ordinal and every free occurrence its own identity, so a
+/// variable bound in one fold never matches a free variable of the same id in
+/// the other. `None` unless both roots are folds the key builder supports.
 #[cfg(test)]
 pub(crate) fn bitvector_folds_alpha_equivalent(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &crate::kernel::KernelTerm,
+    right: &crate::kernel::KernelTerm,
 ) -> Option<bool> {
-    let (left_key, left_work) = bitvector_fold_alpha_key(left)?;
-    let (right_key, right_work) = bitvector_fold_alpha_key(right)?;
-    if crate::instrumentation::deadline_exceeded_with_work(left_work.saturating_add(right_work)) {
+    let (crate::kernel::KernelTermNode::Fold(left), crate::kernel::KernelTermNode::Fold(right)) =
+        (left.node(), right.node())
+    else {
         return None;
-    }
-    Some(left_key == right_key)
+    };
+    fold_keys::alpha_equivalent(left, right)
 }
 
 /// Compare outer operands using the caller's equality authority, then compare
@@ -1964,19 +1952,6 @@ pub(crate) fn machine_folds_alpha_equivalent<'a, 'b>(
         return None;
     }
     Some(left == right)
-}
-
-/// Build the state-aware alpha identity of one int32 range fold, with the
-/// work its construction charged. Mirrors [`integer_fold_alpha_key`].
-#[cfg(test)]
-fn bitvector_fold_alpha_key(term: &OldMachineTerm) -> Option<(AlphaBitvectorKey, usize)> {
-    if !matches!(term, OldMachineTerm::RangeFold { .. }) {
-        return None;
-    }
-    let mut environment = fold_keys::bindings();
-    let mut next_binder = 0;
-    let key = alpha_bitvector_key_with_bindings::<false>(term, &mut environment, &mut next_binder)?;
-    Some((key, environment.work_units))
 }
 
 struct AlphaBindings {

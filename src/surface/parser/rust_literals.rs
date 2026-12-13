@@ -231,16 +231,14 @@ impl IntegerLiteral {
                 .map_err(|_| "integer literal does not fit a native integer".to_string())?;
             if negative {
                 if magnitude <= 1 << 31 {
-                    crate::kernel::int32(OldMachineTerm::constant(
-                        0u32.wrapping_sub(magnitude as u32),
-                    ))
+                    crate::kernel::int32(0u32.wrapping_sub(magnitude as u32))
                 } else if magnitude <= 1 << 63 {
                     ProgramValue::int64_literal(0u64.wrapping_sub(magnitude) as i64)
                 } else {
                     return Err("negative integer literal does not fit i64".into());
                 }
             } else if magnitude <= i32::MAX as u64 {
-                crate::kernel::int32(OldMachineTerm::constant(magnitude as u32))
+                crate::kernel::int32(magnitude as u32)
             } else if magnitude <= i64::MAX as u64 {
                 ProgramValue::int64_literal(magnitude as i64)
             } else {

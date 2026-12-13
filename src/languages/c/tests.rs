@@ -6913,7 +6913,7 @@ fn c_syntax_targets_kernel_max_body() {
     let b = crate::kernel::Variable(31);
     let a_bits = crate::kernel::OldMachineTerm::var(a);
     let b_bits = crate::kernel::OldMachineTerm::var(b);
-    let condition = crate::kernel::program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let condition = crate::kernel::program_max_lt_condition(a, b);
     let state = crate::kernel::ExecutionState::new()
         .with_local(
             function.parameters()[0].binding_name(),
@@ -6940,7 +6940,11 @@ fn c_syntax_targets_kernel_max_body() {
                 state: Box::new(state.clone()),
                 statement: Box::new(statement),
                 outcome: crate::kernel::StatementOutcome::Return {
-                    value: crate::kernel::int32(crate::kernel::OldMachineTerm::var(b)).into(),
+                    value: crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                        crate::kernel::MachineIntegerType::Int32,
+                        b
+                    ))
+                    .into(),
                     state: Box::new(state),
                 },
             }),
@@ -7227,9 +7231,7 @@ fn c_syntax_targets_kernel_float64_struct_field_load() {
 
     let pointer =
         crate::kernel::Address::new("object".into(), crate::kernel::AddressOffset::constant(0));
-    let value = crate::kernel::float64(crate::kernel::OldMachineTerm::uint64_constant(
-        1.25f64.to_bits(),
-    ));
+    let value = crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(1.25f64.to_bits()));
     let statement = function.body_kernel_statement();
     let memory = crate::kernel::SymbolicMemory::new()
         .with_block("object", 8)

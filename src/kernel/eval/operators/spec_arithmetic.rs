@@ -84,25 +84,32 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
     let mut domain = Vec::new();
     if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
         if division == SpecDivision::CDefined {
-            let zero = crate::kernel::machine_integer::range::constant_word(format, &0.into())?;
+            let zero = KernelTerm::machine_word(format, 0);
             domain.push(Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
                     format,
                     crate::kernel::CompareRelation::Equal,
-                    right.clone(),
-                    zero,
+                    [
+                        MachineOperandView::Shared(&right),
+                        MachineOperandView::Shared(&zero),
+                    ],
                 ),
                 false,
             ));
         }
         if format.format().is_signed() {
-            domain.push(Proposition::signed_division_exclusion(
-                format, &left, &right,
+            domain.push(Proposition::signed_division_exclusion_views(
+                format,
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&right),
             ));
         }
     } else if format.format().is_signed() {
-        domain.push(Proposition::signed_arithmetic_domain(
-            format, op, &left, &right,
+        domain.push(Proposition::signed_arithmetic_domain_views(
+            format,
+            op,
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
         ));
     }
     if let Some(domain) = Proposition::arithmetic_domain(domain) {
@@ -111,17 +118,16 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
                 .with_context("arithmetic expression is defined"),
         );
     }
-    let term = OldMachineTerm::logical_machine_binary(format, op, left, right);
+    let term = KernelTerm::logical_machine_binary(
+        format,
+        op,
+        [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+        ],
+    );
     Some(ExpressionPath {
-        outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => crate::kernel::int32(term),
-            ScalarWidth::UInt32 => {
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
-            }
-            ScalarWidth::Int64 | ScalarWidth::UInt64 => {
-                unreachable!("retained logical wide result")
-            }
-        }),
+        outcome: ExpressionOutcome::Value(word32_value(term)),
         facts: facts.clone(),
         obligations,
     })
@@ -300,14 +306,33 @@ fn apply_spec_shift_with_count_width(
         });
     }
     let width = scalar_width(left, left)?;
-    let left = promote_program_path_value(left.clone(), width.format())?;
+    let left = promote_program_path_root(left, width.format())?;
     let (right, unsigned_count, right_is_wide) = promote_program_shift_count(right.clone())?;
     let wide = matches!(width, ScalarWidth::Int64 | ScalarWidth::UInt64);
+    let cast = |encoding, source, destination, operand: &KernelTerm| {
+        KernelTerm::machine_cast_folded(
+            encoding,
+            source,
+            destination,
+            MachineOperandView::Shared(operand),
+        )
+    };
     let count = if wide && !right_is_wide {
+        use crate::kernel::MachineCastSpelling as E;
         if unsigned_count {
-            OldMachineTerm::uint64_from_32(right)
+            cast(
+                E::UInt64From32,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::UInt64,
+                &right,
+            )
         } else {
-            OldMachineTerm::int64_from_32(right)
+            cast(
+                E::Int64From32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::Int64,
+                &right,
+            )
         }
     } else {
         right
@@ -318,10 +343,7 @@ fn apply_spec_shift_with_count_width(
         (true, false) => MachineIntegerType::Int64,
         (true, true) => MachineIntegerType::UInt64,
     };
-    let constant = |format, value: u32| {
-        crate::kernel::machine_integer::range::constant_word(format, &value.into())
-            .expect("shift bounds fit their promoted format")
-    };
+    let constant = |format, value: u32| KernelTerm::machine_word(format, value.into());
     let mut obligations = inherited.to_vec();
     let mut domain = Vec::new();
     let mut require_false = |condition: StoredConditionTerm| {
@@ -333,21 +355,30 @@ fn apply_spec_shift_with_count_width(
         require_false(StoredConditionTerm::machine_compare(
             count_format,
             crate::kernel::CompareRelation::LessThan,
-            count.clone(),
-            constant(count_format, 0),
+            [
+                MachineOperandView::Shared(&count),
+                MachineOperandView::Shared(&constant(count_format, 0)),
+            ],
         ));
     }
     require_false(StoredConditionTerm::machine_compare(
         count_format,
         crate::kernel::CompareRelation::GreaterEqual,
-        count.clone(),
-        constant(
-            count_format,
-            count_width.unwrap_or(if wide { 64 } else { 32 }),
-        ),
+        [
+            MachineOperandView::Shared(&count),
+            MachineOperandView::Shared(&constant(
+                count_format,
+                count_width.unwrap_or(if wide { 64 } else { 32 }),
+            )),
+        ],
     ));
     let count = if !wide && right_is_wide {
-        OldMachineTerm::uint32_from_64(count)
+        cast(
+            crate::kernel::MachineCastSpelling::UInt32From64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt32,
+            &count,
+        )
     } else {
         count
     };
@@ -356,14 +387,16 @@ fn apply_spec_shift_with_count_width(
         require_false(StoredConditionTerm::machine_compare(
             width.format(),
             crate::kernel::CompareRelation::LessThan,
-            left.clone(),
-            constant(width.format(), 0),
+            [
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&constant(width.format(), 0)),
+            ],
         ));
         domain.push(Proposition::condition_is(
             StoredConditionTerm::signed_shift_result_fits(
                 width.format(),
-                left.clone(),
-                count.clone(),
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&count),
                 unsigned_count,
             ),
             true,
@@ -374,12 +407,20 @@ fn apply_spec_shift_with_count_width(
             ProofObligation::evaluation_domain(domain).with_context("shift expression is defined"),
         );
     }
-    let term = OldMachineTerm::logical_machine_binary(width.format(), op, left, count);
+    let term = KernelTerm::logical_machine_binary(
+        width.format(),
+        op,
+        [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&count),
+        ],
+    );
     Some(ExpressionPath {
         outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => crate::kernel::int32(term),
-            ScalarWidth::UInt32 => uint32(term),
-            ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
+            ScalarWidth::Int32 | ScalarWidth::UInt32 => word32_value(term),
+            ScalarWidth::Int64 => {
+                ProgramValue::Int64(RetainedInt64::from_operator_result(term).ok()?)
+            }
             ScalarWidth::UInt64 => unreachable!("retained logical UInt64 shift"),
         }),
         facts: facts.clone(),

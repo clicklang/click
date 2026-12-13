@@ -3655,10 +3655,16 @@ impl MemoryRange {
         let base = pointer.with_offset(base_offset);
         let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
-            RangeIndexKind::Int32 => base.offset_by_elements(index, element_width),
-            RangeIndexKind::UInt64 => {
-                base.offset_by_typed_elements(index, element_width, true, true)
-            }
+            RangeIndexKind::Int32 => base.offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+            ),
+            RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+                true,
+                true,
+            ),
         };
         if &reconstructed != pointer {
             return None;
@@ -4287,9 +4293,16 @@ fn collect_stated_loadable_span_guards(
             let Some(element_width) = stated_span_element_width(bytes.old_form()) else {
                 return;
             };
-            let Some(element_count) =
-                crate::kernel::reasoning::element_count_from_bytes(bytes.old_form(), element_width)
-            else {
+            // TODO(M5-delete): B — the byte-count guards below take written words.
+            let Some(element_count) = crate::kernel::reasoning::element_count_from_byte_operand(
+                bytes.operand_view(),
+                element_width,
+            )
+            .map(|count| {
+                crate::kernel::MachineOperandView::Shared(&count)
+                    .written_predicate_operand()
+                    .into_owned()
+            }) else {
                 return;
             };
             let endpoints = if every_spelling {
@@ -4444,10 +4457,16 @@ pub(crate) fn range_element_address(
         MachineOperandView::Shared(root) => root,
         MachineOperandView::Old(input) => {
             return match kind {
-                RangeIndexKind::Int32 => base.offset_by_elements(input.clone(), element_width),
-                RangeIndexKind::UInt64 => {
-                    base.offset_by_typed_elements(input.clone(), element_width, true, true)
-                }
+                RangeIndexKind::Int32 => base.offset_by_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                ),
+                RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                    true,
+                    true,
+                ),
             };
         }
     };
@@ -5459,7 +5478,12 @@ mod guarded_quantified_cell_tests {
 
     /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
-        base.offset_by_typed_elements(OldMachineTerm::var(index()), 1, true, true)
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            1,
+            true,
+            true,
+        )
     }
 
     fn parameter() -> Address {
@@ -5559,7 +5583,10 @@ mod guarded_quantified_cell_tests {
             }
         }
 
-        let moving_cell = cell.offset_by_elements(OldMachineTerm::var(index()), 8);
+        let moving_cell = cell.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            8,
+        );
         let read =
             KernelTerm::scalar_read_descriptor(format, &point.for_exact_read(), &moving_cell, kind)
                 .unwrap();
