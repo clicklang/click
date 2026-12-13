@@ -276,7 +276,7 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
                 .collect(),
         };
         for stored in [
-            StoredMachineTerm::new(format, call.clone()),
+            StoredMachineTerm::from_written_word(format, call.clone()),
             StoredMachineTerm::from_root(KernelTermImport::default().machine(format, &call))
                 .unwrap(),
         ] {

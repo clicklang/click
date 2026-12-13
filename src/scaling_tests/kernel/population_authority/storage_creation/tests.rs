@@ -801,7 +801,13 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 .0;
             assert_eq!(
                 born.observe_symbolic(&description).unwrap().symbolic_delta,
-                Some((true, total.clone().into()))
+                Some((
+                    true,
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        total.clone()
+                    )
+                ))
             );
             assert_eq!(
                 born.0.opaque_holders.get(&child.0.opaque_actor),
@@ -859,7 +865,13 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     .observe_symbolic(&description)
                     .unwrap()
                     .symbolic_delta,
-                Some((true, total.clone().into()))
+                Some((
+                    true,
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        total.clone()
+                    )
+                ))
             );
             facts = facts.assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(

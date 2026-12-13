@@ -469,7 +469,7 @@ pub fn execution_state_justifies_loadability_obligation(
                 memory,
                 point.clone(),
                 pointer.clone(),
-                OldMachineTerm::constant(value_type.byte_width()).into(),
+                crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
                 false,
             );
             execution_state_justifies_loadability_obligation(state, &loadable, assumptions)

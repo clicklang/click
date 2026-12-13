@@ -700,7 +700,7 @@ impl PureFactContext {
                     || {
                         let simplified = self.simplify_bitvector_under_assumptions(bytes.old_form());
                         simplified != *bytes.old_form()
-                            && self.proves_memory_loadable(memory, point, base, &simplified.into())
+                            && self.proves_memory_loadable(memory, point, base, &crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, simplified))
                     }
             }
             Proposition::MemoryCanStore {
@@ -3393,7 +3393,12 @@ impl PureFactContext {
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
             return variables
                 .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var)))
+                .map(|var| {
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(var),
+                    )
+                })
                 .collect();
         }
         fn collect_offset_candidates(
@@ -3527,7 +3532,12 @@ impl PureFactContext {
                             StoredMachineTerm::from_root(root.clone())
                                 .expect("guided machine operand")
                         }
-                        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
+                        MachineOperandView::Old(word) => {
+                            crate::kernel::StoredMachineTerm::from_written_word(
+                                crate::kernel::MachineIntegerType::Int32,
+                                word.clone(),
+                            )
+                        }
                     };
                     candidates.insert(selected);
                     continue;
@@ -3571,7 +3581,10 @@ impl PureFactContext {
             candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             if pattern.written_variable() == Some(&bound) {
-                candidates.insert(target.clone().into());
+                candidates.insert(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    target.clone(),
+                ));
                 return;
             }
             // A load variable represents a load. Match it as that load so a
@@ -3696,11 +3709,12 @@ impl PureFactContext {
             for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
-            candidates.extend(
-                variables
-                    .into_iter()
-                    .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-            );
+            candidates.extend(variables.into_iter().map(|var| {
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(var),
+                )
+            }));
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
@@ -3732,11 +3746,12 @@ impl PureFactContext {
                 for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
-                candidates.extend(
-                    variables
-                        .into_iter()
-                        .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-                );
+                candidates.extend(variables.into_iter().map(|var| {
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(var),
+                    )
+                }));
             }
             // Compare a narrow condition at the signed int32 widening of its exact
             // operands (K8). Promotion may fold the whole comparison to a literal.
@@ -3794,11 +3809,12 @@ impl PureFactContext {
         let condition = target.stored_field();
         let mut variables = BTreeSet::new();
         collect_boolean_bitvector_variables(condition.operand_view(), &mut variables);
-        candidates.extend(
-            variables
-                .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-        );
+        candidates.extend(variables.into_iter().map(|var| {
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(var),
+            )
+        }));
         if matches!(
             condition.pointer_equality(),
             Some(
@@ -5347,7 +5363,10 @@ mod guided_condition_instantiation_tests {
                 &body,
                 target.producer_view()
             ),
-            BTreeSet::from([variable(998_101).into()])
+            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                variable(998_101)
+            )])
         );
         let wrong_kind = StoredConditionTerm::int32_equal(
             array_read(variable(998_101), LoadKind::UInt8),
@@ -5446,11 +5465,17 @@ mod guided_condition_instantiation_tests {
         for (target, expected) in [
             (
                 raw(OverflowOperation::Add, [&eight, &one]),
-                BTreeSet::from([StoredMachineTerm::from(eight.clone())]),
+                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    eight.clone(),
+                )]),
             ),
             (
                 raw(OverflowOperation::Add, [&one, &eight]),
-                BTreeSet::from([StoredMachineTerm::from(one.clone())]),
+                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    one.clone(),
+                )]),
             ),
             (
                 raw(OverflowOperation::Subtract, [&eight, &one]),
@@ -5515,7 +5540,10 @@ mod guided_condition_instantiation_tests {
                 &body(),
                 target.producer_view()
             ),
-            BTreeSet::from([variable(998_103).into()])
+            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                variable(998_103)
+            )])
         );
     }
 

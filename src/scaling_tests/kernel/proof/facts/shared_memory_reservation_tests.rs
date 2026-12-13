@@ -30,7 +30,7 @@ fn facts_over_one_memory_reserve_its_variables_once() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             })
             .collect::<Vec<_>>();
@@ -71,7 +71,7 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             })
             .collect::<Vec<_>>();
@@ -88,7 +88,7 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
             point: Default::default(),
             memory: memory.clone(),
             base: pointer(0),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         });
         assert_eq!(

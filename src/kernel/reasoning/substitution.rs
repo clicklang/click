@@ -326,7 +326,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 return if next == source {
                     word.clone()
                 } else {
-                    StoredMachineTerm::new(format, next)
+                    StoredMachineTerm::from_written_word(format, next)
                 };
             }
             KernelTermNode::Fold(fold) => self.machine_fold(fold),
@@ -10930,8 +10930,14 @@ mod integer_mixed_quantifier_tests {
 
     fn program_int_equality(left: Variable, right: Variable) -> Proposition {
         Proposition::Equal(
-            Term::Bitvector32(OldMachineTerm::var(left).into()),
-            Term::Bitvector32(OldMachineTerm::var(right).into()),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(left),
+            )),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(right),
+            )),
         )
     }
 
@@ -12072,7 +12078,10 @@ mod checked_singleton_substitution_tests {
             name: "opaque".into(),
             arguments: vec![
                 Term::Integer(observed(variable).into()),
-                Term::Bitvector32(OldMachineTerm::var(variable).into()),
+                Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(variable),
+                )),
                 Term::Integer(IntegerTerm::var(variable).into()),
             ],
         };
@@ -12082,7 +12091,7 @@ mod checked_singleton_substitution_tests {
                 name: "opaque".into(),
                 arguments: vec![
                     Term::Integer(IntegerTerm::constant_i64(7).into()),
-                    Term::Bitvector32(OldMachineTerm::constant(7).into()),
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from(7)),
                     Term::Integer(IntegerTerm::var(variable).into()),
                 ],
             }),

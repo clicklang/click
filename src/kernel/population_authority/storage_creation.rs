@@ -262,12 +262,14 @@ impl SymbolicPopulationCount {
 
     pub(in crate::kernel) fn into_current_count(self) -> StoredMachineTerm {
         match self.combined_delta() {
-            Some((true, quantity)) => {
-                OldMachineTerm::add(self.entry_count.old_form().clone(), quantity).into()
-            }
-            Some((false, quantity)) => {
-                OldMachineTerm::subtract(self.entry_count.old_form().clone(), quantity).into()
-            }
+            Some((true, quantity)) => crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::add(self.entry_count.old_form().clone(), quantity),
+            ),
+            Some((false, quantity)) => crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::subtract(self.entry_count.old_form().clone(), quantity),
+            ),
             None => self.entry_count,
         }
     }
@@ -1045,14 +1047,24 @@ impl CreationEvents {
                 entry_owned_members: owned_members,
                 owned_members,
                 symbolic_member_holder: has_symbolic_members.then_some(self.0.opaque_actor),
-                entry_symbolic_members: symbolic_members.map(StoredMachineTerm::from),
+                entry_symbolic_members: symbolic_members.map(|word| {
+                    StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        word,
+                    )
+                }),
                 symbolic_delta: None,
                 consumed_named: PersistentMap::default(),
                 born_named: PersistentMap::default(),
                 named_counts: PersistentMap::default(),
                 named_selection: None,
                 named_ambiguous: false,
-                entry_count: entry_count.map(StoredMachineTerm::from),
+                entry_count: entry_count.map(|word| {
+                    StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        word,
+                    )
+                }),
                 acquired_at,
                 retired_authority: false,
             },
@@ -1977,7 +1989,10 @@ impl CreationEvents {
                 );
                 let change = import.named_counts.get(&key).cloned().unwrap_or_default();
                 return Ok(SymbolicPopulationCount {
-                    entry_count: entry_count.into(),
+                    entry_count: crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        entry_count,
+                    ),
                     delta: change.delta,
                     entry_owned_members: change.entry_deaths,
                     entry_symbolic_members: None,
@@ -2039,7 +2054,10 @@ impl CreationEvents {
                     }),
             );
             return Ok(SymbolicPopulationCount {
-                entry_count: entry_count.into(),
+                entry_count: crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    entry_count,
+                ),
                 delta: if matches {
                     i32::try_from(import.owned_members)
                         .ok()
@@ -2435,7 +2453,10 @@ impl CreationEvents {
                     population,
                     SymbolicBatch {
                         owner: self.0.invocation,
-                        quantity: quantity.clone().into(),
+                        quantity: crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            quantity.clone(),
+                        ),
                     },
                 );
                 let held = holders.get(&self.0.invocation).copied().unwrap_or(0);
@@ -2520,7 +2541,10 @@ impl CreationEvents {
                 }
                 Some((
                     true,
-                    OldMachineTerm::add(prior.old_form().clone(), quantity.clone()).into(),
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::add(prior.old_form().clone(), quantity.clone()),
+                    ),
                 ))
             } else {
                 if !same_stored_quantity(prior, quantity, assumptions) {
@@ -2531,7 +2555,13 @@ impl CreationEvents {
                 None
             }
         } else {
-            Some((produce, quantity.clone().into()))
+            Some((
+                produce,
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    quantity.clone(),
+                ),
+            ))
         };
         let Some(pointer) = description.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);

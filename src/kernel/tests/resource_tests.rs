@@ -6754,7 +6754,7 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     );
     let range = MemoryRange::from_bound_operands(
         Address::symbolic(Variable(983_442)),
-        StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(0)),
+        StoredMachineTerm::from_written_word(format, OldMachineTerm::uint64_constant(0)),
         StoredMachineTerm::from_root(count.clone()).unwrap(),
         8,
         RangeIndexKind::UInt64,

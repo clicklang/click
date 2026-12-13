@@ -781,7 +781,7 @@ fn computation_refusal_is_independent_of_memory_history() {
             point: Default::default(),
             memory: before.memory().clone(),
             base: pointer,
-            bytes: (OldMachineTerm::constant(5)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(5),
             wide: false,
         }));
     }

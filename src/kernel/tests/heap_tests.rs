@@ -3106,7 +3106,7 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
                     point: point.path_link().clone(),
                     memory: memory.clone(),
                     base: pointer.clone(),
-                    bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
                     wide: false,
                 });
             assert_eq!(
@@ -3142,7 +3142,7 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
             point: point.path_link().clone(),
             memory: memory.clone(),
             base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         });
         assert_eq!(

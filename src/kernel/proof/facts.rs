@@ -2751,19 +2751,19 @@ fn substituted_range_span(
     };
     if let [Old(end), Old(start)] = endpoints {
         let count = binary_node!(Int32, Subtract, substitute(end), substitute(start));
-        return Some(
+        return Some(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             match width {
                 Some(width) => {
                     binary_node!(Int32, Multiply, count, width.literal()?)
                 }
                 None => count,
-            }
-            .into(),
-        );
+            },
+        ));
     }
     let endpoints = endpoints.map(|endpoint| {
         let word = match endpoint {
-            Old(term) => StoredMachineTerm::new(Int32, substitute(term)),
+            Old(term) => StoredMachineTerm::from_written_word(Int32, substitute(term)),
             Shared(root) => crate::kernel::reasoning::substitute_bitvector_variable_in_word(
                 &StoredMachineTerm::from_value(root.clone().into()).expect("range endpoint"),
                 from,
@@ -4117,7 +4117,7 @@ mod integer_equality_fact_index_tests {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: Address::new(block.into(), offset),
-                bytes: (OldMachineTerm::constant(bytes)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(bytes),
                 wide: false,
             },
         )
@@ -4146,7 +4146,7 @@ mod integer_equality_fact_index_tests {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: Address::new(block.into(), offset),
-                bytes: (OldMachineTerm::constant(bytes)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(bytes),
                 wide: false,
             },
         )
@@ -4554,7 +4554,8 @@ mod integer_equality_fact_index_tests {
                 binder,
                 Sort::Algebraic(path_type.clone()),
                 Proposition::Equal(
-                    Term::Bitvector32(
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
                         OldMachineTerm::ClickFunctionApplication {
                             name: "walk".into(),
                             arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
@@ -4562,10 +4563,9 @@ mod integer_equality_fact_index_tests {
                                 node: AlgebraicTermNode::Variable(binder),
                             })],
                             declared: crate::kernel::DeclaredResultType::int32(),
-                        }
-                        .into(),
-                    ),
-                    Term::Bitvector32(OldMachineTerm::constant(1).into()),
+                        },
+                    )),
+                    Term::Bitvector32(crate::kernel::StoredMachineTerm::from(1)),
                 ),
             )
         };
@@ -5035,7 +5035,7 @@ mod held_separation_tests {
             );
         assert!(!projected.proves_exact_partition_separation(&a_other, &b));
         let non_unit = ResourceContext::new().unchecked_with_facts([
-            ResourceFact::Own(a, Box::new(OldMachineTerm::constant(0).into())),
+            ResourceFact::Own(a, Box::new(crate::kernel::StoredMachineTerm::from(0))),
             ResourceFact::own(b.clone()),
         ]);
         assert!(!non_unit.proves_exact_partition_separation(&a_other, &b));

@@ -14,7 +14,10 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (range_bytes.clone()).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (range_bytes.clone()),
+            ),
             wide: false,
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
@@ -33,7 +36,10 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &goal_bytes.clone().into(),
+                    &crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        goal_bytes.clone()
+                    ),
                 ));
                 assert!(context.proves_loadable_region_from_range(
                     &base,
@@ -59,7 +65,10 @@ fn filing_a_loadable_fact_in_a_fork_shares_every_other_block() {
         point: Default::default(),
         memory: memory.clone(),
         base: Address::symbolic(Variable(9_330_000 + id)),
-        bytes: (span(var(id))).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (span(var(id))),
+        ),
         wide: false,
     };
     let mut parent = PureFactContext::new();

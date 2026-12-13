@@ -54,7 +54,7 @@ fn selected_view_checks_alias_coordinates_without_enumerating_the_class() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: source.clone(),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     if wide {
                         crate::kernel::MachineIntegerType::UInt64
                     } else {
@@ -77,7 +77,7 @@ fn selected_view_checks_alias_coordinates_without_enumerating_the_class() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: pointer.clone(),
-                    bytes: crate::kernel::StoredMachineTerm::new(
+                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {
@@ -261,7 +261,7 @@ fn selected_views_follow_same_block_aliases_without_walking_the_star() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: source.clone(),
-                    bytes: crate::kernel::StoredMachineTerm::new(
+                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {
@@ -286,7 +286,7 @@ fn selected_views_follow_same_block_aliases_without_walking_the_star() {
                                 point: Default::default(),
                                 memory: memory.clone(),
                                 base: query.clone(),
-                                bytes: crate::kernel::StoredMachineTerm::new(
+                                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                                     if wide {
                                         crate::kernel::MachineIntegerType::UInt64
                                     } else {

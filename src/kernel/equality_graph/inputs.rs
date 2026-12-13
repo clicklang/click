@@ -69,7 +69,7 @@ impl MachineEquality {
                 MachineOperandView::Shared(_) => None,
             };
             if let Some(word) = input {
-                return StoredMachineTerm::new(
+                return StoredMachineTerm::from_written_word(
                     format,
                     prepare_machine_equality_input(word, &mut may_have_pointer),
                 );
@@ -77,7 +77,7 @@ impl MachineEquality {
             if is_scalar_read(view)
                 && let Some(word) = view.read_source()
             {
-                return StoredMachineTerm::new(
+                return StoredMachineTerm::from_written_word(
                     format,
                     prepare_machine_equality_input(&word, &mut may_have_pointer),
                 );

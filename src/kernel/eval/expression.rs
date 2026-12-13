@@ -1750,7 +1750,7 @@ pub(super) fn evaluate_native_expression_paths(
                             state.memory(),
                             state.memory_point(),
                             pointer.address().clone(),
-                            OldMachineTerm::constant(width).into(),
+                            crate::kernel::StoredMachineTerm::from(width),
                             false,
                         )
                     };

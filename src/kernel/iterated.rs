@@ -809,7 +809,7 @@ mod tests {
                 cell_type: ProgramType::Int32,
                 cell_width: 4,
                 holds_when_equal: true,
-                value: OldMachineTerm::constant(1).into(),
+                value: crate::kernel::StoredMachineTerm::from(1),
             },
         )
         .expect("one guard per element");

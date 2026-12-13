@@ -804,7 +804,10 @@ fn invariant_bundle_leaf_fixture() -> (Proposition, Proposition) {
                 point: Default::default(),
                 memory: SymbolicMemory::new().with_block("sum", 16),
                 base: pointer,
-                bytes: (OldMachineTerm::var(Variable(30))).into(),
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    (OldMachineTerm::var(Variable(30))),
+                ),
                 wide: false,
             }),
         ),

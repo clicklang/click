@@ -3194,7 +3194,7 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             (Some(demanded), Some(clause)) if demanded > constant_u32(clause) => {
                 StableViewPlanError::MissingResource(ResourceFact::Own(
                     fact.resource().clone(),
-                    Box::new(OldMachineTerm::constant(demanded).into()),
+                    Box::new(crate::kernel::StoredMachineTerm::from(demanded)),
                 ))
             }
             _ => StableViewPlanError::MissingResource(fact.clone()),

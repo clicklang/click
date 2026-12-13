@@ -42,7 +42,7 @@ fn materialized_run_adjacency_preserves_holes_and_scales() {
                     point: Default::default(),
                     memory,
                     base: base.clone(),
-                    bytes: (OldMachineTerm::constant(size + 1)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(size + 1),
                     wide: false,
                 };
                 let derivation = crate::kernel::search::ProofSearch::derive_atomic_proposition(

@@ -5940,15 +5940,15 @@ void child_release(struct child* obj) {
         );
 
         let opaque = Proposition::Equal(
-            Term::Bitvector32(
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "opaque".into(),
                     arguments: Vec::new(),
                     declared: crate::kernel::DeclaredResultType::int32(),
-                }
-                .into(),
-            ),
-            Term::Bitvector32(OldMachineTerm::constant(0).into()),
+                },
+            )),
+            Term::Bitvector32(crate::kernel::StoredMachineTerm::from(0)),
         );
         assert!(
             dynamic_body_fact_dependency(&opaque, &owner_state, &assumptions, &no_temporary_views,)

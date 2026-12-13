@@ -6069,9 +6069,10 @@ fn wide_read_observations_have_value(
                     reason,
                     recovered: value,
                     expected: match other {
-                        MachineOperandView::Old(word) => {
-                            StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone())
-                        }
+                        MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(
+                            MachineIntegerType::UInt64,
+                            word.clone(),
+                        ),
                         MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
                             root.with_machine_observation_type(MachineIntegerType::UInt64),
                         )
@@ -6969,7 +6970,7 @@ pub(crate) fn certified_store_loadability_facts(
                 &store.after,
                 store.after_point.path_link().clone(),
                 store.pointer.clone(),
-                OldMachineTerm::constant(byte_width).into(),
+                crate::kernel::StoredMachineTerm::from(byte_width),
                 false,
             ))
         })
@@ -9278,7 +9279,7 @@ mod opaque_pointer_frame_tests {
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics[0].expected,
-            StoredMachineTerm::new(MachineIntegerType::UInt64, wanted.clone()),
+            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, wanted.clone()),
         );
         assert!(!shared_read.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -9301,7 +9302,7 @@ mod opaque_pointer_frame_tests {
         assert!(!diagnostic.equal);
         assert_eq!(
             diagnostic.expected,
-            StoredMachineTerm::new(MachineIntegerType::UInt64, wanted.clone()),
+            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, wanted.clone()),
         );
         assert_eq!(
             diagnostic.query,
@@ -9704,7 +9705,7 @@ mod direct_unchanged_scaling_tests {
                 point: Default::default(),
                 memory: memory.clone(),
                 base,
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             };
             // The queried state holds no target object, so no other

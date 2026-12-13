@@ -11059,12 +11059,18 @@ pub(in crate::kernel) fn population_quantity_sum(
     if let binary_term!(Int32, Subtract, total, taken) = right
         && taken.as_ref() == left
     {
-        return Some(total.as_ref().clone().into());
+        return Some(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            total.as_ref().clone(),
+        ));
     }
     if let binary_term!(Int32, Subtract, total, taken) = left
         && taken.as_ref() == right
     {
-        return Some(total.as_ref().clone().into());
+        return Some(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            total.as_ref().clone(),
+        ));
     }
     let sum = || {
         // Two nonzero written Int32 leaves need only the addition root.
@@ -11085,7 +11091,10 @@ pub(in crate::kernel) fn population_quantity_sum(
             ))
             .expect("machine sum");
         }
-        OldMachineTerm::add(left.clone(), right.clone()).into()
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            OldMachineTerm::add(left.clone(), right.clone()),
+        )
     };
     // An explicitly held guard can be read with borrowed operands. During
     // premise capture, let the proof query select and record its source.
@@ -12313,7 +12322,8 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
         return None;
     }
     let format = MachineIntegerType::UInt64;
-    let literal = |bits| StoredMachineTerm::new(format, OldMachineTerm::uint64_constant(bits));
+    let literal =
+        |bits| StoredMachineTerm::from_written_word(format, OldMachineTerm::uint64_constant(bits));
     let mut no_wrap = Vec::new();
     let mut convert = |endpoint: &StoredMachineTerm| -> Option<StoredMachineTerm> {
         if from == to {
@@ -12335,7 +12345,7 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
                         KernelTerm::machine_word(format, u128::from(factor)),
                     ],
                 )),
-                None => Some(StoredMachineTerm::new(
+                None => Some(StoredMachineTerm::from_written_word(
                     format,
                     OldMachineTerm::uint64_multiply(
                         endpoint.old_form().clone(),
@@ -12367,7 +12377,9 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
             MachineOperandView::Shared(root) => {
                 StoredMachineTerm::from_root(root.with_machine_observation_type(format))?
             }
-            MachineOperandView::Old(old) => StoredMachineTerm::new(format, old.clone()),
+            MachineOperandView::Old(old) => {
+                StoredMachineTerm::from_written_word(format, old.clone())
+            }
         };
         no_wrap.push((count.clone(), factor));
         Some(count)
@@ -14347,11 +14359,20 @@ impl ResourceFact {
     }
 
     pub fn own(resource: Resource) -> Self {
-        Self::Own(resource, Box::new(OldMachineTerm::constant(1).into()))
+        Self::Own(
+            resource,
+            Box::new(crate::kernel::StoredMachineTerm::from(1)),
+        )
     }
 
     pub fn own_quantity(resource: Resource, quantity: OldMachineTerm) -> Self {
-        Self::own_quantity_stored(resource, quantity.into())
+        Self::own_quantity_stored(
+            resource,
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                quantity,
+            ),
+        )
     }
 
     pub(crate) fn own_quantity_stored(resource: Resource, quantity: StoredMachineTerm) -> Self {
@@ -14426,7 +14447,7 @@ impl ResourceFact {
         };
         let range = MemoryRange::from_bound_operands(
             base.address().clone(),
-            StoredMachineTerm::new(format, zero),
+            StoredMachineTerm::from_written_word(format, zero),
             size.bytes,
             1,
             kind,
@@ -15547,7 +15568,7 @@ mod shared_wide_bound_tests {
         let range = |start, end: &KernelTerm| {
             MemoryRange::from_bound_operands(
                 base.clone(),
-                StoredMachineTerm::new(
+                StoredMachineTerm::from_written_word(
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(start),
                 ),

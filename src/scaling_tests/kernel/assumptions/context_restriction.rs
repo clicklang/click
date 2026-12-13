@@ -62,7 +62,7 @@ fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: pointer(720_000 + index),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             });
         }
@@ -295,7 +295,7 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                         point: Default::default(),
                         memory: source,
                         base: base.clone(),
-                        bytes: crate::kernel::StoredMachineTerm::new(
+                        bytes: crate::kernel::StoredMachineTerm::from_written_word(
                             if wide {
                                 crate::kernel::MachineIntegerType::UInt64
                             } else {
@@ -312,7 +312,7 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                 }
                 let selected = selected.unwrap();
                 let proves = |context: &PureFactContext, bytes: &OldMachineTerm| {
-                    let bytes = &crate::kernel::StoredMachineTerm::new(
+                    let bytes = &crate::kernel::StoredMachineTerm::from_written_word(
                         if wide {
                             crate::kernel::MachineIntegerType::UInt64
                         } else {

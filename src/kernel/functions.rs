@@ -1793,7 +1793,7 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
         {
             bound.clone()
         } else {
-            StoredMachineTerm::new(
+            StoredMachineTerm::from_written_word(
                 format,
                 crate::kernel::eval::canonical_term(bound.old_form()),
             )

@@ -1602,18 +1602,25 @@ pub(crate) fn resource_context_has_symbolic_range_read(
             .unwrap_or(false)
             || resources.permits_object_access(&footprint, false, assumptions)
     };
-    let zero_u64 =
-        || StoredMachineTerm::new(MachineIntegerType::UInt64, OldMachineTerm::constant(0));
+    let zero_u64 = || {
+        StoredMachineTerm::from_written_word(
+            MachineIntegerType::UInt64,
+            OldMachineTerm::constant(0),
+        )
+    };
     match bytes {
         MachineOperandView::Old(word) => {
             check(
                 RangeIndexKind::Int32,
                 0u32.into(),
-                StoredMachineTerm::from(word.clone()),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    word.clone(),
+                ),
             ) || check(
                 RangeIndexKind::UInt64,
                 zero_u64(),
-                StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone()),
+                StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, word.clone()),
             )
         }
         MachineOperandView::Shared(root) => {
@@ -10965,7 +10972,12 @@ impl ExecutionState {
             let count = if !external && matches!(anchor.offset.view(), OffsetView::Constant(0)) {
                 events
                     .observe_term(&anchor.base, description.family())
-                    .map(StoredMachineTerm::from)
+                    .map(|word| {
+                        StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            word,
+                        )
+                    })
                     .map_err(|_| "Requires a current authority count")?
             } else {
                 events

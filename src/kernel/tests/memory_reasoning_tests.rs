@@ -80,14 +80,14 @@ fn loadability_coverage_refuses_a_wrapped_byte_end() {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: (OldMachineTerm::constant(0x4000_0000)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(0x4000_0000),
         wide: false,
     });
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
         base: base.offset_by_bytes(0x4000_0001),
-        bytes: (OldMachineTerm::constant(0xc000_0000)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(0xc000_0000),
         wide: false,
     };
     assert!(
@@ -108,14 +108,20 @@ fn loadability_coverage_refuses_a_negative_signed_additive_shift() {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: (OldMachineTerm::add(count.clone(), OldMachineTerm::constant(1))).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (OldMachineTerm::add(count.clone(), OldMachineTerm::constant(1))),
+        ),
         wide: false,
     });
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
         base,
-        bytes: (OldMachineTerm::add(count, OldMachineTerm::constant(0x8000_0000))).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (OldMachineTerm::add(count, OldMachineTerm::constant(0x8000_0000))),
+        ),
         wide: false,
     };
     assert!(
@@ -135,14 +141,14 @@ fn loadability_coverage_compares_wide_concrete_spans_exactly() {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: (OldMachineTerm::constant(u32::MAX)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(u32::MAX),
         wide: false,
     });
     let covered = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: memory.clone(),
         base: base.offset_by_bytes(0x8000_0000),
-        bytes: (OldMachineTerm::constant(1)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(1),
         wide: false,
     };
     assert!(crate::kernel::api::loadable_covered_by_fact(
@@ -154,7 +160,7 @@ fn loadability_coverage_compares_wide_concrete_spans_exactly() {
         point: Default::default(),
         memory,
         base: base.offset_by_bytes(0x8000_0000),
-        bytes: (OldMachineTerm::constant(0x8000_0000)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(0x8000_0000),
         wide: false,
     };
     assert!(!crate::kernel::api::loadable_covered_by_fact(
@@ -174,14 +180,14 @@ fn loadability_coverage_refuses_a_wrapped_pointer_displacement() {
         point: Default::default(),
         memory: memory.clone(),
         base: base.clone(),
-        bytes: (OldMachineTerm::constant(100)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(100),
         wide: false,
     });
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
         base: base.offset_by_int32_elements(OldMachineTerm::constant(0x4000_0001)),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     assert!(
@@ -849,7 +855,7 @@ fn loadability_transports_across_long_certified_effect_chain() {
         point: Default::default(),
         memory: before,
         base: loadable.clone(),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     });
     for value in 0..12 {
@@ -862,7 +868,7 @@ fn loadability_transports_across_long_certified_effect_chain() {
             point: Default::default(),
             memory: after,
             base: loadable,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -1156,7 +1162,7 @@ fn memory_loadable_candidates_ignore_unrelated_address_bases() {
         point: Default::default(),
         memory: memory.clone(),
         base: target.clone(),
-        bytes: (OldMachineTerm::constant(8)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(8),
         wide: false,
     });
     for index in 0..128 {
@@ -1167,7 +1173,7 @@ fn memory_loadable_candidates_ignore_unrelated_address_bases() {
                 format!("indexed-viewable-unrelated-{index}").into(),
                 AddressOffset::constant(0),
             ),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         });
     }
@@ -1179,7 +1185,7 @@ fn memory_loadable_candidates_ignore_unrelated_address_bases() {
             point: Default::default(),
             memory,
             base: target,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -4286,7 +4292,7 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
             point: Default::default(),
             memory: live,
             base: cell.clone(),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -4296,7 +4302,7 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
             point: Default::default(),
             memory: freed,
             base: cell,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -4342,7 +4348,7 @@ fn freed_external_allocation_is_not_still_available() {
         point: Default::default(),
         memory: live.clone(),
         base: base.clone(),
-        bytes: (OldMachineTerm::constant(8)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(8),
         wide: false,
     });
     assert!(crate::kernel::search::ProofSearch::proves(
@@ -4351,7 +4357,7 @@ fn freed_external_allocation_is_not_still_available() {
             point: Default::default(),
             memory: live,
             base: base.clone(),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -4361,7 +4367,7 @@ fn freed_external_allocation_is_not_still_available() {
             point: Default::default(),
             memory: freed,
             base,
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         }
     ));
@@ -4622,8 +4628,10 @@ mod wrapped_assumed_span_is_refused {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: array_base(0),
-                bytes: (OldMachineTerm::multiply(count_term.clone(), OldMachineTerm::constant(4)))
-                    .into(),
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    (OldMachineTerm::multiply(count_term.clone(), OldMachineTerm::constant(4))),
+                ),
                 wide: false,
             })
             .assume_condition_field(
@@ -4661,7 +4669,10 @@ mod wrapped_assumed_span_is_refused {
             point: Default::default(),
             memory: memory.clone(),
             base: range_base.clone(),
-            bytes: (range_bytes.clone()).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (range_bytes.clone()),
+            ),
             wide: false,
         });
         let wrapped_base = array_base(0x2000_0000);
@@ -4797,11 +4808,13 @@ mod wrapped_assumed_span_is_refused {
             point: Default::default(),
             memory: memory.clone(),
             base: array_base(0),
-            bytes: (OldMachineTerm::multiply(
-                OldMachineTerm::constant(WRAPPING_COUNT),
-                OldMachineTerm::constant(4),
-            ))
-            .into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (OldMachineTerm::multiply(
+                    OldMachineTerm::constant(WRAPPING_COUNT),
+                    OldMachineTerm::constant(4),
+                )),
+            ),
             wide: false,
         });
         // `1 << 30` four-byte elements scale to `0` bytes: the fact is true
@@ -4814,11 +4827,13 @@ mod wrapped_assumed_span_is_refused {
             point: Default::default(),
             memory: memory.clone(),
             base: array_base(0),
-            bytes: (OldMachineTerm::multiply(
-                OldMachineTerm::constant(WRAPPING_COUNT - 1),
-                OldMachineTerm::constant(4),
-            ))
-            .into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (OldMachineTerm::multiply(
+                    OldMachineTerm::constant(WRAPPING_COUNT - 1),
+                    OldMachineTerm::constant(4),
+                )),
+            ),
             wide: false,
         });
         assert!(
@@ -4838,7 +4853,10 @@ mod wrapped_assumed_span_is_refused {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: array_base(0),
-                bytes: (OldMachineTerm::var(count)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    (OldMachineTerm::var(count)),
+                ),
                 wide: false,
             })
             .assume_condition_field(
@@ -4871,7 +4889,10 @@ mod stated_range_guard_derivation {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base: Address::new("arg-memory".into(), AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::multiply(count, OldMachineTerm::constant(4))).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (OldMachineTerm::multiply(count, OldMachineTerm::constant(4))),
+            ),
             wide: false,
         }
     }
@@ -4965,7 +4986,10 @@ mod stated_range_guard_derivation {
         let moved = crate::kernel::substitute_int32_variable_in_proposition(
             &range,
             hi,
-            OldMachineTerm::subtract(OldMachineTerm::var(hi), OldMachineTerm::constant(1)),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::subtract(OldMachineTerm::var(hi), OldMachineTerm::constant(1)),
+            ),
         );
         let moved_count = OldMachineTerm::subtract(
             OldMachineTerm::subtract(OldMachineTerm::var(hi), OldMachineTerm::constant(1)),
@@ -5023,7 +5047,10 @@ mod stated_range_guard_derivation {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base: Address::new("arg-memory".into(), AddressOffset::constant(0)),
-            bytes: (count.clone()).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (count.clone()),
+            ),
             wide: false,
         };
         assert_eq!(
@@ -5043,7 +5070,7 @@ mod stated_range_guard_derivation {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base: Address::new("arg-memory".into(), AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         assert!(crate::kernel::stated_loadable_span_guards(&cell).is_empty());
@@ -5081,12 +5108,12 @@ mod stated_range_guard_derivation {
                         let guard = crate::kernel::substitute_int32_variable_in_proposition(
                             guard,
                             start_var,
-                            OldMachineTerm::constant(start as u32),
+                            crate::kernel::StoredMachineTerm::from(start as u32),
                         );
                         let guard = crate::kernel::substitute_int32_variable_in_proposition(
                             &guard,
                             end_var,
-                            OldMachineTerm::constant(end as u32),
+                            crate::kernel::StoredMachineTerm::from(end as u32),
                         );
                         crate::kernel::prelude::required_obligation_is_exactly_discharged(
                             &assumptions,
@@ -6029,7 +6056,10 @@ fn a_byte_range_narrows_by_its_endpoints() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (n.clone()).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (n.clone()),
+            ),
             wide: false,
         })
         .assume_condition_field(
@@ -6040,8 +6070,24 @@ fn a_byte_range_narrows_by_its_endpoints() {
         StoredConditionTerm::signed_less_equal(k.clone(), n.clone()),
         true,
     );
-    assert!(bounded.proves_memory_loadable(&memory, &Default::default(), &base, &k.clone().into()));
-    assert!(!held.proves_memory_loadable(&memory, &Default::default(), &base, &k.clone().into()));
+    assert!(bounded.proves_memory_loadable(
+        &memory,
+        &Default::default(),
+        &base,
+        &crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            k.clone()
+        )
+    ));
+    assert!(!held.proves_memory_loadable(
+        &memory,
+        &Default::default(),
+        &base,
+        &crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            k.clone()
+        )
+    ));
 }
 
 mod loadable_span_graph_tests {
@@ -6065,7 +6111,10 @@ mod loadable_span_graph_tests {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (range_bytes.clone()).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (range_bytes.clone()),
+            ),
             wide: false,
         };
         let premise = StoredConditionTerm::int32_equal(var(9_320_001), var(9_320_002));
@@ -6078,7 +6127,10 @@ mod loadable_span_graph_tests {
             &memory,
             &Default::default(),
             &base,
-            &goal_bytes.clone().into()
+            &crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                goal_bytes.clone()
+            )
         ));
         assert!(branch.proves_loadable_region_from_range(
             &base,
@@ -6091,7 +6143,10 @@ mod loadable_span_graph_tests {
             &memory,
             &Default::default(),
             &base,
-            &goal_bytes.clone().into()
+            &crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                goal_bytes.clone()
+            )
         ));
         assert!(!parent.proves_loadable_region_from_range(
             &base,
@@ -6104,7 +6159,10 @@ mod loadable_span_graph_tests {
             &memory,
             &Default::default(),
             &other,
-            &goal_bytes.clone().into()
+            &crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                goal_bytes.clone()
+            )
         ));
     }
 
@@ -7035,7 +7093,7 @@ fn loadability_coverage_ignores_other_blocks() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.clone(),
-                bytes: (OldMachineTerm::constant(16)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(16),
                 wide: false,
             };
             let mut assumptions =
@@ -7043,7 +7101,7 @@ fn loadability_coverage_ignores_other_blocks() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: base.clone(),
-                    bytes: (OldMachineTerm::constant(8)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(8),
                     wide: false,
                 });
             for index in 0..unrelated {
@@ -7054,7 +7112,7 @@ fn loadability_coverage_ignores_other_blocks() {
                         format!("coverage-unrelated-{index}").into(),
                         AddressOffset::constant(0),
                     ),
-                    bytes: (OldMachineTerm::constant(8)).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from(8),
                     wide: false,
                 });
             }

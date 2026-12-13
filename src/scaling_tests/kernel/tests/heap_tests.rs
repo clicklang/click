@@ -694,7 +694,7 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
             point: Default::default(),
             memory: memory.clone(),
             base: query.clone(),
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         });
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {

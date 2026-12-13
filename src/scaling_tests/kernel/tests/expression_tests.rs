@@ -67,7 +67,7 @@ fn loadable_object_provenance_lookup_ignores_unrelated_external_pointers() {
         point: Default::default(),
         memory: SymbolicMemory::new(),
         base,
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
 

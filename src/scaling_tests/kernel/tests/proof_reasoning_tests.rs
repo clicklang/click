@@ -677,7 +677,10 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (bytes(var(0))).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (bytes(var(0))),
+            ),
             wide: false,
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
@@ -695,7 +698,10 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: base.clone(),
-                    bytes: (bytes(var(index))).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        (bytes(var(index))),
+                    ),
                     wide: false,
                 };
                 assert!(context.proves_atomic_without_search(&goal));
@@ -959,7 +965,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                 point: Default::default(),
                 memory: memory.clone(),
                 base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             };
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1578,7 +1584,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: root.offset_by_bytes(4 * (index + 1)),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1589,7 +1595,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
             point: Default::default(),
             memory: memory.clone(),
             base: root.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(16),
             ),
@@ -1600,7 +1606,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
             &memory,
             &Default::default(),
             &root,
-            &crate::kernel::StoredMachineTerm::new(
+            &crate::kernel::StoredMachineTerm::from_written_word(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(16)
             )
@@ -1611,7 +1617,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                     &memory,
                     &Default::default(),
                     &target,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(15),
                     ),
@@ -1620,7 +1626,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                     &memory,
                     &Default::default(),
                     &target,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(16),
                     ),
@@ -1649,7 +1655,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.offset_by_bytes(4 * (index + 1)),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1661,7 +1667,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.clone(),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1680,7 +1686,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         requested.clone(),
                     ),
@@ -1689,7 +1695,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(17),
                     ),
@@ -1718,7 +1724,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.with_offset(AddressOffset::constant(4 * (index + 1))),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(8),
                 ),
@@ -1729,7 +1735,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(8),
             ),
@@ -1741,7 +1747,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
             &memory,
             &Default::default(),
             &base,
-            &crate::kernel::StoredMachineTerm::new(
+            &crate::kernel::StoredMachineTerm::from_written_word(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(8)
             )
@@ -1751,7 +1757,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
                 &memory,
                 &Default::default(),
                 &base,
-                &crate::kernel::StoredMachineTerm::new(
+                &crate::kernel::StoredMachineTerm::from_written_word(
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(9),
                 ),

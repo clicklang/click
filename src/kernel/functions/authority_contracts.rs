@@ -1130,7 +1130,7 @@ pub(in crate::kernel) fn check_wildcard_consumption_at_return(
                 };
                 (
                     description.clone(),
-                    Box::new(OldMachineTerm::constant(1).into()),
+                    Box::new(crate::kernel::StoredMachineTerm::from(1)),
                 )
             }
         };

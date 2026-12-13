@@ -1277,7 +1277,7 @@ fn check_segment_base_loadability(
         point: state.memory_point(),
         memory: state.memory().clone(),
         base: cell.address().clone(),
-        bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
         wide: false,
     };
     if crate::kernel::execution_state_justifies_loadability_obligation(

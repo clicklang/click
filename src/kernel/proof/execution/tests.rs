@@ -490,7 +490,7 @@ fn cached_body_loadability_preserves_exact_range_and_state_barriers() {
         point: Default::default(),
         memory,
         base: pointer,
-        bytes: crate::kernel::StoredMachineTerm::new(
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
             if wide {
                 crate::kernel::MachineIntegerType::UInt64
             } else {
@@ -855,7 +855,10 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
         point: Default::default(),
         memory,
         base,
-        bytes: (bytes).into(),
+        bytes: crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            (bytes),
+        ),
         wide: false,
     };
     let valid = read(memory.clone(), pointer.clone(), OldMachineTerm::constant(4));
@@ -1708,7 +1711,7 @@ fn interface_pointer_congruence_preserves_scope_and_read_obligations() {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base: a,
-            bytes: (OldMachineTerm::constant(8)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(8),
             wide: false,
         }
     ));

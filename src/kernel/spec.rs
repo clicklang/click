@@ -5891,7 +5891,7 @@ fn lower_spec_memory_loadable_at_state_in(
         if range.kind() == RangeIndexKind::UInt64 {
             let canonical_bound = |bound: &StoredMachineTerm| match bound.operand_view() {
                 MachineOperandView::Shared(_) => bound.clone(),
-                MachineOperandView::Old(word) => StoredMachineTerm::new(
+                MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(
                     MachineIntegerType::UInt64,
                     crate::kernel::eval::canonical_term(word),
                 ),

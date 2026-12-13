@@ -3470,7 +3470,7 @@ fn nonempty_loadability_establishes_external_pointer_object_provenance() {
         point: Default::default(),
         memory: state.memory().clone(),
         base: pointer.clone(),
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
 
@@ -3687,8 +3687,11 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (binary_node!(Int32, Multiply, n_bits.clone(), OldMachineTerm::constant(4),))
-                .into(),
+            bytes: (crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                binary_node!(Int32, Multiply, n_bits.clone(), OldMachineTerm::constant(4),),
+            ))
+            .into(),
             wide: false,
         })
         .assume_condition_field(

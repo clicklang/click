@@ -64,7 +64,14 @@ fn rename_unreduced(
     sort: &Sort,
 ) -> Option<Proposition> {
     let rename_program_occurrences = |body: &Proposition, pointer: Address| {
-        let renamed = substitute_int32_variable_in_proposition(body, from, OldMachineTerm::var(to));
+        let renamed = substitute_int32_variable_in_proposition(
+            body,
+            from,
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(to),
+            ),
+        );
         let renamed =
             proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::var(to));
         // What is left of `from` after the machine-term rename is an address
@@ -147,7 +154,10 @@ pub(crate) fn rename_slice_count(
     substitute_int32_variable_in_proposition(
         body,
         from.element_count(),
-        OldMachineTerm::var(to.element_count()),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            OldMachineTerm::var(to.element_count()),
+        ),
     )
 }
 

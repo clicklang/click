@@ -660,12 +660,12 @@ mod tests {
         (left_format, left): &(MachineIntegerType, OldMachineTerm),
         (right_format, right): &(MachineIntegerType, OldMachineTerm),
     ) {
-        let expected = StoredMachineTerm::new(
+        let expected = StoredMachineTerm::from_written_word(
             format,
             OldMachineTerm::machine_binary(format, op, left.clone(), right.clone()),
         );
-        let left = StoredMachineTerm::new(*left_format, left.clone());
-        let right = StoredMachineTerm::new(*right_format, right.clone());
+        let left = StoredMachineTerm::from_written_word(*left_format, left.clone());
+        let right = StoredMachineTerm::from_written_word(*right_format, right.clone());
         let root = KernelTerm::machine_binary_folded(
             format,
             op,
@@ -805,7 +805,7 @@ mod tests {
         actual: KernelTerm,
         context: &dyn std::fmt::Debug,
     ) {
-        let expected = StoredMachineTerm::new(format, expected);
+        let expected = StoredMachineTerm::from_written_word(format, expected);
         let actual = StoredMachineTerm::from_root(actual).expect("machine word");
         assert_eq!(
             format!("{actual:?}"),
@@ -887,7 +887,7 @@ mod tests {
             for (operand_format, operand) in operands {
                 let op = MachineUnaryOp::BitwiseNot;
                 let expected = OldMachineTerm::machine_unary(format, op, operand.clone());
-                let stored = StoredMachineTerm::new(*operand_format, operand.clone());
+                let stored = StoredMachineTerm::from_written_word(*operand_format, operand.clone());
                 let actual = KernelTerm::machine_unary_folded(format, op, stored.operand_view());
                 assert_root_parity(format, expected, actual, &(format, &stored));
                 let twice = KernelTerm::machine_unary_folded(
@@ -939,7 +939,7 @@ mod tests {
             });
             for (operand_format, operand) in operands {
                 let expected = encoding.unary(source, destination).build(operand.clone());
-                let stored = StoredMachineTerm::new(*operand_format, operand.clone());
+                let stored = StoredMachineTerm::from_written_word(*operand_format, operand.clone());
                 let actual = KernelTerm::machine_cast_folded(
                     encoding,
                     source,

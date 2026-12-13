@@ -2492,7 +2492,7 @@ fn loadable_candidate_selection_ignores_facts_about_other_objects() {
         point: Default::default(),
         memory: memory.clone(),
         base,
-        bytes: (OldMachineTerm::constant(bytes)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(bytes),
         wide: false,
     };
     // (sources stated about the goal's object, goal, premises the
@@ -7929,7 +7929,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
             point: Default::default(),
             memory: memory.clone(),
             base: at(OldMachineTerm::constant(2)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let goal = Proposition::MemoryLoadable {
@@ -7940,7 +7940,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
                 Box::new(index_cell.clone()),
                 crate::kernel::LoadKind::Int32,
             )),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         context = context

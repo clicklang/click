@@ -1864,7 +1864,7 @@ fn immediate_pointer_store_readability_does_not_walk_history() {
             point: Default::default(),
             memory: later.memory().clone(),
             base,
-            bytes: (OldMachineTerm::constant(bytes)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(bytes),
             wide: false,
         };
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1903,7 +1903,7 @@ fn immediate_pointer_store_readability_does_not_walk_history() {
                         point: Default::default(),
                         memory: ended.clone(),
                         base: read.clone(),
-                        bytes: (OldMachineTerm::constant(4)).into(),
+                        bytes: crate::kernel::StoredMachineTerm::from(4),
                         wide: false,
                     },
                 )

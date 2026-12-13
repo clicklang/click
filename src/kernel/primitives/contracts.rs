@@ -3024,8 +3024,14 @@ impl MemoryRange {
     ) -> Self {
         Self::from_bound_operands(
             base,
-            start.into(),
-            end.into(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                start,
+            ),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                end,
+            ),
             element_width,
             RangeIndexKind::Int32,
         )
@@ -3341,7 +3347,7 @@ impl MemoryRange {
         let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
         if start.root().is_none() && end.root().is_none() {
-            return StoredMachineTerm::new(
+            return StoredMachineTerm::from_written_word(
                 format,
                 if wide {
                     wide_loadable_byte_count(
@@ -3566,7 +3572,7 @@ impl MemoryRange {
         } else {
             term
         };
-        StoredMachineTerm::new(format, term)
+        StoredMachineTerm::from_written_word(format, term)
     }
 
     /// The machine format both bounds are stored at.
@@ -3718,11 +3724,16 @@ impl MemoryRange {
             let word = operand.written_predicate_operand().into_owned();
             // This query has historically inspected a written 32-bit syntax
             // carrier even when the admitted bound is unsigned.
-            let written = StoredMachineTerm::from(word.clone());
+            let written = crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                word.clone(),
+            );
             collect_term_bitvector_variables(&Term::Bitvector32(written.clone()), &mut mentioned);
             match kind {
                 RangeIndexKind::Int32 => written,
-                RangeIndexKind::UInt64 => StoredMachineTerm::new(kind.machine_format(), word),
+                RangeIndexKind::UInt64 => {
+                    StoredMachineTerm::from_written_word(kind.machine_format(), word)
+                }
             }
         });
         (!mentioned.contains(&variable))
@@ -3813,8 +3824,8 @@ impl MemoryRange {
     ) -> Self {
         Self::from_bound_operands(
             base,
-            StoredMachineTerm::new(MachineIntegerType::UInt64, start),
-            StoredMachineTerm::new(MachineIntegerType::UInt64, end),
+            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, start),
+            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, end),
             element_width,
             RangeIndexKind::UInt64,
         )

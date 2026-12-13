@@ -476,7 +476,7 @@ mod tests {
             for point in points {
                 assert!(point.read_version_id().is_some());
                 let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
-                let bits = StoredMachineTerm::new(format, word.clone());
+                let bits = StoredMachineTerm::from_written_word(format, word.clone());
                 let value: crate::kernel::StoredProgramValue = format
                     .value_from_term(word)
                     .expect("written test value")
@@ -1495,7 +1495,10 @@ mod tests {
             .collect::<Vec<_>>();
         let native = |relation: CompareRelation, pair: [&OldMachineTerm; 2]| {
             let [left, right] = pair.map(|word| {
-                normalize_stored_bitvector(&StoredMachineTerm::new(format, word.clone()))
+                normalize_stored_bitvector(&StoredMachineTerm::from_written_word(
+                    format,
+                    word.clone(),
+                ))
             });
             if left == right {
                 return Some(relation.holds(0, 0));

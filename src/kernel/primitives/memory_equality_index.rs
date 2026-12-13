@@ -3310,7 +3310,7 @@ mod tests {
             point: Default::default(),
             memory: SymbolicMemory::new(),
             base,
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 whole,
             ),

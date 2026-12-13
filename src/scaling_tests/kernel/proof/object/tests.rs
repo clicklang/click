@@ -463,7 +463,12 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
             &(0..size)
                 .map(|i| Proposition::Predicate {
                     name: format!("unrelated_match_{i}"),
-                    arguments: vec![Term::Bitvector32(OldMachineTerm::var(Variable(i)).into())],
+                    arguments: vec![Term::Bitvector32(
+                        crate::kernel::StoredMachineTerm::from_written_word(
+                            crate::kernel::MachineIntegerType::Int32,
+                            OldMachineTerm::var(Variable(i)),
+                        ),
+                    )],
                 })
                 .collect::<Vec<_>>(),
         );
@@ -548,7 +553,12 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
     let binder = Variable(186);
     let body = Proposition::Predicate {
         name: "holds".into(),
-        arguments: vec![Term::Bitvector32(OldMachineTerm::var(binder).into())],
+        arguments: vec![Term::Bitvector32(
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(binder),
+            ),
+        )],
     };
     let goal = crate::kernel::quantifiers::test_forall(
         Default::default(),

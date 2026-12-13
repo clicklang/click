@@ -338,7 +338,7 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
             AddressBase::Concrete("array".into()),
             AddressOffset::scaled_int32_node(integer_address, 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let wrapped = integer_range_fold_body_obligation(
@@ -374,7 +374,7 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
             AddressBase::Concrete("array".into()),
             AddressOffset::scaled_int32_node(OldMachineTerm::var(shared_id), 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let wrapped =
@@ -418,7 +418,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
             AddressBase::Concrete("array".into()),
             AddressOffset::scaled_int32_node(OldMachineTerm::var(load), 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
@@ -444,7 +444,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
             AddressBase::Concrete("array".into()),
             AddressOffset::variable(load),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let direct_wrapped =
@@ -493,7 +493,7 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
             AddressBase::Concrete("array".into()),
             AddressOffset::variable(outer),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {

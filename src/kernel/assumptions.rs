@@ -13611,14 +13611,14 @@ mod dynamic_current_load_tests {
     #[test]
     fn opaque_click_function_carrier_is_rejected() {
         let memory = SymbolicMemory::new();
-        let term = Term::Bitvector32(
+        let term = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::ClickFunctionApplication {
                 name: "opaque".into(),
                 arguments: Vec::new(),
                 declared: crate::kernel::DeclaredResultType::int32(),
-            }
-            .into(),
-        );
+            },
+        ));
         assert!(current_memory_loads_in_term(&term, &memory).is_err());
     }
 }

@@ -8,7 +8,7 @@ fn ambient_loadability_enumeration_charges_every_visited_fact() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(670_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             });
         }
@@ -37,7 +37,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(680_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             });
         }
