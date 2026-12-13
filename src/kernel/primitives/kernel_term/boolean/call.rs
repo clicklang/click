@@ -311,15 +311,14 @@ mod tests {
     #[test]
     fn substituting_an_opaque_shared_word_keeps_its_argument_carrier() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{uint32_var, word_call};
         let variable = Variable(999970);
-        let opaque = |word| OldMachineTerm::PureFunctionApplication {
-            name: "opaque_word".into(),
-            arguments: vec![word],
-        };
-        let shared = SharedMachineIntegerTerm::index(
+        let opaque = |word| word_call(MachineIntegerType::UInt32, "opaque_word", vec![word]);
+        let shared = SharedMachineIntegerTerm::from_shared(
             MachineIntegerType::UInt32,
-            opaque(OldMachineTerm::var(variable)),
-        );
+            opaque(uint32_var(variable)),
+        )
+        .expect("typed word call");
         let application = SharedPureApplication::intern(
             "opaque_guard".into(),
             vec![PureFunctionArgument::SharedMachine(shared)],
@@ -341,7 +340,13 @@ mod tests {
             panic!("expected an opaque shared word");
         };
         assert_eq!(mapped.ty(), MachineIntegerType::UInt32);
-        assert_eq!(mapped.value(), &opaque(seven));
+        assert_eq!(
+            mapped.value(),
+            &OldMachineTerm::PureFunctionApplication {
+                name: "opaque_word".into(),
+                arguments: vec![seven],
+            }
+        );
     }
 
     #[test]

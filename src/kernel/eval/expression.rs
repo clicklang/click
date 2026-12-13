@@ -2941,9 +2941,8 @@ pub(super) fn evaluate_program_enum_field_paths(
                     ExpressionOutcome::Value(read.clone().into())
                 } else if let KernelTermNode::ImportedScalar(input) = field.node()
                     && let Some((carrier, read)) = input.exact_machine_read()
-                    && let Some(root) = read.producer(carrier)
                 {
-                    ExpressionOutcome::Value(root.into())
+                    ExpressionOutcome::Value(read.producer(carrier).into())
                 } else if field.requires_native_argument_input() {
                     let value = field
                         .program_value_native_compat()

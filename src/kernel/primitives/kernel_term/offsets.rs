@@ -454,9 +454,6 @@ impl KernelAddressOffset {
         };
         let format =
             MachineIntegerType::from_program_type(*ty).ok_or("expected machine offset index")?;
-        if let Some(index) = value.retained_address_index(format) {
-            return Ok(index.clone());
-        }
         if let Some(native) = value.retained_machine_input() {
             return Ok(SharedMachineIntegerTerm::index(format, native.clone()));
         }
@@ -728,31 +725,6 @@ mod tests {
         assert_eq!(output, sorted);
     }
 
-    /// Handles that differ only in an index annotation written equality
-    /// ignores are ordered apart, consistently with handle equality.
-    #[test]
-    fn annotation_distinct_offsets_order_consistently_with_handle_equality() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let roots: Vec<_> = [CScalarClass::Int, CScalarClass::Char]
-            .into_iter()
-            .map(|class| {
-                AddressOffset::scaled_int64_node(
-                    OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(994105))),
-                        crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
-                    1,
-                    true,
-                )
-                .into_shared()
-            })
-            .collect();
-        assert_ne!(roots[0], roots[1]);
-        assert_ne!(roots[0].cmp(&roots[1]), std::cmp::Ordering::Equal);
-        assert_eq!(roots[0].cmp(&roots[1]), roots[1].cmp(&roots[0]).reverse());
-    }
-
     fn hash_of(offset: &impl Hash) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         offset.hash(&mut hasher);
@@ -789,44 +761,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// Handles that differ only in an index annotation written equality
-    /// ignores are one written offset: equal, hashed alike and unordered.
-    #[test]
-    fn annotation_distinct_handles_are_one_written_offset() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let written: Vec<_> = [CScalarClass::Int, CScalarClass::Char]
-            .into_iter()
-            .map(|class| {
-                AddressOffset::raw_add(
-                    AddressOffset::variable(Variable(994106)),
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::IntegerAddress(
-                            Box::new(Address::symbolic(Variable(994107))),
-                            crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(
-                                class,
-                            ))),
-                        ),
-                        1,
-                        true,
-                    ),
-                )
-            })
-            .collect();
-        assert_ne!(written[0].shared(), written[1].shared());
-        assert_eq!(written[0], written[1]);
-        assert_eq!(hash_of(&written[0]), hash_of(&written[1]));
-        assert_eq!(written[0].cmp(&written[1]), std::cmp::Ordering::Equal);
-        let other = AddressOffset::raw_add(
-            AddressOffset::variable(Variable(994106)),
-            AddressOffset::constant(0),
-        );
-        assert_eq!(
-            written[0].cmp(&other),
-            Reference::of(&written[0]).cmp(&Reference::of(&other))
-        );
     }
 
     /// The written constant fold and the folding sum.
@@ -874,39 +808,6 @@ mod tests {
             AddressOffset::scale_int32(index.clone(), 8),
             AddressOffset::scaled_int32_node(index, 8)
         );
-    }
-
-    #[test]
-    fn offset_payload_keeps_exact_opaque_index_annotations() {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut roots = Vec::new();
-        let mut written = Vec::new();
-        for class in [CScalarClass::Int, CScalarClass::Char] {
-            let expected = Some(CAccessClass::Scalar(class));
-            let source = AddressOffset::scaled_int64_node(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(Address::symbolic(Variable(994004))),
-                    crate::kernel::AddressObjectClass::new(expected.clone()),
-                ),
-                1,
-                true,
-            );
-            let root = source.shared().clone();
-            let output = AddressOffset::try_from_shared(root.clone()).unwrap();
-            assert_eq!(source, output);
-            let OffsetView::Int64Scaled { index, .. } = output.view() else {
-                panic!("scaled index")
-            };
-            let OldMachineTerm::IntegerAddress(_, annotation) = index.structural_value() else {
-                panic!("exact address input")
-            };
-            assert_eq!(annotation.class(), expected);
-            roots.push(root);
-            written.push(source);
-        }
-        assert_eq!(written[0], written[1]);
-        assert_ne!(roots[0], roots[1]);
     }
 
     /// Each [`OffsetTree`] constructor, and each view's folding `add`, builds

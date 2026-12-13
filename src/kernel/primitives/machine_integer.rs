@@ -152,14 +152,11 @@ impl WrittenMachineRead {
         (self.cell.load(), self.kind)
     }
 
-    pub(in crate::kernel) fn producer(
-        &self,
-        format: MachineIntegerType,
-    ) -> Option<super::KernelTerm> {
-        super::KernelTerm::scalar_read_descriptor(
+    pub(in crate::kernel) fn producer(&self, format: MachineIntegerType) -> super::KernelTerm {
+        super::KernelTerm::shared_scalar_read_descriptor(
             format,
             self.point.point(),
-            self.cell.address(),
+            &super::KernelTerm::scalar_read_address(self.cell.address()),
             self.kind,
         )
     }

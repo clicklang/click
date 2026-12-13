@@ -7417,7 +7417,7 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
     );
     if ty == ProgramType::Int64 {
         let name = BindingName::from(name);
-        let descriptor = read.producer(MachineIntegerType::Int64).unwrap();
+        let descriptor = read.producer(MachineIntegerType::Int64);
         let recorded =
             crate::kernel::recorded_integer_of(MachineOperandView::Shared(root)).unwrap();
         assert!(output.locals.holds_integer(&name, recorded));

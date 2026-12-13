@@ -215,8 +215,7 @@ fn cast_operand(
         MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(point, cell, kind))
             if (source.format().bits() == 64 || destination.format().bits() == 64)
                 && Some(*kind) == crate::kernel::LoadKind::of_type(source.program_type())
-                && point.point().read_version_id().is_some()
-                && KernelTerm::scalar_read_address(cell.address()).is_some() =>
+                && point.point().read_version_id().is_some() =>
         {
             // At the owned cast boundary the written input already has its
             // Load; importing only the descriptor would discard that handle.

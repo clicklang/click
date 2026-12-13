@@ -34,6 +34,13 @@ impl RetainedBool {
         Self::from_root(root)
     }
 
+    /// A Boolean carrier of `root` exactly as given, malformed or not, for
+    /// tests of how evaluation treats carriers it did not build.
+    #[cfg(test)]
+    pub(in crate::kernel) fn from_test_root(root: KernelTerm) -> Self {
+        Self::from_root(root)
+    }
+
     /// The Boolean word a rewrite of this word's root produced: a literal
     /// stays a literal and any other byte-sized root is kept as written.
     pub(in crate::kernel) fn from_rewritten_root(root: KernelTerm) -> Self {
