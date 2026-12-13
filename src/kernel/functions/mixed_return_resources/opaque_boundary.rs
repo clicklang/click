@@ -256,8 +256,8 @@ pub(super) mod tests {
             let held = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new(
                     p.clone(),
-                    start.into(),
-                    (start + 1).into(),
+                    crate::kernel::MachineOperandView::Old(&start.into()),
+                    crate::kernel::MachineOperandView::Old(&(start + 1).into()),
                 )),
             );
             assert_eq!(
@@ -292,7 +292,11 @@ pub(super) mod tests {
         let (head, definitions) = case(p.clone(), 1, 8_930_300);
         let mut plan = ConsumedCellReturns::default();
         plan.retain_frontier(
-            [MemoryRange::new(p.clone(), 0u32.into(), 1u32.into())],
+            [MemoryRange::new(
+                p.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+            )],
             &facts,
         );
         let composition = ReturnResourceComposition::ApplyTransfers(&plan);

@@ -113,8 +113,8 @@ pub(super) fn execute(
             }
             let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 target.clone(),
-                0u32.into(),
-                count.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&count.into()),
                 element_type.byte_width(),
             ));
             if bytes != 0
@@ -145,8 +145,8 @@ pub(super) fn execute(
             } else {
                 let destination = MemoryRange::from_pointer_value(
                     target_pointer,
-                    0u32.into(),
-                    count.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&count.into()),
                     element_type.byte_width(),
                 );
                 memory_region_write_obligation_outcome(
@@ -196,8 +196,8 @@ pub(super) fn execute(
                 }) {
                     let resource = ResourceFact::view_memory(MemoryRange::new_with_element_width(
                         source.address().clone(),
-                        0u32.into(),
-                        count.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&count.into()),
                         element_type.byte_width(),
                     ));
                     paths.push(path(
@@ -332,7 +332,11 @@ fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
         state
             .clone()
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(base, 0u32.into(), 2u32.into())),
+                ResourceFact::own_memory(MemoryRange::new(
+                    base,
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&2u32.into()),
+                )),
             ));
     for (state, has_authority) in [(state, false), (with_authority, true)] {
         let paths = execute(

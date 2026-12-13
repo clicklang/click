@@ -2993,8 +2993,8 @@ mod tests {
         let range = |pointer, bytes: u32| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 pointer,
-                0u32.into(),
-                bytes.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
                 1,
             ))
         };
@@ -3032,8 +3032,8 @@ mod tests {
         };
         **right = Resource::Memory(MemoryRange::new_with_element_width(
             Address::symbolic(Variable(96_142)),
-            0u32.into(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
             1,
         ));
         let branch = branch.with_fact(short.clone());
@@ -4790,12 +4790,17 @@ mod range_width_state_tests {
     fn separation_state_transport_keeps_element_widths() {
         let base = Address::symbolic(Variable(985_800));
         let range = |width| {
-            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), width)
+            MemoryRange::new_with_element_width(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                width,
+            )
         };
         let right = MemoryRange::new_with_element_width(
             base.offset_by_bytes(2),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             1,
         );
         let separation = |width| Proposition::ResourceSeparate {

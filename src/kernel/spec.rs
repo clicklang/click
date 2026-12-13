@@ -5957,8 +5957,8 @@ fn lower_spec_memory_loadable_at_state_in(
                         crate::kernel::memory_range_span_guards(
                             &MemoryRange::new_with_element_width(
                                 base.clone(),
-                                range_start.clone(),
-                                range_end.clone(),
+                                crate::kernel::MachineOperandView::Old(&range_start),
+                                crate::kernel::MachineOperandView::Old(&range_end),
                                 element_width,
                             ),
                         )

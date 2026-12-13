@@ -206,11 +206,21 @@ fn resource_object_provenance_does_not_scan_same_raw_block() {
         let mut resources = ResourceContext::new_with_equalities(&assumptions);
         for id in 1..=size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(pointer(id), 0u32.into(), 4u32.into(), 1),
+                MemoryRange::new_with_element_width(
+                    pointer(id),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
+                    1,
+                ),
             ));
         }
         resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::new_with_element_width(target.clone(), 0u32.into(), 4u32.into(), 1),
+            MemoryRange::new_with_element_width(
+                target.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                1,
+            ),
         ));
         let state = ExecutionState::new()
             .with_local("pointer", ProgramValue::pointer(target.clone()))

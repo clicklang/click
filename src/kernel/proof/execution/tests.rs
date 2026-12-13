@@ -865,8 +865,8 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
             )),
             ResourceFact::own_memory(crate::kernel::MemoryRange::new(
                 pointer,
-                if overlaps { 0.into() } else { 1.into() },
-                2.into(),
+                crate::kernel::MachineOperandView::Old(&if overlaps { 0.into() } else { 1.into() }),
+                crate::kernel::MachineOperandView::Old(&2.into()),
             )),
         ]));
         let roots = base.clone().with_fact(fact.clone());
@@ -3020,8 +3020,8 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
     assert!(point.ordinary_typed_version(&slot, ty).is_none());
     let range = MemoryRange::new_with_element_width(
         slot.clone(),
-        0u32.into(),
-        1u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
         ty.byte_width(),
     );
     let layout = ResourceCellLayout {

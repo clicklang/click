@@ -76,13 +76,13 @@ mod tests {
     fn permission_updates_are_indexed_and_branch_local() {
         let a = ResourceFact::view_memory(MemoryRange::new(
             Address::symbolic(Variable(8_910_001)),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         ));
         let b = ResourceFact::view_memory(MemoryRange::new(
             Address::symbolic(Variable(8_910_002)),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         ));
         let parent: PermittedDescriptions = vec![a.clone()].into();
         let mut child = parent.clone();
@@ -91,8 +91,8 @@ mod tests {
         assert_eq!(child.candidate(&b), Some(&b));
         let missing = ResourceFact::view_memory(MemoryRange::new(
             Address::symbolic(Variable(8_910_003)),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         ));
         assert!(child.candidate(&missing).is_none());
         assert_eq!(parent.candidate(&missing), Some(&a));

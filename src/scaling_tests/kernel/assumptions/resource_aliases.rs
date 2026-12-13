@@ -51,16 +51,19 @@ fn kept_frame_misses_do_not_walk_aliases_or_unrelated_ranges() {
                         true,
                     );
                 } else {
-                    ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
-                        MemoryRange::new(pointer(index), 0u32.into(), 4u32.into()),
-                    ));
+                    ranges =
+                        ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+                            pointer(index),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&4u32.into()),
+                        )));
                 }
             }
             if aliases {
                 ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                     pointer(1000),
-                    0u32.into(),
-                    4u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
                 )));
             }
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -116,7 +119,11 @@ fn selected_read_validity_and_kept_frames_ignore_large_alias_classes() {
             });
         }
         let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(source, 0u32.into(), 4u32.into())),
+            ResourceFact::own_memory(MemoryRange::new(
+                source,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
+            )),
         );
         let query = query.offset_by_bytes(4);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

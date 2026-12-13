@@ -4744,70 +4744,73 @@ impl ResourceContext {
                 return None;
             }
             let base = entries.address()?;
-            let (bytes, piece) = if let Some((available_start, available_end)) =
-                available.wide_bound_operands()
-            {
-                // Keep native suppliers in their original coordinates. Only
-                // concrete, aligned pieces are consumed; never narrow a bound.
-                let point = MemoryRange::new_with_element_width(
-                    base,
-                    0u32.into(),
-                    1u32.into(),
-                    available.element_width(),
-                );
-                let at = u64::try_from(exact_constant_base_delta(
-                    available,
-                    &point,
-                    Some(assumptions),
-                )?)
-                .ok()?;
-                // After the first piece, compose only exact adjacency; a
-                // covering supplier may overlap bytes already consumed.
-                if cursor > 0 && at != available_start.written_unsigned64_constant()? {
-                    return None;
-                }
-                let width = u64::from(available.element_width());
-                let bytes = available_end
-                    .written_unsigned64_constant()?
-                    .checked_sub(at)?
-                    .checked_mul(width)?
-                    .min(u64::try_from(end - cursor).ok()?);
-                if bytes == 0 || bytes % width != 0 {
-                    return None;
-                }
-                let piece = ResourceFact::own_memory(
-                    MemoryRange::from_bound_operands(
-                        available.base().clone(),
-                        uint64_bound(at),
-                        uint64_bound(at.checked_add(bytes / width)?),
+            let (bytes, piece) =
+                if let Some((available_start, available_end)) = available.wide_bound_operands() {
+                    // Keep native suppliers in their original coordinates. Only
+                    // concrete, aligned pieces are consumed; never narrow a bound.
+                    let point = MemoryRange::new_with_element_width(
+                        base,
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
                         available.element_width(),
-                        RangeIndexKind::UInt64,
-                    )
-                    .with_carrier_of(available),
-                );
-                (i64::try_from(bytes).ok()?, piece)
-            } else {
-                let point =
-                    MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 1u32.into(), 1);
-                let byte_available = byte_normalized_memory_range(available);
-                let at = exact_constant_base_delta(&byte_available, &point, Some(assumptions))?;
-                if cursor > 0 && at != byte_available.signed_constant_start()? {
-                    return None;
-                }
-                let available_end = byte_available.signed_constant_end()?;
-                let bytes = available_end
-                    .checked_sub(at)
-                    .map(|bytes| bytes.min(end - cursor))
-                    .filter(|bytes| *bytes > 0)
-                    .and_then(|bytes| u32::try_from(bytes).ok())?;
-                let piece = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                    base,
-                    0u32.into(),
-                    bytes.into(),
-                    1,
-                ));
-                (i64::from(bytes), piece)
-            };
+                    );
+                    let at = u64::try_from(exact_constant_base_delta(
+                        available,
+                        &point,
+                        Some(assumptions),
+                    )?)
+                    .ok()?;
+                    // After the first piece, compose only exact adjacency; a
+                    // covering supplier may overlap bytes already consumed.
+                    if cursor > 0 && at != available_start.written_unsigned64_constant()? {
+                        return None;
+                    }
+                    let width = u64::from(available.element_width());
+                    let bytes = available_end
+                        .written_unsigned64_constant()?
+                        .checked_sub(at)?
+                        .checked_mul(width)?
+                        .min(u64::try_from(end - cursor).ok()?);
+                    if bytes == 0 || bytes % width != 0 {
+                        return None;
+                    }
+                    let piece = ResourceFact::own_memory(
+                        MemoryRange::from_bound_operands(
+                            available.base().clone(),
+                            uint64_bound(at),
+                            uint64_bound(at.checked_add(bytes / width)?),
+                            available.element_width(),
+                            RangeIndexKind::UInt64,
+                        )
+                        .with_carrier_of(available),
+                    );
+                    (i64::try_from(bytes).ok()?, piece)
+                } else {
+                    let point = MemoryRange::new_with_element_width(
+                        base.clone(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
+                        1,
+                    );
+                    let byte_available = byte_normalized_memory_range(available);
+                    let at = exact_constant_base_delta(&byte_available, &point, Some(assumptions))?;
+                    if cursor > 0 && at != byte_available.signed_constant_start()? {
+                        return None;
+                    }
+                    let available_end = byte_available.signed_constant_end()?;
+                    let bytes = available_end
+                        .checked_sub(at)
+                        .map(|bytes| bytes.min(end - cursor))
+                        .filter(|bytes| *bytes > 0)
+                        .and_then(|bytes| u32::try_from(bytes).ok())?;
+                    let piece = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                        base,
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&bytes.into()),
+                        1,
+                    ));
+                    (i64::from(bytes), piece)
+                };
             if !resource_fact_entails(candidate, &piece, assumptions) {
                 return None;
             }
@@ -8243,8 +8246,13 @@ impl ResourceContext {
             return false;
         }
         let required = ResourceFact::view_memory(
-            MemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
-                .with_carrier_of(range),
+            MemoryRange::new_with_element_width(
+                address,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                1,
+            )
+            .with_carrier_of(range),
         );
         if resource_fact_entails(self.fact(entry), &required, assumptions) {
             return true;
@@ -8278,7 +8286,12 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Option<&MemoryRange> {
         self.symbolic_object_holding_access(
-            &MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1),
+            &MemoryRange::new_with_element_width(
+                pointer.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                1,
+            ),
             provenance,
             write,
             assumptions,
@@ -8408,8 +8421,13 @@ impl ResourceContext {
             return None;
         }
         let aligned = ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(address, 0u32.into(), bytes.into(), 1)
-                .with_carrier_of(range),
+            MemoryRange::new_with_element_width(
+                address,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                1,
+            )
+            .with_carrier_of(range),
         );
         if resource_fact_entails(self.fact(entry), &aligned, assumptions) {
             return Some(aligned);
@@ -12235,7 +12253,12 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
         pointer(91_103),
     );
     let owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-        MemoryRange::new_with_element_width(a.clone(), 0u32.into(), 1u32.into(), 4),
+        MemoryRange::new_with_element_width(
+            a.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4,
+        ),
     ));
     let facts = PureFactContext::new()
         .assume_condition_field(
@@ -15109,8 +15132,8 @@ mod support_removal_tests {
         let range = |id| {
             ResourceFact::own_memory(MemoryRange::new(
                 Address::symbolic(Variable(id)),
-                0u32.into(),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             ))
         };
         let instance = ResourceInstance::new(
@@ -15478,16 +15501,19 @@ fn exact_principal_input_view_ignores_covering_views() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
     let pointer = Address::new("local:input-view".into(), AddressOffset::constant(0));
-    let required =
-        ResourceFact::view_memory(MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into()));
+    let required = ResourceFact::view_memory(MemoryRange::new(
+        pointer.clone(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
+    ));
     for count in [0u32, 16, 64, 256] {
         let mut facts = ResourceContext::new().unchecked_with_fact(required.clone());
         let exact = facts.indexed_view_witness(&required, &assumptions).unwrap();
         for end in 2..count + 2 {
             facts = facts.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
                 pointer.clone(),
-                0u32.into(),
-                end.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&end.into()),
             )));
         }
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -15504,7 +15530,11 @@ fn absent_view_queries_ignore_owned_frames_and_track_view_lifecycle() {
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
     let pointer = Address::new("local:selected-view".into(), AddressOffset::constant(0));
-    let required = ResourceFact::view_memory(MemoryRange::new(pointer, 0u32.into(), 1u32.into()));
+    let required = ResourceFact::view_memory(MemoryRange::new(
+        pointer,
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
+    ));
     for size in [0, 16, 64, 256] {
         let mut owned = ResourceContext::new();
         for index in 0..size {
@@ -15513,8 +15543,8 @@ fn absent_view_queries_ignore_owned_frames_and_track_view_lifecycle() {
                     format!("local:unrelated-view-owner-{index}").into(),
                     AddressOffset::constant(0),
                 ),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
             )));
         }
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -15867,13 +15897,13 @@ mod constructed_normalization_tests {
         let pieces = [
             ResourceFact::View(Resource::Memory(MemoryRange::new(
                 pointer,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
             ))),
             ResourceFact::View(Resource::Memory(MemoryRange::new(
                 alias,
-                1u32.into(),
-                2u32.into(),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::MachineOperandView::Old(&2u32.into()),
             ))),
         ];
         let normalized = ResourceContext::new_with_equalities(&facts)

@@ -414,8 +414,8 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
         }),
         child: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
             value,
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             4,
         ))),
     };
@@ -461,8 +461,8 @@ fn a_full_pointer_rewrite_does_not_adopt_another_read_carrier_at_the_same_addres
     let input = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
             &unrelated,
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             4,
         ))),
         right: Box::new(Resource::Memory(

@@ -14371,8 +14371,8 @@ mod tests {
             ),
             MemoryRange::new(
                 base.address().clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(end),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
             ),
         ];
         for (index, range) in ranges.iter().enumerate() {

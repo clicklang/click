@@ -1034,7 +1034,13 @@ mod range_list_equality_graph_tests {
         ));
         let base = Address::symbolic(Variable(9100));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let range = |start| MemoryRange::new(base.clone(), start, OldMachineTerm::constant(16));
+        let range = |start| {
+            MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(16)),
+            )
+        };
         let left = range(sum(load(&before, a.clone())));
         let right = range(sum(load(&before, b.clone())));
         let later = range(sum(load(&after, b.clone())));
@@ -1058,9 +1064,9 @@ mod range_list_equality_graph_tests {
             &branch,
             &MemoryRange::new_with_element_width(
                 base,
-                right.start().clone(),
-                right.end().clone(),
-                1,
+                crate::kernel::MachineOperandView::Old(&right.start().clone()),
+                crate::kernel::MachineOperandView::Old(&right.end().clone()),
+                1
             ),
         ));
     }
@@ -3255,11 +3261,16 @@ mod wide_range_reader_tests {
         let base = Address::symbolic(Variable(984_400));
         let wide = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             1,
         );
-        let narrow = MemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 1);
+        let narrow = MemoryRange::new_with_element_width(
+            base,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            1,
+        );
         let facts = PureFactContext::new();
         assert!(memory_range_lists_definitionally_equal(
             std::slice::from_ref(&wide),

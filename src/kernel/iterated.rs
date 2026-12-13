@@ -265,8 +265,8 @@ pub(crate) fn iterated_separate_from_range(
         ));
         Some(MemoryRange::new_with_element_width(
             iterated.element_base().clone(),
-            first.start().clone(),
-            last.end().clone(),
+            crate::kernel::MachineOperandView::Old(&first.start().clone()),
+            crate::kernel::MachineOperandView::Old(&last.end().clone()),
             iterated.element_width(),
         ))
     }) else {
@@ -708,8 +708,8 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
         // cannot be a guard cell another owned range holds.
         let written = Resource::Memory(MemoryRange::new_with_element_width(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             value.byte_width().max(1),
         ));
         if resources.proves_owned_resources_separate(

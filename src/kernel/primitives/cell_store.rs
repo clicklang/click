@@ -572,8 +572,8 @@ impl CellRun {
     pub(crate) fn range(&self) -> super::MemoryRange {
         super::MemoryRange::new_with_element_width(
             self.base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(self.count),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(self.count)),
             self.element_width,
         )
     }

@@ -260,7 +260,12 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
                 .with_block(pointer.base.clone(), 4)
                 .store(pointer.clone(), uint32(index));
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(pointer, 0.into(), 4.into(), 1),
+                MemoryRange::new_with_element_width(
+                    pointer,
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&4.into()),
+                    1,
+                ),
             ));
         }
         let state = ExecutionState::new()

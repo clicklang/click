@@ -431,8 +431,8 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
         let range = |p| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 p,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             ))
         };

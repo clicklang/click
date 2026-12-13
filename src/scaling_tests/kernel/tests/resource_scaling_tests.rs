@@ -853,7 +853,11 @@ fn a_kept_cell_is_placed_without_visiting_unrelated_ranges() {
 }
 
 fn variable_range(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(base, start, end))
+    ResourceFact::own_memory(MemoryRange::new(
+        base,
+        crate::kernel::MachineOperandView::Old(&start),
+        crate::kernel::MachineOperandView::Old(&end),
+    ))
 }
 
 fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
@@ -1771,8 +1775,8 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let view = |pointer, end| {
         ResourceFact::view_memory(MemoryRange::new_with_element_width(
             pointer,
-            0u32.into(),
-            end,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&end),
             1,
         ))
     };
@@ -2269,8 +2273,8 @@ fn with_live_allocation(
         ResourceFact::own_allocation(base.clone(), bytes),
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(bytes),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
             1,
         )),
     ]);
@@ -2575,10 +2579,22 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
         OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
     };
     let zero = || OldMachineTerm::uint64_constant(0);
-    let byte_block =
-        |identity: u64| MemoryRange::new_wide(heap_base(identity), zero(), bytes(identity), 1);
-    let struct_range =
-        |identity: u64| MemoryRange::new_wide(heap_base(identity), zero(), count(identity), 8);
+    let byte_block = |identity: u64| {
+        MemoryRange::new_wide(
+            heap_base(identity),
+            crate::kernel::MachineOperandView::Old(&zero()),
+            crate::kernel::MachineOperandView::Old(&bytes(identity)),
+            1,
+        )
+    };
+    let struct_range = |identity: u64| {
+        MemoryRange::new_wide(
+            heap_base(identity),
+            crate::kernel::MachineOperandView::Old(&zero()),
+            crate::kernel::MachineOperandView::Old(&count(identity)),
+            8,
+        )
+    };
     // A struct range at a symbolic element of the target block.
     let same_block = |index: u64| {
         MemoryRange::new_wide(
@@ -2590,8 +2606,8 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
                     true,
                 ),
             ),
-            zero(),
-            OldMachineTerm::uint64_constant(1),
+            crate::kernel::MachineOperandView::Old(&zero()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
             8,
         )
     };

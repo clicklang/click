@@ -216,11 +216,26 @@ pub(super) fn bind(
         // Whole-object writes use the raw owner's byte coordinates, since
         // an aggregate stride need not have a scalar Surface type.
         let range = if interface.construction_parameter().is_some() {
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), 1u32.into(), bytes)
+            MemoryRange::new_with_element_width(
+                pointer.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                bytes,
+            )
         } else if i32::try_from(bytes).is_ok() {
-            MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1)
+            MemoryRange::new_with_element_width(
+                pointer.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                1,
+            )
         } else {
-            MemoryRange::new_wide(pointer.clone(), 0u32.into(), bytes.into(), 1)
+            MemoryRange::new_wide(
+                pointer.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&bytes.into()),
+                1,
+            )
         };
         let Some(requirement) = ledger.memory_access_requirement(&range) else {
             return true;
