@@ -36,8 +36,8 @@ use operand_views::{
 };
 
 /// Keep the operand spelling used to admit difference facts. The narrow and
-/// word-order readers use retained operands. Wide comparisons and unsigned
-/// word equalities with reads or pointer tags register their written operands.
+/// word-order readers use retained operands, including both 64-bit orders.
+/// Unsigned word equalities with reads or pointer tags register their written operands.
 /// Plain word equalities and literal lower bounds on unsigned matches keep
 /// their retained operands.
 fn stored_graph_comparison(
@@ -52,6 +52,7 @@ fn stored_graph_comparison(
         return native_comparison_view(producer, value);
     };
     if format.format().bits() < 32
+        || (format.format().bits() == 64 && relation != CompareRelation::Equal)
         || format == MachineIntegerType::Int32
         || crate::kernel::assumptions::literal_machine_match_operand(format, relation, operands)
             .is_some()

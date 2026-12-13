@@ -1234,16 +1234,16 @@ fn ordinary_entry_cell_read_round_trips_after_overwrite() {
         condition.producer_view(),
     )
     .unwrap();
+    let actual = view.operands[0].operand_view();
+    let expected = crate::kernel::MachineOperandView::Shared(&read);
+    assert_eq!(view.format, MachineIntegerType::Int32);
     assert_eq!(
-        crate::kernel::KernelTerm::retained_machine_operand(
-            view.format,
-            view.operands[0].operand_view(),
-        ),
-        crate::kernel::KernelTerm::retained_machine_operand(
-            view.format,
-            crate::kernel::MachineOperandView::Shared(&read),
-        ),
+        actual
+            .written_read_point()
+            .expect("the selected entry read"),
+        expected.written_read_point().unwrap(),
     );
+    assert_eq!(actual.retain(view.format), expected.retain(view.format));
     let raised = synthesize_surface_proposition_at_entry_and_post(
         &original,
         ParameterBinding::default(),
@@ -9848,7 +9848,8 @@ fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
     };
     assert!(matches!(
         word.node(),
-        crate::kernel::KernelTermNode::WrittenMachine(_)
+        crate::kernel::KernelTermNode::BoolCast { destination, operand }
+            if *destination == format && Some(operand) == guard.root()
     ));
     let names = BTreeMap::from([
         (declaration, SurfaceBinder::from("selected")),

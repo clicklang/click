@@ -1487,7 +1487,7 @@ mod tests {
             ),
             (folded(), Equal, step(3, 0, "even"), None),
         ];
-        let mut written = 0;
+        let mut conditionals = 0;
         for (left, relation, right, expected) in cases {
             let condition = StoredConditionTerm::written_machine_comparison(
                 format,
@@ -1496,10 +1496,15 @@ mod tests {
             );
             let root = condition.root().expect("typed comparison");
             if let KernelTermNode::BoolCompare { arguments, .. } = root.node() {
-                written += arguments
-                    .iter()
-                    .filter(|argument| matches!(argument.node(), KernelTermNode::WrittenMachine(_)))
-                    .count();
+                for argument in arguments {
+                    assert!(!matches!(
+                        argument.node(),
+                        KernelTermNode::WrittenMachine(_)
+                    ));
+                    if matches!(argument.node(), KernelTermNode::If { .. }) {
+                        conditionals += 1;
+                    }
+                }
             }
             assert_eq!(
                 normalize_condition_without_assumptions(&condition),
@@ -1507,7 +1512,7 @@ mod tests {
                 "{left:?} {relation:?} {right:?}"
             );
         }
-        assert!(written > 0, "no written word reached the comparison");
+        assert!(conditionals > 0, "no conditional reached the comparison");
     }
 
     #[test]

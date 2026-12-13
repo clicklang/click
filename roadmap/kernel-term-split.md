@@ -152,53 +152,27 @@ definedness and rewriting. The typed predicate probe now passes
 ### Step 2: remove exports from predicate readers and operator import
 
 #6978 reuses typed leaves when importing exact machine fields. Numeric
-imports still need to resolve registered load names. The predicate switch
-in step 3 still triggers the export counts below. Trace each export to
-its caller before changing more constructors. For example, the stored
-conditional test requests `written_comparison_operands()` after construction.
-Inspect the selected guard, both arms and bound through the typed comparison
-view instead. Keep the zero-export assertions.
+imports still need to resolve registered load names. #6979 keeps the
+source format when widening a 32-bit index and removes redundant work
+from compound guards and observation comparisons.
 
-| Test | Exports |
-|---|---|
-| `descriptor_values::protocol_value_tests::a_stored_comparison_reuses_its_conditional_operand_without_exports` | 3 |
-| `equality_rewrite::closed_word32_tests::scaling_tests::selected_word32_literal_comparisons_ignore_unrelated_facts` | 3 |
-| `..._scale_with_selected_source` (same module) | 24 |
-| `term_rewrite::shared_comparison::tests::shared_integer_conversions_preserve_carriers_and_equality_authority` | 30 |
-| `proposition_reasoning::shared_wide_order_evidence_tests::wide_order_evidence_connects_mixed_load_syntax_only_at_its_registered_variable` | 6 |
-
-Investigate the two work regressions separately. The first measures the
-test-only written reference, the second measures production overlap queries.
-Affected tests include `spec::compound_conditional_tests::scaling_tests::compound_guard_construction_and_native_output_scale_linearly`
-(work 216 at size 16) and `tests::memory_dag_tests::scaling_tests::preliminary_byte_gap_uses_only_stated_endpoint_order`
-(220 vs baseline 187). Keep both bounds.
+Predicate width checks walk retained operators. Comparison keys keep
+Integer conversions and matches intact and select reads in arithmetic
+roots. Wide orders use retained operands in the difference graph and
+contradiction index. Keep the zero-export tests and scaling bounds,
+including the variable collection bound for selected native reads.
 
 ### Step 3: switch `machine_predicate_operand` to `machine()`
 
-`fn machine_predicate_operand` (`primitives/descriptor_values.rs` ~3030) is
-the largest remaining producer of `WrittenMachine` roots: about 160k of 312k
-corpus census hits. Its Old arm calls
-`KernelTerm::written_machine_operand(format, written)`. Replace it with
-`KernelTermImport::for_exact_field_inputs().machine(format, written)`.
+The predicate builder now imports written inputs in exact field mode,
+including both 128-bit match carriers. Export a cast with its stored
+spelling and both formats. Reconstructing it from the spelling alone
+can change its source. Check entry reads by their program point, address,
+kind and observation identity (see [identity](#identity-rules)).
 
-- Keep its Int128 `AlgebraicMatch` special arm until the switch;
-  `machine()` handles `Match`, but removing the arm alone breaks
-  `term_rewrite::retained_matches::tests::written_match_comparisons_admit_both_wide_field_carriers`.
-- After steps 1 and 2, the remaining probe failures are identity and
-  written-form assertions:
-  - `descriptor_values::protocol_value_tests::stored_machine_comparison_preserves_cast_spelling_and_carriers`
-    (`Int64From32` roots differ) and
-    `surface_synthesis::tests::ordinary_entry_cell_read_round_trips_after_overwrite`
-    (read root id differs). Check whether they compare producer identities
-    where they should compare observations (see [identity](#identity-rules))
-    before touching the importer.
-  - `surface::checking::normalization::tests::written_word_comparisons_decide_to_their_fixed_values`
-    and `surface_synthesis::tests::a_written_narrow_boolean_cast_raises_its_selected_guard`
-    assert the written form. Make them root goldens or delete them with a
-    structural reason.
-- If `MachineOperandView::try_retain` (machine_view.rs ~1452) still refuses
-  after step 1, admit the root through `from_shared`; don't add a fallback.
-- Then the Int32 written-word comparison builder (descriptor_values.rs ~2700,
+Remaining comparison builders:
+
+- The Int32 written-word comparison builder (descriptor_values.rs ~2700,
   `written_arithmetic_operand(..).unwrap_or_else(|| machine_predicate_operand(..))`)
   can use `machine()` alone. A probe of the non-Int32 branch of
   `shared_machine_comparison` found 7,139/7,139 identical roots between the

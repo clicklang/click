@@ -1942,7 +1942,12 @@ impl KernelTermExport {
                 source,
                 destination,
                 operand,
-            } => Old::cast_node(*encoding, *source, *destination, Self::machine(operand)?),
+            } => Old::Cast {
+                spelling: *encoding,
+                from: *source,
+                to: *destination,
+                value: Box::new(Self::machine(operand)?),
+            },
             Node::MachineObservationInput { observation, .. } => observation.value().clone(),
             Node::WrittenMachine(value) => value.value().clone(),
             Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => term

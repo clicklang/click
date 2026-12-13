@@ -170,7 +170,8 @@ impl Contradictions {
             value,
         );
         if let Some((format, relation, operands)) = view.comparison()
-            && super::is_opaque_machine_match_comparison(format, relation, operands)
+            && ((format.format().bits() == 64 && relation != CompareRelation::Equal)
+                || super::is_opaque_machine_match_comparison(format, relation, operands))
         {
             if let Some(view) =
                 crate::kernel::machine_integer::comparison::comparison_field_view(view, value)

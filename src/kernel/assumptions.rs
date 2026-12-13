@@ -942,10 +942,13 @@ fn word_comparison_match_key_views(
     use crate::kernel::primitives::ConditionMatchKey;
     let equality = relation == CompareRelation::Equal;
     let [left, right] = operands.map(|operand| {
-        // Canonicalization leaves a machine match intact. Its retained storage
-        // key already names the same scrutinee, bindings, and written bodies.
+        // Machine read selection leaves matches and Integer conversions
+        // intact. Their storage keys retain the original producer structure.
         if let MachineOperandView::Shared(root) = operand
-            && matches!(root.node(), KernelTermNode::Match(_))
+            && matches!(
+                root.node(),
+                KernelTermNode::Match(_) | KernelTermNode::IntegerToMachine { .. }
+            )
         {
             return NumericWordKey::Compound(root.scalar_storage_key());
         }
@@ -964,8 +967,18 @@ fn word_comparison_match_key_views(
         {
             return key;
         }
-        // TODO(M5): read-over-write canonicalization (`canonical_term`) has
-        // only the old form, so any other typed side still converts.
+        if let MachineOperandView::Shared(root) = operand
+            && matches!(
+                root.node(),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            )
+        {
+            let canonical = crate::kernel::eval::canonical_root(root);
+            return unchanged_side_word_key(&canonical, equality).unwrap_or_else(|| {
+                NumericWordKey::of_view(MachineOperandView::Shared(&canonical))
+            });
+        }
+        // TODO(M5-delete): migrate the remaining comparison shapes to canonical_root.
         let _census = crate::omt_census::enter_if(
             matches!(operand, MachineOperandView::Shared(_)),
             "comparison_read_canonical_form",
@@ -9294,20 +9307,15 @@ impl PureFactContext {
         // An opaque match and a literal contribute no variable widths,
         // additions or cast carriers. Only unsigned upper bounds can publish
         // the additional signed range projection below.
-        let comparison = if condition
+        let view_comparison = condition
             .comparison()
-            .is_some_and(|(format, relation, operands)| {
-                is_opaque_machine_match_comparison(format, relation, operands)
-                    || is_unsigned_match_bound_without_signed_range(
+            .filter(|&(format, relation, operands)| {
+                !is_opaque_machine_match_comparison(format, relation, operands)
+                    && !is_unsigned_match_bound_without_signed_range(
                         format, relation, operands, value,
                     )
-            }) {
-            None
-        } else {
-            retained.written_comparison_operands()
-        };
+            });
         let matches_written = |field: &StoredConditionTerm| field.matches_written_field(&retained);
-        let view_comparison = condition.comparison().filter(|_| comparison.is_some());
         self.check_assumed_condition_widths(&condition, || {
             if view_comparison.is_some() {
                 crate::kernel::condition_variable_widths(&retained)
