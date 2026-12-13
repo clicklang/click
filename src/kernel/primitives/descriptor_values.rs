@@ -2732,11 +2732,7 @@ impl StoredConditionTerm {
             return Self::written_machine_comparison(format, relation, [left, right]);
         };
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let operands = [left, right].map(|operand| {
-            written_arithmetic_operand(format, operand, &mut import, false).unwrap_or_else(|| {
-                Self::machine_predicate_operand(format, MachineOperandView::Old(operand))
-            })
-        });
+        let operands = [left, right].map(|operand| import.machine(format, operand));
         crate::instrumentation::record_deterministic_work(1);
         Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
