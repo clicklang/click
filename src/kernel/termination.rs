@@ -3662,8 +3662,11 @@ fn join_measure_components(components: impl Iterator<Item = String>) -> String {
 fn same_statement_shape(left: &ProgramStatement, right: &ProgramStatement) -> bool {
     match (left, right) {
         (ProgramStatement::Seq(left), ProgramStatement::Seq(right)) => {
-            same_statement_shape(left.first(), right.first())
-                && same_statement_shape(&left.rest(), &right.rest())
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right.iter())
+                    .all(|(left, right)| same_statement_shape(left, right))
         }
         (
             ProgramStatement::If {
@@ -4139,8 +4142,15 @@ fn visit_loop_obligations(
     charge_termination_work(1);
     match statement {
         ProgramStatement::Seq(statements) => {
-            visit_loop_obligations(statements.first(), next_index, visit)?;
-            visit_loop_obligations(&statements.rest(), next_index, visit)
+            for (index, child) in statements.iter().enumerate() {
+                // The first pair was charged on entry. Charge each remaining
+                // pair only when reached, since an obligation can fail early.
+                if index > 0 && index + 1 < statements.len() {
+                    charge_termination_work(1);
+                }
+                visit_loop_obligations(child, next_index, visit)?;
+            }
+            Ok(())
         }
         ProgramStatement::If {
             then_branch,
@@ -6163,6 +6173,28 @@ mod local_descent_tests {
         assert!(check_loops(&body, &planned, &certified, "f", &mut 0, &mut Vec::new()).is_err());
         let planned = BTreeMap::from([(1, ranking(1))]);
         assert!(check_loops(&body, &planned, &certified, "f", &mut 0, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn failed_loop_obligation_charges_only_the_sequence_prefix() {
+        let work = |tail| {
+            let skip = Arc::new(ProgramStatement::Skip);
+            let statements = [skip.clone(), Arc::new(summarized_loop(1))]
+                .into_iter()
+                .chain(std::iter::repeat_n(skip, tail));
+            let body = ProgramStatement::Seq(
+                ProgramStatementSequence::from_statements(statements).unwrap(),
+            );
+            let (result, charged) = crate::instrumentation::measure_deterministic_work(|| {
+                visit_loop_obligations(&body, &mut 0, &mut |_| Err(error("stop")))
+            });
+            assert!(result.is_err());
+            charged
+        };
+        // A loop in the final slot needs no extra pair. An unvisited
+        // suffix costs exactly one pair, regardless of its length.
+        assert_eq!(work(0) + 1, work(1));
+        assert_eq!(work(1), work(64));
     }
 
     /// The loop lookup once had no arm for a try/catch, so it neither found a
