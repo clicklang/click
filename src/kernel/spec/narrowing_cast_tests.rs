@@ -87,14 +87,13 @@ fn narrowing_producer_keeps_other_boundaries_outside_its_slice() {
     ] {
         assert!(shared_machine::cast_narrowing(&SpecValue::Shared(root.clone()), target).is_none());
     }
-    let call = KernelTermImport::default().machine(
+    let call = crate::kernel::test_terms::word_call(
         MachineIntegerType::Int32,
-        &OldMachineTerm::opaque_conversion(
-            "unmigrated_narrow",
-            OldMachineTerm::var(Variable(995441)),
-        ),
+        "unmigrated_narrow",
+        vec![crate::kernel::test_terms::int32_var(Variable(995441))],
     );
-    assert!(shared_machine::cast_narrowing(&SpecValue::Shared(call), ProgramType::Int8).is_none());
+    // A typed word call is a machine root, which the narrowing producer casts.
+    assert!(shared_machine::cast_narrowing(&SpecValue::Shared(call), ProgramType::Int8).is_some());
 }
 
 mod scaling_tests {

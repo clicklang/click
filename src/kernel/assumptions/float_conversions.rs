@@ -522,7 +522,11 @@ mod tests {
             (
                 OldMachineTerm::PureFunctionApplication {
                     name: "integer_source".into(),
-                    arguments: vec![variable.clone()],
+                    // A typed `int32` argument: C call arguments have formats.
+                    arguments: vec![OldMachineTerm::add(
+                        variable.clone(),
+                        OldMachineTerm::constant(1),
+                    )],
                 },
                 false,
             ),

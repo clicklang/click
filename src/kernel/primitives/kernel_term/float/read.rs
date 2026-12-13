@@ -30,6 +30,20 @@ impl KernelTerm {
             KernelTermNode::FloatRead(KernelMemoryRead::new(point, address)),
         )
     }
+
+    /// A float read's selected point, written address and load kind, read
+    /// from the node without exporting a written word.
+    pub(crate) fn float_read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+        let KernelTermNode::FloatRead(read) = self.node() else {
+            return None;
+        };
+        let KernelType::Program(ty) = self.ty() else {
+            return None;
+        };
+        let format = KernelFloatType::from_program_type(*ty)?;
+        let (point, address) = read.parts();
+        Some((point, address.written().ok()?, format.load_kind()))
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +81,11 @@ mod tests {
                 };
                 assert_eq!(read.parts().0.id(), point.id());
                 assert_eq!(read.parts().1, &address);
+                let (read_point, read_address, read_kind) =
+                    root.float_read_parts().expect("float read parts");
+                assert_eq!(read_point.id(), point.id());
+                assert_eq!(read_address, &pointer);
+                assert_eq!(read_kind, format.load_kind());
                 assert_eq!(
                     root,
                     KernelTerm::float_read(format, point.clone(), address.clone())
