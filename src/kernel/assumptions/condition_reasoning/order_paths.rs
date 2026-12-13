@@ -3641,7 +3641,7 @@ mod slice_index_tests {
         relation: CompareRelation,
     ) -> impl Fn(&KernelTerm, &KernelTerm) -> StoredConditionTerm {
         move |left, right| {
-            crate::kernel::test_terms::conditions::compare(format, relation, left, right)
+            crate::kernel::test_terms::root_condition::compare(format, relation, left, right)
         }
     }
 
@@ -3733,7 +3733,8 @@ mod slice_index_tests {
     #[test]
     fn uint64_constant_lower_bound_survives_checked_narrowing() {
         use crate::kernel::test_terms::{
-            conditions, int32_literal, machine_cast_spelled, uint64_literal, uint64_var,
+            int32_literal, machine_cast_spelled, root_condition as conditions, uint64_literal,
+            uint64_var,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let value = uint64_var(Variable(991003));
@@ -3814,7 +3815,9 @@ mod annotated_alignment_premise_tests {
 #[cfg(test)]
 mod exact_order_path_tests {
     use super::*;
-    use crate::kernel::test_terms::{conditions, int32_add, int32_literal, int32_var, view};
+    use crate::kernel::test_terms::{
+        int32_add, int32_literal, int32_var, root_condition as conditions, view,
+    };
 
     fn var(index: u64) -> KernelTerm {
         int32_var(Variable(986_500 + index))
@@ -4027,8 +4030,8 @@ mod exact_order_path_tests {
 mod memory_order_view_tests {
     use super::*;
     use crate::kernel::test_terms::{
-        conditions, int32_literal as int, int32_var, machine_binary, machine_cast_spelled,
-        uint64_literal, uint64_var,
+        int32_literal as int, int32_var, machine_binary, machine_cast_spelled,
+        root_condition as conditions, uint64_literal, uint64_var,
     };
     use crate::kernel::{IntegerTerm, KernelTerm, KernelTermExport, MachineBinaryOp};
 

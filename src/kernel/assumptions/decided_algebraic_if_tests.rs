@@ -4,8 +4,8 @@
 use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::test_terms::{
-    conditions, int32_literal, int32_var, integer_observation, machine_arithmetic, uint32_var,
-    uint64_literal, uint64_var,
+    int32_literal, int32_var, integer_observation, machine_arithmetic,
+    root_condition as conditions, uint32_var, uint64_literal, uint64_var,
 };
 
 pub(super) fn option_type() -> AlgebraicType {

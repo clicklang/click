@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
-use crate::kernel::test_terms::{conditions, int32_literal};
+use crate::kernel::test_terms::{int32_literal, root_condition as conditions};
 
 pub(super) fn binder(id: u64) -> StoredConditionTerm {
     crate::kernel::StoredConditionTerm::variable(Variable(id))
