@@ -178,10 +178,10 @@ void inner(struct rb_node* node) {
                         close();
                     }
                     have at(statement(1).statement(4).exit, parent->rb_right) == at(after_store, parent->rb_right) by {
-                        preserve(at(after_store, memory(parent->rb_right)), statement(1).statement(4));
+                        close();
                     }
                     have parent->rb_right == at(statement(1).statement(4).exit, parent->rb_right) by {
-                        preserve(at(statement(1).statement(4).exit, memory(parent->rb_right)), statement(1).statement(5));
+                        close();
                     }
                     have parent->rb_right == 0 by {
                         rewrite(parent->rb_right, at(statement(1).statement(4).exit, parent->rb_right));

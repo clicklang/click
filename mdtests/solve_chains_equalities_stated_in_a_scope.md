@@ -69,14 +69,14 @@ int32 caller(int32* occ, int32* other, int32 n) {
                     apply(separation::separate_restrict(memory(other[0..1]), memory(occ[0..n]), statement(1).footprint, memory(occ[k])));
                 }
                 have occ[k] == at(statement(1).entry, occ[k]) by {
-                    preserve(memory(occ[k]), statement(1));
+                    close();
                 }
                 have contains(memory(other[0..1]), statement(0).footprint) by { close(); }
                 have separate(statement(0).footprint, memory(occ[k])) by {
                     apply(separation::separate_restrict(memory(other[0..1]), memory(occ[0..n]), statement(0).footprint, memory(occ[k])));
                 }
                 have at(statement(1).entry, occ[k]) == at(statement(0).entry, occ[k]) by {
-                    preserve(memory(occ[k]), statement(0));
+                    close();
                 }
                 have at(statement(0).entry, occ[k]) == 0 by {
                     instantiate(forall (j: int32) {

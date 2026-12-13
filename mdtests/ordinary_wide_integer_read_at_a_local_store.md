@@ -39,7 +39,7 @@ int64 read_signed(int64 value) {
         deduce(separate(memory(*q), memory(*p)));
     }
     have *p == at(statement(5).entry, *p) by {
-        preserve(memory(*p), statement(5));
+        close();
     }
     step_until(function.exit);
     close();
@@ -56,7 +56,7 @@ uint64 read_unsigned(uint64 value) {
         deduce(separate(memory(*q), memory(*p)));
     }
     have *p == at(statement(5).entry, *p) by {
-        preserve(memory(*p), statement(5));
+        close();
     }
     step_until(function.exit);
     close();

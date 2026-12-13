@@ -40,7 +40,7 @@ void copy_u(uint8* dst, const uint8* src) {
                     deduce(separate(memory(dst[4u64]), memory(dst[k])));
                 }
                 have dst[k] == at(statement(1).entry, dst[k]) by {
-                    preserve(memory(dst[k]), statement(1));
+                    close();
                 }
                 instantiate(at(statement(1).entry, (0u64..4u64).all(|j| {
                     dst[0u64 + j] == old(src[0u64 + j])
@@ -53,14 +53,14 @@ void copy_u(uint8* dst, const uint8* src) {
                     statement(0).footprint, memory(src[k])
                 ));
                 have at(statement(1).entry, src[k]) == old(src[k]) by {
-                    preserve(memory(src[k]), statement(0));
+                    close();
                 }
                 have separate(memory(dst[4u64]), memory(src[k])) by { close(); }
                 have separate(statement(1).footprint, memory(src[k])) by {
                     deduce(separate(memory(dst[4u64]), memory(src[k])));
                 }
                 have src[k] == at(statement(1).entry, src[k]) by {
-                    preserve(memory(src[k]), statement(1));
+                    close();
                 }
                 rewrite(src[k], at(statement(1).entry, src[k]));
                 rewrite(at(statement(1).entry, src[k]), old(src[k]));
@@ -91,7 +91,7 @@ void copy_u_smart(uint8* dst, const uint8* src) {
                     deduce(separate(memory(dst[4u64]), memory(dst[k])));
                 }
                 have dst[k] == at(statement(1).entry, dst[k]) by {
-                    preserve(memory(dst[k]), statement(1));
+                    close();
                 }
                 instantiate(at(statement(1).entry, (0u64..4u64).all(|j| {
                     dst[0u64 + j] == old(src[0u64 + j])
@@ -104,14 +104,14 @@ void copy_u_smart(uint8* dst, const uint8* src) {
                     statement(0).footprint, memory(src[k])
                 ));
                 have at(statement(1).entry, src[k]) == old(src[k]) by {
-                    preserve(memory(src[k]), statement(0));
+                    close();
                 }
                 have separate(memory(dst[4u64]), memory(src[k])) by { close(); }
                 have separate(statement(1).footprint, memory(src[k])) by {
                     deduce(separate(memory(dst[4u64]), memory(src[k])));
                 }
                 have src[k] == at(statement(1).entry, src[k]) by {
-                    preserve(memory(src[k]), statement(1));
+                    close();
                 }
                 close();
             }

@@ -105,10 +105,10 @@ int32 tree_leaf_pipeline(struct node* node, int32 value) {
         deduce(separate(memory(swapped), memory(node->right)));
     }
     have defined(node->left) by {
-        preserve(memory(node->left), statement(8).assignment(swapped, 0));
+        close();
     }
     have defined(node->right) by {
-        preserve(memory(node->right), statement(8).assignment(swapped, 0));
+        close();
     }
     fold(tree(node));
     step_until(function.exit);

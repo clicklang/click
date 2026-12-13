@@ -1,7 +1,7 @@
 # A store preserves a cell with a distinct index
 
 The companion of `store_does_not_preserve_a_symbolic_cell.md`: `separate_elements`
-turns `m != i` into cell separation, and `preserve` carries the selected
+turns `m != i` into cell separation, and `close()` carries the selected
 read across the write. Without the index inequality, this chain cannot close.
 
 ```c filename=a_distinct_symbolic_cell_survives_a_store.c
@@ -30,7 +30,7 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
         deduce(separate(memory(a[i]), memory(a[m])));
     }
     have a[m] == at(statement(0).entry, a[m]) by {
-        preserve(memory(a[m]), statement(0));
+        close();
     }
 }
 ```

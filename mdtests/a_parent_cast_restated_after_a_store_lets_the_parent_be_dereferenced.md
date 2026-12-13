@@ -117,7 +117,7 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
                         deduce(separate(memory(o->__rb_parent_color), memory(g->__rb_parent_color)));
                     }
                     have *((&g->__rb_parent_color) as (int32 **)) == at(statement(0).entry, *((&g->__rb_parent_color) as (int32 **))) by {
-                        preserve(memory(g->__rb_parent_color), statement(0));
+                        close();
                     }
                     have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
                         have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(0).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
@@ -132,7 +132,7 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
                         deduce();
                     }
                     have *((&g->__rb_parent_color) as (int32 **)) == at(statement(1).entry, *((&g->__rb_parent_color) as (int32 **))) by {
-                        preserve(memory(g->__rb_parent_color), statement(1).region(0));
+                        close();
                     }
                     have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
                         have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(1).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {

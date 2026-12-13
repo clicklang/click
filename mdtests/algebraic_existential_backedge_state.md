@@ -58,7 +58,7 @@ void traverse(int32 *next, int32 *visited) diverges {
                         at(statement(1).statement(0).entry, separate(memory(visited[cur]), memory(next[0])))
                     );
                 }
-                preserve(memory(next[0]), loop(0).statement(0));
+                close();
             }
             have next[0] == 0;
             step();

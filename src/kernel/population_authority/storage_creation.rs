@@ -894,7 +894,7 @@ impl CreationEvents {
             };
             let member = Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             };
             let owned = state
                 .resources()
@@ -1010,7 +1010,7 @@ impl CreationEvents {
         }
         let mut pattern = ResourceDescription::new(
             description.family().into(),
-            description.arguments().to_vec().into(),
+            description.arguments().clone(),
             crate::kernel::ResourceFieldSchema::new(vec![]).expect("empty schema"),
         );
         if let Some(arity) = description.population_arity() {

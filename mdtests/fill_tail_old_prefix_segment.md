@@ -53,7 +53,7 @@ int32 fill_tail_old_prefix_segment(int32 p[], int32 n) {
                             deduce(separate(memory(p[i]), memory(p[k])));
                         }
                         have p[k] == at(iter, p[k]) by {
-                            preserve(memory(p[k]), loop(0).statement(0));
+                            close();
                         }
                         deduce(p[k] == at(iter, p[k]), at(iter, p[k]) == old(p[k]));
                     }

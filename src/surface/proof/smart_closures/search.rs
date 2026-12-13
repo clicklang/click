@@ -375,7 +375,273 @@ fn field_at_two_points<'a>(
     None
 }
 
+/// Retain the array base and index when a read is spelled as *(p + i).
+/// Only the planner uses this spelling. Replay checks the original goal.
+fn offset_read_as_index(read: &SyntaxTerm) -> Option<SyntaxTerm> {
+    if !matches!(
+        read,
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::Load,
+            ..
+        } | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
+    ) {
+        return None;
+    }
+    let ProgramExpression::Load(pointer) = contract_expression_as_program_expression(read)? else {
+        return None;
+    };
+    let ProgramExpression::Add(base, index) = *pointer else {
+        return None;
+    };
+    Some(SyntaxTerm::Index(
+        Box::new(SyntaxTerm::ProgramExpression(*base)),
+        Box::new(SyntaxTerm::ProgramExpression(*index)),
+    ))
+}
+
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+    /// A broad separation is a search hint. Record its restriction to the
+    /// actual cell so checked replay never walks the footprint's ranges.
+    fn close_from_separated_range(
+        input: &Proof<'a>,
+        target: &SyntaxProposition,
+        source: &SyntaxProposition,
+    ) -> Result<Proof<'a>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("close_from_separated_range");
+        let close = || input.driver().apply_step(ProofStep::CloseByFact);
+        let SyntaxProposition::Separate { left, right } = source else {
+            return close();
+        };
+        let (fp, parent, reverse) = match (left, right) {
+            (fp @ ResourceSubject::Footprint(_), parent) => (fp, parent, false),
+            (parent, fp @ ResourceSubject::Footprint(_)) => (fp, parent, true),
+            _ => return close(),
+        };
+        let indexed_cell = |read: &SyntaxTerm| {
+            let indexed = offset_read_as_index(read);
+            let SyntaxTerm::Index(base, index) = indexed.as_ref().unwrap_or(read) else {
+                return None;
+            };
+            Some(ResourceSubject::SavedMemory {
+                base: *base.clone(),
+                start: *index.clone(),
+                end: None,
+            })
+        };
+        let cell = match target {
+            SyntaxProposition::Defined { expression } => indexed_cell(expression),
+            SyntaxProposition::Comparison { left, right, .. } => {
+                // Prefer the current read, in either orientation. An equality
+                // between two explicit endpoints has only saved reads.
+                indexed_cell(left)
+                    .or_else(|| indexed_cell(right))
+                    .or_else(|| {
+                        [right, left].into_iter().find_map(|term| match term {
+                            SyntaxTerm::At { expression, .. } => indexed_cell(expression),
+                            _ => None,
+                        })
+                    })
+            }
+            _ => None,
+        };
+        let Some(cell) = cell else { return close() };
+        let (a, b) = if reverse { (&cell, fp) } else { (fp, &cell) };
+        let exact = SyntaxProposition::Separate {
+            left: a.clone(),
+            right: b.clone(),
+        };
+        let contains = SyntaxProposition::Contains {
+            parent: parent.clone(),
+            child: cell.clone(),
+        };
+        let Some(element) = Self::indexed_containment_step(&contains) else {
+            return close();
+        };
+        let mut proof = input.clone();
+        let mut premises = vec![source.clone()];
+        for (parent, child) in [(left, a), (right, b)] {
+            let premise = SyntaxProposition::Contains {
+                parent: parent.clone(),
+                child: child.clone(),
+            };
+            let scope = proof.driver().open_have(premise.clone())?;
+            let closed = if let Some(closed) = scope.driver().try_direct_logical_closure()? {
+                closed
+            } else {
+                let step = if parent == fp {
+                    Self::indexed_containment_step(&premise).expect("reflexive containment")
+                } else {
+                    element.clone()
+                };
+                scope.driver().apply_step_then_close(step)?
+            };
+            proof = closed.join()?;
+            premises.push(premise);
+        }
+        let application = TheoremApplication {
+            name: "click::separation::separate_restrict".into(),
+            arguments: [left, right, a, b]
+                .into_iter()
+                .map(|r| SyntaxTerm::Resource(Box::new(r.clone())))
+                .collect(),
+        };
+        let separated = proof
+            .driver()
+            .open_have(exact)?
+            .driver()
+            .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
+                application,
+                premises,
+            })?;
+        separated
+            .join()?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
+    }
+
+    /// Reuse the footprint index rather than guessing the protected range
+    /// from the spelling of a read. Each candidate still has to prove the
+    /// focused observation using ordinary checked steps.
+    fn try_footprint_observation(
+        input: &Proof<'a>,
+        listed: Option<&[CitedPremise]>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_footprint_observation");
+        let Some(goal) = input.goal() else {
+            return Ok(None);
+        };
+        let mut regions = Vec::new();
+        let Some(target) = input.surface_goal() else {
+            return Ok(None);
+        };
+        match target {
+            SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => {
+                for term in [left, right] {
+                    if let SyntaxTerm::At {
+                        selector: ProgramPointSelector::ProgramPoint(point),
+                        ..
+                    } = term
+                    {
+                        regions.push(point.region.clone());
+                    }
+                }
+            }
+            _ if matches!(
+                goal,
+                Proposition::MemoryReadDefined { .. } | Proposition::MemoryLoadable { .. }
+            ) => {}
+            _ => return Ok(None),
+        }
+        let facts = input.facts().implicit_transport_assumptions();
+        if listed.is_none() && !facts.has_nonmemory_separations() {
+            return Ok(None);
+        }
+        let Some(view) = input.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let records = view.fixed_state.recorded_states;
+        let attempt = |surface: &SyntaxProposition| {
+            attempt::candidate_outcome(Self::close_from_separated_range(input, target, surface))
+        };
+        if let Some(cited) = listed {
+            for premise in cited {
+                let Proposition::ResourceSeparate { left, right } = &premise.kernel else {
+                    continue;
+                };
+                if !matches!(left.as_ref(), Resource::Footprint(_))
+                    && !matches!(right.as_ref(), Resource::Footprint(_))
+                {
+                    continue;
+                }
+                // The frame rule can also consult entry definedness,
+                // viewability or containment. Require every such lookup
+                // to succeed using only the listed premises.
+                let _reads = crate::kernel::TransportReadScope::enter();
+                let fields = crate::kernel::TransportFieldScope::enter();
+                if input
+                    .lower_surface_proposition_direct(target, "preserve goal")
+                    .is_err()
+                {
+                    continue;
+                }
+                let Ok(field) = fields.selected() else {
+                    continue;
+                };
+                if crate::kernel::proof::preservation::apply(
+                    &premise.kernel,
+                    field,
+                    goal,
+                    Some(view.fixed_state.state),
+                    |fact| {
+                        cited
+                            .iter()
+                            .any(|p| p.kernel == *fact && input.facts().contains(fact))
+                    },
+                )
+                .is_ok()
+                    && let Some(closed) = attempt(&premise.spelling)?
+                {
+                    return Ok(Some(closed));
+                }
+            }
+            return Ok(None);
+        }
+        if let Some(closed) =
+            attempt::candidate_outcome(input.driver().apply_step(ProofStep::CloseByFact))?
+        {
+            return Ok(Some(closed));
+        }
+        let Some(context) = input.context_surface_propositions() else {
+            return Ok(None);
+        };
+        if let Some(index) = records.latest_statement() {
+            regions.push(CodeRegionRef::Region(index));
+        }
+        if let Some(region) = records.region_writing_memory(&crate::kernel::intern_memory_ref(
+            view.fixed_state.state.memory(),
+        )) {
+            regions.push(region.clone());
+        }
+        let mut seen = BTreeSet::new();
+        for region in regions {
+            let Ok(footprint) = records.footprint(&region) else {
+                continue;
+            };
+            if !seen.insert(footprint.clone()) {
+                continue;
+            }
+            for fact in facts.footprint_separations(&footprint) {
+                crate::instrumentation::record_deterministic_work(1);
+                for surface in input
+                    .local_surface_facts()
+                    .surfaces(fact)
+                    .chain(context.surfaces(fact))
+                {
+                    if matches!(
+                        surface,
+                        SyntaxProposition::Separate {
+                            left: ResourceSubject::Footprint(_),
+                            ..
+                        } | SyntaxProposition::Separate {
+                            right: ResourceSubject::Footprint(_),
+                            ..
+                        }
+                    ) && let Some(closed) = attempt(surface)?
+                    {
+                        return Ok(Some(closed));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Try a goal-local computation or a checked derivation over selected
     /// premises. A missing list permits only goal-local computation.
     /// A read through one pointer of a cited pointer equality, where memory
@@ -3379,6 +3645,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && search_input.facts().refutes_equality_goal(goal)
         {
             return Ok(None);
+        }
+        if let Some(proof) = Self::try_footprint_observation(search_input, None)? {
+            scope.succeed();
+            return Ok(Some(proof));
         }
         if let Some(proof) =
             Self::try_loaded_array_frame(search_input, MAX_TRANSPORT_SOURCE_POINTS)?
@@ -8434,7 +8704,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 operator: ComparisonOperator::Equal,
                 right: entry,
             };
-            let preserve = ProofCertificate::from_steps(vec![ProofStep::Preserve(separation)])
+            let preserve = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
                 .expect("ordinary field preservation");
             let Some(preserved) =
                 attempt::candidate_outcome(separated.driver().apply_have_step(&bridge, &preserve))?
@@ -8655,23 +8925,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ if (literal_operand.is_none()
                 || (outcome && *operator == ComparisonOperator::Equal))
-                && matches!(
-                    expression,
-                    SyntaxTerm::CUnary {
-                        op: CUnaryOp::Load,
-                        ..
-                    } | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
-                )
-                && let Some(ProgramExpression::Load(pointer)) =
-                    contract_expression_as_program_expression(expression)
-                && let ProgramExpression::Add(base, index) = *pointer =>
+                && let Some(read) = offset_read_as_index(expression) =>
             {
-                // Retain the array base and index for same-array separation
-                // when an indexed read is spelled as *(a + i).
-                indexed = SyntaxTerm::Index(
-                    Box::new(SyntaxTerm::ProgramExpression(*base)),
-                    Box::new(SyntaxTerm::ProgramExpression(*index)),
-                );
+                indexed = read;
                 &indexed
             }
             _ if let Some(read) = expression_memory_read(expression) => read,
@@ -8886,10 +9142,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ]);
                     preserved
                 };
-                steps.push(have(
-                    equality.clone(),
-                    ProofStep::Preserve(footprint_separation),
-                ));
+                steps.push(have(equality.clone(), ProofStep::CloseByFact));
                 let Some(next) = attempt::candidate_outcome(
                     proof.driver().apply_ordinary_transport_steps(target, steps),
                 )?
@@ -12400,9 +12653,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .after_resources
                 .shares_storage_with(execution.core.state.resources())
             && let Some(proof) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_step(ProofStep::Preserve(separation)),
+                search_input.driver().apply_step(ProofStep::CloseByFact),
             )?
         {
             return Ok(Some(proof));
@@ -13964,6 +14215,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A spelling that does not lower here cites nothing; the strategies
         // below then have no premises to use.
         if let Some(cited) = cited {
+            if let Ok(Some(closed)) = Self::try_footprint_observation(search_input, Some(cited)) {
+                return Some(closed);
+            }
             if let Ok(Some(closed)) = Self::try_widened_unsigned_sum_using(search_input, cited) {
                 return Some(closed);
             }
@@ -14521,7 +14775,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .driver()
                     .apply_have_step(&separation, &separation_proof)
                     .ok()?;
-                let step = ProofStep::Preserve(separation);
+                let step = ProofStep::CloseByFact;
                 if index == 0 {
                     return current.driver().apply_step(step).ok();
                 }
@@ -14533,7 +14787,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proposition: Box::new(surface_goal.clone()),
                 };
                 let proof = ProofCertificate::from_steps(vec![step])
-                    .expect("preserve is an ordinary proof step");
+                    .expect("close is an ordinary proof step");
                 current = current.driver().apply_have_step(&at_exit, &proof).ok()?;
             }
         }

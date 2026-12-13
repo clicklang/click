@@ -49,7 +49,7 @@ fn repeat_call(value: &mut u32) -> u32 {
     step();
     have separate(statement(0).region(7).footprint, memory(*value));
     have *value == at(statement(0).region(7).entry, *value) by {
-        preserve(memory(*value), statement(0).region(7));
+        close();
     }
 }
 fn zero_repeat_call(value: &mut u32) -> usize {
@@ -78,7 +78,7 @@ fn argument_order(value: &mut u32) -> u32 {
     step();
     have separate(statement(0).region(17).footprint, memory(*value));
     have *value == at(statement(0).region(17).entry, *value) by {
-        preserve(memory(*value), statement(0).region(17));
+        close();
     }
 }
 fn self_copy() -> u8 { ensures result == 2; }

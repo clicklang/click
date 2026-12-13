@@ -86,7 +86,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
      have viewable(buf[0u64..5552u64]) by {
       have at(statement(7).statement(1).entry, viewable(buf[0u64..5552u64])) by { close(); }
       have separate(statement(7).statement(1).footprint, memory(buf[0u64..5552u64])) by { close(); }
-      preserve(memory(buf[0u64..5552u64]), statement(7).statement(1));
+      close();
      }
      have viewable(buf[0u64..16u64 * n as uint64]) by close();
      apply(zlib_batch_prefix_initial());
@@ -152,7 +152,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 5).entry);
    step();
    have separate(loop(2).statement(0).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(0).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_0, adler + buf[0] as uint32 as uint64) by close();
    have sum2 == at(byte_0, sum2 + (adler + buf[0] as uint32 as uint64)) by close();
    have to_integer(adler) == at(byte_0, to_integer(adler + buf[0] as uint32 as uint64)) by {
@@ -199,7 +199,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 6).entry);
    step();
    have separate(loop(2).statement(2).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(2).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_1, adler + buf[1] as uint32 as uint64) by close();
    have sum2 == at(byte_1, sum2 + (adler + buf[1] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 2 == (zlib_batch_count(n) + 1) + 1 by close();
@@ -251,7 +251,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 7).entry);
    step();
    have separate(loop(2).statement(5).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(5).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_2, adler + buf[2] as uint32 as uint64) by close();
    have sum2 == at(byte_2, sum2 + (adler + buf[2] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 3 == (zlib_batch_count(n) + 2) + 1 by close();
@@ -303,7 +303,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 8).entry);
    step();
    have separate(loop(2).statement(7).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(7).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_3, adler + buf[3] as uint32 as uint64) by close();
    have sum2 == at(byte_3, sum2 + (adler + buf[3] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 4 == (zlib_batch_count(n) + 3) + 1 by close();
@@ -355,7 +355,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 9).entry);
    step();
    have separate(loop(2).statement(11).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(11).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_4, adler + buf[4] as uint32 as uint64) by close();
    have sum2 == at(byte_4, sum2 + (adler + buf[4] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 5 == (zlib_batch_count(n) + 4) + 1 by close();
@@ -407,7 +407,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 10).entry);
    step();
    have separate(loop(2).statement(13).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(13).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_5, adler + buf[5] as uint32 as uint64) by close();
    have sum2 == at(byte_5, sum2 + (adler + buf[5] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 6 == (zlib_batch_count(n) + 5) + 1 by close();
@@ -459,7 +459,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 11).entry);
    step();
    have separate(loop(2).statement(16).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(16).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_6, adler + buf[6] as uint32 as uint64) by close();
    have sum2 == at(byte_6, sum2 + (adler + buf[6] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 7 == (zlib_batch_count(n) + 6) + 1 by close();
@@ -511,7 +511,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 12).entry);
    step();
    have separate(loop(2).statement(18).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(18).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_7, adler + buf[7] as uint32 as uint64) by close();
    have sum2 == at(byte_7, sum2 + (adler + buf[7] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 8 == (zlib_batch_count(n) + 7) + 1 by close();
@@ -565,7 +565,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 13).entry);
    step();
    have separate(loop(2).statement(23).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(23).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_8, adler + buf[8] as uint32 as uint64) by close();
    have sum2 == at(byte_8, sum2 + (adler + buf[8] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 9 == (zlib_batch_count(n) + 8) + 1 by close();
@@ -619,7 +619,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 14).entry);
    step();
    have separate(loop(2).statement(25).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(25).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_9, adler + buf[9] as uint32 as uint64) by close();
    have sum2 == at(byte_9, sum2 + (adler + buf[9] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 10 == (zlib_batch_count(n) + 9) + 1 by close();
@@ -673,7 +673,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 15).entry);
    step();
    have separate(loop(2).statement(28).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(28).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_10, adler + buf[10] as uint32 as uint64) by close();
    have sum2 == at(byte_10, sum2 + (adler + buf[10] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 11 == (zlib_batch_count(n) + 10) + 1 by close();
@@ -727,7 +727,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 16).entry);
    step();
    have separate(loop(2).statement(30).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(30).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_11, adler + buf[11] as uint32 as uint64) by close();
    have sum2 == at(byte_11, sum2 + (adler + buf[11] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 12 == (zlib_batch_count(n) + 11) + 1 by close();
@@ -781,7 +781,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 17).entry);
    step();
    have separate(loop(2).statement(34).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(34).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_12, adler + buf[12] as uint32 as uint64) by close();
    have sum2 == at(byte_12, sum2 + (adler + buf[12] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 13 == (zlib_batch_count(n) + 12) + 1 by close();
@@ -835,7 +835,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 18).entry);
    step();
    have separate(loop(2).statement(36).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(36).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_13, adler + buf[13] as uint32 as uint64) by close();
    have sum2 == at(byte_13, sum2 + (adler + buf[13] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 14 == (zlib_batch_count(n) + 13) + 1 by close();
@@ -889,7 +889,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 19).entry);
    step();
    have separate(loop(2).statement(39).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(39).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_14, adler + buf[14] as uint32 as uint64) by close();
    have sum2 == at(byte_14, sum2 + (adler + buf[14] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 15 == (zlib_batch_count(n) + 14) + 1 by close();
@@ -943,7 +943,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(assignment(sum2, 20).entry);
    step();
    have separate(loop(2).statement(41).statement(1).assignment(sum2, 0).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), loop(2).statement(41).statement(1).assignment(sum2, 0)); }
+   have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
    have adler == at(byte_15, adler + buf[15] as uint32 as uint64) by close();
    have sum2 == at(byte_15, sum2 + (adler + buf[15] as uint32 as uint64)) by close();
    have zlib_batch_count(n) + 16 == (zlib_batch_count(n) + 15) + 1 by close();
@@ -1034,7 +1034,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
      let after_advance = region(99).entry;
      step();
      have separate(statement(7).statement(2).region(1).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
-     have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), statement(7).statement(2).region(1)); }
+     have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { close(); }
      if n == 0u32 {
       step();
       // The loop exits after its body: carry the sums the body established

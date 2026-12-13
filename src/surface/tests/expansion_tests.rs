@@ -65,7 +65,7 @@ fn field_copy_and_array_loop_expand_without_fact_transport() {
             .collect::<Vec<_>>();
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-        assert!(expanded.contains("preserve("), "{expanded}");
+        assert!(expanded.contains(".footprint"), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         crate::surface::check_audit_claim(
             &crate::surface::claim_labels::claim_after_expansion(
@@ -268,10 +268,7 @@ void keep(int32 *p, int32 j) {
     let expanded = expand_c_claim_source_by_label(source, &inputs, &selected_claim).unwrap();
     assert_eq!(expanded.matches("intro() {").count(), 2, "{expanded}");
     assert!(!expanded.contains("intro();"), "{expanded}");
-    assert!(
-        expanded.contains("preserve(memory(p[k]), region(0))"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(p[k])"), "{expanded}");
     crate::surface::without_proof_search_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
     })
@@ -1356,7 +1353,7 @@ fn adjacent_loop_reads_expand_with_explicit_preservation() {
             expanded.contains("separate(") && expanded.contains(".footprint"),
             "{label}\n{expanded}"
         );
-        assert!(expanded.contains("preserve("), "{label}\n{expanded}");
+        assert!(expanded.contains(".footprint"), "{label}\n{expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -1672,10 +1669,7 @@ fn explicit_frame_refusal_replays_without_transport() {
     assert!(!expanded.contains("transport("), "{expanded}");
     let report =
         without_implicit_solve(|| verify_c_sources(&expanded, &sources).unwrap_err().report());
-    assert!(
-        report.contains("preserve separation is not exactly available"),
-        "{report}"
-    );
+    assert!(report.contains("available semantic fact"), "{report}");
 }
 
 #[test]
@@ -1969,7 +1963,7 @@ fn wide_viewable_element_needs_containment_and_initializedness() {
                 "                    have separate(statement(0).footprint, memory(bytes[k])) by {\n",
                 "                        deduce(separate(memory(x), memory(bytes[k])));\n",
                 "                    }\n",
-                "                    preserve(memory(bytes[k]), statement(0));\n                }",
+                "                    close();\n                }",
             ),
         );
     verify_c_sources(&initialized, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
@@ -2357,7 +2351,7 @@ fn symbolic_loop_frame_expands_and_cold_replays() {
     );
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -4304,7 +4298,7 @@ fn sequence_equality_children_retain_state_spellings() {
                         deduce(separate(memory(dst[{i}]), memory(src[{j}])));
                     }}
                     have src[{j}] == at(statement({i}).entry, src[{j}]) by {{
-                        preserve(memory(src[{j}]), statement({i}));
+                        close();
                     }}
                     have src[{j}] == old(src[{j}]) by {{
                         rewrite(src[{j}], at(statement({i}).entry, src[{j}]));
@@ -8634,7 +8628,7 @@ fn anchored_field_read_expands_through_store_preservation() {
         .collect::<Vec<_>>();
     let expanded = expand_function_proof_source(&source, &sources, "service_step").unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim(&expanded, &sources, "branch ensuring {"),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
@@ -18869,7 +18863,7 @@ fn bound_universal_outcome_retains_instantiation_and_transport() {
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
         .expect("the retained bound universal proof should expand");
     assert!(expanded.contains("instantiate("), "{expanded}");
-    assert!(expanded.contains("preserve(memory(p[0]),"), "{expanded}");
+    assert!(expanded.contains("memory(p[0])"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
@@ -19701,7 +19695,7 @@ fn outcome_solve_preserves_viewability_after_a_call() {
         .expect("the call-preserved viewability should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
-    assert!(expanded.contains("preserve(memory(p[0..1]),"), "{expanded}");
+    assert!(expanded.contains("memory(p[0..1])"), "{expanded}");
     crate::surface::check_audit_claim(
         &crate::surface::claim_labels::claim(
             &expanded,
@@ -19768,7 +19762,7 @@ fn outcome_solve_retains_checked_unchanged_old_equality_on_the_proof() {
         expanded.contains("have p[0] == old(p[0]) by {"),
         "{expanded}"
     );
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     verify_c_sources(&expanded, &sources)
         .expect("the retained old equality should check independently");
@@ -19960,10 +19954,7 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         expanded.contains("at(region(2).exit, src[k]) == at(region(2).entry, src[k])"),
         "{expanded}"
     );
-    assert!(
-        expanded.contains("preserve(memory(src[k]), region(2));"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(src[k])"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             click_source,
@@ -19991,7 +19982,7 @@ fn indexed_old_postcondition_expands_through_distinct_store_preservation() {
         expanded.contains("separation::separate_elements("),
         "{expanded}"
     );
-    assert!(expanded.contains("preserve(memory(a[m])"), "{expanded}");
+    assert!(expanded.contains("memory(a[m])"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -20014,7 +20005,7 @@ fn returned_read_expands_by_restricting_range_separation_to_the_cell() {
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve(memory(p[j])"), "{expanded}");
+    assert!(expanded.contains("memory(p[j])"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -20038,7 +20029,7 @@ fn returned_read_expands_through_its_loop_footprint() {
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve(memory(q[0])"), "{expanded}");
+    assert!(expanded.contains("memory(q[0])"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -20079,10 +20070,7 @@ fn pruned_indexed_read_expands_through_distinct_store_preservation() {
             expanded.contains("separation::separate_elements("),
             "{fixture}: {expanded}"
         );
-        assert!(
-            expanded.contains("preserve(memory(a[m])"),
-            "{fixture}: {expanded}"
-        );
+        assert!(expanded.contains("memory(a[m])"), "{fixture}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim(&expanded, &sources, claim),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
@@ -20105,7 +20093,11 @@ fn quantified_read_expands_through_store_and_call_preservation() {
     let expanded = expand_function_proof_source(&source, &sources, "walk").unwrap();
     assert!(!expanded.contains("normalize()"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert_eq!(expanded.matches("preserve(").count(), 2, "{expanded}");
+    assert_eq!(
+        expanded.matches(".footprint, memory(").count(),
+        2,
+        "{expanded}"
+    );
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim(
             &expanded,
@@ -20131,10 +20123,7 @@ fn indexed_terminator_expands_through_ordered_store_preservation() {
         expanded.contains("separation::separate_elements("),
         "{expanded}"
     );
-    assert!(
-        expanded.contains("preserve(memory(data[length])"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(data[length])"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -20164,10 +20153,7 @@ fn indexed_reads_in_expressions_expand_through_distinct_store_preservation() {
             expanded.contains("separation::separate_elements("),
             "{claim}: {expanded}"
         );
-        assert!(
-            expanded.contains("preserve(memory(a[m])"),
-            "{claim}: {expanded}"
-        );
+        assert!(expanded.contains("memory(a[m])"), "{claim}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -20205,7 +20191,7 @@ fn indexed_expressions_expand_through_range_separation() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
         assert!(
-            expanded.contains(&format!("preserve(memory({cell})")),
+            expanded.contains(&format!("memory({cell})")),
             "{claim}: {expanded}"
         );
         without_implicit_solve_for_claim(
@@ -20243,7 +20229,7 @@ fn indexed_reads_in_literal_comparisons_expand_through_store_preservation() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
         assert!(
-            expanded.contains(&format!("preserve(memory({cell})")),
+            expanded.contains(&format!("memory({cell})")),
             "{claim}: {expanded}"
         );
         without_implicit_solve_for_claim(
@@ -20275,10 +20261,7 @@ fn indexed_reads_in_bitwise_expressions_expand_through_store_preservation() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
-        assert!(
-            expanded.contains("preserve(memory(a[0])"),
-            "{claim}: {expanded}"
-        );
+        assert!(expanded.contains("memory(a[0])"), "{claim}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -20311,10 +20294,7 @@ fn indexed_reads_in_wrapped_expressions_expand_through_store_preservation() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
-        assert!(
-            expanded.contains("preserve(memory(a[0])"),
-            "{claim}: {expanded}"
-        );
+        assert!(expanded.contains("memory(a[0])"), "{claim}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -20350,7 +20330,7 @@ fn indexed_reads_across_two_stores_expand_through_both_footprints() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
         assert_eq!(
-            expanded.matches("preserve(memory(a[0])").count(),
+            expanded.matches(".footprint, memory(").count(),
             2,
             "{claim}: {expanded}"
         );
@@ -20388,10 +20368,7 @@ fn indexed_reads_across_calls_expand_through_the_complete_write_footprint() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
-        assert!(
-            expanded.contains("preserve(memory(a[0])"),
-            "{claim}: {expanded}"
-        );
+        assert!(expanded.contains("memory(a[0])"), "{claim}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -20427,7 +20404,7 @@ fn dereferenced_reads_expand_through_recorded_footprints() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(!expanded.contains("transport("), "{claim}: {expanded}");
         assert_eq!(
-            expanded.matches("preserve(memory(").count(),
+            expanded.matches(".footprint, memory(").count(),
             writes,
             "{claim}: {expanded}"
         );
@@ -20460,7 +20437,7 @@ fn masked_64_bit_field_expands_through_explicit_store_preservation() {
         let expanded = expand_function_proof_source(&source, &sources, "caller").unwrap();
         assert!(!expanded.contains("normalize()"), "{expanded}");
         assert!(!expanded.contains("transport("), "{fixture}: {expanded}");
-        assert!(expanded.contains("preserve("), "{fixture}: {expanded}");
+        assert!(expanded.contains(".footprint"), "{fixture}: {expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -20490,7 +20467,7 @@ fn guarded_definedness_preservation_expands_and_cold_replays() {
         crate::surface::claim_labels::claim(&source, &sources, "step(); step(); step();");
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     assert!(expanded.contains("defined("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
@@ -22297,11 +22274,11 @@ fn loop_entry_logical_read_expands_without_hidden_introductions() {
                                         deduce(at(iteration, separate(memory(p[i]), memory(p[k]))));
                                     }
                                     have at(loop(0).statement(0).exit, p[k]) == at(iteration, p[k]) by {
-                                        preserve(memory(p[k]), loop(0).statement(0));
+                                        close();
                                     }
                                     have separate(loop(0).statement(1).footprint, memory(p[k])) by { deduce(); }
                                     have p[k] == at(loop(0).statement(1).entry, p[k]) by {
-                                        preserve(memory(p[k]), loop(0).statement(1));
+                                        close();
                                     }
                                     close();
                                 } else {
@@ -23253,7 +23230,7 @@ fn two_hop_loop_frame_expands_and_cold_replays() {
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             &source,
@@ -24200,7 +24177,7 @@ fn transported_int32_load_congruence_expands_and_rechecks() {
     )
     .expect("transport composition should expand");
     verify_c_sources(&expanded, &c_sources).expect("expanded transport composition should recheck");
-    assert!(expanded.contains("preserve("));
+    assert!(expanded.contains(".footprint"));
     assert!(expanded.contains("rewrite(j, i)"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
     let omitted_indices = source.replace("requires i == j;", "");
@@ -24387,7 +24364,7 @@ void caller(struct parent* p, struct child* kid) {
     apply(separation::contains_refl(memory(p->kid)));
     apply(separation::separate_restrict(memory(kid->payload), memory(p->kid), statement(1).footprint, memory(p->kid)));
     have p->kid == at(before_clear, p->kid) by {
-        preserve(memory(p->kid), statement(1));
+        close();
     }
     have p->kid == kid by close();
     step_until(function.exit);
@@ -26493,14 +26470,14 @@ int32 f(struct cell* root) {
     step_until(function.exit);
     have separate(statement(2).footprint, memory(root->base.left)) by { close(); }
     have at(statement(2).exit, root->base.left) == at(statement(2).entry, root->base.left) by {
-        preserve(memory(root->base.left), statement(2));
+        close();
     }
     have root->base.left == old(root->base.left) by { close(); }
     have separate(statement(2).footprint, at(function.entry, memory(((root->base.left as (void *)) as (struct cell *))->value))) by {
         close();
     }
     have at(statement(2).exit, load<int32>(at(function.entry, &((root->base.left as (void *)) as (struct cell *))->value))) == at(statement(2).entry, load<int32>(at(function.entry, &((root->base.left as (void *)) as (struct cell *))->value))) by {
-        preserve(at(function.entry, memory(((root->base.left as (void *)) as (struct cell *))->value)), statement(2));
+        close();
     }
     have ((root->base.left as (void *)) as (struct cell *))->value == old(((root->base.left as (void *)) as (struct cell *))->value) by {
         rewrite(root->base.left, old(root->base.left));
@@ -29552,8 +29529,7 @@ fn field_viewability_expands_with_containment() {
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "ensures true;");
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(
-        expanded.contains("preserve(memory(p[0..1]), region(0))")
-            || expanded.contains("preserve(memory((p as (uint8 *))[0..8]), region(0))"),
+        expanded.contains("memory(p[0..1])") || expanded.contains("memory((p as (uint8 *))[0..8])"),
         "{expanded}"
     );
     assert!(
@@ -29644,7 +29620,7 @@ fn entry_existential_view_expands_with_preservation() {
         crate::surface::claim_labels::claim(source, &sources, "ensures result == 0;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(expanded.contains("witness(n)"), "{expanded}");
-    assert!(expanded.contains("preserve(memory(p["), "{expanded}");
+    assert!(expanded.contains("memory(p["), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
@@ -31270,10 +31246,7 @@ fn indexed_read_comparisons_expand_with_preservation() {
             .replace("COMPARISON", operator);
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "step();");
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-        assert!(
-            expanded.contains("preserve(memory(p[i]), region(0))"),
-            "{expanded}"
-        );
+        assert!(expanded.contains("memory(p[i])"), "{expanded}");
         assert!(expanded.contains("rewrite("), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         without_implicit_solve_for_claim(
@@ -31319,10 +31292,7 @@ fn indexed_left_shift_comparison_expands_with_preservation() {
     let sources = [("read_order.c", c_source)];
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "step();");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
-    assert!(
-        expanded.contains("preserve(memory(p[i]), region(0))"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(p[i])"), "{expanded}");
     assert!(expanded.contains("rewrite(p[i],"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
@@ -31359,7 +31329,7 @@ fn indexed_signed_left_shift_definedness_expands_with_preservation() {
             step();
             apply(separation::separate_elements(p, j, i));
             have separate(region(0).footprint, memory(p[i])) by { close(); }
-            have p[i] == old(p[i]) by { preserve(memory(p[i]), region(0)); }
+            have p[i] == old(p[i]) by { close(); }
             have not p[i] < 0 and p[i] <= 1073741823 by {
                 rewrite(p[i], old(p[i]));
                 close();
@@ -31379,10 +31349,7 @@ fn indexed_signed_left_shift_definedness_expands_with_preservation() {
         expanded.contains("have not p[i] < 0 and p[i] <= 1073741823 by {"),
         "{expanded}"
     );
-    assert!(
-        expanded.contains("preserve(memory(p[i]), region(0))"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(p[i])"), "{expanded}");
     assert!(expanded.contains("rewrite(p[i],"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
@@ -31422,10 +31389,7 @@ fn indexed_equality_with_a_historical_read_expands_with_preservation() {
             expanded.contains("separation::separate_elements"),
             "{expanded}"
         );
-        assert!(
-            expanded.contains("preserve(memory(p[i]), region(0))"),
-            "{expanded}"
-        );
+        assert!(expanded.contains("memory(p[i])"), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
@@ -31466,10 +31430,7 @@ fn two_indexed_reads_expand_with_preservation() {
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "step();");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     for read in ["p[i]", "p[k]"] {
-        assert!(
-            expanded.contains(&format!("preserve(memory({read}), region(0))")),
-            "{expanded}"
-        );
+        assert!(expanded.contains(&format!("memory({read})")), "{expanded}");
         assert!(expanded.contains(&format!("rewrite({read},")), "{expanded}");
     }
     assert!(!expanded.contains("transport("), "{expanded}");
@@ -31511,10 +31472,7 @@ fn branch_join_expands_returned_read_with_preservation() {
         "have separate(memory((out as (uint8 *))[0..4]), memory(input[0..1])) by { close(); }",
     );
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-    assert!(
-        expanded.contains("preserve(memory(input[0]), region(0))"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(input[0])"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(

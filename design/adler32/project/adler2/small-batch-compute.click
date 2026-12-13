@@ -516,7 +516,7 @@ impl adler2::Adler32 {
         have at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k]) by close();
         have at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(2).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(2)); }
+        have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -524,7 +524,7 @@ impl adler2::Adler32 {
         );
         have at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(3).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(3)); }
+        have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -532,7 +532,7 @@ impl adler2::Adler32 {
         );
         have at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(6).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(6)); }
+        have at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -540,7 +540,7 @@ impl adler2::Adler32 {
         );
         have at(region(7).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(7).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(7).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(7)); }
+        have at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(7).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(7).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(7).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -548,7 +548,7 @@ impl adler2::Adler32 {
         );
         have at(region(9).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(9).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(9).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(9)); }
+        have at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(9).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(9).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(9).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(7).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -556,7 +556,7 @@ impl adler2::Adler32 {
         );
         have at(region(10).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(10).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(10).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(10)); }
+        have at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(10).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(10).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(10).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(9).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -564,7 +564,7 @@ impl adler2::Adler32 {
         );
         have at(region(11).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(11).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(11).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(11)); }
+        have at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(11).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(11).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(11).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(10).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -572,7 +572,7 @@ impl adler2::Adler32 {
         );
         have at(region(12).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(12).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(12).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(12)); }
+        have at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(12).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(12).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(12).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(11).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -580,7 +580,7 @@ impl adler2::Adler32 {
         );
         have at(region(13).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(13).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(13).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(13)); }
+        have at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(13).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(13).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(13).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(12).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -588,7 +588,7 @@ impl adler2::Adler32 {
         );
         have at(region(14).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(14).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(14).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(14)); }
+        have at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(14).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(14).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(14).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(13).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -596,7 +596,7 @@ impl adler2::Adler32 {
         );
         have at(region(15).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(15).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(15).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(15)); }
+        have at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(15).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(15).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(15).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(14).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -604,7 +604,7 @@ impl adler2::Adler32 {
         );
         have at(region(17).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(17).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(17).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(17)); }
+        have at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(17).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(17).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(17).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(15).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -612,7 +612,7 @@ impl adler2::Adler32 {
         );
         have at(region(18).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(18).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(18).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(18)); }
+        have at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(18).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(18).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(18).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(17).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -620,7 +620,7 @@ impl adler2::Adler32 {
         );
         have at(region(19).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(19).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(19).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(19)); }
+        have at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(19).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(19).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(19).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(18).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -628,7 +628,7 @@ impl adler2::Adler32 {
         );
         have at(region(20).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(20).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(20).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(20)); }
+        have at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(20).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(20).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(20).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(19).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -636,7 +636,7 @@ impl adler2::Adler32 {
         );
         have at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(21).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(21)); }
+        have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(20).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -644,7 +644,7 @@ impl adler2::Adler32 {
         );
         have at(region(22).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(22).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(22).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(22)); }
+        have at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(22).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(22).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(22).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -652,7 +652,7 @@ impl adler2::Adler32 {
         );
         have at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(23).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(23)); }
+        have at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(22).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -660,7 +660,7 @@ impl adler2::Adler32 {
         );
         have at(region(25).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(25).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(25).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(25)); }
+        have at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(25).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(25).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(25).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -668,7 +668,7 @@ impl adler2::Adler32 {
         );
         have at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(26).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(26)); }
+        have at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(25).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -676,7 +676,7 @@ impl adler2::Adler32 {
         );
         have at(region(27).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(27).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(27).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(27)); }
+        have at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(27).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(27).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(27).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -684,7 +684,7 @@ impl adler2::Adler32 {
         );
         have at(region(28).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(28).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(28).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(28)); }
+        have at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(28).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(28).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(28).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(27).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -692,7 +692,7 @@ impl adler2::Adler32 {
         );
         have at(region(29).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(29).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(29).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(29)); }
+        have at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(29).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(29).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(29).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(28).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -700,7 +700,7 @@ impl adler2::Adler32 {
         );
         have at(region(32).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(32).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(32).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(32)); }
+        have at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(32).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(32).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(32).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(29).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -708,7 +708,7 @@ impl adler2::Adler32 {
         );
         have at(region(33).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(33).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(33).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(33)); }
+        have at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(33).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(33).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(33).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(32).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -716,7 +716,7 @@ impl adler2::Adler32 {
         );
         have at(region(34).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(34).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(34).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(34)); }
+        have at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(34).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(34).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(34).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(33).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -724,7 +724,7 @@ impl adler2::Adler32 {
         );
         have at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(35).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(35)); }
+        have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(34).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -732,7 +732,7 @@ impl adler2::Adler32 {
         );
         have at(region(36).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(36).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(36).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(36)); }
+        have at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(36).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(36).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(36).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -740,7 +740,7 @@ impl adler2::Adler32 {
         );
         have at(region(38).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(38).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(38).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(38)); }
+        have at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(38).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(38).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(38).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(36).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -748,7 +748,7 @@ impl adler2::Adler32 {
         );
         have at(region(39).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(39).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(39).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(39)); }
+        have at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(39).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(39).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(39).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(38).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -756,7 +756,7 @@ impl adler2::Adler32 {
         );
         have at(region(40).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(40).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(40).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(40)); }
+        have at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(40).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(40).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(40).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(39).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -764,7 +764,7 @@ impl adler2::Adler32 {
         );
         have at(region(41).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(41).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(41).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(41)); }
+        have at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(41).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(41).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(41).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(40).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -772,7 +772,7 @@ impl adler2::Adler32 {
         );
         have at(region(42).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(42).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(42).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(42)); }
+        have at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(42).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(42).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(42).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(41).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -780,7 +780,7 @@ impl adler2::Adler32 {
         );
         have at(region(43).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(43).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(43).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(43)); }
+        have at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(43).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(43).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(43).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(42).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -788,7 +788,7 @@ impl adler2::Adler32 {
         );
         have at(region(44).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(44).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(44).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(44)); }
+        have at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(44).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(44).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(44).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(43).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -796,7 +796,7 @@ impl adler2::Adler32 {
         );
         have at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(45).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(45)); }
+        have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(44).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -804,7 +804,7 @@ impl adler2::Adler32 {
         );
         have at(region(46).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(46).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(46).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(46)); }
+        have at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(46).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(46).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(46).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -812,7 +812,7 @@ impl adler2::Adler32 {
         );
         have at(region(60).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(60).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(60).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(60)); }
+        have at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(60).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(60).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(60).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(46).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -820,7 +820,7 @@ impl adler2::Adler32 {
         );
         have at(region(65).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(65).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(65).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(65)); }
+        have at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(65).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(65).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(65).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(60).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -828,7 +828,7 @@ impl adler2::Adler32 {
         );
         have at(region(86).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(86).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(86).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(86)); }
+        have at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(86).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(86).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(86).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(65).exit, load<uint8>(old(bytes.as_ptr()) + k)),
@@ -836,7 +836,7 @@ impl adler2::Adler32 {
         );
         have at(region(87).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(87).footprint, at(input_bytes, memory(bytes[k]))) by close();
-        have at(region(87).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(87).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(87)); }
+        have at(region(87).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(87).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { close(); }
         have at(region(87).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
          at(region(87).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(87).entry, load<uint8>(old(bytes.as_ptr()) + k)),
          at(region(87).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(86).exit, load<uint8>(old(bytes.as_ptr()) + k)),

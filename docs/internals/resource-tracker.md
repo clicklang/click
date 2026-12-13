@@ -218,9 +218,9 @@ must not answer the next one's question.
 
 Bounded cell-source checking does not consult those version memos. Each hop
 records one actual transition; a warm history result cannot stand in for a
-sequence of transitions or change whether a simple step succeeds. Longer
-preservation arguments must be supplied explicitly, for example through
-`preserve(...)`. The cache-independence regression queries the same
+sequence of transitions or change whether a simple step succeeds. For longer
+proofs, establish each footprint separation and use `close()` to prove
+the equality across that transition. The cache-independence regression queries the same
 read before and after warming the naming cache and requires identical results.
 
 ## One rule, and its answers
@@ -382,7 +382,7 @@ the case that actually applies:
 | one array, a store wider than its element | ``the store to `a[j]` writes 8 bytes where `a` has 4-byte elements, so it covers the 2 elements from `a[j]` up and `i != j` rules out only the first of them. State `i < j`, which puts `a[i]` below every byte the store writes.`` The disequality above is not the repair here, and the *order* is: `one_element_gap_separates_bytes` gets a one-element gap from an address ladder, a bare disequality leaves the direction open so both accesses must fit in it, and a strict order fixes the direction so only the lower access must. Where neither access fits in an element there is no such order and none is offered. |
 | two objects nothing separates | ``the store to `g[0]` may have written it, because `a` may point into `g`. If they are separate, require `separate(memory(a[0..1]), memory(g[0..1]))`; where the contract already transfers `g[0..1]` with `owns` or `consumes`, declaring `views a[0..1]` says the same.`` |
 | a call or a loop with a write set | ``the call in between may write `g[0..1]` …`` then the same two clauses |
-| two objects a stated fact already separates | ``… `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `preserve(memory(out[0..1]), ...)`.`` Requiring the stated separation again would not repair it. |
+| two objects a stated fact already separates | ``… `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `close()` after proving footprint separation.`` Requiring the stated separation again would not repair it. |
 | the resource was written | ``the store to `a[i]` wrote it.`` |
 | the read's address does not raise | ``the memory-history check could not establish that the store to `g[0]` is separate from this read.`` |
 | a fact about a block | ``a fact about `a` as a whole does not carry across the store to `b[j]`.`` plus the note below |
@@ -529,7 +529,7 @@ cell holding the other read (`ShownValue`, which checked consumers do not
 accept). A store into the cell between the two points gives the newer read
 its own version, so the pair has no evidence. Nothing crosses a recorded
 step: a cell that a fact keeps across a store or a call is carried with an
-explicit `preserve`. Stated and assumed equalities never reach this check:
+explicit `close()`. Stated and assumed equalities never reach this check:
 the fact graph is consulted before the load arms are.
 
 The consumers are `loads_lack_recorded_equality` for a pair of points and
@@ -1347,7 +1347,7 @@ about the reads a guard admits.
 
 An ordinary quantified proof states which reads survive a write. Introduce
 the binder and its guard, use the guard to establish separation from the
-recorded footprint, and prove the unchanged read with `preserve`. Use that
+recorded footprint, and prove the unchanged read with `close()`. Use that
 equality to rewrite the guarded proposition. Expansion of quantified
 preservation retains those same proof steps.
 

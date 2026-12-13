@@ -23,7 +23,7 @@ void write_first(struct Descriptor *owner) {
         deduce(at(statement(0).entry, separate(memory(owner[1].data[0..1]), memory((&owner[1].length)[0..1]))));
     }
     have owner[1].length == old(owner[1].length) by {
-        preserve(memory((&owner[1].length)[0..1]), statement(0));
+        close();
     }
     step_until(function.exit);
 }

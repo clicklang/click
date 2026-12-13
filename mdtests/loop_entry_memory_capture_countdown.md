@@ -32,7 +32,7 @@ int32 inspect(const uint8* p, int32 n) {
     close();
    }
    have viewable(at(before_decrement, memory(p[0..n]))) by {
-    preserve(at(before_decrement, memory(p[0..n])), loop(0).statement(0));
+    close();
    }
    have 0 <= n by close();
    have n <= at(before_decrement, n) by close();

@@ -88,7 +88,7 @@ fn owned_generics::unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
     }
     have at(call(Box::drop<Box<u32>>, 0).exit, statement(0).result[0])
         == at(call(Box::drop<Box<u32>>, 0).entry, statement(0).result[0]) by {
-        preserve(memory(old(*b)[0]), call(Box::drop<Box<u32>>, 0));
+        close();
     }
     step_until(function.exit);
 }

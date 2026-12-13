@@ -36,7 +36,7 @@ void fill(uint8* dst) {
                     deduce(separate(memory(dst[4u64]), memory(dst[k])));
                 }
                 have dst[k] == at(statement(1).entry, dst[k]) by {
-                    preserve(memory(dst[k]), statement(1));
+                    close();
                 }
                 instantiate(at(statement(1).entry,
                     (0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 })), k);

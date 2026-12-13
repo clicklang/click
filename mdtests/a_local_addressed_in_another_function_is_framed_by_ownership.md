@@ -78,7 +78,7 @@ int32 read_literal() {
         deduce(separate(memory(guard), memory(message[1])));
     }
     have message[1] == at(statement(3).entry, message[1]) by {
-        preserve(memory(message[1]), statement(3));
+        close();
     }
     have message[1] == 'k' by { deduce(message[1] == at(statement(3).entry, message[1]), at(statement(3).entry, message[1]) == 'k'); }
     step();

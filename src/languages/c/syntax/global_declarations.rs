@@ -489,8 +489,7 @@ impl Parser {
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
                         &initializer,
-                        "global",
-                        false,
+                        InitializerStorage::Global,
                     )?;
                     Some(initializer)
                 } else if is_extern {
@@ -601,8 +600,7 @@ impl Parser {
                         element_type,
                         pointee_constant,
                         &value,
-                        "global",
-                        false,
+                        InitializerStorage::Global,
                     )?,
                 );
                 next_index = next_index.checked_add(1).ok_or_else(|| {
@@ -704,8 +702,7 @@ impl Parser {
                 "inferred file-scope multidimensional array `{name}` dimensions are too large"
             ))
         })?;
-        let initializer =
-            self.normalized_array_initializer(element_type, length, values, "global", false)?;
+        let initializer = self.normalized_array_initializer(element_type, length, values)?;
         Ok((shape, initializer))
     }
 
@@ -810,25 +807,29 @@ impl Parser {
     ) -> Result<CArrayInitializer, CSyntaxError> {
         let length = array_shape_element_count(shape).expect("validated global array shape");
         if shape.len() == 1 {
-            self.parse_scalar_array_initializer(name, element_type, false, length, false)
+            self.parse_scalar_array_initializer(
+                name,
+                element_type,
+                false,
+                length,
+                InitializerStorage::Global,
+            )
         } else {
             let mut values = Vec::new();
             let mut next = 0u32;
             self.parse_sparse_array_initializer_level(name, shape, 0, &mut values, &mut next)?;
-            self.normalized_array_initializer(element_type, length, values, "global", false)
+            self.normalized_array_initializer(element_type, length, values)
         }
     }
 
     /// The initializer of `length` elements of `element_type` whose written
     /// elements are `values`, ascending by index, each normalized as a
-    /// static initializer of `storage`.
+    /// global initializer.
     pub(super) fn normalized_array_initializer(
         &self,
         element_type: InterfaceType,
         length: u32,
         values: Vec<(u32, CExpression)>,
-        storage: &str,
-        static_local: bool,
     ) -> Result<CArrayInitializer, CSyntaxError> {
         let values = values
             .into_iter()
@@ -838,8 +839,7 @@ impl Parser {
                     element_type,
                     false,
                     &value,
-                    storage,
-                    static_local,
+                    InitializerStorage::Global,
                 )
                 .map(|value| (index, value))
             })
@@ -853,12 +853,11 @@ impl Parser {
         element_type: InterfaceType,
         pointee_constant: bool,
         length: u32,
-        static_local: bool,
+        storage: InitializerStorage,
     ) -> Result<CArrayInitializer, CSyntaxError> {
-        let context = if static_local {
-            "static local scalar array"
-        } else {
-            "file-scope scalar array"
+        let context = match storage {
+            InitializerStorage::StaticLocal => "static local scalar array",
+            InitializerStorage::Global => "file-scope scalar array",
         };
         self.expect(Token::LBrace)?;
         let mut values = BTreeMap::new();
@@ -891,25 +890,13 @@ impl Parser {
                     )));
                 }
                 let value = self.parse_expression()?;
-                let value = if static_local {
-                    normalize_static_initializer(
-                        self,
-                        element_type,
-                        pointee_constant,
-                        &value,
-                        "static local",
-                        true,
-                    )?
-                } else {
-                    normalize_static_initializer(
-                        self,
-                        element_type,
-                        pointee_constant,
-                        &value,
-                        "global",
-                        false,
-                    )?
-                };
+                let value = normalize_static_initializer(
+                    self,
+                    element_type,
+                    pointee_constant,
+                    &value,
+                    storage,
+                )?;
                 values.insert(element_index, value);
                 match self.peek() {
                     Some(Token::Comma) => {

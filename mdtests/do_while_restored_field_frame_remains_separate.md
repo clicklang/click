@@ -90,7 +90,7 @@ void walk(struct Node* p, int32* marker) {
                 deduce(at(statement(2).entry, separate(memory(q->next), memory(marker[0]))));
             }
             have marker[0] == at(statement(2).entry, marker[0]) by {
-                preserve(memory(marker[0]), statement(2));
+                close();
             }
             have marker[0] == 9 by { close(); }
             step_until(function.exit); close();

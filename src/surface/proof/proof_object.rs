@@ -4422,7 +4422,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::CloseByFact => "close()",
         ProofStep::ArithmeticUsing(_) => "deduce",
-        ProofStep::Preserve(_) => "preserve",
 
         ProofStep::Intro
         | ProofStep::IntroAs(_)

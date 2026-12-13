@@ -84,7 +84,7 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
         memory(pool->data) * at(statement(1).entry, b), memory(first->at),
         statement(1).footprint, memory(first->at)));
     have first->at == at(statement(1).entry, first->at) by {
-        preserve(memory(first->at), statement(1));
+        close();
     }
     have pool->data == at(statement(1).entry, pool->data);
     apply(separation::contains_refl(memory(at(statement(1).entry, pool->data + first_at)[0])));
@@ -93,7 +93,7 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
         statement(1).footprint, memory(at(statement(1).entry, pool->data + first_at)[0])));
     have (let saved: int32* = at(statement(1).entry, pool->data + first_at); saved[0])
         == at(statement(1).entry, pool->data[first_at]) by {
-        preserve(memory(at(statement(1).entry, pool->data + first_at)[0]), statement(1));
+        close();
     }
     have first->at == first_at by { close(); }
     have pool->data[first->at] == 11 by {

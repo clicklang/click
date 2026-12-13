@@ -56,7 +56,7 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
         deduce(separate(memory(r->next), memory(p->next)));
     }
     have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
-        preserve(memory(r->next), statement(3));
+        close();
     }
     have r->next == 0 by {
         rewrite(at(statement(3).exit, r->next), at(statement(3).entry, r->next));

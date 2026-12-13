@@ -23,7 +23,7 @@ void update(int* p, int* q) {
         have separate(statement(0).footprint, memory(*q)) by {
             deduce(separate(memory(*p), memory(*q)));
         }
-        have *q == old(*q) by { preserve(memory(*q), statement(0)); }
+        have *q == old(*q) by { close(); }
         step_until(function.exit);
     }
     fold(cell(p));

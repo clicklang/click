@@ -1,8 +1,7 @@
 use super::diagnostics::{
-    NullLiteralSourceScope, aligned_sugar, describe_code_region_ref, describe_contract_expression,
-    describe_contract_segment, describe_program_expression, describe_program_point_ref,
-    describe_program_point_selector, describe_resource_subject, object_at_address,
-    program_point_aligned_sugar,
+    NullLiteralSourceScope, aligned_sugar, describe_contract_expression, describe_contract_segment,
+    describe_program_expression, describe_program_point_ref, describe_program_point_selector,
+    describe_resource_subject, object_at_address, program_point_aligned_sugar,
 };
 use super::*;
 
@@ -173,42 +172,6 @@ fn source_rewrite_arguments(equality: &SyntaxProposition) -> String {
     }
     let (left, right) = operands(equality, true);
     format!("{left}, {right}")
-}
-
-// Preserve retains its exact separation evidence internally. Its public
-// arguments select the kept resource and the transition independently.
-fn source_preserve_arguments(separation: &SyntaxProposition) -> String {
-    fn operands(separation: &SyntaxProposition) -> (String, String) {
-        match separation {
-            SyntaxProposition::Separate { left, right } => {
-                let (region, resource) = match (left, right) {
-                    (ResourceSubject::Footprint(region), resource)
-                    | (resource, ResourceSubject::Footprint(region)) => (region, resource),
-                    _ => unreachable!("a checked preserve must cite a region footprint"),
-                };
-                (
-                    describe_resource_subject(resource),
-                    describe_code_region_ref(region),
-                )
-            }
-            SyntaxProposition::At {
-                selector,
-                proposition,
-            } => {
-                let (resource, region) = operands(proposition);
-                (
-                    format!(
-                        "at({}, {resource})",
-                        describe_program_point_selector(selector)
-                    ),
-                    region,
-                )
-            }
-            _ => unreachable!("a checked preserve must carry separation evidence"),
-        }
-    }
-    let (resource, region) = operands(separation);
-    format!("{resource}, {region}")
 }
 
 /// A proposition spelled for a refusal a person reads. It may print a term
@@ -1591,11 +1554,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             write_tactics(output, body, indent + 1);
             line(output, &prefix, "}");
         }
-        ProofTactic::Preserve(separation) => line(
-            output,
-            &prefix,
-            &format!("preserve({});", source_preserve_arguments(separation)),
-        ),
         ProofTactic::Rewrite(equality) => line(
             output,
             &prefix,

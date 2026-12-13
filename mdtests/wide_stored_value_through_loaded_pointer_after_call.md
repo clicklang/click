@@ -40,7 +40,7 @@ void caller(struct Node *p, struct Node *q) {
     apply(separation::contains_refl(memory(q->tag)));
     apply(separation::separate_restrict(at(statement(2).entry, before), memory(q->tag), statement(2).footprint, memory(q->tag)));
     have q->tag == at(statement(2).entry, q->tag) by {
-        preserve(memory(q->tag), statement(2));
+        close();
     }
     have r == q;
     have r->tag == 7 by {

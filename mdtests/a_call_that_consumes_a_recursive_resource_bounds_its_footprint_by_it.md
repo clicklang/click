@@ -1,6 +1,6 @@
 # A call that consumes a recursive resource bounds its footprint by it
 
-A resource-derived call writes only memory the caller hands it. When it consumes a recursive resource and produces another, the call still publishes `contains(input, footprint)`, so a cell the caller kept is carried across the call through `separation::separate_restrict` and `preserve`.
+A resource-derived call writes only memory the caller hands it. When it consumes a recursive resource and produces another, the call still publishes `contains(input, footprint)`, so a cell the caller kept is carried across the call through `separation::separate_restrict` and `close()`.
 
 ```c filename=consuming.c
 struct node { struct node *next; };
@@ -21,7 +21,7 @@ void caller(struct node* child, int32* slot) { consumes list(child); owns *slot;
     apply(separation::contains_refl(memory(*slot)));
     apply(separation::separate_restrict(list(child), memory(*slot), statement(0).footprint, memory(*slot)));
     have *slot == at(statement(0).entry, *slot) by {
-        preserve(memory(*slot), statement(0));
+        close();
     }
 }
 ```

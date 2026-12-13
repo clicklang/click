@@ -233,7 +233,7 @@ void parent_attach(struct parent* p, struct child* kid) {
         deduce(separate(memory(p->kid), memory(kid->payload)));
     }
     have kid->payload == old(kid->payload) by {
-        preserve(memory(kid->payload), statement(0));
+        close();
     }
     step_until(function.exit);
     have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
@@ -242,7 +242,7 @@ void parent_attach(struct parent* p, struct child* kid) {
     apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
         statement(1).footprint, memory(p->kid)));
     have p->kid == at(statement(1).entry, p->kid) by {
-        preserve(memory(p->kid), statement(1));
+        close();
     }
     have p->kid == kid by {
         rewrite(p->kid, at(statement(1).entry, p->kid));
@@ -322,7 +322,7 @@ void parent_detach(struct parent* p) {
                     step();
                     have at(statement(2).entry, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
                     have kid->payload == at(statement(2).entry, kid->payload) by {
-                        preserve(memory(kid->payload), statement(2));
+                        close();
                     }
                     have kid->payload == old(p->kid->payload) by {
                         rewrite(kid->payload, at(statement(2).entry, kid->payload));
@@ -414,7 +414,7 @@ int32 run_first_destroyed(int32 payload) {
         close();
     }
     have exact(second->kid->refs) == at(statement(11).region(2).entry, exact(second->kid->refs)) by {
-        preserve(memory(second->kid->refs), statement(11).assignment(out, 0));
+        close();
     }
     have out == observed by { close(); }
     have out == payload by { close(); }
@@ -504,7 +504,7 @@ int32 run_second_destroyed(int32 payload) {
         close();
     }
     have exact(first->kid->refs) == at(statement(11).region(2).entry, exact(first->kid->refs)) by {
-        preserve(memory(first->kid->refs), statement(11).assignment(out, 0));
+        close();
     }
     have out == observed by { close(); }
     have out == payload by { close(); }

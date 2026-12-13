@@ -4278,7 +4278,7 @@ pub(in crate::surface) fn describe_store_separation_miss(
         return format!(
             "{statement} may have overwritten {overwritten}; `{fact}` holds here but was not \
              known before {statement}; split on it before {statement}, or prove the cell \
-             unchanged across {statement} with `preserve`"
+             unchanged across {statement} with `close()`"
         );
     }
     format!(
@@ -5254,7 +5254,7 @@ fn describe_havoc_cause(
 ///
 /// Where a stated fact already separates the two ranges, requiring it again
 /// is no repair: this history walk does not read stated facts, so the read
-/// is carried across the step with `preserve` instead.
+/// is carried across the step with `close()` instead.
 fn spelled_separation_repair(
     read: &str,
     read_cell: Option<&str>,
@@ -5266,7 +5266,7 @@ fn spelled_separation_repair(
         return format!(
             "`separate(memory({read}), memory({written}))` is already stated, and this check \
              does not read stated facts; prove the read unchanged across the step with \
-             `preserve(memory({read}), ...)`."
+             `close()` after proving footprint separation."
         );
     }
     format!(

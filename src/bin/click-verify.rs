@@ -2012,20 +2012,15 @@ mod tests {
 
     #[test]
     #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn refused_preserve_names_the_cell_and_missing_separation() {
+    fn refused_close_names_the_cell_at_the_loop_head() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/loop_binder_instance_footprint_includes_its_memory.md");
         let report =
             entry_with([fixture.display().to_string()]).expect_err("the loop may write the cell");
         assert!(
-            report.contains("preserve separation is not exactly available"),
+            report.contains("separate(loop(0).footprint, memory(occupied[start]))"),
             "{report}"
         );
-        assert!(
-            report.contains("preserve(memory(occupied[start]), loop(0));"),
-            "{report}"
-        );
-        assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
         assert!(report.contains("i >= end"), "{report}");
     }
 
@@ -2346,7 +2341,7 @@ int32 read_first(int32 m) {
                 deduce(separate(memory(q[m - 1]), memory(q[0])));
             }
             have q[0] == at(before_store, q[0]) by {
-                preserve(memory(q[0]), statement(3));
+                close();
             }
             have q[0] == 7 by {
                 rewrite(q[0], at(before_store, q[0]));

@@ -101,7 +101,7 @@ void keep_masked_condition(int32 p[], int32 i, int32 j, int32 n) {
             statement(0).footprint, memory(p[j])));
     }
     have p[j] == old(p[j]) by {
-        preserve(memory(p[j]), statement(0));
+        close();
     }
     have (if (p[j] & 1) != 0 { 1 } else { 0 }) == 1 by close();
 }
@@ -153,7 +153,7 @@ void keep_reversed_flag_comparison(int32 p[], int32 i, int32 j, int32 n) {
             statement(0).footprint, memory(p[j])));
     }
     have p[j] == old(p[j]) by {
-        preserve(memory(p[j]), statement(0));
+        close();
     }
     have 1 == (if p[j] > 0 { 1 } else { 0 }) by close();
 }

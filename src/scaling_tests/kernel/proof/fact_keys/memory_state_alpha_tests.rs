@@ -166,6 +166,55 @@ fn machine_comparison_alpha_keys_retain_shared_dags() {
     }
 }
 
+/// A narrow comparison keys from its operand roots: the comparison is
+/// widened over typed observations, so neither shared operand exports its
+/// written word, and the work stays linear in the shared DAG.
+#[test]
+fn narrow_machine_comparison_alpha_keys_read_operand_roots_without_export() {
+    use crate::kernel::{
+        CompareRelation, KernelTerm, KernelType, MachineBinaryOp, MachineOperandView,
+        StoredConditionTerm,
+    };
+    let samples = [8usize, 32, 96].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt8;
+        let ty = KernelType::Program(format.program_type());
+        let mut term = KernelTerm::variable(ty.clone(), Variable(98131));
+        for _ in 0..size {
+            term = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [term.clone(), term],
+            );
+        }
+        let other = KernelTerm::variable(ty, Variable(98132));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(98133));
+        let term = KernelTerm::machine_if_shared(format, [guard, term, other.clone()]);
+        let condition = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessThan,
+            [
+                MachineOperandView::Shared(&term),
+                MachineOperandView::Shared(&other),
+            ],
+        );
+        let proposition = Proposition::condition_is(condition, true);
+        let conversions = crate::omt_census::conversion_count();
+        let (key, work) = crate::instrumentation::measure_deterministic_work(|| {
+            proposition_identity_key(&proposition)
+        });
+        assert!(key.is_some());
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        (size, work)
+    });
+    for pair in samples.windows(2) {
+        let [(small, sw), (large, lw)] = pair else {
+            unreachable!()
+        };
+        assert!(lw * small <= sw * large * 2, "{samples:?}");
+    }
+}
+
 /// A fold whose endpoint reads a library value held in memory, a borrowed
 /// Rust iterator's `len`, is alpha-equal to the same fold built again, as
 /// `unfold` requires; the read is keyed by its state's identity, so the

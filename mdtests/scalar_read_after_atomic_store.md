@@ -42,7 +42,7 @@ int32 immediate(int32 u) {
                 deduce(separate(memory(a[u]), memory(a[0])));
             }
             have a[0] == at(statement(3).entry, a[0]) by {
-                preserve(memory(a[0]), statement(3));
+                close();
             }
             have a[0] == 3 by { rewrite(a[0], at(statement(3).entry, a[0])); close(); }
             close();
@@ -71,7 +71,7 @@ int32 later(int32 u) {
                 deduce(separate(memory(a[u]), memory(a[0])));
             }
             have a[0] == at(statement(4).entry, a[0]) by {
-                preserve(memory(a[0]), statement(4));
+                close();
             }
             have a[0] == 3 by { rewrite(a[0], at(statement(4).entry, a[0])); close(); }
             close();

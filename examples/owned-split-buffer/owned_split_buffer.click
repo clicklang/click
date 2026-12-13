@@ -114,19 +114,19 @@ int32 owned_split_buffer_set_left(
         );
     }
     have owner->data == at(statement(0).entry, owner->data) by {
-        preserve(memory(owner->data), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
         deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
-        preserve(memory(owner->split), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
         deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
-        preserve(memory(owner->len), statement(0));
+        close();
     }
     step();
     close();
@@ -187,19 +187,19 @@ int32 owned_split_buffer_set_right(
         );
     }
     have owner->data == at(statement(0).entry, owner->data) by {
-        preserve(memory(owner->data), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
         deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
-        preserve(memory(owner->split), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
         deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
-        preserve(memory(owner->len), statement(0));
+        close();
     }
     step();
     close();
@@ -279,7 +279,7 @@ int32 owned_split_buffer_pipeline(
         deduce(separate(memory(owner->data[1]), memory(data[0])));
     }
     have at(statement(4).call(0).exit, data[0]) == at(statement(4).call(0).entry, data[0]) by {
-        preserve(memory(data[0]), statement(4).call(0));
+        close();
     }
     step();
     step();
@@ -288,21 +288,21 @@ int32 owned_split_buffer_pipeline(
         deduce(separate(memory(owner->split), memory(data[0])));
     }
     have at(statement(5).call(0).exit, data[0]) == at(statement(5).call(0).entry, data[0]) by {
-        preserve(memory(data[0]), statement(5).call(0));
+        close();
     }
     have separate(memory(owner->split), memory(data[1])) by { close(); }
     have separate(statement(5).call(0).footprint, memory(data[1])) by {
         deduce(separate(memory(owner->split), memory(data[1])));
     }
     have at(statement(5).call(0).exit, data[1]) == at(statement(5).call(0).entry, data[1]) by {
-        preserve(memory(data[1]), statement(5).call(0));
+        close();
     }
     have separate(memory(ignored), memory(data[1])) by { close(); }
     have separate(statement(5).assignment(ignored, 0).footprint, memory(data[1])) by {
         deduce(separate(memory(ignored), memory(data[1])));
     }
     have at(statement(5).assignment(ignored, 0).exit, data[1]) == at(statement(5).assignment(ignored, 0).entry, data[1]) by {
-        preserve(memory(data[1]), statement(5).assignment(ignored, 0));
+        close();
     }
     have to_integer(at(statement(5).exit, owner->split)) == (to_integer(at(statement(5).entry, owner->split)) + 1) by {
         close();
@@ -316,7 +316,7 @@ int32 owned_split_buffer_pipeline(
         deduce(separate(memory(result), memory(data[1])));
     }
     have at(statement(6).assignment(result, 0).exit, data[1]) == at(statement(6).assignment(result, 0).entry, data[1]) by {
-        preserve(memory(data[1]), statement(6).assignment(result, 0));
+        close();
     }
     have data[1] == right_value by { close(); }
     apply(int32_equality_transitive(program::result, data[1], right_value));

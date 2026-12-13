@@ -46,7 +46,7 @@ int32 read_first(int32 m) {
             deduce(separate(memory(q[m - 1]), memory(q[0])));
         }
         have q[0] == at(statement(3).entry, q[0]) by {
-            preserve(memory(q[0]), statement(3));
+            close();
         }
         have q[0] == 7 by close();
         step_until(function.exit);

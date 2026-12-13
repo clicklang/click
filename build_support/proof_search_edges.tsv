@@ -1049,3 +1049,10 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfo
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_reveal_function_for_goal	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_function_definition	try_reveal_function_for_goal	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	plan_function_definition	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_footprint_observation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_footprint_observation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_footprint_observation	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	driver	7
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	indexed_containment_step	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	try_direct_logical_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_footprint_observation	close_from_separated_range	1

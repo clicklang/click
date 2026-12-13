@@ -4119,6 +4119,27 @@ impl ProgramType {
         }
     }
 
+    /// Whether a value of this type may hold `value`, read without exporting
+    /// a retained root where its type decides: a written pointer through its
+    /// written view, and a scalar word by its type. A native value, a wide
+    /// word and an algebraic value are read as [`Self::accepts`] reads them.
+    pub(crate) fn accepts_value(self, value: &crate::kernel::ExecutionValue) -> bool {
+        let crate::kernel::ExecutionValue::Shared(_) = value else {
+            return self.accepts(&value.native());
+        };
+        let actual = value.program_type();
+        if actual.is_pointer() || actual.is_slice_pointer() {
+            return (self.is_pointer() || self.is_slice_pointer())
+                && value
+                    .pointer()
+                    .is_some_and(|pointer| self.accepts_pointer(pointer));
+        }
+        match actual {
+            Self::Int128 | Self::UInt128 | Self::Parameter(_) => self.accepts(&value.native()),
+            actual => actual == self,
+        }
+    }
+
     /// Whether a value of this pointer type may hold `pointer`.
     pub(crate) fn accepts_pointer(self, pointer: &Pointer) -> bool {
         // A wide pointer is a value of its own slice pointer type only:
@@ -4305,17 +4326,6 @@ impl ProgramValue {
             pointer: Box::new(Pointer::new(identity, ProgramType::VoidPointer)),
             kind: PointerIntegerKind::unchanged_word(),
         })
-    }
-
-    /// Canonicalize the C object-pointer conversions a resource's declared
-    /// parameter type admits, preserving the pointer's provenance and bounds.
-    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
-        match self {
-            Self::Pointer(pointer) if pointer.program_type().pointer_types_compatible(expected) => {
-                Self::Pointer(pointer.with_type(expected))
-            }
-            value => value,
-        }
     }
 
     /// Borrow the written operand of an ordinary machine integer.
@@ -6750,7 +6760,9 @@ mod untyped_pointer_type_tests {
             ProgramType::Pointer
         )));
         assert_eq!(
-            typed.clone().resource_argument_at_type(pointer),
+            crate::kernel::ExecutionValue::Native(typed.clone())
+                .resource_argument_at_type(pointer)
+                .into_native(),
             typed.retag_pointer(pointer)
         );
     }
@@ -7091,6 +7103,62 @@ mod comparison_view_reader_parity_tests {
                     let (_, _, [c, d]) = mirrored.producer_view().comparison().unwrap();
                     assert!(c.same_predicate_operand(b) && d.same_predicate_operand(a));
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod retained_value_acceptance_tests {
+    use super::*;
+    use crate::kernel::ExecutionValue;
+
+    #[test]
+    fn a_retained_value_is_accepted_as_its_native_value_is() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::var(Variable(10995401));
+        let values = [
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                word.clone(),
+            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(3),
+            )),
+            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(10995402))),
+            ProgramValue::typed_pointer(
+                Address::symbolic(Variable(10995403)),
+                ProgramType::Int32Pointer,
+            ),
+            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x3f800000)),
+        ];
+        let targets = [
+            ProgramType::UInt32,
+            ProgramType::Int32,
+            ProgramType::UInt64,
+            ProgramType::Bool,
+            ProgramType::Float32,
+            ProgramType::Int32Pointer,
+            ProgramType::UInt8Pointer,
+            ProgramType::VoidPointer,
+        ];
+        for value in values {
+            let shared = ExecutionValue::Shared(
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone())),
+            );
+            assert!(
+                matches!(shared, ExecutionValue::Shared(_)),
+                "{value:?} imports as a root"
+            );
+            let native = ExecutionValue::Native(value.clone());
+            for target in targets {
+                let expected = target.accepts(&value);
+                assert_eq!(target.accepts_value(&native), expected);
+                assert_eq!(
+                    target.accepts_value(&shared),
+                    expected,
+                    "{target:?} accepts {value:?}"
+                );
             }
         }
     }

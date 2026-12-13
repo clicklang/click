@@ -108,7 +108,7 @@ void mark(int32 *next, int32 *visited) {
         deduce(separate(memory(next[0..1]), memory(visited[0..1])));
     }
     have next[0] == at(statement(0).entry, next[0]) by {
-        preserve(memory(next[0]), statement(0));
+        close();
     }
     have at(statement(0).entry, next[0]) == next[0] by { close(); }
     have forall (k: int32) {

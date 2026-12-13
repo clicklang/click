@@ -1918,7 +1918,15 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     }
     let parent_subject = resource_clause_subject(resource);
     let mut owned_children = Vec::new();
-    for contained in composite_body.contains() {
+    // The children are the compiled definition's at the instance's
+    // arguments; the instantiated source clause only spells each one.
+    let children = crate::kernel::lower_composite_resource_contained(
+        parent.resource(),
+        compiled,
+        fact_state,
+        available_pure_facts.assumptions(),
+    )?;
+    for (contained, lowered) in composite_body.contains().iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
             // An iterated clause has no `contains(...)` or `separate(...)`
             // spelling; its element facts come from indexed `unfold`.
@@ -1931,14 +1939,6 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
                     definition.name()
                 )
             })?;
-        let lowered = lower_resource_clause_at_state_with_assumptions(
-            &contained,
-            parameter_binding,
-            fact_state,
-            result,
-            available_pure_facts.assumptions(),
-        )
-        .map_err(|error| error.raw_summary().to_string())?;
         if let Some(child) = lowered.owned_resource() {
             let child_subject = resource_clause_subject(&contained);
             let containment = Proposition::ResourceContains {

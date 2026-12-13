@@ -107,7 +107,7 @@ where the assumption-free whole-block rule already proves the block untouched.
 The rule records nothing on the edge and caches nothing: each answer is a
 checked derivation of one query, never an assumption-free name. Old facts stay
 facts about their states; the framed application equality is the bridge.
-The sweep example checks the same read range using pointwise `preserve` and
+The sweep example checks the same read range using pointwise `close()` and
 the existing `unmarked_frame` lemma. `click expand` rechecks that proof
 against the imported lemma.
 

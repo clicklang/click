@@ -218,7 +218,7 @@ expansion output.
 - `rewrite(from, to);`: rewrite the current proposition once using an exact
   available equality; the [tactic reference](../reference/tactics/index.md)
   lists the supported integer, pointer, and native unsigned forms.
-- `preserve(resource, region)`: use exact footprint separation to prove a
+- `have P;`: use exact footprint separation to prove a
   selected read unchanged across the named region. Use the equality in a
   `rewrite` to carry the fact to the current point.
 - `deduce(Q, ...)`: smart simplification restricted to exactly the

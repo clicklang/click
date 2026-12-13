@@ -2094,9 +2094,7 @@ fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet
                 proposition(&arm.proposition, names);
                 collect_script_referenced_names(&arm.tactics, names)
             }),
-            ProofTactic::ApplyFact(fact)
-            | ProofTactic::Rewrite(fact)
-            | ProofTactic::Preserve(fact) => {
+            ProofTactic::ApplyFact(fact) | ProofTactic::Rewrite(fact) => {
                 proposition(fact, names);
                 true
             }

@@ -18466,6 +18466,12 @@ pub struct PureFactContext {
     /// The separation facts filed under each non-memory side they name.
     pub(super) nonmemory_separations_by_side:
         crate::persistent::PersistentMap<Resource, crate::persistent::PersistentSet<Proposition>>,
+    /// Broadest complete span beginning at the observed address, by footprint.
+    pub(super) separated_accesses:
+        crate::persistent::PersistentMap<(Resource, Address), (u32, Resource)>,
+    /// Viewability uses the exact byte count, including its index width.
+    pub(super) separated_views:
+        crate::persistent::PersistentMap<(Resource, Address, StoredMachineTerm, bool), Resource>,
     /// The containment facts filed under their child when it is not memory,
     /// so the containers of a non-memory resource are walked upward from it.
     pub(super) resource_containers:

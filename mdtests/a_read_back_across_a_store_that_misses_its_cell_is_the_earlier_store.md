@@ -11,7 +11,7 @@ dropped the cached `buf[0]`.
 In that case the load reads the cell as it was before the store, and the
 proof says why: `separation::separate_elements` places `buf[u]` off
 `buf[0]` when `u != 0`, `deduce` carries that to the store's footprint, and
-`preserve` equates `buf[0]` with its value at the store’s entry,
+`close()` equates `buf[0]` with its value at the store’s entry,
 which is the `3`. Checking does not search memory history for an older
 store. The heap store also records the bytes it initialized; its footprint
 is still separate from `buf[0]`. A `calloc` buffer reads the same `3`, not
@@ -105,7 +105,7 @@ int32 global_planned(int32 u) {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
             have g[0] == at(statement(2).region(1).entry, g[0]) by {
-                preserve(memory(g[0]), statement(2));
+                close();
             }
             close();
         }
@@ -135,7 +135,7 @@ int32 global_stepped(int32 u) {
             deduce(separate(memory(g[u]), memory(g[0])));
         }
         have g[0] == at(statement(2).region(1).entry, g[0]) by {
-            preserve(memory(g[0]), statement(2));
+            close();
         }
         step();
         have r == 3;
@@ -171,7 +171,7 @@ int32 heap_planned(int32 u) {
                     deduce(separate(memory(buf[u]), memory(buf[0])));
                 }
                 have buf[0] == at(statement(5).entry, buf[0]) by {
-                    preserve(memory(buf[0]), statement(5));
+                    close();
                 }
                 close();
             }
@@ -208,7 +208,7 @@ int32 heap_stepped(int32 u) {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
             have buf[0] == at(statement(5).entry, buf[0]) by {
-                preserve(memory(buf[0]), statement(5));
+                close();
             }
             step();
             have r == 3;
@@ -245,7 +245,7 @@ int32 zeroed_heap_planned(int32 u) {
                     deduce(separate(memory(buf[u]), memory(buf[0])));
                 }
                 have buf[0] == at(statement(5).entry, buf[0]) by {
-                    preserve(memory(buf[0]), statement(5));
+                    close();
                 }
                 close();
             }

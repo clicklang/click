@@ -44,12 +44,12 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                 have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                 have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                 have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
-                    preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    close();
                 }
                 have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                 have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                 have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
-                    preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    close();
                 }
                 fold(left);
                 fold(right);
@@ -72,12 +72,12 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                     have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                     have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
-                        preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                        close();
                     }
                     have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                     have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                     have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
-                        preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                        close();
                     }
                     fold(left);
                     fold(right);
@@ -103,7 +103,7 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                 have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                 have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                 have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
-                    preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    close();
                 }
                 fold(left);
                 fold(right);
@@ -126,7 +126,7 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                     have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
                     have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
-                        preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                        close();
                     }
                     fold(left);
                     fold(right);
@@ -154,7 +154,7 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                 have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                 have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                 have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
-                    preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    close();
                 }
                 fold(left);
                 fold(right);
@@ -177,7 +177,7 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                     have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
                     have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
-                        preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                        close();
                     }
                     fold(left);
                     fold(right);

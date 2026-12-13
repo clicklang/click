@@ -106,8 +106,8 @@ when the default misses or when a proof must not search.
 - **Equalities and states.** `rewrite(from, to)` rewrites the goal with an
   equality at the current state.
   To establish a fact after a state change, write `have Q;`. Its closer
-  searches for a frame proof. For explicit evidence, use `preserve` for a
-  read across a separated footprint and apply that equality with `rewrite`.
+  searches for a frame proof. For explicit evidence, prove a read equality
+  across a separated footprint and apply that equality with `rewrite`.
   A full pointer-value equality also rewrites displaced copies such as `p + i`,
   retaining their selected bounds. An equality of `address(p)` and `address(q)`
   supplies numeric addresses without transferring object identity or bounds.
@@ -1053,7 +1053,7 @@ bindings and omits empty maps.
 
 A call publishes the callee's postconditions. It does not search memory history
 to turn symbolic reads in those postconditions into extra constant equalities.
-Establish the needed read equality in the proof; use `preserve(...)`
+Establish the needed read equality in the proof; prove footprint separation
 when it crosses a memory effect. Already-available equalities remain usable by
 `close()` and explicit arithmetic or rewrite steps.
 
@@ -1231,7 +1231,6 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `check_termination_component("f", mode)` | simple | Expansion output | Classify a generated recursive component using established premises. | [Reference](#termination-checks) |
 | `check_termination_callbacks()` | simple | Expansion output | Classify callback safety using established strict return premises. | [Reference](#termination-checks) |
 | `close()` | smart | Core | Try the direct goal check, then search if it fails. | [Reference](#closing-a-goal) |
-| `preserve(resource, region)` | simple | Specialized | Preserve a selected read across a separated effect. | [Reference](#preservation) |
 | `rewrite(from, to)` | simple | Core | Rewrite the goal using an equality. | [Reference](#rewriting) |
 | `intro() { ... }` | control | Core | Introduce a universal binder or implication premise. | [Reference](#introducing-a-binder-or-premise) |
 | `intro(name) { ... }` | control | Specialized | Choose the name introduced into the block. | [Reference](#naming-an-introduced-binder) |
@@ -1629,6 +1628,14 @@ The design goal is to find a single visible theorem application when its conclus
 and premises directly match the goal and the cited facts. The supported matching
 fragment and search budget are described below.
 
+For a [preservation](#preservation) step, list the footprint separation
+in either order. Include any needed entry definedness, entry viewability
+or symbolic containment fact. For example, after a store to a separate
+cell, prove `defined(*p)` with
+`deduce(separate(statement(0).footprint, memory(*p)), at(statement(0).entry, defined(*p)));`.
+See the [checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_preserves_a_separated_observation.md)
+and [missing entry fact](https://github.com/clicklang/click/blob/master/mdtests/deduce_preservation_requires_listed_definedness.md).
+
 The listed premises must supply the branch condition. The rejection fixture
 `mdtests/deduce_rejects_ambient_condition.md` shows a condition held in
 the surrounding proof and omitted from the list.
@@ -1953,7 +1960,7 @@ already held as a fact retains its existing exact-lookup behavior.
   as `y > x implies 0 < y` from `x < y implies y > 0`: `intro()`, then close
   the body.
 - A fact from another point whose reads that check does not show
-  unchanged: use `preserve` and `rewrite` to establish the fact first.
+  unchanged: use `close()` and `rewrite` to establish the fact first.
 
 **Failure, checking, and tools:**
 
@@ -2169,35 +2176,42 @@ planning again.
 
 ### Preservation
 
-**Form:** `preserve(resource, region);`
+Once the footprint separation is established, try `close()` or the
+implicit closer. For example, after a store to `a[i]`, with the following
+separation proved, the second `have` can use it directly.
 
-A simple tactic for read equality, read definedness, or range viewability.
-Select the resource and the recorded region across which to preserve it. Use
-`have` to establish the exact fact `separate(region.footprint, resource)` in
-either order. For evidence at a saved snapshot, write
-`preserve(at(point, resource), region)`. Here `at(point, resource)` is an ordinary
-resource descriptor evaluated at the saved snapshot, just as in `separate` or
-`contains`. Parentheses only group: `(at(point, resource))` has the same meaning.
-The tactic applies one primitive using the recorded region endpoints and exact
-facts. For equality goals, it proves that the selected read or named resource
-field has the same value at entry and exit. Either endpoint may appear on
-the left of `==`. The goal's reads select the typed cell. For an interior
-cell, the matching read address must be unambiguous at both endpoints, and
-the whole cell must lie within the separated range. Click checks constant byte
-bounds directly or looks up the exact `contains(resource, memory(cell))` fact.
-A scalar field's `memory(p->field)` can include trailing padding.
+<!-- verified-example: mdtests/close_preserves_a_separated_observation.md -->
+```click
+have separate(memory(a[m]), statement(0).footprint);
+have at(statement(0).exit, a[m]) == at(statement(0).entry, a[m]);
+```
 
-For `defined(read)`, the goal supplies the address and the same containment
-rule applies.
-The tactic looks up the exact `defined(read)` fact at the footprint's entry
-and constructs it at the exit. At a checked function return, it can carry
-the fact through recorded cleanup when each retired automatic object is
-provably distinct from the selected cell.
-Missing old definedness is a local refusal,
-not a request to search memory history. This rule preserves definedness; it
-does not establish initialization from ownership or value equality alone.
+Use `have` to establish `separate(region.footprint, resource)` in either
+order. For a resource at a saved point use `at(point, resource)` inside
+the separation. The read equality names the endpoints, in either order.
+For an earlier transition, name both endpoints explicitly.
 
-For a `viewable(range)` goal, `preserve` accepts a complete footprint from a
+The direct check in `close()` uses the goal's typed read and the recorded
+footprint. It checks the regions named by the goal, the latest statement
+and the writer of the current memory. It can also use a separated slot
+beginning at the read address that includes trailing padding. Checked replay
+does not search for covering ranges.
+
+For an interior read, establish separation for the cell itself. Search can
+use an available range separation and a proof of containment to do this.
+Search recognizes both `p[i]` and `*(p + i)` in read equalities and
+`defined(...)` goals.
+Expansion records the restriction with `separation::separate_restrict` and
+finishes the observation with `close()`. See
+[the checked endpoint example](https://github.com/clicklang/click/blob/master/mdtests/close_preserves_a_separated_observation.md).
+
+For `defined(read)`, the goal supplies the address. The checker requires
+the exact definedness fact at the footprint's entry and constructs it at
+the exit. At a checked function return it can carry the fact through
+cleanup when each retired automatic object is provably distinct from the
+selected cell. Ownership or value equality alone cannot prove initialization.
+
+For a `viewable(range)` goal, `close()` accepts a complete footprint from a
 fresh uninitialized local declaration, an assignment whose effects touch
 only automatic storage, or a return with only automatic-storage effects,
 including scope cleanup. The latter footprints require unchanged heap
@@ -2208,10 +2222,7 @@ published outcome can also include recorded retirements after the return's
 exit snapshot when each retired automatic object is provably distinct.
 
 For equality goals, use an ordinary `have` to establish the equality, then
-`rewrite` and `close()` to carry a proposition across the change. The tactic remains
-`preserve(...)` in expansion. Unavailable separation, an unsupported observation,
-or mismatched endpoints is a local refusal. This tactic is distinct from a
-loop's `maintain by { ... }` proof block.
+`rewrite` and `close()` to carry a proposition across the change.
 
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
 - Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
@@ -2246,7 +2257,7 @@ Use `close()` to select the published containment, then apply
 `separation::contains_refl` and `separation::separate_restrict` with the explicitly
 available resource separation. For several inputs, first use
 `separation::separate_star`. The resulting footprint separation is an ordinary
-premise of `preserve`; this route needs no footprint normalization.
+premise of the frame rule; this route needs no footprint normalization.
 See `mdtests/recursive_call_footprint_containment.md` and
 `mdtests/recursive_call_pair_footprint_containment.md`.
 
@@ -2260,13 +2271,13 @@ Restrict parent separations or rewrite aliases in preceding proof steps.
 Spatial ranges use byte coordinates and retain their range-validity
 conditions. Empty memory ranges, distinct storage blocks, and token/memory
 pairs are disjoint directly. For several transitions, write an individual
-`preserve(...)` proof for each transition and compose their equalities with
+`close()` proof for each transition and compose their equalities with
 `rewrite` and `close()`.
 
-`preserve` supports complete pointer, 8/16/32/64/128-bit integer, and abstract
+`close()` supports complete pointer, 8/16/32/64/128-bit integer, and abstract
 typed memory observations. It also preserves a selected field of a named owned
 resource: cite `separate(region.footprint, r)` and write
-`preserve(r, region);` under a goal such as
+`close();` under a goal such as
 `r.field == at(region.entry, r.field)`.
 Field lowering supplies the instance identity and field selector. The primitive
 reads that field from the footprint's persistent entry and exit resource contexts
@@ -2279,11 +2290,11 @@ comparison to `int32`. For a promoted comparison, both operands must
 widen from the same byte or 16-bit type. A 128-bit equality retains both
 operands' signed or unsigned Integer observations. Logical read producers
 retain their complete typed values under the exact version point, address, and read
-type. `preserve` looks up the selected observations and constructs their equality;
+type. `close()` looks up the selected observations and constructs their equality;
 it does not reconstruct values from cached cells or memory derivations. This
 includes pointers whose address and provenance have different internal names.
-Read observations are retained only while lowering and applying an explicit
-`preserve(...)` step, then released. Nested applications have isolated tables. Ordinary
+The direct check retains read observations while lowering the goal for
+the frame rule and releases them afterward. Nested applications have isolated tables. Ordinary
 checking does not retain these observations. Missing observations fail locally;
 no alias or history fallback runs.
 Pointer preservation also accepts address equality when the pointer domains
@@ -3395,7 +3406,7 @@ To establish a fact `Q` in the current state, write `have Q;`.
 `close()` can use a fact from an earlier point when its reads have been
 preserved. State supporting facts at their named points with `have`.
 For a direct frame proof, establish separation from the region's footprint,
-use `preserve` to obtain a read equality, and use `rewrite` to relate
+use `close()` to obtain a read equality, and use `rewrite` to relate
 the reads.
 
 **Checked example:** [`known_value_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/known_value_transport_expansion.md).

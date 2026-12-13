@@ -95,7 +95,7 @@ void recycle(int32* data, int32* occupied, int32 capacity, int32 a, int32 b) {
         close();
     }
     have occupied[b] == at(statement(1).entry, occupied[b]) by {
-        preserve(memory(occupied[b]), statement(1));
+        close();
     }
     have occupied[b] == 0 by {
         rewrite(occupied[b], at(statement(1).entry, occupied[b]));

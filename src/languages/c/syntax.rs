@@ -5807,7 +5807,23 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
     }
 }
 
-fn validate_global_initializer(
+#[derive(Clone, Copy)]
+enum InitializerStorage {
+    Global,
+    StaticLocal,
+}
+
+impl InitializerStorage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::StaticLocal => "static local",
+        }
+    }
+}
+
+fn validate_static_initializer(
+    storage: InitializerStorage,
     parser: &Parser,
     interface_type: InterfaceType,
     pointee_constant: bool,
@@ -5825,7 +5841,14 @@ fn validate_global_initializer(
         return if matches_type {
             Ok(())
         } else {
-            Err(parser.error_here("floating-point global initializer has the wrong type"))
+            Err(parser.error_here(match storage {
+                InitializerStorage::Global => {
+                    "floating-point global initializer has the wrong type"
+                }
+                InitializerStorage::StaticLocal => {
+                    "floating-point static initializer has the wrong type"
+                }
+            }))
         };
     }
     if interface_type.is_pointer() {
@@ -5840,9 +5863,10 @@ fn validate_global_initializer(
         CExpression::UInt8Literal(value) => u64::from(*value),
         CExpression::UInt32Literal(value) => u64::from(*value),
         _ => {
-            return Err(
-                parser.error_here("global initializers currently support only integer literals")
-            );
+            return Err(parser.error_here(format!(
+                "{} initializers currently support only integer literals",
+                storage.label()
+            )));
         }
     };
     let valid = match interface_type {
@@ -5861,7 +5885,8 @@ fn validate_global_initializer(
         Ok(())
     } else {
         Err(parser.error_here(format!(
-            "integer literal is out of range for global type {}",
+            "integer literal is out of range for {} type {}",
+            storage.label(),
             interface_type.c_spelling()
         )))
     }
@@ -6474,8 +6499,7 @@ fn normalize_static_initializer(
     interface_type: InterfaceType,
     pointee_constant: bool,
     initializer: &CExpression,
-    storage: &str,
-    static_local: bool,
+    storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
     if !is_static_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
@@ -6483,13 +6507,16 @@ fn normalize_static_initializer(
         } else {
             initializer.clone()
         };
-        if static_local {
-            validate_static_initializer(parser, interface_type, pointee_constant, &initializer)?;
-        } else {
-            validate_global_initializer(parser, interface_type, pointee_constant, &initializer)?;
-        }
+        validate_static_initializer(
+            storage,
+            parser,
+            interface_type,
+            pointee_constant,
+            &initializer,
+        )?;
         return Ok(initializer);
     }
+    let storage = storage.label();
     let value = evaluate_static_integer_expression(initializer).map_err(|error| {
         let message = match error {
             StaticIntegerEvaluationError::NotConstant => {
@@ -6527,65 +6554,6 @@ fn normalize_static_initializer(
         };
         parser.error_here(message)
     })
-}
-
-fn validate_static_initializer(
-    parser: &Parser,
-    interface_type: InterfaceType,
-    pointee_constant: bool,
-    initializer: &CExpression,
-) -> Result<(), CSyntaxError> {
-    if matches!(
-        interface_type,
-        InterfaceType::Float32 | InterfaceType::Float64
-    ) {
-        let matches_type = matches!(
-            (interface_type, initializer),
-            (InterfaceType::Float32, CExpression::Float32Literal(_))
-                | (InterfaceType::Float64, CExpression::Float64Literal(_))
-        );
-        return if matches_type {
-            Ok(())
-        } else {
-            Err(parser.error_here("floating-point static initializer has the wrong type"))
-        };
-    }
-    if interface_type.is_pointer() {
-        return parser.validate_static_pointer_initializer(
-            interface_type,
-            pointee_constant,
-            initializer,
-        );
-    }
-    let bits = match initializer {
-        CExpression::Int32Literal(value) => u64::from(*value),
-        CExpression::UInt8Literal(value) => u64::from(*value),
-        CExpression::UInt32Literal(value) => u64::from(*value),
-        _ => {
-            return Err(parser
-                .error_here("static local initializers currently support only integer literals"));
-        }
-    };
-    let valid = match interface_type {
-        InterfaceType::Bool => true,
-        InterfaceType::Int8 => bits <= i8::MAX as u64,
-        InterfaceType::Int16 => bits <= i16::MAX as u64,
-        InterfaceType::Int32 => bits <= i32::MAX as u64,
-        InterfaceType::Char(PlainChar::Signed) => bits <= i8::MAX as u64,
-        InterfaceType::Char(PlainChar::Unsigned) => bits <= u8::MAX as u64,
-        InterfaceType::UInt8 => bits <= u8::MAX as u64,
-        InterfaceType::UInt16 => bits <= u16::MAX as u64,
-        InterfaceType::UInt32 => true,
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(parser.error_here(format!(
-            "integer literal is out of range for static local type {}",
-            interface_type.c_spelling()
-        )))
-    }
 }
 
 fn validate_aggregate_initializer(
@@ -6644,7 +6612,7 @@ fn validate_aggregate_initializer(
                 ))
             }
         }
-        _ => validate_global_initializer(parser, interface_type, false, initializer).map_err(|error| {
+        _ => validate_static_initializer(InitializerStorage::Global, parser, interface_type, false, initializer).map_err(|error| {
             if error.message().contains("out of range") {
                 error
             } else {
@@ -7923,6 +7891,11 @@ enum CLoopContext {
     For,
     DoWhile,
     Switch,
+}
+
+enum ExpressionScan {
+    Lowering,
+    RuntimeEffect,
 }
 
 impl Parser {
@@ -13494,8 +13467,7 @@ impl Parser {
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
                         &initializer,
-                        "static local",
-                        true,
+                        InitializerStorage::StaticLocal,
                     )?
                 } else {
                     zero_initializer(parsed_type.interface_type)
@@ -13534,7 +13506,13 @@ impl Parser {
         pointee_constant: bool,
         length: u32,
     ) -> Result<CArrayInitializer, CSyntaxError> {
-        self.parse_scalar_array_initializer(name, element_type, pointee_constant, length, true)
+        self.parse_scalar_array_initializer(
+            name,
+            element_type,
+            pointee_constant,
+            length,
+            InitializerStorage::StaticLocal,
+        )
     }
 
     fn struct_value_copy_statement(
@@ -15086,9 +15064,19 @@ impl Parser {
     }
 
     fn expression_contains_lowerable_expression(&self, expression: &CExpression) -> bool {
+        self.scan_expression(expression, ExpressionScan::Lowering)
+    }
+
+    fn expression_has_runtime_effect(&self, expression: &CExpression) -> bool {
+        self.scan_expression(expression, ExpressionScan::RuntimeEffect)
+    }
+
+    fn scan_expression(&self, expression: &CExpression, mode: ExpressionScan) -> bool {
         let mut expressions = vec![expression];
         while let Some(expression) = expressions.pop() {
-            if self.aggregate_struct_name(expression).is_some() {
+            if matches!(mode, ExpressionScan::Lowering)
+                && self.aggregate_struct_name(expression).is_some()
+            {
                 return true;
             }
             match expression {
@@ -15122,7 +15110,11 @@ impl Parser {
                 | CExpression::UnionAddress { pointer, .. }
                 | CExpression::Field { pointer, .. }
                 | CExpression::UnionField { pointer, .. } => expressions.push(pointer),
-                CExpression::CheckedArrayIndex { .. } => return true,
+                CExpression::CheckedArrayIndex { .. } => {
+                    if matches!(mode, ExpressionScan::Lowering) {
+                        return true;
+                    }
+                }
                 CExpression::Ternary {
                     condition,
                     then_branch,
@@ -15151,74 +15143,6 @@ impl Parser {
                 | CExpression::SizeOfStruct { .. }
                 | CExpression::SizeOfUnion { .. }
                 | CExpression::SizeOfType { .. } => {}
-            }
-        }
-        false
-    }
-
-    fn expression_has_runtime_effect(&self, expression: &CExpression) -> bool {
-        let mut expressions = vec![expression];
-        while let Some(expression) = expressions.pop() {
-            match expression {
-                CExpression::VariableArguments(arguments) => {
-                    expressions.extend(arguments.iter().map(|(_, argument)| argument));
-                }
-                CExpression::BuiltinConstantP { .. }
-                | CExpression::Call { .. }
-                | CExpression::IndirectCall { .. }
-                | CExpression::Assignment { .. }
-                | CExpression::ScalarUpdate { .. }
-                | CExpression::StatementExpression { .. } => return true,
-                CExpression::Cast { expression, .. }
-                | CExpression::FloatNegate(expression)
-                | CExpression::FloatClassification { expression, .. }
-                | CExpression::AddressOf(expression)
-                | CExpression::PointerOffsetBytes {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Subobject {
-                    pointer: expression,
-                    ..
-                }
-                | CExpression::Not(expression)
-                | CExpression::BitwiseNot(expression)
-                | CExpression::Load(expression, _) => expressions.push(expression),
-                CExpression::SequentialRead { target, .. } => expressions.push(target),
-                CExpression::SequentialWrite { .. } => return true,
-                CExpression::AggregateAddress { pointer, .. }
-                | CExpression::UnionAddress { pointer, .. }
-                | CExpression::Field { pointer, .. }
-                | CExpression::UnionField { pointer, .. } => expressions.push(pointer),
-                CExpression::Ternary {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    expressions.push(condition);
-                    expressions.push(then_branch);
-                    expressions.push(else_branch);
-                }
-                crate::languages::c::syntax::binary_c_expression!(left, right) => {
-                    expressions.push(left);
-                    expressions.push(right);
-                }
-                CExpression::StringLiteral(_)
-                | CExpression::Void
-                | CExpression::Variable(_)
-                | CExpression::StepResult { .. }
-                | CExpression::FunctionAddress(_)
-                | CExpression::Int32Literal(_)
-                | CExpression::UInt8Literal(_)
-                | CExpression::UInt32Literal(_)
-                | CExpression::Int64Literal(_)
-                | CExpression::UInt64Literal(_)
-                | CExpression::Float32Literal(_)
-                | CExpression::Float64Literal(_)
-                | CExpression::SizeOfStruct { .. }
-                | CExpression::SizeOfUnion { .. }
-                | CExpression::SizeOfType { .. }
-                | CExpression::CheckedArrayIndex { .. } => {}
             }
         }
         false

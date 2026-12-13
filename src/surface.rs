@@ -309,7 +309,6 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "owns",
     "predicate",
     "prop",
-    "preserve",
     "produces",
     "read",
     "read_event",
@@ -8182,7 +8181,6 @@ pub enum ProofTactic {
     Enumerate,
     CloseInvariants,
     Rewrite(SyntaxProposition),
-    Preserve(SyntaxProposition),
     /// Substitute consecutive universal binders, preserving the residual body and guards.
     Instantiate {
         quantified: SyntaxProposition,
@@ -8272,7 +8270,6 @@ pub enum SimpleTactic {
     Intro,
     Enumerate,
     Rewrite,
-    FactTransport,
     Instantiate,
     FoldResource,
     CreateResource,
@@ -8553,11 +8550,6 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "smart",
     },
     PublicTacticForm {
-        id: "preserve",
-        syntax: "preserve(resource, region)",
-        class: "simple",
-    },
-    PublicTacticForm {
         id: "intro",
         syntax: "intro() { ... }",
         class: "control",
@@ -8775,7 +8767,6 @@ impl ProofTactic {
             }
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
-            Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
             Self::Intro | Self::IntroAs(_) | Self::IntroBinder(_) => {
                 TacticClass::Simple(SimpleTactic::Intro)
             }

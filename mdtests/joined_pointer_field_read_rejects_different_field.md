@@ -85,18 +85,18 @@ void inspect(struct node* parent) {
                     step();
                     have separate(loop(0).statement(0).footprint, memory(parent->right)) by { close(); }
                     have defined(parent->right) by {
-                        preserve(memory(parent->right), loop(0).statement(0));
+                        close();
                     }
                     have parent->right == at(before_sibling, parent->right) by {
-                        preserve(memory(parent->right), loop(0).statement(0));
+                        close();
                     }
                     have separate(loop(0).statement(0).footprint, memory(parent->left)) by { close(); }
                     have parent->left == at(before_sibling, parent->left) by {
-                        preserve(memory(parent->left), loop(0).statement(0));
+                        close();
                     }
                     have separate(loop(0).statement(0).footprint, memory(parent->left->left)) by { close(); }
                     have parent->left->left == at(before_sibling, parent->left->left) by {
-                        preserve(memory(parent->left->left), loop(0).statement(0));
+                        close();
                     }
                     have sibling == model by { close(); }
                     let split = region(5).exit;

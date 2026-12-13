@@ -49,7 +49,7 @@ void subtract_assign(struct FeeFrac* self, struct FeeFrac* other) {
         deduce(at(statement(0).entry, separate(memory(self->fee), memory((&self->size)[0..1]))));
     }
     have exact(self->size) == at(statement(0).entry, exact(self->size)) by {
-        preserve(memory((&self->size)[0..1]), statement(0));
+        close();
     }
     have other->size == old(self->size) by {
         rewrite(other, self);
@@ -80,7 +80,7 @@ void add_assign(struct FeeFrac* self, struct FeeFrac* other) {
         deduce(at(statement(0).entry, separate(memory(self->fee), memory((&self->size)[0..1]))));
     }
     have exact(self->size) == at(statement(0).entry, exact(self->size)) by {
-        preserve(memory((&self->size)[0..1]), statement(0));
+        close();
     }
     have other->size == old(self->size) by {
         rewrite(other, self);

@@ -77,7 +77,7 @@ int32 ring_buffer_push_wrap(
         deduce(separate(memory(data[0]), memory(owner->tail)));
     }
     have data[0] == at(statement(3).entry, data[0]) by {
-        preserve(memory(data[0]), statement(3));
+        close();
     }
     have data[0] == value by {
         close();

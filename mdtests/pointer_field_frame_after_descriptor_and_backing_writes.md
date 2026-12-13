@@ -76,7 +76,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[old(owner->len)]))));
     }
     have at(statement(3).exit, owner->data[old(owner->len)]) == at(statement(3).entry, owner->data[old(owner->len)]) by {
-        preserve(at(statement(3).entry, memory(owner->data[old(owner->len)])), statement(3));
+        close();
     }
     have old(owner->len) != old(owner->len) + 1 by close();
     have separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[old(owner->len) + 1])) by {
@@ -84,7 +84,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
     }
     have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[old(owner->len)]))) by close();
     have at(statement(4).exit, owner->data[old(owner->len)]) == at(statement(4).entry, owner->data[old(owner->len)]) by {
-        preserve(at(statement(4).entry, memory(owner->data[old(owner->len)])), statement(4));
+        close();
     }
     have owner->data[old(owner->len)] == value by {
         rewrite(at(statement(4).exit, owner->data[old(owner->len)]), at(statement(4).entry, owner->data[old(owner->len)]));

@@ -10545,7 +10545,7 @@ impl ExecutionState {
         if owned_members == 1 {
             let member = ResourceFact::own(Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             });
             if !self.resources.contains_exact_representation(&member) {
                 return Err("opaque import requires the declared owned member".into());
@@ -10589,7 +10589,7 @@ impl ExecutionState {
         }
         let member = ResourceFact::own(Resource::Composite {
             name: description.family().to_owned(),
-            arguments: description.arguments().to_vec().into(),
+            arguments: description.arguments().clone(),
         });
         let held = self
             .resources
@@ -11010,7 +11010,7 @@ impl ExecutionState {
             }
             let member = ResourceFact::own(Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             });
             let owned = next
                 .resources

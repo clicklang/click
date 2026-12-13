@@ -13152,18 +13152,6 @@ impl Parser {
                     "`normalize()` was removed. Use `close()` or `deduce(...)`",
                 ));
             }
-            "preserve" => {
-                self.expect(Token::LParen)?;
-                let resource = self.parse_resource_subject()?;
-                self.expect(Token::Comma)?;
-                let region = self.parse_grouped_argument(Self::parse_code_region_ref)?;
-                self.expect(Token::RParen)?;
-                let separation = SyntaxProposition::Separate {
-                    left: ResourceSubject::Footprint(region),
-                    right: resource,
-                };
-                ProofTactic::Preserve(separation)
-            }
             "intro" => return self.parse_intro_tactic(),
             "split" | "left" | "right" => {
                 return Err(self.error(format!(
@@ -21360,7 +21348,6 @@ mod tactic_classification_tests {
         ("witness", "witness(1);"),
         ("obtain", "let x = obtain(exists (k: Integer) { k == k });"),
         ("close", "close();"),
-        ("preserve", "preserve(memory(*p), statement(0));"),
         ("intro", "intro() { rewrite(x, 1); }"),
         ("intro-as", "intro(name) { rewrite(x, 1); }"),
         ("enumerate", "enumerate();"),
@@ -21454,7 +21441,6 @@ mod tactic_classification_tests {
             ("step(@);", "callee"),
             ("step(@, {});", "callee"),
             ("step_until(@);", "loop(0).entry"),
-            ("preserve(memory(*p), @);", "statement(0)"),
             ("let ih = induct(@);", "n"),
             ("intro(@) { close(); }", "x"),
         ] {
@@ -21756,66 +21742,6 @@ mod preserve_syntax_tests {
     }
 
     #[test]
-    fn preserve_arguments_retain_exact_separation_and_snapshot_scopes() {
-        for (source, evidence) in [
-            ("preserve(r, call(0));", "separate(call(0).footprint, r)"),
-            (
-                "preserve(at(saved.entry, r), call(0));",
-                "separate(call(0).footprint, at(saved.entry, r))",
-            ),
-            (
-                "preserve((at(saved.entry, r)), call(0));",
-                "separate(call(0).footprint, at(saved.entry, r))",
-            ),
-            (
-                "preserve(memory(*p), statement(0));",
-                "separate(statement(0).footprint, memory(*p))",
-            ),
-            (
-                "preserve(memory(p[i]), loop(1).statement(2));",
-                "separate(loop(1).statement(2).footprint, memory(p[i]))",
-            ),
-            (
-                "preserve(at(saved.entry, memory(*p)), region(3));",
-                "separate(region(3).footprint, at(saved.entry, memory(*p)))",
-            ),
-            (
-                "preserve(at(outer.entry, at(inner.entry, memory(*p))), region(3));",
-                "separate(region(3).footprint, at(outer.entry, at(inner.entry, memory(*p))))",
-            ),
-            (
-                "preserve(memory(at(saved.entry, p)[0]), region(3));",
-                "separate(region(3).footprint, memory(at(saved.entry, p)[0]))",
-            ),
-        ] {
-            let tactic = parser(source).parse_proof_tactic().unwrap();
-            let expected = parser(evidence).parse_proposition().unwrap();
-            assert_eq!(tactic, ProofTactic::Preserve(expected));
-            let printed =
-                crate::surface::printing::format_proof_tactics(std::slice::from_ref(&tactic))
-                    .unwrap();
-            assert!(!printed.contains("preserve(separate("), "{printed}");
-            let reparsed = parser(&printed).parse_proof_clause_or_default().unwrap();
-            let SourceProof::Script(reparsed) = reparsed else {
-                panic!("expected a script")
-            };
-            // Resource printing canonicalizes cell sugar to a range. Check
-            // the canonical evidence, rather than incidental source metadata.
-            let ProofTactic::Preserve(actual) = &reparsed[0] else {
-                panic!("expected preserve")
-            };
-            let ProofTactic::Preserve(expected) = &tactic else {
-                unreachable!()
-            };
-            assert_eq!(
-                printing::source_click_proposition(actual),
-                printing::source_click_proposition(expected),
-                "{source} -> {printed}"
-            );
-        }
-    }
-
-    #[test]
     fn snapshot_resources_share_one_grammar_and_parentheses_only_group() {
         for subject in [
             "r",
@@ -21838,14 +21764,6 @@ mod preserve_syntax_tests {
                     expected,
                     "{resource}"
                 );
-                let ProofTactic::Preserve(SyntaxProposition::Separate { right, .. }) =
-                    parser(&format!("preserve({resource}, statement(0));"))
-                        .parse_proof_tactic()
-                        .unwrap()
-                else {
-                    panic!("expected preserve")
-                };
-                assert_eq!(right, expected, "{resource}");
                 let SyntaxProposition::Separate { right, .. } =
                     parser(&format!("separate(statement(0).footprint, {resource})"))
                         .parse_proposition()
@@ -21879,23 +21797,6 @@ mod preserve_syntax_tests {
                     SyntaxTerm::At { .. }
                 ),
                 "{value}"
-            );
-        }
-    }
-
-    #[test]
-    fn preserve_refuses_the_old_proposition_argument_and_wrong_arity() {
-        for source in [
-            "preserve(separate(statement(0).footprint, memory(*p)));",
-            "preserve();",
-            "preserve(memory(*p));",
-            "preserve(memory(*p), statement(0).footprint);",
-            "preserve(memory(*p), statement(0), statement(1));",
-            "preserve(at(saved.entry, separate(statement(0).footprint, memory(*p))));",
-        ] {
-            assert!(
-                Parser::new(source).unwrap().parse_proof_tactic().is_err(),
-                "{source}"
             );
         }
     }

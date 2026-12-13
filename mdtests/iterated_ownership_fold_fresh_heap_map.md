@@ -88,11 +88,11 @@ void with_fresh_map(int32* data, int32 capacity) {
                                 deduce(at(iteration, separate(memory(occupied[i]), memory(occupied[k]))));
                             }
                             have at(loop(0).statement(0).exit, occupied[k]) == at(iteration, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
                             have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {
