@@ -6,6 +6,9 @@ use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
+use crate::kernel::test_terms::{
+    int32_literal, int32_var, retained_uint32, root_condition, uint64_literal,
+};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::surface::tests::raw_machine_comparison;
 
@@ -404,9 +407,9 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
     };
     let goal = Proposition::condition_is(
-        StoredConditionTerm::uint64_less_than(
-            OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-            OldMachineTerm::uint64_constant(22208),
+        root_condition::uint64_less_than(
+            int32_var(crate::kernel::Variable(1_000_000)),
+            uint64_literal(22208),
         ),
         true,
     );
@@ -416,9 +419,9 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let mut facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_than(
-                        OldMachineTerm::var(crate::kernel::Variable(1_000_000)),
-                        OldMachineTerm::uint64_constant(22209 + u64::from(index)),
+                    root_condition::uint64_less_than(
+                        int32_var(crate::kernel::Variable(1_000_000)),
+                        uint64_literal(22209 + u64::from(index)),
                     ),
                     true,
                 )
@@ -1769,23 +1772,17 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_510)),
-            )),
+            ProgramValue::UInt32(retained_uint32(int32_var(Variable(8_179_510)))),
         );
     let state = entry
         .clone()
         .with_memory(entry.memory().clone().store(
             pointer,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::constant(5),
-            )),
+            ProgramValue::UInt32(retained_uint32(int32_literal(5))),
         ))
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_511)),
-            )),
+            ProgramValue::UInt32(retained_uint32(int32_var(Variable(8_179_511)))),
         );
     let fixture = crate::surface::parse("theorem mixed(p: uint32*, now: uint32) { requires now == old(p[0]) % 7u32; ensures true; }").unwrap();
     let surface = fixture.theorem_definitions()[0].requires[0]

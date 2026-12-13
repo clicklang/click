@@ -351,6 +351,11 @@ fn memory_loadable_query_ignores_same_block_unrelated_pointer_shapes() {
     );
 }
 
+// TODO(M5-delete): D. Stays on written words: on roots the first size costs
+// one more unit at offset 0 ([242, 241, 241]; written words give
+// [241, 241, 241] and [367, 367, 367] at offset 8), so the per-size work is
+// no longer constant. That extra step is a defect to find and fix, not a
+// cost to accept.
 #[test]
 fn composition_store_separation_uses_checked_aliases_without_scanning_other_owners() {
     use crate::kernel::memory_history::owned_composition_store_separated_evidence;
@@ -422,6 +427,8 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
 /// chain ends at a constant. Each hop is one memoized query, so the work
 /// follows the chain; the alias depth of 64 that used to cut the recursion
 /// refused every chain past it.
+// TODO(M5-delete): S2. Stays on written words until an int32 program value
+// can be retained over a read root.
 #[test]
 fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
     let base = Address::new("chain".into(), AddressOffset::constant(0));
