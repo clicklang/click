@@ -114,8 +114,10 @@ mod tests {
         )
         .unwrap();
         let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let replacement_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
         let exports = KernelTermExport::machine_export_count();
-        let mut replay = TermRewrite::for_bits_checked(&source_root, &replacement);
+        let mut replay = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
         let result = replay.retained_fold(&fold).unwrap();
         assert_ne!(result.item, item);
         let rewritten = result.arguments[3].integer_application().unwrap();
@@ -151,7 +153,9 @@ mod tests {
         assert!(actual_point.written_read_key() == point.written_read_key());
 
         let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let mut checked = TermRewrite::for_bits_checked(&source_root, &replacement);
+        let replacement_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+        let mut checked = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
         let refused =
             crate::instrumentation::with_run_work_limit(1, || checked.retained_fold(&fold));
         assert_eq!(refused, Err(RewriteRefusal::WorkExhausted));
@@ -179,11 +183,15 @@ mod tests {
             };
             let fold = KernelFold::import_machine(&native).unwrap();
             let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let mut old = TermRewrite::for_bits(&source_root, &replacement);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut old = TermRewrite::for_bits(&source_root, &replacement_replacement);
             let expected = old.bits(&native);
             assert_eq!(old.refusal(), None);
             let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let mut new = TermRewrite::for_bits(&source_root, &replacement);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            let mut new = TermRewrite::for_bits(&source_root, &replacement_replacement);
             let actual = new.retained_fold(&fold).unwrap();
             assert_eq!(actual.export_machine().unwrap(), expected);
             assert!(new.scope.program_values.is_empty());
