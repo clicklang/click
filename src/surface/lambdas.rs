@@ -32,25 +32,7 @@ pub(super) fn specialize_call(
     }
     for (parameter, argument) in definition.parameters().iter().zip(arguments) {
         if matches!(parameter.click_type(), ClickType::Function { .. }) {
-            let value = reduce_head_fully(argument)?;
-            let SyntaxTerm::Lambda {
-                parameters, result, ..
-            } = value.as_ref()
-            else {
-                return Err(format!(
-                    "function `{}` needs a concrete lambda for `{}`",
-                    definition.name(),
-                    parameter.name()
-                ));
-            };
-            if signature(parameters, result) != *parameter.click_type() {
-                return Err(format!(
-                    "function `{}` callback `{}` expects {}",
-                    definition.name(),
-                    parameter.name(),
-                    validation::describe_click_type(parameter.click_type())
-                ));
-            }
+            check_callback("function", definition.name(), parameter, argument)?;
         }
     }
     let body = definition
@@ -68,6 +50,134 @@ pub(super) fn specialize_call(
         arguments,
     )
     .map(Some)
+}
+
+pub(super) fn check_callback(
+    kind: &str,
+    name: &str,
+    parameter: &FunctionParameter,
+    argument: &SyntaxTerm,
+) -> Result<(), String> {
+    let value = reduce_head_fully(argument)?;
+    let SyntaxTerm::Lambda {
+        parameters, result, ..
+    } = value.as_ref()
+    else {
+        return Err(format!(
+            "{} `{}` needs a concrete lambda for `{}`",
+            kind,
+            name,
+            parameter.name()
+        ));
+    };
+    if signature(parameters, result) != *parameter.click_type() {
+        return Err(format!(
+            "{} `{}` callback `{}` expects {}",
+            kind,
+            name,
+            parameter.name(),
+            validation::describe_click_type(parameter.click_type())
+        ));
+    }
+    Ok(())
+}
+
+// A source identifier cannot contain `#`. Keep the private symbol out of
+// expanded proofs, including when a proof forwards a callback as a value.
+pub(super) fn callback_source_name(name: &str) -> Option<&str> {
+    name.strip_prefix("#callback#")?
+        .rsplit_once('#')
+        .map(|(_, name)| name)
+}
+
+pub(super) fn forwarded_callback<'a>(
+    parameters: &[(SurfaceBinder, ClickType)],
+    body: &'a SyntaxTerm,
+) -> Option<&'a str> {
+    let call = match body {
+        SyntaxTerm::Proposition(proposition) => {
+            let SyntaxProposition::Value(value) = proposition.as_ref() else {
+                return None;
+            };
+            value
+        }
+        _ => body,
+    };
+    let SyntaxTerm::Call { name, arguments } = call else {
+        return None;
+    };
+    let callback = callback_source_name(name)?;
+    (arguments.len() == parameters.len()
+        && arguments
+            .iter()
+            .zip(parameters)
+            .all(|(arg, (binder, _))| *arg == binder.reference()))
+    .then_some(callback)
+}
+
+// Check the proof once, with a different uninterpreted symbol for each
+// callback. The forwarding lambda uses the same application and range-fold
+// elaboration as an actual argument. No symbols escape this proof.
+pub(super) fn abstract_theorem_callbacks(
+    theorem: &TheoremDefinition,
+    functions: &mut ClickFunctionEnvironment,
+) -> Result<TheoremDefinition, String> {
+    let mut bindings = BTreeMap::new();
+    for parameter in theorem.parameters() {
+        let ClickType::Function { parameters, result } = parameter.click_type() else {
+            continue;
+        };
+        let name = format!("#callback#{}#{}", theorem.name(), parameter.name());
+        let args = parameters
+            .iter()
+            .map(|ty| (SurfaceBinder::fresh(), ty.clone()))
+            .collect::<Vec<_>>();
+        let call = SyntaxTerm::Call {
+            name: name.clone(),
+            arguments: args.iter().map(|(arg, _)| arg.reference()).collect(),
+        };
+        let (body, return_type) = if **result == ClickType::Proposition {
+            (
+                SyntaxTerm::Proposition(Box::new(SyntaxProposition::Value(call))),
+                ClickType::Program(InterfaceType::Bool),
+            )
+        } else {
+            (call, *result.clone())
+        };
+        functions.theorem_callbacks.insert(
+            name.clone(),
+            ClickFunctionDefinition {
+                name,
+                type_parameters: vec![],
+                parameters: parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| FunctionParameter {
+                        name: format!("arg{i}"),
+                        click_type: ty.clone(),
+                        struct_name: None,
+                        function_pointer_signature: None,
+                        constant: false,
+                        pointee_constant: false,
+                        reference: false,
+                    })
+                    .collect(),
+                return_type,
+                return_object_class: None,
+                decreases: None,
+                body: None,
+            },
+        );
+        bindings.insert(
+            parameter.name().to_owned(),
+            SyntaxTerm::Lambda {
+                parameters: args,
+                result: *result.clone(),
+                body: Box::new(body),
+            },
+        );
+    }
+    generics::bind_theorem_callbacks(theorem, bindings)
 }
 
 pub(super) fn signature(
@@ -245,8 +355,7 @@ pub(super) fn reduce_head_fully(
     Ok(value)
 }
 
-/// Only a literal closure has an executable body in this first slice.
-/// Function parameters and opaque function results are a later extension.
+/// Reduce concrete closures after binding any abstract parameters.
 pub(super) fn reduce_head(expression: &SyntaxTerm) -> Result<Option<SyntaxTerm>, String> {
     match expression {
         SyntaxTerm::Let {
@@ -497,7 +606,7 @@ mod tests {
             "function bad(f: fn(Integer) -> Integer) -> Bool { f(1) }",
             "function bad(f: fn(Integer) -> Integer) -> Integer { let unused = |n: Integer| -> Integer { f(true) }; 0 }",
             "function bad(f: fn(fn(Integer) -> Integer) -> Integer) -> Integer { 0 }",
-            "theorem bad(f: fn(Integer) -> Integer) { ensures true; }",
+            "theorem bad(f: fn(Integer) -> Integer) { ensures f(true) == 0; }",
             "function bad(f: fn(Integer) -> Integer) -> fn(Integer) -> Integer { f }",
             "function use(f: fn(Integer) -> Integer) -> Integer { f(1) } theorem bad() { ensures use(|x: int32| -> int32 { x }) == 1; }",
         ] {
