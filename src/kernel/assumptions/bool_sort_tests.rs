@@ -5,25 +5,28 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::{conditions, int32_literal};
 
 pub(super) fn binder(id: u64) -> StoredConditionTerm {
     crate::kernel::StoredConditionTerm::variable(Variable(id))
 }
 
-pub(super) fn word(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+pub(super) fn word(id: u64) -> crate::kernel::KernelTerm {
+    crate::kernel::test_terms::int32_var(Variable(id))
 }
 
 /// `x > 0` over the `int32` word `x`.
 pub(super) fn positive(id: u64) -> StoredConditionTerm {
-    StoredConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
+    conditions::signed_greater_than(word(id), int32_literal(0))
 }
 
 /// The application `name(x)` of a `-> Bool` function to the `int32` word `x`.
 pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
     let call = crate::kernel::SharedPureApplication::intern(
         name.into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(word(id)))],
+        vec![PureFunctionArgument::Value(
+            crate::kernel::test_terms::int32_value(word(id)),
+        )],
     );
     StoredConditionTerm::from_written_call(&call)
 }
@@ -429,7 +432,7 @@ fn applications_to_equal_arguments_are_congruent() {
         None
     );
     let equal_arguments =
-        context.assume_condition_field(StoredConditionTerm::int32_equal(word(50), word(51)), true);
+        context.assume_condition_field(conditions::int32_equal(word(50), word(51)), true);
     assert_eq!(
         equal_arguments.decide_boolean_operand(
             StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
@@ -525,12 +528,19 @@ fn substitution_reaches_every_part_of_a_bool_value() {
 }
 
 /// `b as int32` (rule C1, Stage 5).
-pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> OldMachineTerm {
-    OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, condition.into())
+pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> crate::kernel::KernelTerm {
+    crate::kernel::KernelTerm::bool_cast(
+        MachineIntegerType::Int32,
+        condition.into().kernel_operand(),
+    )
+    .expect("Boolean condition")
 }
 
-fn word_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
-    StoredConditionTerm::int32_equal(left, right)
+fn word_equal(
+    left: crate::kernel::KernelTerm,
+    right: crate::kernel::KernelTerm,
+) -> StoredConditionTerm {
+    conditions::int32_equal(left, right)
 }
 
 /// Rule C1 links a cast with its `Bool` both ways: the constant the cast's
@@ -544,10 +554,7 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     let with = |value: u32, truth: bool| {
         PureFactContext::new()
             .assume_condition_field(word_equal(x.clone(), cast(b.clone())), true)
-            .assume_condition_field(
-                word_equal(x.clone(), OldMachineTerm::constant(value)),
-                truth,
-            )
+            .assume_condition_field(word_equal(x.clone(), int32_literal(value)), truth)
     };
     assert_eq!(
         with(0, true).decide_boolean_operand(b.operand_view()),
@@ -567,13 +574,12 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     );
     let decided = PureFactContext::new().assume_stored_condition(b.clone(), true, None);
     assert_eq!(
-        decided.decide_boolean_operand(
-            word_equal(cast(b.clone()), OldMachineTerm::constant(1)).producer_view()
-        ),
+        decided
+            .decide_boolean_operand(word_equal(cast(b.clone()), int32_literal(1)).producer_view()),
         Some(true)
     );
-    let two = PureFactContext::new()
-        .assume_condition_field(word_equal(cast(b), OldMachineTerm::constant(2)), true);
+    let two =
+        PureFactContext::new().assume_condition_field(word_equal(cast(b), int32_literal(2)), true);
     assert!(two.is_inconsistent());
 }
 
