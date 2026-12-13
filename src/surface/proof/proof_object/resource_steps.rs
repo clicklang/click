@@ -2384,7 +2384,13 @@ impl<'a> Proof<'a> {
             let Some((MachineIntegerType::Int32, word)) = value.written_machine() else {
                 return Err(self.step_error(format!("`{name}` slot index must be int32")));
             };
-            let index = word.written_predicate_operand().into_owned();
+            let index = crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::Int32,
+                crate::kernel::KernelTerm::retained_machine_operand(
+                    MachineIntegerType::Int32,
+                    word,
+                ),
+            );
             if unfold {
                 crate::kernel::IteratedStep::UnfoldSlot { template, index }
             } else {

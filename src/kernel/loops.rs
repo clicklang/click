@@ -2197,7 +2197,7 @@ mod contract_exit_join_tests;
 #[derive(Clone, Debug, Default)]
 struct LoopExitRestatement {
     equations: Vec<Proposition>,
-    renamings: Vec<(Variable, OldMachineTerm)>,
+    renamings: Vec<(Variable, KernelTerm)>,
     /// For each binder argument or field of algebraic sort that the join
     /// renamed: the term this exit held there, and the successor's name.
     /// The held value is a term, not only a symbol: one exit may hold the
@@ -2237,8 +2237,10 @@ impl LoopExitRestatement {
             _ => None,
         };
         if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
-            self.renamings
-                .push((from, to.written_predicate_operand().into_owned()));
+            self.renamings.push((
+                from,
+                crate::kernel::proof::term_rewrite::machine_replacement_root(to).into_owned(),
+            ));
         }
     }
 
@@ -2331,11 +2333,7 @@ impl LoopExitRestatement {
             self.renamings
                 .iter()
                 .fold(proposition.clone(), |proposition, (from, to)| {
-                    // TODO(M5-delete): B — loop exit renamings hold written words.
-                    let to = crate::kernel::proof::term_rewrite::machine_replacement_root(
-                        MachineOperandView::Old(to),
-                    );
-                    crate::kernel::reasoning::restate_loop_exit_scalar(&proposition, *from, &to)
+                    crate::kernel::reasoning::restate_loop_exit_scalar(&proposition, *from, to)
                 })
         };
         let mut restated = Vec::new();

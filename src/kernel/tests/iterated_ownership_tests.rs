@@ -43,14 +43,14 @@ fn cells_fact(capacity: u32) -> IteratedMemory {
         1,
         0,
         1,
-        old_word(&int32_literal(0)),
-        old_word(&int32_literal(capacity)),
+        int32_literal(0),
+        int32_literal(capacity),
         IteratedGuard::new(
             heap_base(OCCUPIED),
             ProgramType::Int32,
             4,
             true,
-            old_word(&int32_literal(0)),
+            int32_literal(0),
         ),
     )
     .expect("a one-cell element with stride one is a valid shape")
@@ -316,14 +316,14 @@ fn indexed_slots_use_the_selected_clause_across_states() {
         1,
         0,
         1,
-        0u32.into(),
-        1u32.into(),
+        int32_literal(0),
+        int32_literal(1),
         IteratedGuard::new(
             heap_base(OCCUPIED),
             ProgramType::Int32,
             4,
             true,
-            0u32.into(),
+            int32_literal(0),
         ),
     )
     .unwrap();
@@ -361,7 +361,7 @@ fn indexed_slots_use_the_selected_clause_across_states() {
         &equivalent,
         &PureFactContext::new(),
     ));
-    let held_element = iterated.element_range(&0u32.into());
+    let held_element = iterated.element_range(MachineOperandView::Shared(&int32_literal(0)));
     let taken = unfold_at(iterated.element_base.clone()).unwrap();
     let extra = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         iterated.element_base.clone(),

@@ -3260,13 +3260,15 @@ impl PureFactContext {
         let Proposition::Implies(antecedent, consequent) = body.as_ref() else {
             return;
         };
-        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], truth)) =
-            consequent.written_machine_comparison()
-        else {
+        let Some(([left, right], truth)) = int32_equality_operands(consequent) else {
             return;
         };
         let source = std::sync::Arc::new(proposition.clone());
         for (selected, other, reversed) in [(left, right, false), (right, left, true)] {
+            let (selected, other) = (
+                MachineOperandView::Shared(selected),
+                MachineOperandView::Shared(other),
+            );
             for (antecedent, other, truth) in [
                 (antecedent.as_ref().clone(), other, truth),
                 (antecedent.as_ref().clone(), selected, true),
@@ -3298,8 +3300,8 @@ impl PureFactContext {
     fn universal_equality_query(
         var: Variable,
         antecedent: Proposition,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         truth: bool,
     ) -> Option<Proposition> {
         crate::kernel::quantifiers::forall_over(
@@ -3309,7 +3311,7 @@ impl PureFactContext {
             &Proposition::Implies(
                 Box::new(antecedent),
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::from_written_machine_comparison(
+                    StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
                         [left, right],
@@ -3324,16 +3326,13 @@ impl PureFactContext {
     /// cell. Exact conclusions take precedence; otherwise one retained value
     /// source may establish the guard. No candidate bucket is enumerated and
     /// no instantiated equality is replayed into the fact context.
-    // TODO(M5-delete): B: the iterated guard (`iterated.rs`) passes and reads
-    // written words; this returns one until its cell, bounds and
-    // `guard_holds_for` take roots.
     pub(in crate::kernel) fn selected_universal_equality_value(
         &self,
         var: Variable,
         antecedent: Proposition,
-        cell: &OldMachineTerm,
-        expected: &OldMachineTerm,
-    ) -> Option<(OldMachineTerm, bool)> {
+        cell: MachineOperandView<'_>,
+        expected: MachineOperandView<'_>,
+    ) -> Option<(StoredMachineTerm, bool)> {
         for (antecedent, right, truth, check_antecedent, exact_conclusion) in [
             (antecedent.clone(), expected, true, false, true),
             (antecedent.clone(), expected, false, false, true),
@@ -3359,7 +3358,13 @@ impl PureFactContext {
             };
             if exact_conclusion {
                 record_implicit_consulted_premises(self, source);
-                return Some((expected.clone(), truth));
+                return Some((
+                    StoredMachineTerm::new(
+                        MachineIntegerType::Int32,
+                        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, expected),
+                    ),
+                    truth,
+                ));
             }
             let Proposition::ForAll {
                 var: source_var,
@@ -3382,16 +3387,14 @@ impl PureFactContext {
             {
                 continue;
             }
-            let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], truth)) =
-                consequent.written_machine_comparison()
-            else {
+            let Some(([left, right], truth)) = int32_equality_operands(consequent) else {
                 unreachable!()
             };
             record_implicit_consulted_premises(self, source);
             let value = if *reversed { left } else { right };
             return Some((
-                substitute_bitvector_variable(
-                    value,
+                crate::kernel::reasoning::substitute_bitvector_variable_in_word(
+                    &StoredMachineTerm::new(MachineIntegerType::Int32, value.clone()),
                     **source_var,
                     &crate::kernel::proof::term_rewrite::machine_variable_root(var),
                 ),
@@ -6280,4 +6283,21 @@ fn collect_operand_add_terms<'a>(
     } else {
         terms.push(term);
     }
+}
+
+/// The operand roots and truth of a stored `int32` equality condition, in
+/// written order.
+fn int32_equality_operands(proposition: &Proposition) -> Option<([&KernelTerm; 2], bool)> {
+    let Proposition::ConditionIs(condition, truth) = proposition else {
+        return None;
+    };
+    let KernelTermNode::BoolCompare {
+        format: MachineIntegerType::Int32,
+        relation: CompareRelation::Equal,
+        arguments: [left, right],
+    } = condition.root()?.node()
+    else {
+        return None;
+    };
+    Some(([left, right], *truth))
 }

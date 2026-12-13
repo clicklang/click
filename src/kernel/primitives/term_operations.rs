@@ -4644,11 +4644,9 @@ impl SharedPureApplication {
 
     /// Borrow the selected numeric word of an integer-reconstructed address.
     pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
-        let operand = self.integer_address_operand()?;
-        if let Some(root) = operand.written_operand_root() {
-            return Some(MachineOperandView::Shared(root));
-        }
-        operand.legacy_retained_word().map(MachineOperandView::Old)
+        self.integer_address_operand()?
+            .written_operand_root()
+            .map(MachineOperandView::Shared)
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
@@ -5917,10 +5915,7 @@ mod shift_overflow_refusal_tests {
             "the helper must refuse to decide an out-of-range count"
         );
         assert_eq!(
-            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(
-                left.clone(),
-                right.clone()
-            ),
+            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(&left, &right),
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::ShiftLeft,

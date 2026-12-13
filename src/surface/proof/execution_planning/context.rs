@@ -1649,8 +1649,8 @@ mod tests {
 
         let successor_overflows = |variable| {
             crate::kernel::StoredConditionTerm::signed_add_overflows(
-                OldMachineTerm::var(variable),
-                OldMachineTerm::constant(1),
+                &OldMachineTerm::var(variable),
+                &OldMachineTerm::constant(1),
             )
         };
         let guarded = crate::kernel::quantifiers::test_exists(
