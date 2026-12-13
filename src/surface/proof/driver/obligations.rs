@@ -1399,6 +1399,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let haves = entries
             .into_iter()
             .map(|entry| ProofStep::Have {
+                name: None,
                 proposition: entry.proposition,
                 proof: Box::new(entry.proof),
             })
@@ -1438,6 +1439,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return Err(requirements.refusals[pending[0].0].clone());
         }
         let step = ProofStep::Have {
+            name: None,
             proposition: surface_goal.clone(),
             proof: Box::new(ProofCertificate::from_proof_tactics(&[]).expect("empty certificate")),
         };

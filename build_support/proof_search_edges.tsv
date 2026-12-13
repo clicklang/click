@@ -160,7 +160,7 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_authoritative_linear
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::try_generated_linear_script	driver	1
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_inner	driver	3
 src/surface/proof/driver/state.rs	driver	ProofDriver::complete_fixed_state_obligations_since	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_have_step	driver	2
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_named_have_step	driver	2
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_at	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_then_close	driver	1
@@ -455,7 +455,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_star
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_star_separation_closure	try_solve_closure_with_surfaces	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	try_solve_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_cited_operation_identities	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_deduce_before_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	check_typed_atomic_solve_candidate	1

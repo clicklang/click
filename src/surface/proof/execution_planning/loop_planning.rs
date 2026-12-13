@@ -596,6 +596,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         let invariant_proof = own_body.map_or(&layout.shared, |(_, body)| body);
         let planned_step = timings_enabled.then(|| {
             ProofTactic::Have(ProofHave {
+                name: None,
                 proposition: item.proposition().clone(),
                 proof: invariant_proof.clone(),
             })

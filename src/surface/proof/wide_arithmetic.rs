@@ -412,6 +412,7 @@ fn literal_carrier(expression: &SyntaxTerm) -> Option<Carrier> {
 
 pub(super) fn have(proposition: SyntaxProposition, proof: Vec<ProofStep>) -> ProofStep {
     ProofStep::Have {
+        name: None,
         proposition,
         proof: Box::new(ProofCertificate::from_validated_steps(proof)),
     }

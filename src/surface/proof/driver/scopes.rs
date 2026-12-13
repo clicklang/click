@@ -850,6 +850,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         have: &ProofHave,
     ) -> Result<ProofScope<'a>, ClickError> {
         self.open_have_as_written(have.proposition.clone())
+            .map(|scope| scope.name_have(have.name.clone()))
     }
 
     pub(in crate::surface::proof) fn open_have_as_written(
@@ -870,6 +871,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return operation(self.proof);
         }
         let step = ProofStep::Have {
+            name: None,
             proposition: proposition.clone(),
             proof: Box::new(ProofCertificate::from_proof_tactics(&[]).expect("empty certificate")),
         };
@@ -938,6 +940,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return operation(self.proof);
         }
         let step = ProofStep::Have {
+            name: None,
             proposition: surface.clone(),
             proof: Box::new(ProofCertificate::from_proof_tactics(&[]).expect("empty certificate")),
         };

@@ -8337,6 +8337,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             right,
                         };
                         steps.push(ProofStep::Have {
+                            name: None,
                             proposition: equality.clone(),
                             proof: Box::new(
                                 ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
@@ -9113,6 +9114,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     right: at(ProgramPointKind::Entry),
                 };
                 let have = |proposition, step| ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: Box::new(
                         ProofCertificate::from_steps(vec![step])
@@ -9405,6 +9407,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .expect("known is an ordinary certificate step");
                 let steps = vec![
                     ProofStep::Have {
+                        name: None,
                         proposition: equality.clone(),
                         proof: Box::new(proof),
                     },
@@ -11430,6 +11433,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 target,
                 vec![
                     ProofStep::Have {
+                        name: None,
                         proposition: equality.clone(),
                         proof: Box::new(check_read),
                     },
@@ -13500,6 +13504,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // the facts they name. A spelling that does not lower here cites
         // nothing, and only a written theorem application can still read it.
         let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
+        if let Some(premises) = &cited
+            && let Some(goal) = search_input.goal()
+            && premises.iter().any(|premise| {
+                search_input.named_fact(&premise.spelling).is_some()
+                    && crate::kernel::proof::propositions_are_alpha_equal(&premise.kernel, goal)
+            })
+            && let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
+        {
+            return Some(closed);
+        }
         if let Some(closed) = crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(
             search_input,
             surfaces,

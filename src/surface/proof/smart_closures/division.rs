@@ -659,6 +659,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         for step in steps {
             proof = match step {
                 ProofStep::Have {
+                    name: None,
                     proposition,
                     proof: body,
                 } => Self::apply_division_have(&proof, proposition, body.into_steps())?,
@@ -685,7 +686,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut scope = input.driver().open_have(proposition)?;
         for step in steps {
             scope = match step {
-                ProofStep::Have { proposition, proof } => {
+                ProofStep::Have {
+                    proposition, proof, ..
+                } => {
                     let next =
                         Self::apply_division_have(scope.body(), proposition, proof.into_steps())?;
                     scope.join_nested_result(next)?

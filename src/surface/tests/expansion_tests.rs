@@ -17197,6 +17197,7 @@ fn branch_join_retains_a_nested_have_in_its_continuation() {
                 ProofTactic::Step,
                 ProofTactic::Branch(branch),
                 ProofTactic::Have(ProofHave {
+                    name: None,
                     proof: SourceProof::Script(body),
                     ..
                 }),

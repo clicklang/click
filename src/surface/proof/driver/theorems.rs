@@ -8,7 +8,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         fact: &SyntaxProposition,
     ) -> Result<Proof<'a>, ClickError> {
-        let (antecedents, _) = crate::surface::proof::driver::fact_application_parts(fact);
+        let (antecedents, _) =
+            crate::surface::proof::driver::fact_application_parts(self.proof.fact_spelling(fact));
         if antecedents.is_empty() {
             return Err(self
                 .proof
@@ -20,13 +21,31 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return direct;
         }
         let mut current = self.proof.clone();
+        let mut captured = self.proof.named_fact(fact);
         for antecedent in &antecedents {
-            let lowered =
-                current.lower_cited_surface_proposition(antecedent, "implication antecedent")?;
+            let saved = if let Some(Proposition::Implies(left, right)) = captured {
+                captured = Some(right.as_ref());
+                Some(left.as_ref())
+            } else {
+                None
+            };
+            let lowered = match saved {
+                Some(kernel) => kernel.clone(),
+                None => {
+                    current.lower_cited_surface_proposition(antecedent, "implication antecedent")?
+                }
+            };
             if current.facts().pure_known_available(&lowered) {
                 continue;
             }
-            let scope = current.driver().open_have(antecedent.clone())?;
+            let spelling = if saved.is_some() {
+                current.structural_goal_spelling(&lowered).ok_or_else(|| {
+                    current.step_error("cannot spell the captured implication antecedent here")
+                })?
+            } else {
+                antecedent.clone()
+            };
+            let scope = current.driver().open_have(spelling)?;
             let Some(closed) = scope.driver().try_solve_closure()? else {
                 return Err(scope
                     .body()

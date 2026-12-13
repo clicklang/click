@@ -1232,6 +1232,10 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Have(have) => {
             output.push_str(&prefix);
             output.push_str("have ");
+            if let Some(name) = &have.name {
+                output.push_str(name);
+                output.push_str(": ");
+            }
             output.push_str(&source_click_proposition(&have.proposition));
             output.push(' ');
             write_proof(output, &have.proof, indent);

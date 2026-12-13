@@ -1276,6 +1276,7 @@ fn instantiate_proof_tactic(
             body: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,
         },
         ProofTactic::Have(have) => ProofTactic::Have(ProofHave {
+            name: have.name.clone(),
             proposition: proposition(&have.proposition)?,
             proof: instantiate_source_proof(&have.proof, substitution, algebraic_parameters)?,
         }),
@@ -1315,6 +1316,7 @@ fn instantiate_proof_tactic(
                             Ok(StepRequirement {
                                 label: entry.label.clone(),
                                 have: ProofHave {
+                                    name: None,
                                     proposition: proposition(&entry.have.proposition)?,
                                     proof: instantiate_source_proof(
                                         &entry.have.proof,

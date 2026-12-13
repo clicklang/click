@@ -1144,7 +1144,9 @@ fn transfer(target: &SyntaxProposition, fact: &SyntaxProposition) -> Vec<ProofSt
 
 fn with_argument_domains(step: ProofStep, domains: &[SyntaxProposition]) -> ProofStep {
     match step {
-        ProofStep::Have { proposition, proof } => have(
+        ProofStep::Have {
+            proposition, proof, ..
+        } => have(
             proposition,
             proof
                 .steps()
@@ -1224,7 +1226,9 @@ fn run_scope<'a>(
             break;
         }
         match step {
-            ProofStep::Have { proposition, proof } => {
+            ProofStep::Have {
+                proposition, proof, ..
+            } => {
                 let nested = scope.driver().open_have(proposition.clone())?;
                 let closed = run_scope(nested, proof.steps())?;
                 scope = scope.join_nested(closed)?;
@@ -1875,7 +1879,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if (&native_left, &native_right) == (&left, &right) {
                     // A strict goal cites the non-strict claim, so keeps it.
                     if !relation.strict
-                        && let Some(ProofStep::Have { proposition, proof }) = steps.last()
+                        && let Some(ProofStep::Have {
+                            proposition, proof, ..
+                        }) = steps.last()
                         && *proposition == non_strict
                     {
                         let body = proof.steps().to_vec();
@@ -2137,7 +2143,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         break;
                     }
                     let next = match step {
-                        ProofStep::Have { proposition, proof } => {
+                        ProofStep::Have {
+                            proposition, proof, ..
+                        } => {
                             let scope = result.driver().open_have(proposition)?;
                             run_scope(scope, proof.steps()).and_then(|scope| scope.join())
                         }

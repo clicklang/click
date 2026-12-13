@@ -720,6 +720,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
         let explicit = root
             .driver()
             .apply_step(ProofStep::Have {
+                name: None,
                 proposition: surface.clone(),
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
@@ -3285,5 +3286,33 @@ fn check_local_predicate_reveal_scaling(present: bool) {
                 "present={present}, same_predicate={same_predicate}: {size} distractors caused {work} checking work; baseline {baseline}"
             );
         }
+    }
+}
+
+#[test]
+fn fact_name_lookup_uses_the_local_binding_index() {
+    let root = pure_have_presentation_root(crate::surface::bool_truth(
+        crate::surface::bool_literal(true),
+    ));
+    let citation = SyntaxProposition::Value(SyntaxTerm::Binding("fact0".into()));
+    for size in [16_u32, 256, 4096] {
+        let mut locals = root.state.locals().clone();
+        for i in 0..size {
+            locals.named_facts.insert(
+                format!("fact{i}"),
+                Arc::new(NamedFact {
+                    kernel: indexed_fact(i),
+                    written: citation.clone(),
+                }),
+            );
+        }
+        let proof = root.with_kernel_state(root.state.with_locals(locals));
+        let (fact, work) = crate::instrumentation::measure_deterministic_work(|| {
+            proof
+                .lower_cited_surface_proposition(&citation, "named fact")
+                .unwrap()
+        });
+        assert_eq!(fact, indexed_fact(0));
+        assert!(work < 256, "{size} names cost {work} work units");
     }
 }

@@ -142,6 +142,7 @@ pub enum ProofStep {
         arguments: Vec<SyntaxTerm>,
     },
     Have {
+        name: Option<String>,
         proposition: SyntaxProposition,
         proof: Box<ProofCertificate>,
     },
@@ -412,7 +413,10 @@ impl ProofCertificate {
                 // bundle from its published members; they are not source
                 // operations at an execution frontier.
                 for step in &steps[..haves] {
-                    let ProofStep::Have { proposition, proof } = step else {
+                    let ProofStep::Have {
+                        proposition, proof, ..
+                    } = step
+                    else {
                         unreachable!()
                     };
                     if matches!(proof.steps(), [ProofStep::CloseByFact]) {
@@ -430,6 +434,7 @@ impl ProofCertificate {
                         (proposition, proof) = (consequent, body);
                     }
                     members.push(ProofTactic::Have(ProofHave {
+                        name: None,
                         proposition: proposition.clone(),
                         proof: proof.to_source_proof(),
                     }));
@@ -698,6 +703,7 @@ impl ProofStep {
                 )),
             },
             ProofTactic::Have(proof_have) => Self::Have {
+                name: proof_have.name.clone(),
                 proposition: proof_have.proposition.clone(),
                 proof: Box::new(ProofCertificate::from_validated_proof(&proof_have.proof)),
             },
@@ -988,6 +994,7 @@ impl ProofStep {
                             .map(|entry| StepRequirement {
                                 label: entry.label.clone(),
                                 have: ProofHave {
+                                    name: None,
                                     proposition: entry.proposition.clone(),
                                     proof: entry.proof.to_source_proof(),
                                 },
@@ -1088,7 +1095,12 @@ impl ProofStep {
                 quantified: quantified.clone(),
                 arguments: arguments.clone(),
             },
-            Self::Have { proposition, proof } => ProofTactic::Have(ProofHave {
+            Self::Have {
+                name,
+                proposition,
+                proof,
+            } => ProofTactic::Have(ProofHave {
+                name: name.clone(),
                 proposition: proposition.clone(),
                 proof: proof.to_source_proof(),
             }),

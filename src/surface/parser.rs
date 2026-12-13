@@ -10423,10 +10423,17 @@ impl Parser {
         };
         let standalone = matches!(
             self.peek_next(),
-            None | Some(Token::Semicolon | Token::RParen | Token::RBrace | Token::Comma)
+            None | Some(
+                Token::Semicolon
+                    | Token::RParen
+                    | Token::RBrace
+                    | Token::Comma
+                    | Token::LBrace
+                    | Token::FatArrow
+            )
         ) || matches!(
             self.tokens.get(self.position + 1),
-            Some(Token::Ident(next)) if matches!(next.as_str(), "and" | "or" | "implies" | "by")
+            Some(Token::Ident(next)) if matches!(next.as_str(), "and" | "or" | "implies" | "by" | "ensuring")
         );
         standalone.then_some(name.as_str())
     }
@@ -10435,8 +10442,8 @@ impl Parser {
         if let Some(name) = self.standalone_proposition_name()
             && !self.quantifier_binders.iter().any(|binder| binder == name)
         {
-            if let Some(proposition) = self.names.fact_names.get(name) {
-                let proposition = proposition.clone();
+            if self.names.fact_names.contains_key(name) {
+                let proposition = SyntaxProposition::Value(SyntaxTerm::Binding(name.to_owned()));
                 self.position += 1;
                 return Ok(PropositionOrCall::Proposition(proposition));
             }
@@ -12256,6 +12263,15 @@ impl Parser {
         }
     }
 
+    fn fact_shape<'a>(&'a self, proposition: &'a SyntaxProposition) -> &'a SyntaxProposition {
+        if let SyntaxProposition::Value(SyntaxTerm::Binding(name)) = proposition
+            && let Some(shape) = self.names.fact_names.get(name)
+        {
+            return shape;
+        }
+        proposition
+    }
+
     /// Parse the source before adding any of the output names to scope.
     #[inline(never)]
     fn parse_obtain(&mut self, names: Vec<String>) -> Result<ProofTactic, ClickError> {
@@ -12263,7 +12279,8 @@ impl Parser {
         let proposition = self.parse_proposition()?;
         self.expect(Token::RParen)?;
         self.expect(Token::Semicolon)?;
-        let mut source = match &proposition {
+        let shape = self.fact_shape(&proposition).clone();
+        let mut source = match &shape {
             SyntaxProposition::At { proposition, .. } => proposition.as_ref(),
             proposition => proposition,
         };
@@ -12401,13 +12418,12 @@ impl Parser {
         if let Some(name) = &name {
             self.names.fact_names_being_proved.remove(name);
         }
-        let have = have?;
-        if let (Some(name), ProofTactic::Have(have)) = (name, &have) {
+        let mut have = have?;
+        if let (Some(name), ProofTactic::Have(have)) = (name, &mut have) {
+            have.name = Some(name.clone());
             self.names.ended_fact_names.remove(&name);
-            let previous = self
-                .names
-                .fact_names
-                .insert(name.clone(), have.proposition.clone());
+            let shape = self.fact_shape(&have.proposition).clone();
+            let previous = self.names.fact_names.insert(name.clone(), shape);
             self.names.undo.push(ShadowRestore::Fact { name, previous });
         }
         Ok(have)
@@ -12437,6 +12453,7 @@ impl Parser {
         if self.peek() == Some(&Token::Semicolon) {
             self.position += 1;
             return Ok(ProofTactic::Have(ProofHave {
+                name: None,
                 proposition,
                 proof: have_proof_as_written_in_full(SourceProof::Tactic(SmartTactic::Solve)),
             }));
@@ -12453,6 +12470,7 @@ impl Parser {
         // one proof step. They are one syntax tree too, so every
         // consumer proves and reports them the same way.
         Ok(ProofTactic::Have(ProofHave {
+            name: None,
             proposition,
             proof: have_proof_as_written_in_full(proof),
         }))
@@ -13469,6 +13487,7 @@ impl Parser {
                 entries.push(StepRequirement {
                     label,
                     have: ProofHave {
+                        name: None,
                         proposition,
                         proof: have_proof_as_written_in_full(proof),
                     },
