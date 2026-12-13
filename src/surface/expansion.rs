@@ -1264,7 +1264,13 @@ pub fn expand_c_tactic_source_at(
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    expand_c_tactic_source_at_context(None, click_source, c_sources, line, column)
+    expand_tactic_source_at_context(
+        None,
+        click_source,
+        &ProgramInputs::Bundle(c_sources.to_vec()),
+        line,
+        column,
+    )
 }
 
 pub fn expand_project_tactic_source_at(
@@ -1276,34 +1282,51 @@ pub fn expand_project_tactic_source_at(
     let click_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let project = Some(project);
-    match inputs {
-        ProgramInputs::Bundle(c_sources) => {
-            expand_c_tactic_source_at_context(project, click_source, c_sources, line, column)
-        }
-        ProgramInputs::Prepared(imports) => {
-            expand_c_prepared_tactic_source_at_context(project, click_source, imports, line, column)
-        }
-        ProgramInputs::Program(import) => expand_program_prepared_tactic_source_at_context(
-            project,
-            click_source,
-            import,
-            line,
-            column,
-        ),
-    }
+    expand_tactic_source_at_context(Some(project), click_source, inputs, line, column)
 }
 
-fn expand_c_tactic_source_at_context(
+/// Expands one tactic using compiler-prepared translation units throughout
+/// location, capture, and certificate verification.
+pub fn expand_c_prepared_tactic_source_at(
+    click_source: &str,
+    imports: &[crate::languages::c::compiler_import::PreparedCImport],
+    line: usize,
+    column: usize,
+) -> Result<String, ClickError> {
+    expand_tactic_source_at_context(
+        None,
+        click_source,
+        &ProgramInputs::Prepared(imports),
+        line,
+        column,
+    )
+}
+
+pub fn expand_program_prepared_tactic_source_at(
+    click_source: &str,
+    import: impl Into<crate::languages::PreparedProgram>,
+    line: usize,
+    column: usize,
+) -> Result<String, ClickError> {
+    expand_tactic_source_at_context(
+        None,
+        click_source,
+        &ProgramInputs::program(import),
+        line,
+        column,
+    )
+}
+
+fn expand_tactic_source_at_context(
     project: Option<&ClickProject>,
     click_source: &str,
-    c_sources: &[(&str, &str)],
+    inputs: &ProgramInputs<'_>,
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
     let sources = match project {
-        Some(project) => ProgramSourceContext::bundle(c_sources).with_click_project(project),
-        None => ProgramSourceContext::bundle(c_sources),
+        Some(project) => ProgramSourceContext::of(inputs)?.with_click_project(project),
+        None => ProgramSourceContext::of(inputs)?,
     };
     let file = match project {
         Some(project) => resolve_click_project_context(project, &sources)?,
@@ -1315,16 +1338,11 @@ fn expand_c_tactic_source_at_context(
         ensure_index,
     } = &selected.site
     {
-        return if let Some(project) = project {
-            expand_project_pure_theorem_source(
-                project,
-                &ProgramInputs::Bundle(c_sources.to_vec()),
-                theorem_name,
-                *ensure_index,
-            )
-        } else {
-            expand_pure_theorem_source(click_source, c_sources, theorem_name, *ensure_index)
+        let verified = match project {
+            Some(project) => verify_click_project_theorem_context(project, &sources, theorem_name)?,
+            None => verify_click_theorem_context(click_source, &sources, theorem_name)?,
         };
+        return rewrite_verified_pure_theorem(click_source, &verified, theorem_name, *ensure_index);
     }
     if let (
         ProofSite::FunctionClaim {
@@ -1337,56 +1355,92 @@ fn expand_c_tactic_source_at_context(
         return expand_function_claim(
             project,
             click_source,
-            &ProgramInputs::Bundle(c_sources.to_vec()),
+            inputs,
             &sources,
             &file,
             function_name,
             *claim,
         );
     }
-    let _parameter_places = selected
-        .function_block
-        .as_ref()
-        .map(super::diagnostics::ParameterPlaceScope::enter);
-    let replacement_tactics = match &selected.edit {
+    let block = selected.function_block.as_ref();
+    let _reference_result_source = matches!(inputs, ProgramInputs::Program(_)).then(|| {
+        super::diagnostics::ReferenceResultSourceScope::enter(
+            block.is_some_and(|block| block.signature().returns_reference()),
+        )
+    });
+    let _parameter_places = block.map(super::diagnostics::ParameterPlaceScope::enter);
+    let site = selected.site.clone();
+    let tactics = match &selected.edit {
         TacticSourceEdit::Partial(_)
         | TacticSourceEdit::Append(_)
         | TacticSourceEdit::PartialProofClause(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_tactic_expansion(
-                    project,
-                    &ProgramInputs::Bundle(c_sources.to_vec()),
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
-            } else {
-                super::proof::capture_program_tactic_expansion(
+            let index = selected.source_index;
+            let nested = &selected.nested;
+            match (project, inputs) {
+                (Some(project), _) => super::proof::capture_project_tactic_expansion(
+                    project, inputs, site, index, nested,
+                ),
+                (None, ProgramInputs::Bundle(c_sources)) => {
+                    super::proof::capture_program_tactic_expansion(
+                        click_source,
+                        c_sources,
+                        site,
+                        index,
+                        nested,
+                    )
+                }
+                (None, _) => super::proof::capture_prepared_tactic_expansion(
                     click_source,
-                    c_sources,
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
+                    &sources,
+                    site,
+                    index,
+                    nested,
+                ),
             }
         }
-        TacticSourceEdit::WholeProof(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_proof_site_expansion(
-                    project,
-                    &ProgramInputs::Bundle(c_sources.to_vec()),
-                    selected.site.clone(),
-                )?
-            } else {
-                super::proof::capture_program_proof_site_expansion(
-                    click_source,
-                    c_sources,
-                    selected.site.clone(),
-                )?
+        TacticSourceEdit::WholeProof(_) => match (project, inputs) {
+            (Some(project), _) => {
+                super::proof::capture_project_proof_site_expansion(project, inputs, site)
             }
-        }
+            (None, ProgramInputs::Bundle(c_sources)) => {
+                super::proof::capture_program_proof_site_expansion(click_source, c_sources, site)
+            }
+            (None, _) => {
+                super::proof::capture_prepared_proof_site_expansion(click_source, &sources, site)
+            }
+        },
+    }?;
+    let (span, replacement) = selected.replacement(click_source, &file, &tactics)?;
+    let (span, replacement) = match inputs {
+        ProgramInputs::Bundle(_) => format_c_tactic_edit(click_source, span, replacement),
+        _ => (span, replacement),
     };
-    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
+    let expanded = splice_source(
+        click_source,
+        &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
+        &span,
+        &replacement,
+    )?;
+    // Prepared programs check the edited entry in their existing source context.
+    let checked = match (project, inputs) {
+        (Some(project), ProgramInputs::Bundle(_) | ProgramInputs::Prepared(_)) => {
+            let rewritten = project.with_entry_source(expanded.clone());
+            let rewritten_sources =
+                ProgramSourceContext::of(inputs)?.with_click_project(&rewritten);
+            resolve_click_project_context(&rewritten, &rewritten_sources)
+        }
+        _ => parse_source_with_program_layouts_context(&expanded, &sources),
+    };
+    checked
+        .map(|_| expanded)
+        .map_err(|error| unparseable_expansion_error_for_file(&replacement, error, Some(&file)))
+}
+
+fn format_c_tactic_edit(
+    click_source: &str,
+    span: Range<usize>,
+    replacement: String,
+) -> (Range<usize>, String) {
     // A tactic that contributed no step is removed, but a `by { ... }` block
     // must hold at least one tactic. When it is the only tactic of its
     // block, the block keeps `close();`, the step a phase with nothing
@@ -1419,282 +1473,10 @@ fn expand_c_tactic_source_at_context(
         span
     };
     let replacement = indent_replacement(click_source, span.start, &replacement);
-    let expanded = splice_source(
-        click_source,
-        &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
-        &span,
-        &replacement,
-    )?;
-    if let Some(project) = project {
-        let rewritten = project.with_entry_source(expanded.clone());
-        let sources = ProgramSourceContext::bundle(c_sources).with_click_project(&rewritten);
-        match resolve_click_project_context(&rewritten, &sources) {
-            Ok(_) => Ok(expanded),
-            Err(error) => {
-                let original_sources =
-                    ProgramSourceContext::bundle(c_sources).with_click_project(project);
-                let original = resolve_click_project_context(project, &original_sources).ok();
-                Err(unparseable_expansion_error_for_file(
-                    &replacement,
-                    error,
-                    original.as_ref(),
-                ))
-            }
-        }
-    } else {
-        checked_expanded_source(
-            click_source,
-            &ProgramSourceContext::bundle(c_sources),
-            &replacement,
-            expanded,
-        )
-    }
+    (span, replacement)
 }
 
-/// Expands one tactic using compiler-prepared translation units throughout
-/// location, capture, and certificate verification.
-pub fn expand_c_prepared_tactic_source_at(
-    click_source: &str,
-    imports: &[crate::languages::c::compiler_import::PreparedCImport],
-    line: usize,
-    column: usize,
-) -> Result<String, ClickError> {
-    expand_c_prepared_tactic_source_at_context(None, click_source, imports, line, column)
-}
-
-pub fn expand_program_prepared_tactic_source_at(
-    click_source: &str,
-    import: impl Into<crate::languages::PreparedProgram>,
-    line: usize,
-    column: usize,
-) -> Result<String, ClickError> {
-    expand_program_prepared_tactic_source_at_context(
-        None,
-        click_source,
-        &import.into(),
-        line,
-        column,
-    )
-}
-
-fn expand_program_prepared_tactic_source_at_context(
-    project: Option<&ClickProject>,
-    click_source: &str,
-    import: &crate::languages::PreparedProgram,
-    line: usize,
-    column: usize,
-) -> Result<String, ClickError> {
-    let sources = match project {
-        Some(project) => ProgramSourceContext::program(import)?.with_click_project(project),
-        None => ProgramSourceContext::program(import)?,
-    };
-    let file = match project {
-        Some(project) => resolve_click_project_context(project, &sources)?,
-        None => parse_source_with_program_layouts_context(click_source, &sources)?,
-    };
-    let selected = locate_source_tactic_file(click_source, &file, line, column)?;
-    if let ProofSite::TheoremEnsure {
-        theorem_name,
-        ensure_index,
-    } = &selected.site
-    {
-        let verified = match project {
-            Some(project) => verify_click_project_theorem_context(project, &sources, theorem_name)?,
-            None => verify_click_theorem_context(click_source, &sources, theorem_name)?,
-        };
-        return rewrite_verified_pure_theorem(click_source, &verified, theorem_name, *ensure_index);
-    }
-    if let (
-        ProofSite::FunctionClaim {
-            function_name,
-            claim,
-        },
-        TacticSourceEdit::WholeProof(_),
-    ) = (&selected.site, &selected.edit)
-    {
-        return expand_function_claim(
-            project,
-            click_source,
-            &ProgramInputs::program(import),
-            &sources,
-            &file,
-            function_name,
-            *claim,
-        );
-    }
-    let block = selected.function_block.as_ref();
-    let _reference_result_source = super::diagnostics::ReferenceResultSourceScope::enter(
-        block.is_some_and(|block| block.signature().returns_reference()),
-    );
-    let _parameter_places = block.map(super::diagnostics::ParameterPlaceScope::enter);
-    let replacement_tactics = match &selected.edit {
-        TacticSourceEdit::Partial(_)
-        | TacticSourceEdit::Append(_)
-        | TacticSourceEdit::PartialProofClause(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_tactic_expansion(
-                    project,
-                    &ProgramInputs::program(import),
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
-            } else {
-                super::proof::capture_prepared_tactic_expansion(
-                    click_source,
-                    &sources,
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
-            }
-        }
-        TacticSourceEdit::WholeProof(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_proof_site_expansion(
-                    project,
-                    &ProgramInputs::program(import),
-                    selected.site.clone(),
-                )?
-            } else {
-                super::proof::capture_prepared_proof_site_expansion(
-                    click_source,
-                    &sources,
-                    selected.site.clone(),
-                )?
-            }
-        }
-    };
-    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
-    let expanded = splice_source(
-        click_source,
-        &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
-        &span,
-        &replacement,
-    )?;
-    checked_expanded_source(click_source, &sources, &replacement, expanded)
-}
-
-fn expand_c_prepared_tactic_source_at_context(
-    project: Option<&ClickProject>,
-    click_source: &str,
-    imports: &[crate::languages::c::compiler_import::PreparedCImport],
-    line: usize,
-    column: usize,
-) -> Result<String, ClickError> {
-    let sources = ProgramSourceContext::prepared(imports);
-    let file = if let Some(project) = project {
-        let project_sources = ProgramSourceContext::prepared(imports).with_click_project(project);
-        resolve_click_project_context(project, &project_sources)?
-    } else {
-        parse_source_with_program_layouts_context(click_source, &sources)?
-    };
-    let selected = locate_source_tactic_file(click_source, &file, line, column)?;
-    if let ProofSite::TheoremEnsure {
-        theorem_name,
-        ensure_index,
-    } = &selected.site
-    {
-        return if let Some(project) = project {
-            expand_project_pure_theorem_source(
-                project,
-                &ProgramInputs::Prepared(imports),
-                theorem_name,
-                *ensure_index,
-            )
-        } else {
-            expand_pure_theorem_source_context(click_source, &sources, theorem_name, *ensure_index)
-        };
-    }
-    if let (
-        ProofSite::FunctionClaim {
-            function_name,
-            claim,
-        },
-        TacticSourceEdit::WholeProof(_),
-    ) = (&selected.site, &selected.edit)
-    {
-        return expand_function_claim(
-            project,
-            click_source,
-            &ProgramInputs::Prepared(imports),
-            &sources,
-            &file,
-            function_name,
-            *claim,
-        );
-    }
-    let _parameter_places = selected
-        .function_block
-        .as_ref()
-        .map(super::diagnostics::ParameterPlaceScope::enter);
-    let replacement_tactics = match &selected.edit {
-        TacticSourceEdit::Partial(_)
-        | TacticSourceEdit::Append(_)
-        | TacticSourceEdit::PartialProofClause(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_tactic_expansion(
-                    project,
-                    &ProgramInputs::Prepared(imports),
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
-            } else {
-                super::proof::capture_prepared_tactic_expansion(
-                    click_source,
-                    &sources,
-                    selected.site.clone(),
-                    selected.source_index,
-                    &selected.nested,
-                )?
-            }
-        }
-        TacticSourceEdit::WholeProof(_) => {
-            if let Some(project) = project {
-                super::proof::capture_project_proof_site_expansion(
-                    project,
-                    &ProgramInputs::Prepared(imports),
-                    selected.site.clone(),
-                )?
-            } else {
-                super::proof::capture_prepared_proof_site_expansion(
-                    click_source,
-                    &sources,
-                    selected.site.clone(),
-                )?
-            }
-        }
-    };
-    let (span, replacement) = selected.replacement(click_source, &file, &replacement_tactics)?;
-    let expanded = splice_source(
-        click_source,
-        &proof_source_tokens(click_source, &selected.source_spans.implicit_proofs)?,
-        &span,
-        &replacement,
-    )?;
-    if let Some(project) = project {
-        let rewritten = project.with_entry_source(expanded.clone());
-        let project_sources =
-            ProgramSourceContext::prepared(imports).with_click_project(&rewritten);
-        match resolve_click_project_context(&rewritten, &project_sources) {
-            Ok(_) => Ok(expanded),
-            Err(error) => {
-                let original_sources =
-                    ProgramSourceContext::prepared(imports).with_click_project(project);
-                let original = resolve_click_project_context(project, &original_sources).ok();
-                Err(unparseable_expansion_error_for_file(
-                    &replacement,
-                    error,
-                    original.as_ref(),
-                ))
-            }
-        }
-    } else {
-        checked_expanded_source(click_source, &sources, &replacement, expanded)
-    }
-}
-
+#[cfg(test)]
 fn expand_pure_theorem_source(
     click_source: &str,
     c_sources: &[(&str, &str)],
@@ -1702,30 +1484,7 @@ fn expand_pure_theorem_source(
     ensure_index: usize,
 ) -> Result<String, ClickError> {
     let sources = ProgramSourceContext::bundle(c_sources);
-    expand_pure_theorem_source_context(click_source, &sources, theorem_name, ensure_index)
-}
-
-fn expand_project_pure_theorem_source(
-    project: &ClickProject,
-    inputs: &ProgramInputs<'_>,
-    theorem_name: &str,
-    ensure_index: usize,
-) -> Result<String, ClickError> {
-    let click_source = project
-        .entry_source()
-        .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
-    let verified = verify_click_project_theorem_context(project, &sources, theorem_name)?;
-    rewrite_verified_pure_theorem(click_source, &verified, theorem_name, ensure_index)
-}
-
-fn expand_pure_theorem_source_context(
-    click_source: &str,
-    sources: &ProgramSourceContext<'_>,
-    theorem_name: &str,
-    ensure_index: usize,
-) -> Result<String, ClickError> {
-    let verified = verify_click_theorem_context(click_source, sources, theorem_name)?;
+    let verified = verify_click_theorem_context(click_source, &sources, theorem_name)?;
     rewrite_verified_pure_theorem(click_source, &verified, theorem_name, ensure_index)
 }
 
