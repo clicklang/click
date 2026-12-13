@@ -13,7 +13,9 @@ fn strict_upper_bound_queries_do_not_scan_condition_side_buckets() {
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(!facts.has_exact_strict_upper_bound(&var(0)));
+                assert!(!facts.has_exact_strict_upper_bound_view(
+                    crate::kernel::MachineOperandView::Old(&var(0))
+                ));
             }
         });
         samples.push(work);
@@ -85,7 +87,7 @@ fn direct_order_extrema_preserve_truth_formats_and_branch_isolation() {
         parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), false),
         Some((10, 99))
     );
-    assert!(parent.has_exact_strict_upper_bound(&x));
+    assert!(parent.has_exact_strict_upper_bound_view(crate::kernel::MachineOperandView::Old(&x)));
     assert_eq!(
         parent.indexed_constant_interval_view(crate::kernel::MachineOperandView::Old(&x), true),
         None
@@ -125,7 +127,9 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
                         ),
                         Some((i64::from(i32::MIN), 100))
                     );
-                    assert!(facts.has_exact_strict_upper_bound(&x));
+                    assert!(facts.has_exact_strict_upper_bound_view(
+                        crate::kernel::MachineOperandView::Old(&x)
+                    ));
                 }
                 let mut index = facts.checked_order_bounds.clone();
                 index.adjust(

@@ -5177,9 +5177,9 @@ fn widened_index_bounds_use_the_full_unsigned_value() {
         StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::uint32_constant(4)),
         true,
     );
-    assert!(bounded.uint64_index_fits_int32(&wide));
+    assert!(bounded.uint64_index_fits_int32_view(crate::kernel::MachineOperandView::Old(&wide)));
     // A bound on a low word is not a bound on an unrelated native wide value.
-    assert!(!bounded.uint64_index_fits_int32(&x));
+    assert!(!bounded.uint64_index_fits_int32_view(crate::kernel::MachineOperandView::Old(&x)));
     let high = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::unsigned_less_than(
             OldMachineTerm::uint32_constant(i32::MAX as u32),
@@ -5187,7 +5187,7 @@ fn widened_index_bounds_use_the_full_unsigned_value() {
         ),
         true,
     );
-    assert!(!high.uint64_index_fits_int32(&wide));
+    assert!(!high.uint64_index_fits_int32_view(crate::kernel::MachineOperandView::Old(&wide)));
     assert_eq!(
         high.decide_boolean_operand(
             StoredConditionTerm::uint64_greater_than(

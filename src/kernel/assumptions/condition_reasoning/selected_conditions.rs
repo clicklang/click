@@ -703,7 +703,7 @@ impl SelectedFacts<'_> {
                     self.wide_constant_from_equalities(right),
                 ) {
                     (Some(left), Some(right)) => Some(left == right),
-                    _ => self.decide_uint64_equality_extras(left, right),
+                    _ => self.decide_uint64_equality_extras_views(MachineOperandView::Old(left), MachineOperandView::Old(right), &mut crate::kernel::eval::pointer_tags::UsedFacts::new()),
                 }
             }
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {

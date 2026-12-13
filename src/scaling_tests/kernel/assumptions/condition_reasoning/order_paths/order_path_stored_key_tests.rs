@@ -84,7 +84,7 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
         context = order(context, middle.clone(), large);
         context = order(context, middle, index.clone());
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.has_exact_order_path(&start, &index, false)
+            context.has_exact_order_path_views(crate::kernel::MachineOperandView::Old(&start), crate::kernel::MachineOperandView::Old(&index), false)
         });
         assert!(proved);
         samples.push((size, work));

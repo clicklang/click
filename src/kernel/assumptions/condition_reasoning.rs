@@ -18,3 +18,13 @@ mod overflow_intervals;
 mod selected_conditions;
 mod sign_bit;
 mod sign_cast_division;
+
+/// An `int32` literal operand root.
+fn int32_word(value: i32) -> KernelTerm {
+    KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(value as u32))
+}
+
+/// A 64-bit literal operand root with the given bits.
+fn literal64(format: MachineIntegerType, bits: u64) -> KernelTerm {
+    KernelTerm::machine_word(format, u128::from(bits))
+}
