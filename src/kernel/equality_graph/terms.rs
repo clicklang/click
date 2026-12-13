@@ -558,7 +558,7 @@ pub(super) struct TermClasses {
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.
-    algebraic_constructors: PersistentMap<u64, Arc<crate::kernel::AlgebraicTerm>>,
+    algebraic_constructors: PersistentMap<u64, Arc<crate::kernel::StoredAlgebraicTerm>>,
     // Constructor heads by variant and arity, and one interned constructor
     // application per class. Union compares the two classes' applications:
     // one variant joins their fields (injectivity), two variants make the

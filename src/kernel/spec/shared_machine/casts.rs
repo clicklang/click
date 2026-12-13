@@ -135,7 +135,7 @@ pub(in crate::kernel) fn execution_machine_cast(
 /// Float-producing conversions preserve shared operands. Float-to-integer
 /// conversion keeps the existing finite/range-obligation producer boundary.
 fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
-    let target_format = KernelFloatType::from_program_type(target)?;
+    KernelFloatType::from_program_type(target)?;
     let root = value.shared()?;
     let source = value.program_type();
     if let Some(float) = value.float() {
@@ -143,19 +143,8 @@ fn float_producing_cast(value: &SpecValue, target: ProgramType) -> Option<Kernel
             return Some(root.clone());
         }
         if let Some(bits) = float.constant_bits() {
-            let literal = match float.format() {
-                KernelFloatType::Float32 => OldMachineTerm::constant(bits as u32),
-                KernelFloatType::Float64 => OldMachineTerm::uint64_constant(bits),
-            };
-            let native = OldMachineTerm::opaque_conversion(
-                format!(
-                    "c_{}_to_{}",
-                    crate::kernel::program_type_spelling(source),
-                    crate::kernel::program_type_spelling(target)
-                ),
-                literal,
-            );
-            return Some(KernelTermImport::default().float(target_format, &native));
+            let literal = float.format().literal_from_bits(bits);
+            return KernelTerm::numeric_conversion_folded(source, target, literal).ok();
         }
     } else {
         let format = MachineIntegerType::from_program_type(source)?;

@@ -2485,16 +2485,16 @@ impl TermClasses {
                         term.node,
                         crate::kernel::AlgebraicTermNode::Constructor { .. }
                     ) {
-                        self.retain_algebraic_constructor(node, term);
+                        self.retain_algebraic_constructor(node, term.clone().into());
                     }
                 }
                 AlgebraicOperand::Root(root) => {
                     if matches!(root.node(), crate::kernel::KernelTermNode::Constructor(_)) {
-                        // TODO(M5) consumer still written: constructor witnesses.
-                        let term = crate::kernel::KernelTermExport::default()
-                            .algebraic(root)
-                            .expect("algebraic constructor root");
-                        self.retain_algebraic_constructor(node, &term);
+                        self.retain_algebraic_constructor(
+                            node,
+                            crate::kernel::StoredAlgebraicTerm::from_root(root.clone())
+                                .expect("algebraic constructor root"),
+                        );
                     }
                 }
             }
@@ -2509,9 +2509,10 @@ impl TermClasses {
     ) -> Option<crate::kernel::AlgebraicTerm> {
         let node = self.intern_algebraic(model);
         self.register_pending_loads();
+        // TODO(M5) consumer still written: callers read the written constructor.
         self.algebraic_constructors
             .get(&self.root(node))
-            .map(|constructor| constructor.as_ref().clone())
+            .map(|constructor| constructor.old_form().clone())
     }
 
     pub(in crate::kernel::equality_graph) fn add_pointer_equality(

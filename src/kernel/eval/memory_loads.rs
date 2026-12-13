@@ -14653,7 +14653,8 @@ mod float_conversion_load_tests {
             let expression = OldMachineTerm::add(
                 OldMachineTerm::PureFunctionApplication {
                     name: "opaque_integer_source".into(),
-                    arguments: vec![source],
+                    // A typed `int32` argument: C call arguments have formats.
+                    arguments: vec![OldMachineTerm::add(source, OldMachineTerm::constant(2))],
                 },
                 OldMachineTerm::constant(1),
             );

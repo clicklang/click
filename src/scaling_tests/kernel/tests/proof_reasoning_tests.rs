@@ -1957,7 +1957,11 @@ fn finite_forall_requested_prefix_has_constant_work_across_domain_sizes() {
         let goal = forall_int32(
             k,
             Proposition::Implies(
-                Box::new(int32_half_open_bound(&OldMachineTerm::var(k), 0, width)),
+                Box::new(int32_half_open_bound(
+                    &crate::kernel::test_terms::int32_var(k),
+                    0,
+                    width,
+                )),
                 Box::new(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(true),
                     true,

@@ -72,8 +72,13 @@ fn rename_unreduced(
                 OldMachineTerm::var(to),
             ),
         );
-        let renamed =
-            proof::restore_range_span_spelling(body, renamed, from, &OldMachineTerm::var(to));
+        let to_root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), to);
+        let renamed = proof::restore_range_span_spelling(
+            body,
+            renamed,
+            from,
+            MachineOperandView::Shared(&to_root),
+        );
         // What is left of `from` after the machine-term rename is an address
         // base, possibly behind a load variable; without one, the body is done.
         if !mentions_possibly(&renamed, from) {
