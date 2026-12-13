@@ -166,6 +166,13 @@ function bodies.
   The [intermediate tree proof](rbtree_size_erase_bridge.click.in) uses
   shape and valid counts to identify the two cached nodes after propagation.
   The wrapper returns ownership of those nodes and the removed leaf.
+- The [general chain proof](rbtree_size_erase_chain.click.in) checks
+  `rb_erase_augmented` when every parent up to the root is black and each
+  sibling is black with empty or black-rooted children. A
+  [route](rbtree_size_erase_route.click.in) identifies the vacant slot in
+  the tree after size propagation. The [repair loop](rbtree_size_erase_flips.click.in)
+  checks Linux case 2 on either side at each level. It turns each sibling
+  red and preserves the updated counts all the way to the root.
 
 The general structural proofs below still use non-writing callbacks.
 The [launch requirements](../../roadmap/rbtree-example.md#augmented) track

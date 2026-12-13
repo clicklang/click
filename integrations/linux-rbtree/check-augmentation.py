@@ -21,6 +21,7 @@ PROOFS = (
     "valid_value", "model_unique", "erase_small", "erase_splice_leaf",
     "erase_leaf", "erase_only_child",
     "erase_pair", "packed_tag", "erase_repair", "erase_bridge", "erase_black",
+    "erase_flips", "erase_route", "erase_chain",
     "reparent_named",
     "insert", "insert_context_stop", "insert_flip_chain",
     "reparent_black", "insert_flip_single", "insert_flip_mirrored_single",
