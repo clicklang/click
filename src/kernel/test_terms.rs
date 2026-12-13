@@ -10,6 +10,8 @@ use crate::kernel::{
 
 mod offsets;
 pub(crate) mod root_condition;
+/// The name some test modules import for [`root_condition`].
+pub(crate) use root_condition as conditions;
 mod values;
 mod words;
 pub(crate) use offsets::*;
