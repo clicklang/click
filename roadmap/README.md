@@ -5,10 +5,10 @@
 The launch covers C, C++, and Rust, with Linux rbtree as the main
 demonstration. Reproduced false acceptances block launch.
 
+- [Migrate off `OldMachineTerm`](kernel-term-split.md) (highest priority)
 - [Verify the core sequential operations on pinned Linux rbtree source](rbtree-example.md)
 - [Ship Rust on both launch hosts and support crates with dependencies](rust-support.md)
 - [Deliver a Rust language baseline that ordinary small crates meet](rust-language-baseline.md)
-- [Finish the KernelTerm / SurfaceTerm split](kernel-term-split.md)
 - [Eliminate quadratic work in simple checking](scaling.md)
 
 Use feedback from real projects to prioritize additional work after launch.
