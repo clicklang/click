@@ -3464,7 +3464,7 @@ pub(in crate::kernel) fn pointer_index_term(value: ProgramValue) -> Option<Point
 /// 32, or a 64-bit written word and its signedness.
 pub(in crate::kernel) enum PointerIndex {
     Int32(KernelTerm),
-    Wide(OldMachineTerm, bool),
+    Wide(KernelTerm, bool),
 }
 
 impl PointerIndex {
@@ -3475,8 +3475,8 @@ impl PointerIndex {
                 MachineOperandView::Shared(root).retain(MachineIntegerType::Int32),
                 byte_width,
             ),
-            Self::Wide(word, unsigned) => address.offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(&word),
+            Self::Wide(root, unsigned) => address.offset_by_typed_elements(
+                MachineOperandView::Shared(root),
                 byte_width,
                 *unsigned,
                 true,
@@ -3485,27 +3485,23 @@ impl PointerIndex {
     }
 }
 
-/// The 64-bit written index word of an unsigned 32-bit or 64-bit value, and
-/// whether it is unsigned.
-fn pointer_wide_index_term(value: ProgramValue) -> Option<(OldMachineTerm, bool)> {
+/// The 64-bit index root of an unsigned 32-bit or 64-bit value, and whether
+/// it is unsigned: a `uint32` widened to `uint64`, a 64-bit value itself.
+fn pointer_wide_index_term(value: ProgramValue) -> Option<(KernelTerm, bool)> {
     match value {
         ProgramValue::UInt32(value) => Some((
-            OldMachineTerm::uint64_from_32(value.export_written_word()?),
+            KernelTerm::machine_cast_folded(
+                crate::kernel::MachineCastSpelling::UInt64From32,
+                MachineIntegerType::UInt32,
+                MachineIntegerType::UInt64,
+                value.operand_view(),
+            ),
             true,
         )),
-
-        ProgramValue::Int64(value) => Some((
-            MachineOperandView::Shared(value.operand_root())
-                .written_predicate_operand()
-                .into_owned(),
-            false,
-        )),
+        ProgramValue::Int64(value) => Some((value.operand_root().clone(), false)),
         // A 64-bit index keeps its own form, so a body's access and a
         // contract's place name one address in one spelling.
-        value @ ProgramValue::UInt64(_) => Some((
-            crate::kernel::spec::program_value_bitvector_term(&value)?,
-            true,
-        )),
+        ProgramValue::UInt64(value) => Some((value.operand_root().clone(), true)),
         // Narrower values are `int32` indexes; the rest index nothing.
         _ => None,
     }
@@ -3535,45 +3531,70 @@ fn pointer_offset_by_index_paths(
             obligations,
             assumptions,
         ),
-        PointerIndex::Wide(word, unsigned) => {
-            // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
-            // takes 32-bit roots only.
-            let offset = canonicalized_offset_index_term(word);
-            pointer_offset_by_elements_paths(
-                state,
-                pointer,
-                MachineOperandView::Old(&offset),
-                byte_width,
-                unsigned,
-                true,
-                facts,
-                obligations,
-                assumptions,
-            )
-        }
+        PointerIndex::Wide(root, unsigned) => pointer_add_wide_index_paths(
+            state,
+            pointer,
+            &root,
+            byte_width,
+            unsigned,
+            facts,
+            obligations,
+            assumptions,
+        ),
     }
 }
 
-/// The address offset still uses the written compatibility form. A selected
-/// unsigned word can supply it directly without a public scalar conversion.
+/// A selected unsigned word supplies its root directly, without a public
+/// scalar conversion.
 pub(super) fn pointer_add_unsigned_word_paths(
     state: &ExecutionState,
     pointer: Pointer,
-    offset: OldMachineTerm,
+    offset: &KernelTerm,
     byte_width: u32,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    // TODO(M5-delete): Y. A 64-bit index word; `canonicalized_offset_index`
-    // takes 32-bit roots only.
-    let offset = canonicalized_offset_index_term(offset);
-    pointer_offset_by_elements_paths(
+    pointer_add_wide_index_paths(
         state,
         gnu_void_arithmetic_operand(pointer),
-        MachineOperandView::Old(&offset),
+        offset,
         byte_width,
         true,
+        facts,
+        obligations,
+        assumptions,
+    )
+}
+
+/// `pointer` displaced by a 64-bit index root at its canonical index.
+#[allow(clippy::too_many_arguments)]
+fn pointer_add_wide_index_paths(
+    state: &ExecutionState,
+    pointer: Pointer,
+    index: &KernelTerm,
+    byte_width: u32,
+    unsigned: bool,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let Some(offset) = super::canonicalized_offset_index(MachineOperandView::Shared(index)) else {
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::RuntimeError(RuntimeError::InternalRefusal {
+                operation: "pointer arithmetic",
+                reason: "the 64-bit index has no canonical offset index",
+            }),
+            facts,
+            obligations,
+        }];
+    };
+    pointer_offset_by_elements_paths(
+        state,
+        pointer,
+        offset.operand_view(),
+        byte_width,
+        unsigned,
         true,
         facts,
         obligations,
@@ -3623,14 +3644,23 @@ fn pointer_offset_by_elements_paths(
             };
             crate::kernel::canonical_condition_fact(&Proposition::condition_is(condition, true))
         }
-        MachineOperandView::Shared(_) => Proposition::condition_is(
-            StoredConditionTerm::machine_compare_views(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [offset, MachineOperandView::Old(&zero_term)],
-            ),
-            true,
-        ),
+        MachineOperandView::Shared(_) => {
+            // A root index is compared at its own format.
+            let format = match (wide, unsigned) {
+                (true, true) => MachineIntegerType::UInt64,
+                (true, false) => MachineIntegerType::Int64,
+                (false, _) => MachineIntegerType::Int32,
+            };
+            let zero = KernelTerm::written_machine_literal(format, 0);
+            Proposition::condition_is(
+                StoredConditionTerm::machine_compare_views(
+                    format,
+                    CompareRelation::Equal,
+                    [offset, MachineOperandView::Shared(&zero)],
+                ),
+                true,
+            )
+        }
     };
     // A C machine index needs scalar equality evidence, not alpha matching
     // against logical requirements. The latter forces the deferred identity
@@ -3680,6 +3710,9 @@ fn pointer_offset_by_elements_paths(
                 unsigned,
                 wide,
             ),
+            MachineOperandView::Shared(_) if wide => {
+                pointer.offset_by_typed_elements(offset, byte_width, unsigned, wide)
+            }
             MachineOperandView::Shared(_) => pointer
                 .offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width),
         }
@@ -3695,6 +3728,7 @@ fn pointer_offset_by_elements_paths(
         MachineOperandView::Old(offset) => {
             byte_product_defined(offset, byte_width, unsigned, wide, &facts, assumptions)
         }
+        MachineOperandView::Shared(_) if wide || unsigned => None,
         MachineOperandView::Shared(_) => {
             byte_product_defined_view(offset, byte_width, &facts, assumptions)
         }
@@ -3733,8 +3767,8 @@ fn pointer_offset_by_elements_paths(
     {
         let index_view = MachineOperandView::Shared(&index);
         let condition = match offset {
-            // A written wide offset reads the index widened to int64.
-            MachineOperandView::Old(_) if wide => {
+            // A wide offset reads the index widened to int64.
+            _ if wide => {
                 let index = KernelTerm::machine_cast_folded(
                     crate::kernel::MachineCastSpelling::Int64From32,
                     MachineIntegerType::Int32,
