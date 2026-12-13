@@ -79,169 +79,101 @@ pub(in crate::surface) fn program_expression_uses_variable(
 }
 
 pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_old_expression(value),
-
-        SyntaxTerm::Proposition(proposition) => proposition_contains_old_expression(proposition),
-        SyntaxTerm::Resource(subject) => resource_subject_contains_old_expression(subject),
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contains_old_expression(body),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => contains_old_expression(function) || arguments.iter().any(contains_old_expression),
-
-        SyntaxTerm::IntegerLiteral(_) => false,
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_old_expression(inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            arguments.iter().any(contains_old_expression)
-        }
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_old_expression(scrutinee)
-                || arms.iter().any(|arm| contains_old_expression(&arm.body))
-        }
-        SyntaxTerm::SequenceLiteral(elements) => elements.iter().any(contains_old_expression),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxTerm::Old(_) => true,
-        SyntaxTerm::Exact(place) => contains_old_expression(place),
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
-            ResourceClause::Declared { arguments, .. } => {
-                arguments.iter().any(contains_old_expression)
-            }
-            _ => false,
-        },
-        SyntaxTerm::Field { base, .. } => contains_old_expression(base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_old_expression(base),
-        SyntaxTerm::At { expression, .. } => contains_old_expression(expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_old_expression(left) || contains_old_expression(right)
-        }
-        SyntaxTerm::BitwiseNot(expression) => contains_old_expression(expression),
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            proposition_contains_old_expression(condition)
-                || contains_old_expression(then_branch)
-                || contains_old_expression(else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contains_old_expression(start)
-                || contains_old_expression(end)
-                || contains_old_expression(initial)
-                || contains_old_expression(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_old_expression(value) || contains_old_expression(body)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => contains_old_expression(receiver) || arguments.iter().any(contains_old_expression),
-        SyntaxTerm::Call { arguments, .. } => arguments.iter().any(contains_old_expression),
-    }
+    search_expression(expression, ExpressionSearch::Old)
 }
 
 pub(in crate::surface) fn contains_resource_count(expression: &SyntaxTerm) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_resource_count(value),
+    search_expression(expression, ExpressionSearch::Count)
+}
 
-        SyntaxTerm::Proposition(proposition) => proposition_contains_resource_count(proposition),
-        SyntaxTerm::Resource(_) => false,
+#[derive(Clone, Copy)]
+enum ExpressionSearch<'a> {
+    Old,
+    Count,
+    At(&'a dyn Fn(&ProgramPointSelector) -> bool),
+}
+
+fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> bool {
+    let has = |term: &SyntaxTerm| search_expression(term, search);
+    let in_proposition = |prop: &SyntaxProposition| match search {
+        ExpressionSearch::Old => proposition_contains_old_expression(prop),
+        ExpressionSearch::Count => proposition_contains_resource_count(prop),
+        ExpressionSearch::At(later) => proposition_contains_at_expression_where(later, prop),
+    };
+
+    match expression {
+        SyntaxTerm::IntegerContext(value) => has(value),
+
+        SyntaxTerm::Proposition(proposition) => in_proposition(proposition),
+        SyntaxTerm::Resource(subject) => match search {
+            ExpressionSearch::Old => resource_subject_contains_old_expression(subject),
+            ExpressionSearch::At(later) => {
+                resource_subject_contains_at_expression_where(later, subject)
+            }
+            ExpressionSearch::Count => false,
+        },
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => false,
-        SyntaxTerm::Lambda { body, .. } => contains_resource_count(body),
+        | SyntaxTerm::RegionParameter { .. } => matches!(search, ExpressionSearch::At(_)),
+        SyntaxTerm::Lambda { body, .. } => has(body),
         SyntaxTerm::Apply {
             function,
             arguments,
-        } => contains_resource_count(function) || arguments.iter().any(contains_resource_count),
+        } => has(function) || arguments.iter().any(has),
 
         SyntaxTerm::IntegerLiteral(_) => false,
         SyntaxTerm::CUnary { operand: inner, .. }
         | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_resource_count(inner),
+        | SyntaxTerm::Negate(inner) => has(inner),
         SyntaxTerm::ResourceField(_)
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
-            arguments.iter().any(contains_resource_count)
-        }
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments.iter().any(has),
         SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_resource_count(scrutinee)
-                || arms.iter().any(|arm| contains_resource_count(&arm.body))
+            has(scrutinee) || arms.iter().any(|arm| has(&arm.body))
         }
-        SyntaxTerm::SequenceLiteral(elements) => elements.iter().any(contains_resource_count),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
-        SyntaxTerm::ResourceCount(_) => true,
+        SyntaxTerm::SequenceLiteral(elements) => elements.iter().any(has),
+        SyntaxTerm::SequenceConcat(left, right) => has(left) || has(right),
+        SyntaxTerm::Old(inner) => matches!(search, ExpressionSearch::Old) || has(inner),
+        SyntaxTerm::Exact(place) => has(place),
         SyntaxTerm::QualifiedC { .. }
         | SyntaxTerm::ProgramExpression(_)
         | SyntaxTerm::ProgramBinding(_)
         | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::Field { base, .. }
-        | SyntaxTerm::Old(base)
-        | SyntaxTerm::Exact(base)
-        | SyntaxTerm::At {
-            expression: base, ..
+        SyntaxTerm::ResourceCount(resource) => {
+            matches!(search, ExpressionSearch::Count)
+                || match resource.as_ref() {
+                    ResourceClause::Declared { arguments, .. } => arguments.iter().any(has),
+                    _ => false,
+                }
         }
-        | SyntaxTerm::BitwiseNot(base) => contains_resource_count(base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_resource_count(base),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_resource_count(left) || contains_resource_count(right)
-        }
+        SyntaxTerm::Field { base, .. } => has(base),
+        SyntaxTerm::ArrayIndex { base, .. } => has(base),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => matches!(search, ExpressionSearch::At(later) if later(selector)) || has(expression),
+        crate::surface::binary_contract_expression!(left, right) => has(left) || has(right),
+        SyntaxTerm::BitwiseNot(expression) => has(expression),
         SyntaxTerm::If {
             condition,
             then_branch,
             else_branch,
-        } => {
-            proposition_contains_resource_count(condition)
-                || contains_resource_count(then_branch)
-                || contains_resource_count(else_branch)
-        }
+        } => in_proposition(condition) || has(then_branch) || has(else_branch),
         SyntaxTerm::RangeFold {
             start,
             end,
             initial,
             body,
             ..
-        } => {
-            contains_resource_count(start)
-                || contains_resource_count(end)
-                || contains_resource_count(initial)
-                || contains_resource_count(body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_resource_count(value) || contains_resource_count(body)
-        }
+        } => has(start) || has(end) || has(initial) || has(body),
+        SyntaxTerm::Let { value, body, .. } => has(value) || has(body),
         SyntaxTerm::MethodCall {
             receiver,
             arguments,
             ..
-        } => contains_resource_count(receiver) || arguments.iter().any(contains_resource_count),
-        SyntaxTerm::Call { arguments, .. } => arguments.iter().any(contains_resource_count),
+        } => has(receiver) || arguments.iter().any(has),
+        SyntaxTerm::Call { arguments, .. } => arguments.iter().any(has),
     }
 }
 
@@ -605,14 +537,6 @@ pub(in crate::surface) fn collect_called_predicates(
     }
 }
 
-fn contract_segment_contains_old_expression(segment: &ContractSegment) -> bool {
-    [&segment.base, &segment.start, &segment.end]
-        .into_iter()
-        .any(|expression| {
-            contains_old_expression(&SyntaxTerm::ProgramExpression(expression.clone()))
-        })
-}
-
 fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool {
     match resource {
         ResourceSubject::At { resource, .. } => resource_subject_contains_old_expression(resource),
@@ -627,7 +551,7 @@ fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool 
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
-        ResourceSubject::Memory(segment) => contract_segment_contains_old_expression(segment),
+        ResourceSubject::Memory(_) => false,
         ResourceSubject::SavedMemory { base, start, end } => [base, start]
             .into_iter()
             .chain(end.iter())
@@ -666,9 +590,7 @@ pub(in crate::surface) fn proposition_contains_old_expression(
             resource_subject_contains_old_expression(parent)
                 || resource_subject_contains_old_expression(child)
         }
-        SyntaxProposition::Loadable { segment } => {
-            contract_segment_contains_old_expression(segment)
-        }
+        SyntaxProposition::Loadable { .. } => false,
         SyntaxProposition::Defined { expression }
         | SyntaxProposition::IsA {
             pointer: expression,
@@ -736,122 +658,7 @@ fn contains_at_expression_where(
     later: &dyn Fn(&ProgramPointSelector) -> bool,
     expression: &SyntaxTerm,
 ) -> bool {
-    match expression {
-        SyntaxTerm::IntegerContext(value) => contains_at_expression_where(later, value),
-
-        SyntaxTerm::Proposition(proposition) => {
-            proposition_contains_at_expression_where(later, proposition)
-        }
-        SyntaxTerm::Resource(subject) => {
-            resource_subject_contains_at_expression_where(later, subject)
-        }
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => true,
-        SyntaxTerm::Lambda { body, .. } => contains_at_expression_where(later, body),
-        SyntaxTerm::Apply {
-            function,
-            arguments,
-        } => {
-            contains_at_expression_where(later, function)
-                || arguments
-                    .iter()
-                    .any(|item| contains_at_expression_where(later, item))
-        }
-
-        SyntaxTerm::IntegerLiteral(_) => false,
-        SyntaxTerm::CUnary { operand: inner, .. }
-        | SyntaxTerm::MemoryLoad { pointer: inner, .. }
-        | SyntaxTerm::Negate(inner) => contains_at_expression_where(later, inner),
-        SyntaxTerm::ResourceField(_)
-        | SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::Binding(_) => false,
-        SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-            contains_at_expression_where(later, scrutinee)
-                || arms
-                    .iter()
-                    .any(|arm| contains_at_expression_where(later, &arm.body))
-        }
-        SyntaxTerm::SequenceLiteral(elements) => elements
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
-        SyntaxTerm::SequenceConcat(left, right) => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxTerm::At {
-            selector,
-            expression,
-        } => later(selector) || contains_at_expression_where(later, expression),
-        SyntaxTerm::QualifiedC { .. }
-        | SyntaxTerm::ProgramExpression(_)
-        | SyntaxTerm::ProgramBinding(_)
-        | SyntaxTerm::ResourceWildcard => false,
-        SyntaxTerm::ResourceCount(resource) => match resource.as_ref() {
-            ResourceClause::Declared { arguments, .. } => arguments
-                .iter()
-                .any(|item| contains_at_expression_where(later, item)),
-            _ => false,
-        },
-        SyntaxTerm::Field { base, .. } => contains_at_expression_where(later, base),
-        SyntaxTerm::ArrayIndex { base, .. } => contains_at_expression_where(later, base),
-        SyntaxTerm::Old(expression)
-        | SyntaxTerm::Exact(expression)
-        | SyntaxTerm::BitwiseNot(expression) => contains_at_expression_where(later, expression),
-        crate::surface::binary_contract_expression!(left, right) => {
-            contains_at_expression_where(later, left) || contains_at_expression_where(later, right)
-        }
-        SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            proposition_contains_at_expression_where(later, condition)
-                || contains_at_expression_where(later, then_branch)
-                || contains_at_expression_where(later, else_branch)
-        }
-        SyntaxTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            contains_at_expression_where(later, start)
-                || contains_at_expression_where(later, end)
-                || contains_at_expression_where(later, initial)
-                || contains_at_expression_where(later, body)
-        }
-        SyntaxTerm::Let { value, body, .. } => {
-            contains_at_expression_where(later, value) || contains_at_expression_where(later, body)
-        }
-        SyntaxTerm::MethodCall {
-            receiver,
-            arguments,
-            ..
-        } => {
-            contains_at_expression_where(later, receiver)
-                || arguments
-                    .iter()
-                    .any(|item| contains_at_expression_where(later, item))
-        }
-        SyntaxTerm::Call { arguments, .. } => arguments
-            .iter()
-            .any(|item| contains_at_expression_where(later, item)),
-    }
-}
-
-fn contract_segment_contains_at_expression_where(
-    later: &dyn Fn(&ProgramPointSelector) -> bool,
-    segment: &ContractSegment,
-) -> bool {
-    [&segment.base, &segment.start, &segment.end]
-        .into_iter()
-        .any(|expression| {
-            contains_at_expression_where(later, &SyntaxTerm::ProgramExpression(expression.clone()))
-        })
+    search_expression(expression, ExpressionSearch::At(later))
 }
 
 fn resource_subject_contains_at_expression_where(
@@ -872,9 +679,7 @@ fn resource_subject_contains_at_expression_where(
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
-        ResourceSubject::Memory(segment) => {
-            contract_segment_contains_at_expression_where(later, segment)
-        }
+        ResourceSubject::Memory(_) => false,
         ResourceSubject::SavedMemory { base, start, end } => [base, start]
             .into_iter()
             .chain(end.iter())
@@ -915,9 +720,7 @@ fn proposition_contains_at_expression_where(
             resource_subject_contains_at_expression_where(later, parent)
                 || resource_subject_contains_at_expression_where(later, child)
         }
-        SyntaxProposition::Loadable { segment } => {
-            contract_segment_contains_at_expression_where(later, segment)
-        }
+        SyntaxProposition::Loadable { .. } => false,
         SyntaxProposition::Defined { expression }
         | SyntaxProposition::IsA {
             pointer: expression,
@@ -1102,15 +905,6 @@ fn collect_click_function_calls_one(expression: &SyntaxTerm, calls: &mut BTreeSe
     }
 }
 
-fn collect_click_function_calls_in_segment(
-    segment: &ContractSegment,
-    calls: &mut BTreeSet<String>,
-) {
-    for expression in [&segment.base, &segment.start, &segment.end] {
-        collect_click_function_calls(&SyntaxTerm::ProgramExpression(expression.clone()), calls);
-    }
-}
-
 fn collect_click_function_calls_in_resource_subject(
     resource: &ResourceSubject,
     calls: &mut BTreeSet<String>,
@@ -1130,7 +924,7 @@ fn collect_click_function_calls_in_resource_subject(
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => {}
-        ResourceSubject::Memory(segment) => collect_click_function_calls_in_segment(segment, calls),
+        ResourceSubject::Memory(_) => {}
         ResourceSubject::SavedMemory { base, start, end } => {
             for argument in [base, start].into_iter().chain(end.iter()) {
                 collect_click_function_calls(argument, calls);
@@ -1192,9 +986,7 @@ fn collect_click_function_calls_in_proposition_one(
             collect_click_function_calls_in_resource_subject(parent, calls);
             collect_click_function_calls_in_resource_subject(child, calls);
         }
-        SyntaxProposition::Loadable { segment } => {
-            collect_click_function_calls_in_segment(segment, calls);
-        }
+        SyntaxProposition::Loadable { .. } => {}
         SyntaxProposition::Defined { expression }
         | SyntaxProposition::IsA {
             pointer: expression,
