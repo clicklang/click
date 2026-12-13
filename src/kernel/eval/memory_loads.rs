@@ -837,7 +837,7 @@ fn evaluate_indexed_read_with_output(
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
         let equation = (|| {
-            if stored.written_machine_read().is_some() && stored.exact_written_read().is_none() {
+            if stored.holds_owned_read() && stored.exact_written_read().is_none() {
                 return None;
             }
             let (carrier, operand) = stored.value().machine()?;
@@ -3030,11 +3030,11 @@ fn finish_unresolved_load(
 ) -> Vec<ExecutionValuePath> {
     if memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions) {
         let value = match value_type {
-            ProgramType::Int8 => int8(OldMachineTerm::constant(0)),
-            ProgramType::Int16 => int16(OldMachineTerm::constant(0)),
+            ProgramType::Int8 => int8(0),
+            ProgramType::Int16 => int16(0),
             ProgramType::Int32 => ProgramValue::int32_literal(0),
-            ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
-            ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
+            ProgramType::UInt8 => uint8(0),
+            ProgramType::UInt16 => uint16(0),
             ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
             ProgramType::Int64 => ProgramValue::int64_literal(0),
             ProgramType::UInt64 => ProgramValue::uint64_literal(0),
@@ -3047,8 +3047,10 @@ fn finish_unresolved_load(
                     ))
                     .expect("zero at its wide integer format")
             }
-            ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
-            ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+            ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+            ProgramType::Float64 => {
+                crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
+            }
             _ if value_type.is_pointer() => {
                 ProgramValue::typed_pointer(Address::null(), value_type)
             }
@@ -3997,7 +3999,7 @@ fn complete_registered_loaded_word(
         ProgramValue::UInt64(bits) => bits.clone(),
         ProgramValue::Int64(_) => {
             let (_, read) = word.written_machine_read()?;
-            RetainedUInt64::from_read(read.clone()).ok()?
+            RetainedUInt64::from_read(read.clone().into_owned()).ok()?
         }
         _ => return None,
     };
@@ -4715,14 +4717,65 @@ pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
     }
     let word = operand.read_source()?;
     let read = viewed_as_written_read(&word)?;
-    let name =
-        matches!(word.as_ref(), OldMachineTerm::RetainedVariable(_)).then_some(word.as_ref());
+    let name = match word.as_ref() {
+        OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
+        _ => None,
+    };
     with_selected_read_over_write(&read, name, inspect)
+}
+
+/// [`with_read_over_write_operand`] of a comparison source: a structural
+/// read at its written point, or a registered load name, which is the read
+/// it names but never resolves to itself.
+fn with_read_over_write_source<T>(
+    source: &crate::kernel::proof::term_rewrite::ComparisonReadSource,
+    inspect: impl FnOnce(MachineOperandView<'_>, LoadKind) -> Option<T>,
+) -> Option<T> {
+    use crate::kernel::proof::term_rewrite::ComparisonReadSource;
+    let (read, name) = match source {
+        ComparisonReadSource::Read(read, kind) => (read.written_read(*kind), None),
+        ComparisonReadSource::Variable(variable) => (
+            registered_load_read_for_variable(variable)?,
+            Some(*variable),
+        ),
+    };
+    let kind = read.written_read_parts().2;
+    with_selected_read_over_write(&read, name, |operand| inspect(operand, kind))
+}
+
+/// The value a comparison read is replaced by: the selected stored operand,
+/// as a machine term.
+fn read_over_write_replacement(
+    operand: MachineOperandView<'_>,
+    kind: LoadKind,
+) -> Option<StoredMachineTerm> {
+    match operand {
+        MachineOperandView::Shared(root) => Some(
+            StoredMachineTerm::from_root(root.clone())
+                .expect("a selected stored operand is a machine word"),
+        ),
+        // TODO(M5-delete): B (execution_value/spec) — a stored float
+        // (`program_value_bitvector_input` exports `RetainedFloat::old_form`)
+        // and a slice count not kept as a retained input
+        // (`selected_element_count_operand`) still arrive as written words.
+        // They are kept at the read's own width, as the untyped word was.
+        MachineOperandView::Old(word) => {
+            let format = match kind.byte_width() {
+                1 => MachineIntegerType::UInt8,
+                2 => MachineIntegerType::UInt16,
+                4 => MachineIntegerType::UInt32,
+                8 => MachineIntegerType::UInt64,
+                16 => MachineIntegerType::UInt128,
+                _ => return None,
+            };
+            Some(StoredMachineTerm::from_written_word(format, word.clone()))
+        }
+    }
 }
 
 fn with_selected_read_over_write<T>(
     read: &WrittenMachineRead,
-    name: Option<&OldMachineTerm>,
+    name: Option<Variable>,
     inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
 ) -> Option<T> {
     let (point, pointer, kind) = read.written_read_parts();
@@ -4733,15 +4786,11 @@ fn with_selected_read_over_write<T>(
         let stored = stored_slice_at(point, pointer)?;
         let slice = stored.shared_pointer()?;
         let operand = slice.selected_element_count_operand()?;
-        let operand = if matches!(
-            operand,
-            MachineOperandView::Old(
-                OldMachineTerm::Cast { .. }
-                    | OldMachineTerm::IntegerToMachine { .. }
-                    | OldMachineTerm::BoolCast { .. }
-                    | OldMachineTerm::If { .. }
-            )
-        ) && let Some(count) = slice.len()
+        // A written count is selected by its retained root's own shape: the
+        // root and the written word are one count.
+        // TODO(M5-delete): B — goes with the written element count.
+        let operand = if matches!(operand, MachineOperandView::Old(_))
+            && let Some(count) = slice.len()
             && matches!(
                 count.node(),
                 KernelTermNode::MachineCast { .. }
@@ -4810,7 +4859,7 @@ fn with_selected_read_over_write<T>(
     let same_read = match (read, value) {
         (ProgramValue::UInt64(word), _) => word.written_read().is_some_and(is_same_read),
         (_, MachineOperandView::Old(word)) => match name {
-            Some(name) => word == name,
+            Some(name) => word.written_variable() == Some(&name),
             None => matches!(word, OldMachineTerm::MemoryLoad(_, cell, kind)
                 if has_same_read_identity(cell.load(), *kind)),
         },
@@ -5083,26 +5132,19 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             Some(((read.clone(), *kind), *stored))
         })
         .collect::<std::collections::HashMap<_, _>>();
+    use crate::kernel::proof::term_rewrite::ComparisonReadSource;
     let replacements = variables
         .into_iter()
         .filter(is_load_variable)
-        .map(OldMachineTerm::var)
+        .map(ComparisonReadSource::Variable)
         .chain(
             reads
                 .into_iter()
-                .map(|(read, kind)| read.written_scalar(kind)),
+                .map(|(read, kind)| ComparisonReadSource::Read(read, kind)),
         )
-        .filter_map(|read| {
-            let value = with_read_over_write_operand(&read, |operand| {
-                Some(match operand {
-                    MachineOperandView::Old(word) => WrittenWordSlot::from(word.clone()),
-                    MachineOperandView::Shared(root) => WrittenWordSlot::Produced(
-                        StoredMachineTerm::from_root(root.clone())
-                            .expect("a retained slice count is a machine word"),
-                    ),
-                })
-            })?;
-            Some((read, value))
+        .filter_map(|source| {
+            let value = with_read_over_write_source(&source, read_over_write_replacement)?;
+            Some((source, value))
         });
     let mut resolved =
         crate::kernel::proof::term_rewrite::TermRewrite::comparison_read_batch_with_algebraic(
@@ -5153,8 +5195,12 @@ pub(crate) fn literal_form(proposition: &Proposition) -> Option<Proposition> {
             };
             let byte = *bytes.get(usize::try_from(offset).ok()?)?;
             Some((
-                read.written_scalar(kind),
-                WrittenWordSlot::from(OldMachineTerm::literal_word(format, byte.into())),
+                crate::kernel::proof::term_rewrite::ComparisonReadSource::Read(read, kind),
+                StoredMachineTerm::from_root(KernelTerm::written_machine_literal(
+                    format,
+                    byte.into(),
+                ))
+                .expect("a string literal byte is a machine word"),
             ))
         })
         .collect::<Vec<_>>();
@@ -6285,7 +6331,7 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         if let Some(slot) = root.written_machine_slot()
             && let Some((_, read)) = slot.written_machine_read()
         {
-            return Some(read.clone());
+            return Some(read.clone().into_owned());
         }
         if let Some(read) = root.owned_integer_read() {
             return Some(read.into_owned());
@@ -6570,60 +6616,7 @@ fn selected_canonical_word_memo_keeps_exact_read_cold() {
 /// The canonical form for a pointer offset. Shared scaled indices retain
 /// their structure; legacy indices take their [`canonical_term`] form.
 pub(crate) fn canonical_offset_term(offset: &AddressOffset) -> AddressOffset {
-    enum Task<'a> {
-        Visit(&'a AddressOffset),
-        RebuildAdd,
-    }
-    let mut tasks = vec![Task::Visit(offset)];
-    let mut results = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Visit(offset) => match offset.view() {
-                OffsetView::Constant(_) | OffsetView::Variable(_) => results.push(offset.clone()),
-                OffsetView::Add(left, right) => {
-                    tasks.push(Task::RebuildAdd);
-                    tasks.push(Task::Visit(right));
-                    tasks.push(Task::Visit(left));
-                }
-                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
-                    if index.shared_operand().is_some() =>
-                {
-                    // This child was constructed already. Reopening its read
-                    // would change its identity and repeatedly walk its prefix.
-                    results.push(offset.clone());
-                }
-                OffsetView::Int32Scaled { index, byte_width } => {
-                    results.push(AddressOffset::scale_int32(
-                        canonical_term(
-                            index
-                                .retained_written_operand()
-                                .expect("shared indices handled above"),
-                        ),
-                        byte_width,
-                    ));
-                }
-                OffsetView::Int64Scaled {
-                    index,
-                    byte_width,
-                    unsigned,
-                } => results.push(AddressOffset::scale_int64(
-                    canonical_term(
-                        index
-                            .retained_written_operand()
-                            .expect("shared indices handled above"),
-                    ),
-                    byte_width,
-                    unsigned,
-                )),
-            },
-            Task::RebuildAdd => {
-                let right = results.pop().expect("visited right offset");
-                let left = results.pop().expect("visited left offset");
-                results.push(AddressOffset::add(left, right));
-            }
-        }
-    }
-    results.pop().expect("canonicalization produces one offset")
+    crate::kernel::memory_history::map_written_offset_indices(offset, canonical_term)
 }
 
 /// Keep an index's read structure at the producer boundary.

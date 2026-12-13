@@ -1862,12 +1862,13 @@ mod float_call_tests {
                 PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
                     1008206,
                 )),
-                PureFunctionArgument::Value(crate::kernel::float64(
+                PureFunctionArgument::Value(crate::kernel::KernelFloatType::Float64.value(
                     OldMachineTerm::ClickFunctionApplication {
                         name: "inner".into(),
-                        arguments: vec![PureFunctionArgument::Value(crate::kernel::float64(
-                            OldMachineTerm::var(Variable(1008207)),
-                        ))],
+                        arguments: vec![PureFunctionArgument::Value(
+                                crate::kernel::KernelFloatType::Float64
+                                    .value(OldMachineTerm::var(Variable(1008207))),
+                            )],
                         declared: crate::kernel::DeclaredResultType::int32(),
                     },
                 )),
@@ -1935,9 +1936,7 @@ mod mixed_argument_tests {
                 name: "mixed_variables".into(),
                 arguments: vec![
                     PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(1008510)).into()),
-                    PureFunctionArgument::Value(crate::kernel::float64(OldMachineTerm::var(
-                        Variable(1008511),
-                    ))),
+                    PureFunctionArgument::Value(crate::kernel::float64(Variable(1008511))),
                 ],
             },
         };

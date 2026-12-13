@@ -25,12 +25,16 @@ pub(super) enum ResourceBodyClosure {
     CloseOpen { preserve_exposed_body: bool },
 }
 
-fn quantity_compared_to_zero(quantity: &OldMachineTerm, relation: CompareRelation) -> Proposition {
+fn quantity_compared_to_zero(
+    quantity: MachineOperandView<'_>,
+    relation: CompareRelation,
+) -> Proposition {
+    let zero = crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
     Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             relation,
-            [quantity, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+            [quantity, MachineOperandView::Shared(&zero)],
         ),
         true,
     )
@@ -40,10 +44,10 @@ fn quantity_compared_to_zero(quantity: &OldMachineTerm, relation: CompareRelatio
 /// asking whether unrelated assumptions imply a contradictory arithmetic fact.
 /// Symbolic counts still require the existing checked proof queries.
 fn fold_resource_quantity_activity(
-    quantity: &OldMachineTerm,
+    quantity: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> (bool, bool) {
-    if let Some(value) = quantity.as_const() {
+    if let Some(value) = quantity.word32_constant() {
         return (value == 0, (value as i32) > 0);
     }
     let zero = holds_by_lookup_or_decision(
@@ -1469,7 +1473,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     claim_label: &str,
     tactic_index: usize,
 ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
-    let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+    let zero = crate::kernel::int32(0);
     let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
     let requested_resource = match result {
         Some(_) => lower_resource_clause_at_state_with_assumptions(
@@ -1690,9 +1694,9 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     if explicit_quantity {
         let quantity = abstract_resource
             .owned_quantity_stored()
-            .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
-            .expect("an explicitly quantified observation lowers to owned authority");
-        let positive = quantity.as_const().is_some_and(|value| value > 0)
+            .expect("an explicitly quantified observation lowers to owned authority")
+            .operand_view();
+        let positive = quantity.word32_constant().is_some_and(|value| value > 0)
             || holds_by_lookup_or_decision(
                 &assumptions,
                 &quantity_compared_to_zero(quantity, CompareRelation::GreaterThan),
@@ -2112,7 +2116,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 parameter_binding,
                 state,
                 state,
-                FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+                FixedStateResult::Native(&crate::kernel::int32(0)),
                 available_pure_facts,
                 &surface,
                 spec_definitions,
@@ -2161,11 +2165,8 @@ fn project_held_resource_observable_facts(
     // `amount of R(..)` holds `amount` instances of `R`'s body, so its body
     // describes an instance only where `amount > 0` is known; with zero there
     // is none, and its facts need not hold. `observe` makes the same check.
-    // TODO(M5-delete): U
-    if let Some(quantity) = resource
-        .owned_quantity_stored()
-        .map(crate::kernel::StoredMachineTerm::old_form)
-        && !owned_quantity_is_positive(quantity, available_pure_facts.assumptions())
+    if let Some(quantity) = resource.owned_quantity_stored()
+        && !owned_quantity_is_positive(quantity.operand_view(), available_pure_facts.assumptions())
     {
         return Ok(state.memory().clone());
     }
@@ -2192,8 +2193,13 @@ fn project_held_resource_observable_facts(
 /// Whether an owned resource's quantity is known to be positive: a constant
 /// read as a signed `int32`, as `fold` reads one, or one the kernel's
 /// condition decision settles.
-fn owned_quantity_is_positive(quantity: &OldMachineTerm, assumptions: &PureFactContext) -> bool {
-    quantity.as_const().is_some_and(|value| (value as i32) > 0)
+fn owned_quantity_is_positive(
+    quantity: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    quantity
+        .word32_constant()
+        .is_some_and(|value| (value as i32) > 0)
         || holds_by_lookup_or_decision(
             assumptions,
             &quantity_compared_to_zero(quantity, CompareRelation::GreaterThan),
@@ -2987,11 +2993,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     } else {
         &[]
     };
-    let requested_quantity = abstract_resource
-        .owned_quantity_stored()
-        .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
-        .cloned()
-        .unwrap_or(OldMachineTerm::constant(1));
+    let one = crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::Int32, 1);
+    let requested_quantity = abstract_resource.owned_quantity_stored().cloned();
     let assumptions = available_pure_facts.assumptions().clone();
     if let Some(authority) = state
         .resources()
@@ -3114,23 +3117,27 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     let (population_name, population_arguments, population_count) = (
         requested_population_name,
         requested_population_arguments,
-        OldMachineTerm::constant(1),
+        one.clone(),
     );
     if state.population_body_is_open(&population_name, &population_arguments) {
         return Err(ClickError::new("population body is already open")
             .with_proof_refusal(ProofRefusal::Tactic));
     }
     if access == ResourceBodyAccess::Finalize {
-        let quantity = requested_quantity;
+        let quantity = requested_quantity
+            .as_ref()
+            .map_or(MachineOperandView::Shared(&one), |quantity| {
+                quantity.operand_view()
+            });
         let count = population_count;
         // A constant quantity is decided by reading it, as `fold` reads its
         // own; only a symbolic one needs a fact about it.
-        let final_by_constant = quantity.as_const() == Some(1);
+        let final_by_constant = quantity.word32_constant() == Some(1);
         let final_unit = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&count, &quantity].map(MachineOperandView::Old),
+                [MachineOperandView::Shared(&count), quantity],
             ),
             true,
         );
@@ -3837,7 +3844,6 @@ fn fold_composite_resources_on_outcome_with_facts(
             )?;
             let quantity = population
                 .owned_quantity_stored()
-                .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
                 .expect("fold requires owned composite authority")
                 .clone();
             let name = match population.resource() {
@@ -3867,7 +3873,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             };
             let assumptions = pure_facts.assumptions();
             let (quantity_is_zero, quantity_is_positive) =
-                fold_resource_quantity_activity(&quantity, assumptions);
+                fold_resource_quantity_activity(quantity.operand_view(), assumptions);
             if !quantity_is_zero && !quantity_is_positive {
                 return Err(ClickError::new(format!(
                     "`{claim_label}` path {path_index}: `fold({})` requires its quantity to be proved zero or positive",
@@ -4956,7 +4962,7 @@ fn fold_composite_resource_for_proof_with_closure(
 ) -> Result<CheckedResourceFold, ClickError> {
     let facts = ProofResourcePureFacts::new(facts);
     let outcome = FunctionOutcome::Return {
-        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
+        value: crate::kernel::int32(0).into(),
         state: Box::new(state),
     };
     let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(
@@ -6616,9 +6622,9 @@ mod fold_quantity_activity_tests {
                 (i32::MIN as u32, (false, false)),
                 (u32::MAX, (false, false)),
             ] {
-                let count = value.into();
+                let count: OldMachineTerm = value.into();
                 let (activity, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    fold_resource_quantity_activity(&count, &assumptions)
+                    fold_resource_quantity_activity((&count).into(), &assumptions)
                 });
                 assert_eq!(activity, expected);
                 assert_eq!(
@@ -6634,7 +6640,7 @@ mod fold_quantity_activity_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let count = OldMachineTerm::var(Variable(9_820_001));
         assert_eq!(
-            fold_resource_quantity_activity(&count, &PureFactContext::new()),
+            fold_resource_quantity_activity((&count).into(), &PureFactContext::new()),
             (false, false)
         );
         for (value, expected) in [
@@ -6652,7 +6658,7 @@ mod fold_quantity_activity_tests {
                 true,
             );
             assert_eq!(
-                fold_resource_quantity_activity(&count, &assumptions),
+                fold_resource_quantity_activity((&count).into(), &assumptions),
                 expected
             );
         }

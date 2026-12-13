@@ -1,22 +1,20 @@
 use super::*;
-use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+use crate::kernel::test_terms::{folded_add, folded_subtract, int32_literal, int32_var};
+use crate::kernel::{KernelTermExport, MachineOperandView as V};
 
 #[test]
-fn shared_index_addresses_preserve_native_queries_and_late_aliases() {
+fn shared_index_addresses_follow_early_and_late_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
-    let a = OldMachineTerm::var(Variable(991401));
-    let b = OldMachineTerm::var(Variable(991402));
+    let a = int32_var(Variable(991401));
+    let b = int32_var(Variable(991402));
     let inputs = [
         a.clone(),
-        OldMachineTerm::add(a.clone(), b),
-        OldMachineTerm::subtract(a, 1u32.into()),
-        0u32.into(),
-        u32::MAX.into(),
+        folded_add(a.clone(), b),
+        folded_subtract(a, int32_literal(1)),
+        int32_literal(0),
+        int32_literal(u32::MAX),
     ];
-    for input in inputs {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, &input)
-            .unwrap();
+    for root in inputs {
         for width in [1, 4, 8] {
             for successor in [false, true] {
                 for alias_first in [false, true] {
@@ -27,22 +25,22 @@ fn shared_index_addresses_preserve_native_queries_and_late_aliases() {
                         graph.add_equality(&p, &q);
                     }
                     let exports = KernelTermExport::machine_export_count();
-                    let native = graph
-                        .indexed_address_class(&p, V::Old(&input), successor, width)
+                    let before = graph
+                        .indexed_address_class(&p, V::Shared(&root), successor, width)
                         .unwrap();
-                    let shared = graph
+                    let repeated = graph
                         .indexed_address_class(&p, V::Shared(&root), successor, width)
                         .unwrap();
                     assert_eq!(
-                        graph.address_class_root(native),
-                        graph.address_class_root(shared),
-                        "{input:?} {width} {successor}"
+                        graph.address_class_root(before),
+                        graph.address_class_root(repeated),
+                        "{root:?} {width} {successor}"
                     );
                     if !alias_first {
                         graph.add_equality(&p, &q);
                     }
                     let aliased = graph
-                        .indexed_address_class(&q, V::Old(&input), successor, width)
+                        .indexed_address_class(&q, V::Shared(&root), successor, width)
                         .unwrap();
                     let shared = graph
                         .indexed_address_class(&p, V::Shared(&root), successor, width)
@@ -79,15 +77,13 @@ fn scaled_offset_keys_and_congruence_retain_shared_operands() {
         MachineIntegerType::UInt64,
     ] {
         let _session = crate::kernel::VerificationSession::enter();
-        let offset = |native: OldMachineTerm, stride| {
+        let offset = |written: KernelTerm, stride| {
             let container = if ty == MachineIntegerType::Int32 {
                 ty
             } else {
                 MachineIntegerType::Int64
             };
-            let root = KernelTermImport::default()
-                .machine_arithmetic(container, &native)
-                .unwrap();
+            let root = written.with_machine_observation_type(container);
             let value = SharedMachineIntegerTerm::from_shared(container, root).unwrap();
             if ty == MachineIntegerType::Int32 {
                 AddressOffset::int32_scaled(value, stride)
@@ -96,11 +92,11 @@ fn scaled_offset_keys_and_congruence_retain_shared_operands() {
             }
         };
         let expression = |variable| {
-            OldMachineTerm::written_binary(
-                ty,
-                crate::kernel::MachineBinaryOp::Add,
-                OldMachineTerm::var(Variable(variable)),
-                OldMachineTerm::var(Variable(variable)),
+            crate::kernel::test_terms::binary_root!(
+                @ ty,
+                Add,
+                crate::kernel::test_terms::machine_variable(ty, Variable(variable)),
+                crate::kernel::test_terms::machine_variable(ty, Variable(variable)),
             )
         };
         let left = offset(expression(991420), 4);

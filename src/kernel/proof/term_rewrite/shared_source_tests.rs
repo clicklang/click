@@ -53,15 +53,19 @@ fn retained_sources_match_native_syntax_without_export() {
                 ),
                 OldMachineTerm::var(Variable(992503)),
             ] {
-                let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                let mut baseline =
+                    TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                 let expected = baseline.bits(&goal);
                 let changed = baseline.changed;
                 let refusal = baseline.refusal();
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
                 let exports = KernelTermExport::machine_export_count();
-                let mut rewrite = TermRewrite::for_bits_checked(
-                    MachineOperandView::Shared(&retained),
-                    MachineOperandView::Old(&replacement),
-                );
+                let mut rewrite =
+                    TermRewrite::for_bits_checked(&retained, &replacement_replacement);
                 assert_eq!(rewrite.bits(&goal), expected, "{format:?}, {source:?}");
                 assert_eq!(rewrite.changed, changed);
                 assert_eq!(rewrite.refusal(), refusal);
@@ -70,19 +74,18 @@ fn retained_sources_match_native_syntax_without_export() {
                 let goal = IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(format, imported(format, &goal)).unwrap(),
                 );
-                let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                let mut baseline =
+                    TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                 let expected = baseline.integer(&goal);
                 let changed = baseline.changed;
                 let refusal = baseline.refusal();
-                for target in [
-                    MachineOperandView::Old(&replacement),
-                    MachineOperandView::Shared(&retained_replacement),
-                ] {
+                {
+                    let target = &retained_replacement;
                     let exports = KernelTermExport::machine_export_count();
-                    let mut rewrite = TermRewrite::for_bits_checked(
-                        MachineOperandView::Shared(&retained),
-                        target,
-                    );
+                    let mut rewrite = TermRewrite::for_bits_checked(&retained, target);
                     assert_eq!(rewrite.integer(&goal), expected, "{format:?}, {source:?}");
                     assert_eq!(rewrite.changed, changed);
                     assert_eq!(rewrite.refusal(), refusal);
@@ -123,18 +126,18 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
         ),
     ] {
         let retained = imported(format, &source);
-        let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let replacement_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+        let mut baseline = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
         let expected = baseline.integer(&goal);
         let changed = baseline.changed;
         let refusal = baseline.refusal();
         let retained_replacement = imported(format, &replacement);
-        for target in [
-            MachineOperandView::Old(&replacement),
-            MachineOperandView::Shared(&retained_replacement),
-        ] {
+        {
+            let target = &retained_replacement;
             let exports = KernelTermExport::machine_export_count();
-            let mut rewrite =
-                TermRewrite::for_bits_checked(MachineOperandView::Shared(&retained), target);
+            let mut rewrite = TermRewrite::for_bits_checked(&retained, target);
             assert_eq!(rewrite.integer(&goal), expected);
             assert_eq!(rewrite.changed, changed);
             assert_eq!(rewrite.refusal(), refusal);
@@ -162,14 +165,23 @@ fn opaque_sources_and_replacements_keep_observations_and_fold_endpoints() {
                 sum.clone(),
                 OldMachineTerm::var(Variable(992523)),
             ] {
-                let expected = TermRewrite::for_bits_checked(&source, &replacement).bits(&sum);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                let expected =
+                    TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
+                        .bits(&sum);
                 let root =
                     KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&sum));
                 let input = IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
                 );
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
                 let exports = KernelTermExport::machine_export_count();
-                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                let mut rewrite =
+                    TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                 let result = rewrite.integer(&input);
                 assert!(rewrite.refusal().is_none());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -189,8 +201,12 @@ fn opaque_sources_and_replacements_keep_observations_and_fold_endpoints() {
                         root.with_machine_observation_type(MachineIntegerType::Int32),
                     )
                     .unwrap();
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let replacement_replacement =
+                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
                 let exports = KernelTermExport::machine_export_count();
-                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                let mut rewrite =
+                    TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
                 let result = rewrite.range_endpoint(&endpoint);
                 assert!(rewrite.refusal().is_none());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -243,8 +259,10 @@ fn opaque_source_matching_preserves_existing_fold_scope_refusals() {
             item,
             body: body.clone(),
         };
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
         let exports = KernelTermExport::machine_export_count();
-        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
+        let mut rewrite = TermRewrite::for_bits_checked(&source_root, &to_replacement);
         let _result = rewrite.integer(&goal);
         // Composite sources under C-item fold binders are deliberately
         // unsupported. Matching must not bypass that scope/capture refusal.
@@ -262,8 +280,11 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     let sum = |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
     let input = IntegerTerm::from_machine(format, sum(source.clone())).unwrap();
     let expected = IntegerTerm::from_machine(format, sum(replacement.clone())).unwrap();
+    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+    let replacement_replacement =
+        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
     let exports = KernelTermExport::machine_export_count();
-    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
     assert_eq!(rewrite.integer(&input), expected);
     assert!(rewrite.refusal().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);

@@ -347,7 +347,8 @@ impl CanonicalFactSet {
             // Uncharged: a node fills its cache at most once, and every node
             // was made by an insertion that its context already paid for.
             *node.ceiling.get_or_init(|| {
-                let (variable, retained_state) = fact_ceiling(&node.fact);
+                let (variable, retained_state) =
+                    crate::instrumentation::without_charging(|| fact_ceiling(&node.fact));
                 let (left, left_state) = subtree(&node.left, fact_ceiling);
                 let (right, right_state) = subtree(&node.right, fact_ceiling);
                 (

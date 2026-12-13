@@ -185,11 +185,9 @@ mod tests {
         assert!(equal.pointers_known_equal(&alias, &Address::symbolic(Variable(873_000)),));
         assert!(slot.permits_memory_read(&alias, 4, &equal));
         assert!(
-            !slot.satisfies_memory_fact_structurally(&ResourceFact::view_memory(MemoryRange::new(
-                alias,
-                0u32.into(),
-                1u32.into()
-            ),))
+            !slot.satisfies_memory_fact_structurally(&ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(alias, 0, 1)
+            ))
         );
     }
 }
@@ -197,29 +195,24 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn retained_plain_origin_requires_an_exact_allowed_atom() {
-    use crate::kernel::{
-        KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerType as T,
-        MachineOperandView as V,
+    use crate::kernel::test_terms::{
+        binary_root, int32_literal, int32_var, int64_literal, uint32_literal, uint64_literal,
     };
+    use crate::kernel::{KernelTermExport, MachineIntegerType as T, MachineOperandView as V};
     let _session = crate::kernel::VerificationSession::enter();
-    for (ty, term, expected) in [
-        (T::Int32, OldMachineTerm::var(Variable(994530)), true),
-        (T::Int32, OldMachineTerm::constant(3), true),
-        (T::UInt32, OldMachineTerm::uint32_constant(3), true),
-        (T::Int64, OldMachineTerm::int64_constant(3), true),
-        (T::UInt64, OldMachineTerm::uint64_constant(3), false),
+    for (ty, root, expected) in [
+        (T::Int32, int32_var(Variable(994530)), true),
+        (T::Int32, int32_literal(3), true),
+        (T::UInt32, uint32_literal(3), true),
+        (T::Int64, int64_literal(3), true),
+        (T::UInt64, uint64_literal(3), false),
         (
             T::Int32,
-            OldMachineTerm::written_binary(
-                T::Int32,
-                MachineBinaryOp::Add,
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-            ),
+            binary_root!(Int32, Add, int32_literal(1), int32_literal(2)),
             false,
         ),
     ] {
-        let root = KernelTerm::retained_machine_operand(ty, V::Old(&term));
+        let term = &root;
         let offset = AddressOffset::int32_scaled(V::Shared(&root).retain(T::Int32), 4);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(plain_origin(&offset.clone()), expected, "{ty:?} {term:?}");

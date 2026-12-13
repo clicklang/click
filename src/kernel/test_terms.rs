@@ -10,6 +10,8 @@ use crate::kernel::{
 
 mod offsets;
 pub(crate) mod root_condition;
+/// The name some test modules import for [`root_condition`].
+pub(crate) use root_condition as conditions;
 mod values;
 mod words;
 pub(crate) use offsets::*;
@@ -29,8 +31,7 @@ pub(crate) fn machine_literal(format: MachineIntegerType, bits: u128) -> KernelT
 
 /// The `int32` program value of an `int32` producer.
 pub(crate) fn int32_value(root: impl Int32Operand) -> ProgramValue {
-    let root = root.into_int32_root();
-    ProgramValue::Int32(RetainedInt32::from_exact_root(&root).expect("an int32 producer"))
+    root.into_int32_value()
 }
 
 /// The `int32` program value of the literal `bits`.
@@ -194,117 +195,6 @@ pub(crate) fn int32_read(
         address,
         crate::kernel::LoadKind::Int32,
     )
-}
-
-/// Root-form twins of the `StoredConditionTerm` comparison constructors,
-/// formed over the operands' roots by `machine_compare_views`, which applies
-/// the same literal and bound folds as the written constructors.
-pub(crate) mod conditions {
-    use crate::kernel::{
-        CompareRelation, KernelTerm, MachineIntegerType, MachineOperandView, StoredConditionTerm,
-    };
-
-    /// `left relation right` at `format`, through the view constructor the
-    /// written constructor of that width delegates to.
-    pub(crate) fn compare(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: &KernelTerm,
-        right: &KernelTerm,
-    ) -> StoredConditionTerm {
-        let operands = [left, right].map(MachineOperandView::Shared);
-        match (format, relation) {
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _) => {
-                StoredConditionTerm::word32_compare_views(format, relation, operands)
-            }
-            (MachineIntegerType::Int64 | MachineIntegerType::UInt64, CompareRelation::Equal) => {
-                StoredConditionTerm::word64_equal_views(operands)
-            }
-            (MachineIntegerType::UInt64, _) => {
-                let [left, right] = operands;
-                StoredConditionTerm::unsigned_word64_order_views(relation, left, right)
-            }
-            (MachineIntegerType::Int64, _) => {
-                let [left, right] = operands;
-                StoredConditionTerm::signed_word64_order_views(relation, left, right)
-            }
-            _ => StoredConditionTerm::machine_compare_views(format, relation, operands),
-        }
-    }
-
-    macro_rules! comparisons {
-        ($($name:ident: $format:ident $relation:ident;)*) => {$(
-            pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
-                compare(
-                    MachineIntegerType::$format,
-                    CompareRelation::$relation,
-                    &left,
-                    &right,
-                )
-            }
-        )*};
-    }
-
-    comparisons! {
-        int32_equal: Int32 Equal;
-        signed_less_than: Int32 LessThan;
-        signed_less_equal: Int32 LessEqual;
-        signed_greater_than: Int32 GreaterThan;
-        signed_greater_equal: Int32 GreaterEqual;
-        uint32_equal: UInt32 Equal;
-        unsigned_less_than: UInt32 LessThan;
-        unsigned_less_equal: UInt32 LessEqual;
-        unsigned_greater_than: UInt32 GreaterThan;
-        unsigned_greater_equal: UInt32 GreaterEqual;
-        uint64_equal: UInt64 Equal;
-        uint64_less_than: UInt64 LessThan;
-        uint64_less_equal: UInt64 LessEqual;
-        uint64_greater_than: UInt64 GreaterThan;
-        uint64_greater_equal: UInt64 GreaterEqual;
-        int64_equal: Int64 Equal;
-        int64_less_than: Int64 LessThan;
-        int64_less_equal: Int64 LessEqual;
-        int64_greater_than: Int64 GreaterThan;
-        int64_greater_equal: Int64 GreaterEqual;
-    }
-
-    /// Whether `left op right` overflows at `format`, folding two literals as
-    /// `machine_overflows` does.
-    pub(crate) fn overflows(
-        format: MachineIntegerType,
-        op: crate::kernel::OverflowOperation,
-        left: &KernelTerm,
-        right: &KernelTerm,
-    ) -> StoredConditionTerm {
-        let [left, right] = [left, right].map(MachineOperandView::Shared);
-        if let [Some(a), Some(b)] = [left, right].map(MachineOperandView::written_literal)
-            && let Some(value) = a.overflows(format, op, &b)
-        {
-            return StoredConditionTerm::constant(value);
-        }
-        StoredConditionTerm::machine_overflows_views(format, op, [left, right])
-    }
-
-    macro_rules! overflows {
-        ($($name:ident: $op:ident;)*) => {$(
-            pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
-                overflows(
-                    MachineIntegerType::Int32,
-                    crate::kernel::OverflowOperation::$op,
-                    &left,
-                    &right,
-                )
-            }
-        )*};
-    }
-
-    overflows! {
-        signed_add_overflows: Add;
-        signed_subtract_overflows: Subtract;
-        signed_multiply_overflows: Multiply;
-        signed_divide_overflows: Divide;
-        signed_shift_left_overflows: ShiftLeft;
-    }
 }
 
 /// The operand view of a root, for kernel queries over operand views.
@@ -498,8 +388,14 @@ pub(crate) fn int32_width_range(
 }
 
 /// A 32-bit operand a test writes either as a literal or as a root.
-pub(crate) trait Int32Operand {
+pub(crate) trait Int32Operand: Sized {
     fn into_int32_root(self) -> KernelTerm;
+
+    /// The `int32` program value of this operand.
+    fn into_int32_value(self) -> ProgramValue {
+        let root = self.into_int32_root();
+        ProgramValue::Int32(RetainedInt32::from_exact_root(&root).expect("an int32 producer"))
+    }
 }
 
 impl Int32Operand for u32 {
@@ -521,6 +417,10 @@ impl Int32Operand for &KernelTerm {
 }
 
 impl Int32Operand for crate::kernel::OldMachineTerm {
+    fn into_int32_value(self) -> ProgramValue {
+        ProgramValue::Int32(RetainedInt32::from_written_word(self))
+    }
+
     fn into_int32_root(self) -> KernelTerm {
         KernelTerm::retained_machine_operand(
             MachineIntegerType::Int32,

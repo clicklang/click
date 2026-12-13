@@ -1,15 +1,19 @@
 use super::algebraic_tests::{model_type, variable};
 use super::*;
+use crate::kernel::test_terms::{
+    click_call, int32_literal, int32_var, integer_observation, machine_if, machine_literal,
+    read_root, root_condition, uint64_literal, uint64_var,
+};
 use crate::kernel::{IntegerTerm as I, MachineIntegerType as M, SharedIntegerTerm};
 
 fn cached(model: &AlgebraicTerm) -> I {
-    I::from_machine(
+    integer_observation(
         M::Int32,
-        OldMachineTerm::ClickFunctionApplication {
-            name: "cached".into(),
-            arguments: vec![PureFunctionArgument::algebraic(model.clone())],
-            declared: crate::kernel::DeclaredResultType::int32(),
-        },
+        click_call(
+            "cached",
+            vec![PureFunctionArgument::algebraic(model.clone())],
+            crate::kernel::DeclaredResultType::int32(),
+        ),
     )
     .unwrap()
 }
@@ -126,9 +130,9 @@ fn integer_order_truth_follows_aliases_without_merging_unrelated_true_facts() {
 #[test]
 fn integer_observations_keep_machine_types_and_read_states() {
     let _session = crate::kernel::VerificationSession::enter();
-    let bits = OldMachineTerm::var(Variable(920_131));
-    let signed = I::from_machine(M::Int32, bits.clone()).unwrap();
-    let unsigned = I::from_machine(M::UInt32, bits).unwrap();
+    let bits = int32_var(Variable(920_131));
+    let signed = integer_observation(M::Int32, bits.clone()).unwrap();
+    let unsigned = integer_observation(M::UInt32, bits).unwrap();
     let graph = EqualityGraph::default();
     assert!(!graph.are_integer_equal(&signed, &unsigned));
     let p = Address::symbolic(Variable(920_132));
@@ -142,9 +146,9 @@ fn integer_observations_keep_machine_types_and_read_states() {
             .store(p.clone(), crate::kernel::test_terms::int32_literal_value(9)),
     );
     let read = |memory| {
-        I::from_machine(
+        integer_observation(
             M::Int32,
-            OldMachineTerm::read_named(memory, Box::new(p.clone()), LoadKind::Int32),
+            read_root(M::Int32, memory, Box::new(p.clone()), LoadKind::Int32),
         )
         .unwrap()
     };
@@ -194,81 +198,55 @@ fn check_nested_word_call_predicate(
     let point = state.program_point();
     let address = Address::symbolic(Variable(997_721));
     let kind = LoadKind::Int32;
-    let sibling = OldMachineTerm::uint32_constant(7);
-    let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
-        name: name.into(),
-        arguments,
+    // The sibling slot is a literal its call builder already carries at
+    // `uint32`; the alternate carries the same number at `int32`.
+    let sibling = || {
+        WrittenWordSlot::Produced(crate::kernel::test_terms::stored(
+            crate::kernel::test_terms::uint32_literal(7),
+        ))
     };
-    let outer = |point: ProgramPoint, sibling: OldMachineTerm, reverse: bool| {
-        let read = OldMachineTerm::read_named(point, address.clone(), kind);
-        let mut slots = vec![call("inner_word", vec![read]), sibling];
+    let outer = |point: ProgramPoint, sibling: WrittenWordSlot, reverse: bool| {
+        let read = crate::kernel::WrittenMachineRead::named(point, Box::new(address.clone()), kind);
+        let inner = WrittenWordSlot::untyped_call(
+            "inner_word".into(),
+            [WrittenWordSlot::Read(read, Default::default())],
+        );
+        let mut slots = vec![inner, sibling];
         if reverse {
             slots.reverse();
         }
-        call("outer_word", slots)
+        KernelTerm::written_word_call(M::Int32, "outer_word".into(), slots)
     };
-    let exact = outer(point.clone().for_exact_read(), sibling.clone(), false);
-    let indexed = outer(
-        point.clone().for_indexed_cell_read(),
-        sibling.clone(),
-        false,
-    );
-    let reversed = outer(point.clone().for_indexed_cell_read(), sibling.clone(), true);
+    let exact = outer(point.clone().for_exact_read(), sibling(), false);
+    let retained = outer(point.clone().for_indexed_cell_read(), sibling(), false);
+    let retained_reversed = outer(point.clone().for_indexed_cell_read(), sibling(), true);
     // The same numeric argument has different explicit written carriers.
-    let alternate = outer(
+    let retained_alternate = outer(
         point.clone().for_indexed_cell_read(),
-        OldMachineTerm::constant(7),
+        WrittenWordSlot::Produced(crate::kernel::test_terms::stored(int32_literal(7))),
         false,
     );
-    assert_eq!(exact, indexed);
-    assert_ne!(indexed, alternate);
-    let endpoint = OldMachineTerm::constant(93);
-    let retained = KernelTerm::owned_written_machine_operand(M::Int32, indexed.clone());
-    let retained_reversed = KernelTerm::owned_written_machine_operand(M::Int32, reversed.clone());
-    let retained_alternate = KernelTerm::owned_written_machine_operand(M::Int32, alternate.clone());
+    assert_ne!(retained, retained_alternate);
     let retained_endpoint = KernelTerm::int32_literal(93);
-    let admitted = store([&exact, &endpoint].map(MachineOperandView::Old));
+    let admitted = store([&exact, &retained_endpoint].map(MachineOperandView::Shared));
     let citation = store([&retained, &retained_endpoint].map(MachineOperandView::Shared));
     assert_eq!(citation, admitted);
     let mut parent = EqualityGraph::default();
     // Give the parent an unrelated fact of the same kind and truth so the
     // cold negative tests must inspect its actual numeric classes.
-    let other = call("unrelated_word", vec![]);
+    let other = KernelTerm::written_word_call(M::Int32, "unrelated_word".into(), []);
     assert!(parent.add_condition(
-        &store([&other, &endpoint].map(MachineOperandView::Old)),
+        &store([&other, &retained_endpoint].map(MachineOperandView::Shared)),
         true
     ));
     let mut branch = parent.clone();
     let mut sibling_branch = parent.clone();
     assert!(branch.add_condition(&admitted, true));
     assert!(sibling_branch.add_condition(
-        &store([&alternate, &endpoint].map(MachineOperandView::Old)),
+        &store([&retained_alternate, &retained_endpoint].map(MachineOperandView::Shared)),
         true
     ));
-
-    // Compare to the legacy native query in a different graph snapshot.
-    let hot = branch.clone();
-    let parent_hot = parent.clone();
-    let sibling_hot = sibling_branch.clone();
-    let native = [&indexed, &endpoint].map(MachineOperandView::Old);
-    let expected = [
-        knows(&hot, native, true),
-        knows(&hot, native, false),
-        knows(&hot, [native[1], native[0]], true),
-        knows(
-            &hot,
-            [&reversed, &endpoint].map(MachineOperandView::Old),
-            true,
-        ),
-        knows(
-            &hot,
-            [&alternate, &endpoint].map(MachineOperandView::Old),
-            true,
-        ),
-        knows(&parent_hot, native, true),
-        knows(&sibling_hot, native, true),
-    ];
-    assert_eq!(expected, [true, false, false, false, false, false, false]);
+    let expected = [true, false, false, false, false, false, false];
 
     let exports = KernelTermExport::machine_export_count();
     let node_count = |graph: &EqualityGraph| graph.state.lock().unwrap().terms.node_count();
@@ -339,7 +317,7 @@ fn check_nested_word_call_predicate(
 
     // A late numeric equality can make the alternate spelling provable only
     // in the branch where that equality was admitted.
-    assert!(branch.add_int32_equality(&exact, &alternate));
+    assert!(branch.add_int32_equality(&exact, &retained_alternate));
     let alternate_views = [&retained_alternate, &retained_endpoint].map(MachineOperandView::Shared);
     let exports = KernelTermExport::machine_export_count();
     assert!(knows(&branch, alternate_views, true));
@@ -422,24 +400,28 @@ fn literal_integer_identities_join_classes_without_rewriting_terms() {
 fn fold_endpoint_congruence_keeps_the_bound_body_exact() {
     use crate::kernel::{IntegerRangeFoldIndex, MachineBinaryOp as Op};
     let _session = crate::kernel::VerificationSession::enter();
-    let endpoint = OldMachineTerm::var(Variable(989_781));
-    let predecessor = OldMachineTerm::logical_machine_binary(
-        M::Int32,
-        Op::Subtract,
-        endpoint.clone(),
-        OldMachineTerm::constant(1),
-    );
-    let restored = OldMachineTerm::logical_machine_binary(
-        M::Int32,
-        Op::Add,
-        predecessor,
-        OldMachineTerm::constant(1),
-    );
+    let endpoint = int32_var(Variable(989_781));
+    let one = int32_literal(1);
+    let logical = |op, left: &KernelTerm, right: &KernelTerm| {
+        KernelTerm::logical_machine_binary(
+            M::Int32,
+            op,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ],
+        )
+    };
+    let predecessor = logical(Op::Subtract, &endpoint, &one);
+    let restored = logical(Op::Add, &predecessor, &one);
     let body = I::Variable(Variable(989_782));
-    let fold = |end: OldMachineTerm, body: I| I::RangeFold {
+    let endpoint_of = |root: KernelTerm| {
+        crate::kernel::SharedIntegerRangeEndpoint::from_shared(root).expect("an int32 endpoint")
+    };
+    let fold = |end: KernelTerm, body: I| I::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
-            start: crate::kernel::SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-            end: crate::kernel::SharedIntegerRangeEndpoint::intern(end),
+            start: endpoint_of(int32_literal(0)),
+            end: endpoint_of(end),
         },
         initial: I::constant_i64(0).into(),
         accumulator: Variable(989_782),
@@ -461,7 +443,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
         Operation, modular::wrapped_equality_of_integer_equality,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let observe = |n| I::from_machine(M::Int32, OldMachineTerm::var(Variable(n))).unwrap();
+    let observe = |n| integer_observation(M::Int32, int32_var(Variable(n))).unwrap();
     let (x, y, z) = (observe(982700), observe(982701), observe(982702));
     let mut expressions = vec![x.clone(), I::Negate(x.clone().into())];
     for op in Operation::ALL {
@@ -500,10 +482,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
                 "missing {wrapped:?} from {condition:?}"
             );
             let parent = graph.clone();
-            graph.add_int32_equality(
-                &OldMachineTerm::var(Variable(982702)),
-                &OldMachineTerm::constant(7),
-            );
+            graph.add_int32_equality(&int32_var(Variable(982702)), &int32_literal(7));
             assert!(parent.are_int32_equal(a, b));
         }
     }
@@ -512,19 +491,19 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
 #[test]
 fn integer_residue_consequence_needs_its_source() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(982703));
-    let y = OldMachineTerm::var(Variable(982704));
+    let x = int32_var(Variable(982703));
+    let y = int32_var(Variable(982704));
     let source = eq(
         I::Subtract(
-            I::from_machine(M::Int32, x.clone()).unwrap().into(),
-            I::from_machine(M::Int32, y.clone()).unwrap().into(),
+            integer_observation(M::Int32, x.clone()).unwrap().into(),
+            integer_observation(M::Int32, y.clone()).unwrap().into(),
         ),
         I::constant_i64(0),
     );
     let goal = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::subtract(x, y),
-            OldMachineTerm::constant(0),
+        root_condition::int32_equal(
+            crate::kernel::test_terms::folded_subtract(x, y),
+            int32_literal(0),
         ),
         true,
     );
@@ -540,7 +519,7 @@ fn constant_residue_projection_preserves_the_operation_alias_route() {
         modular::wrapped_equality_of_integer_equality,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let x = I::from_machine(M::Int32, OldMachineTerm::var(Variable(982709))).unwrap();
+    let x = integer_observation(M::Int32, int32_var(Variable(982709))).unwrap();
     let exact = I::Subtract(x.clone().into(), x.into());
     let condition = crate::kernel::IntegerComparisonOperator::Equal
         .written(exact.into(), I::constant_i64(0).into());
@@ -560,24 +539,25 @@ fn constant_residue_projection_preserves_the_operation_alias_route() {
 
 #[test]
 fn cited_mathematical_guards_share_native_and_retained_call_observations() {
-    use crate::kernel::{KernelTerm, SharedMachineIntegerTerm};
+    use crate::kernel::SharedMachineIntegerTerm;
     let _session = crate::kernel::VerificationSession::enter();
-    let call = |shared, name: &str| OldMachineTerm::ClickFunctionApplication {
-        name: name.into(),
-        arguments: vec![if shared {
-            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
-                M::UInt64,
-                OldMachineTerm::uint64_constant(7),
-            ))
-        } else {
-            PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
-        }],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let call = |shared, name: &str| {
+        click_call(
+            name,
+            vec![if shared {
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(M::UInt64, uint64_literal(7)).unwrap(),
+                )
+            } else {
+                PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
+            }],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let difference = |shared| {
-        OldMachineTerm::written_binary(
-            M::UInt64,
-            crate::kernel::MachineBinaryOp::Subtract,
+        crate::kernel::test_terms::binary_root!(
+            UInt64,
+            Subtract,
             call(shared, "guard_padded_length"),
             call(shared, "guard_decimal_length"),
         )
@@ -587,24 +567,21 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
     for conditional in [false, true] {
         let endpoint = |shared| {
             if conditional {
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::variable(Variable(982798)),
-                    then_term: Box::new(difference(shared)),
-                    else_term: Box::new(OldMachineTerm::uint64_constant(2)),
-                }
+                machine_if(
+                    &crate::kernel::StoredConditionTerm::variable(Variable(982798)),
+                    difference(shared),
+                    uint64_literal(2),
+                )
             } else {
                 difference(shared)
             }
         };
-        let native = I::from_machine(M::UInt64, endpoint(false)).unwrap();
+        let native = integer_observation(M::UInt64, endpoint(false)).unwrap();
         let retained = I::Machine(
-            SharedMachineIntegerTerm::from_shared(
-                M::UInt64,
-                KernelTerm::retained_native_machine_operand(M::UInt64, &endpoint(true)),
-            )
-            .expect("shared arithmetic"),
+            SharedMachineIntegerTerm::from_shared(M::UInt64, endpoint(true))
+                .expect("shared arithmetic"),
         );
-        let left = I::from_machine(M::UInt64, OldMachineTerm::var(Variable(982799))).unwrap();
+        let left = integer_observation(M::UInt64, uint64_var(Variable(982799))).unwrap();
         for truth in [false, true] {
             let left: SharedIntegerTerm = left.clone().into();
             let native: SharedIntegerTerm = native.clone().into();
@@ -619,44 +596,39 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
 
 #[test]
 fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
-    use crate::kernel::{KernelTerm, SharedMachineIntegerTerm};
+    use crate::kernel::SharedMachineIntegerTerm;
     let _session = crate::kernel::VerificationSession::enter();
-    let length = |name: &str| OldMachineTerm::ClickFunctionApplication {
-        name: name.into(),
-        arguments: vec![PureFunctionArgument::Value(
-            crate::kernel::test_terms::uint64_variable_value(982811),
-        )],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    let subtract = |left, right| {
-        OldMachineTerm::written_binary(
-            M::UInt64,
-            crate::kernel::MachineBinaryOp::Subtract,
-            left,
-            right,
+    let length = |name: &str| {
+        click_call(
+            name,
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::uint64_variable_value(982811),
+            )],
+            crate::kernel::DeclaredResultType::int32(),
         )
     };
+    let subtract =
+        |left, right| crate::kernel::test_terms::binary_root!(UInt64, Subtract, left, right);
     let index = subtract(
-        OldMachineTerm::var(Variable(982812)),
+        uint64_var(Variable(982812)),
         subtract(length("padded_length"), length("decimal_length")),
     );
-    let retained = SharedMachineIntegerTerm::from_shared(
-        M::UInt64,
-        KernelTerm::retained_native_machine_operand(M::UInt64, &index),
-    )
-    .expect("retained index");
-    let observed = SharedMachineIntegerTerm::intern(M::UInt64, index);
+    let retained =
+        SharedMachineIntegerTerm::from_shared(M::UInt64, index.clone()).expect("retained index");
+    let observed =
+        SharedMachineIntegerTerm::observe_shared(M::UInt64, index).expect("observed index");
     let bound = |index| {
+        let digit = click_call(
+            "decimal_digit",
+            vec![PureFunctionArgument::SharedMachine(index)],
+            crate::kernel::DeclaredResultType::int32(),
+        );
         crate::kernel::StoredConditionTerm::machine_compare(
             M::UInt8,
             crate::kernel::CompareRelation::LessEqual,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::literal_word(M::UInt8, 48)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::ClickFunctionApplication {
-                    name: "decimal_digit".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(index)],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                }),
+                crate::kernel::MachineOperandView::Shared(&machine_literal(M::UInt8, 48)),
+                crate::kernel::MachineOperandView::Shared(&digit),
             ],
         )
     };
@@ -732,16 +704,13 @@ fn integer_le(a: I, b: I) -> Proposition {
 fn integer_unit_identities_follow_operand_classes_without_an_early_query() {
     let _session = crate::kernel::VerificationSession::enter();
     let c = I::constant_i64(2_147_483_646);
-    let x = || I::from_machine(M::Int32, OldMachineTerm::var(Variable(929_111))).unwrap();
-    let word = OldMachineTerm::var(Variable(929_112));
-    let y = || I::from_machine(M::Int32, word.clone()).unwrap();
+    let x = || integer_observation(M::Int32, int32_var(Variable(929_111))).unwrap();
+    let word = int32_var(Variable(929_112));
+    let y = || integer_observation(M::Int32, word.clone()).unwrap();
     let plain_y = I::var(Variable(929_113));
     let word_is = |value: u32| {
         Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::int32_equal(
-                word.clone(),
-                OldMachineTerm::constant(value),
-            ),
+            root_condition::int32_equal(word.clone(), int32_literal(value)),
             true,
         )
     };
@@ -857,9 +826,8 @@ fn deferred_deep_plain_word_integer_comparison_flushes_on_equality_and_query() {
     };
     let a_chain = chain(982901);
     let b_chain = chain(982902);
-    let target = SharedIntegerTerm::from(
-        I::from_machine(format, OldMachineTerm::var(Variable(982903))).unwrap(),
-    );
+    let target =
+        SharedIntegerTerm::from(integer_observation(format, int32_var(Variable(982903))).unwrap());
 
     // Direct query flushes deferred deep comparison.
     let mut query_graph = EqualityGraph::default();
@@ -870,10 +838,7 @@ fn deferred_deep_plain_word_integer_comparison_flushes_on_equality_and_query() {
     // Late equality flushes deferred deep comparison and propagates congruence.
     let mut eq_graph = EqualityGraph::default();
     eq_graph.add_integer_comparison(Op::LessThan, [&a_chain, &target], true);
-    eq_graph.add_int32_equality(
-        &OldMachineTerm::var(Variable(982901)),
-        &OldMachineTerm::var(Variable(982902)),
-    );
+    eq_graph.add_int32_equality(&int32_var(Variable(982901)), &int32_var(Variable(982902)));
     assert!(eq_graph.knows_integer_comparison(Op::LessThan, [&b_chain, &target], true));
     assert!(!eq_graph.knows_integer_comparison(Op::LessThan, [&b_chain, &target], false));
 }

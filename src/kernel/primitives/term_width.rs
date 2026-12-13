@@ -138,21 +138,10 @@ fn note_variable(variable: Variable, width: CarrierWidth) -> Result<(), WidthMis
 /// The width each variable of a condition is used at, or the first place
 /// the condition's widths disagree. A variable used at two widths within the
 /// one condition is such a place.
-#[cfg(test)]
 pub(crate) fn condition_variable_widths(
     condition: &StoredConditionTerm,
 ) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
     collect_condition_variable_widths(|| stored_condition_width_mismatch(condition))
-}
-
-pub(crate) fn comparison_variable_widths(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [&OldMachineTerm; 2],
-) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
-    collect_condition_variable_widths(|| {
-        comparison_width_mismatch(format, relation, operands.map(Some))
-    })
 }
 
 pub(crate) fn overflow_variable_widths(

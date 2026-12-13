@@ -2262,6 +2262,13 @@ impl EqualityGraph {
                                 pending.push(integer_child(integer));
                             }
                         }
+                        // A call carrying its application walks the application's
+                        // arguments, as its written form's are walked.
+                        N::Call { .. } if let Some(call) = term.captured_machine_application() => {
+                            pending.extend(call.arguments().iter().map(Work::Argument))
+                        }
+                        // TODO(M5-delete): X. Written wrappers and calls without an
+                        // application still walk their conversion leaf.
                         N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
                         | N::Call { .. }
@@ -4253,7 +4260,7 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             if format == T::Int32 {
                 crate::kernel::test_terms::int32_literal_value(n)
             } else {
-                crate::kernel::uint64(OldMachineTerm::uint64_constant(n.into())).unwrap()
+                ProgramValue::uint64_literal(n.into())
             }
         };
         let store = |state: &ExecutionState, n| {

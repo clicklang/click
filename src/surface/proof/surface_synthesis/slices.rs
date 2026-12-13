@@ -333,7 +333,7 @@ fn slice_parameter_with<'a>(
 
 /// The slice parameter whose argument's count is `count`.
 fn slice_parameter_counted<'a>(
-    count: &OldMachineTerm,
+    count: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'a>,
 ) -> Option<(
     &'a crate::languages::interface::ImportedParameter,
@@ -346,15 +346,13 @@ fn slice_parameter_counted<'a>(
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
             let value = argument.pointer_literal()?;
-            let same = match (value.counted_application(), count) {
-                (Some(actual), OldMachineTerm::PureApplicationCount(expected)) => {
-                    actual.payload_id() == expected.payload_id()
-                }
-                (Some(_), _) | (None, OldMachineTerm::PureApplicationCount(_)) => false,
-                (None, _) => value.shared().element_count_operand().is_some_and(|held| {
-                    held.written_input_view()
-                        .same_predicate_operand(MachineOperandView::Old(count))
-                }),
+            let same = match (value.counted_application(), count.counted_application()) {
+                (Some(actual), Some(expected)) => actual.payload_id() == expected.payload_id(),
+                (Some(_), None) | (None, Some(_)) => false,
+                (None, None) => value
+                    .shared()
+                    .element_count_operand()
+                    .is_some_and(|held| held.written_input_view().same_predicate_operand(count)),
             };
             same.then_some((parameter, argument))
         })
@@ -485,14 +483,16 @@ fn slice_read(
 /// `str::len(s)` when that slice is a string slice. `None` for a term that
 /// is no slice's own count.
 pub(super) fn raise_slice_count(
-    count: &OldMachineTerm,
+    count: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let (slice, string) = match count {
         // A Rust `fn`'s slice parameter's count.
-        _ if let Some((parameter, argument)) = slice_parameter_counted(count, parameter_binding) => {
+        _ if let Some((parameter, argument)) =
+            slice_parameter_counted(count, parameter_binding) =>
+        {
             let string = parameter.interface_type()
                 == crate::languages::interface::InterfaceType::Slice(
                     crate::kernel::SliceElement::Str,
@@ -503,25 +503,29 @@ pub(super) fn raise_slice_count(
                 crate::surface::RUST_SLICE_LEN
             };
             let name = crate::surface::surface_parameter_binding(parameter.binding_name());
-            let bare =
-                slice_call(len, vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone()))]);
+            let bare = slice_call(
+                len,
+                vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    name.clone(),
+                ))],
+            );
             return Some(if parameter_names_its_argument(&name, argument, state) {
                 bare
             } else {
                 SyntaxTerm::Old(Box::new(bare))
             });
         }
-        OldMachineTerm::RetainedVariable(counted)
-            if let Some((slice, element)) =
-                call_result_slice(&Address::symbolic(counted.variable().counted_slice()?), state) =>
+        _ if let Some(counted) = count.variable()
+            && let Some((slice, element)) =
+                call_result_slice(&Address::symbolic(counted.counted_slice()?), state) =>
         {
             (slice, element == crate::kernel::SliceElement::Str)
         }
-        OldMachineTerm::RetainedVariable(counted)
-            // A slice no binder or parameter names, which a slice local
-            // holds: the program's own `local.len()`, as `slice_variable`
-            // names the slice.
-            if let Some(local) = counted.variable()
+        // A slice no binder or parameter names, which a slice local holds:
+        // the program's own `local.len()`, as `slice_variable` names the
+        // slice.
+        _ if let Some(counted) = count.variable()
+            && let Some(local) = counted
                 .counted_slice()
                 .filter(|variable| {
                     folds::binder_name(false, *variable).is_none()
@@ -532,23 +536,25 @@ pub(super) fn raise_slice_count(
         {
             return Some(local);
         }
-        OldMachineTerm::RetainedVariable(counted) => {
-            let counted = counted.variable();
+        _ if let Some(counted) = count.variable() => {
             let variable = counted.counted_slice()?;
             (
                 slice_variable(variable, parameter_binding, state, bound_variables)?,
                 slice_variable_is_string(variable, parameter_binding),
             )
         }
-        OldMachineTerm::PureApplicationCount(application) => {
+        _ if let Some(application) = count.counted_application() => {
             return raise_application_count(application, parameter_binding, state, bound_variables);
         }
         // The count does not fix the element type; the cell's declaration
         // does, as for a pointer load nested in an address
         // (`design/loads.md`, "Raising").
-        OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-            let read = slice_read(
-                read.load(),
+        _ if let Some((point, cell, crate::kernel::LoadKind::SliceCount)) =
+            count.written_read_parts() =>
+        {
+            let read = synthesize_point_read(
+                point,
+                cell,
                 ProgramType::Pointer,
                 parameter_binding,
                 state,

@@ -6042,11 +6042,11 @@ mod operand_equality_view_tests {
         let x = OldMachineTerm::var(Variable(1_045_001));
         let y = OldMachineTerm::var(Variable(1_045_002));
         let pointer = Address::new("cells".into(), AddressOffset::constant(0));
-        let stored =
-            crate::kernel::intern_memory(SymbolicMemory::new().with_block("cells", 64).store(
-                pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
-            ));
+        let stored = crate::kernel::intern_memory(
+            SymbolicMemory::new()
+                .with_block("cells", 64)
+                .store(pointer.clone(), crate::kernel::int32(7)),
+        );
         let read = OldMachineTerm::memory_read(stored, pointer, LoadKind::Int32);
         let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
         let import = |word: &OldMachineTerm| KernelTermImport::default().machine(Ty::Int32, word);

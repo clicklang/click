@@ -2,7 +2,11 @@
 //! condition when one branch applies a different constructor.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::MachineIntegerType;
+use crate::kernel::test_terms::{
+    int32_literal, int32_var, integer_observation, machine_arithmetic,
+    root_condition as conditions, uint32_var, uint64_literal, uint64_var,
+};
 
 pub(super) fn option_type() -> AlgebraicType {
     let key = AlgebraicValueType::Algebraic {
@@ -44,21 +48,13 @@ pub(super) fn some(variable: u64) -> AlgebraicTerm {
     term(AlgebraicTermNode::Constructor {
         variant: "Some".into(),
         fields: vec![AlgebraicValue::Program(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
-                variable,
-            ))),
+            crate::kernel::RetainedUInt32::from_exact_root(&uint32_var(Variable(variable)))
+                .expect("uint32 variable"),
         ))],
     })
 }
 pub(super) fn tag(variable: u64) -> crate::kernel::StoredConditionTerm {
-    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            &OldMachineTerm::var(Variable(variable)),
-            &OldMachineTerm::constant(0),
-        ],
-    )
+    conditions::int32_equal(int32_var(Variable(variable)), int32_literal(0))
 }
 /// `if tag == 0 { None } else { Some(payload) }`, a Rust option's view.
 pub(super) fn view(tag_variable: u64, payload: u64) -> AlgebraicTerm {
@@ -72,14 +68,7 @@ pub(super) fn equal(left: AlgebraicTerm, right: AlgebraicTerm) -> Proposition {
     Proposition::Equal(Term::Algebraic(left.into()), Term::Algebraic(right.into()))
 }
 fn values_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
-    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            &OldMachineTerm::var(Variable(left)),
-            &OldMachineTerm::var(Variable(right)),
-        ],
-    )
+    conditions::uint32_equal(uint32_var(Variable(left)), uint32_var(Variable(right)))
 }
 
 #[test]
@@ -128,10 +117,8 @@ fn a_later_fact_reads_a_decided_conditional_at_its_branch() {
 #[test]
 fn decided_overflow_guard_reads_its_selected_branch_without_export() {
     let _session = crate::kernel::VerificationSession::enter();
-    let guard = StoredConditionTerm::signed_add_overflows(
-        OldMachineTerm::var(Variable(985206)),
-        OldMachineTerm::var(Variable(985207)),
-    );
+    let guard =
+        conditions::signed_add_overflows(int32_var(Variable(985206)), int32_var(Variable(985207)));
     let view = term(AlgebraicTermNode::If {
         condition: guard.clone(),
         then_term: Box::new(none()),
@@ -182,10 +169,8 @@ mod scaling_tests {
 #[test]
 fn decided_machine_guard_preserves_its_stored_comparison() {
     let _session = crate::kernel::VerificationSession::enter();
-    let guard = StoredConditionTerm::signed_less_than(
-        OldMachineTerm::var(Variable(985210)),
-        OldMachineTerm::var(Variable(985211)),
-    );
+    let guard =
+        conditions::signed_less_than(int32_var(Variable(985210)), int32_var(Variable(985211)));
     let view = term(AlgebraicTermNode::If {
         condition: guard.clone(),
         then_term: Box::new(none()),
@@ -201,39 +186,30 @@ fn decided_machine_guard_preserves_its_stored_comparison() {
 
 #[test]
 fn decided_native_guards_reduce_shared_remainders_without_export() {
-    use crate::kernel::{
-        IntegerTerm, KernelTermExport, KernelTermImport, SharedMachineIntegerTerm,
-    };
+    use crate::kernel::{IntegerTerm, KernelTermExport, MachineBinaryOp};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
-    let n = OldMachineTerm::uint64_add(
-        OldMachineTerm::var(Variable(985201)),
-        OldMachineTerm::var(Variable(985202)),
+    let n = machine_arithmetic(
+        ty,
+        MachineBinaryOp::Add,
+        uint64_var(Variable(985201)),
+        uint64_var(Variable(985202)),
     );
-    let guard =
-        StoredConditionTerm::uint64_less_than(n.clone(), OldMachineTerm::uint64_constant(5));
+    let guard = conditions::uint64_less_than(n.clone(), uint64_literal(5));
     let selected = term(AlgebraicTermNode::If {
         condition: guard,
         then_term: none().into(),
         else_term: some(985203).into(),
     });
     let context = PureFactContext::new().assume_proposition(equal(selected, none()));
-    let observe = |native| {
-        IntegerTerm::Machine(
-            SharedMachineIntegerTerm::from_shared(
-                ty,
-                KernelTermImport::default()
-                    .machine_arithmetic(ty, &native)
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
-    };
+    let observe = |root| integer_observation(ty, root).expect("uint64 observation");
     let proposition = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(
-            observe(OldMachineTerm::uint64_remainder(
+            observe(machine_arithmetic(
+                ty,
+                MachineBinaryOp::Remainder,
                 n.clone(),
-                OldMachineTerm::uint64_constant(5),
+                uint64_literal(5),
             )),
             IntegerTerm::constant_i64(0),
         ),

@@ -119,6 +119,21 @@ impl ConditionFacts {
         ))
     }
 
+    /// Probe the overflow fact `StoredConditionTerm::written_overflow` would
+    /// spell for these operands, without building its condition root.
+    pub(in crate::kernel) fn retained_overflow_value(
+        &self,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        self.atomic_fact(ConditionIdentity::retained_machine_predicate(
+            BitvectorComparisonOp::Overflows(format, op),
+            operands,
+        ))
+        .map(|(_, value)| value)
+    }
+
     /// Probe the fact a signed word comparison constructor would spell, including its closed result.
     pub(in crate::kernel) fn signed_word_comparison_fact(
         &self,

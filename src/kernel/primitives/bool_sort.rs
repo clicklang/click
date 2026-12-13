@@ -293,8 +293,8 @@ impl crate::kernel::ProgramValue {
                 let format = super::MachineIntegerType::from_program_type(program_type)?;
                 return super::kernel_term::wrap_exact_machine_value(format, term);
             }
-            ProgramType::Float32 => crate::kernel::float32(term),
-            ProgramType::Float64 => crate::kernel::float64(term),
+            ProgramType::Float32 => crate::kernel::KernelFloatType::Float32.value(term),
+            ProgramType::Float64 => crate::kernel::KernelFloatType::Float64.value(term),
             _ => return None,
         })
     }

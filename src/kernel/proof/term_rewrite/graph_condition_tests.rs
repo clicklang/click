@@ -576,11 +576,17 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         } else {
             subject.clone()
         };
-        let mut rewrite = TermRewrite::for_bits_checked(&word, &value);
+        let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+        let value_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&value);
+        let mut rewrite = TermRewrite::for_bits_checked(&word_root, &value_replacement);
         assert_eq!(rewrite.rewrite_written_field(&subject), expected);
         assert!(rewrite.changed);
         assert_eq!(rewrite.refusal(), None);
-        let mut absent = TermRewrite::for_bits_checked(&other, &value);
+        let other_root = crate::kernel::proof::term_rewrite::written_source_root(&other);
+        let value_replacement =
+            crate::kernel::proof::term_rewrite::written_replacement_root(&value);
+        let mut absent = TermRewrite::for_bits_checked(&other_root, &value_replacement);
         assert_eq!(absent.rewrite_written_field(&subject), subject);
         assert!(!absent.changed);
         for truth in [true, false] {

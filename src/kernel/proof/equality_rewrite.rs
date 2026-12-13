@@ -15,10 +15,20 @@ pub(super) fn shares_address_with_distinct_bounds(pointer: &Pointer, source: &Po
     matches!((pointer.bounds(), source.bounds()), (Some(left), Some(right)) if left != right)
 }
 
+/// The root a cited equality operand names. A written operand enters as
+/// the structural root the walker imports its occurrences to.
+fn cited_source_root(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
+    match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        // TODO(M5-delete): goes when comparison operands are always roots (X).
+        MachineOperandView::Old(word) => KernelTermImport::default().machine(format, word),
+    }
+}
+
 /// Only a selected native leaf needs the written pattern and replacement.
 fn written_leaf_rewrite<'a>(
-    from: MachineOperandView<'a>,
-    to: MachineOperandView<'a>,
+    from: &'a KernelTerm,
+    to: &'a KernelTerm,
 ) -> impl Fn(&OldMachineTerm, MachineIntegerType) -> OldMachineTerm + 'a {
     written_leaf_rewrite_for(from, to, false)
 }
@@ -28,18 +38,17 @@ fn written_leaf_rewrite<'a>(
 /// replacement's conversion, as the native goal rewrite does. A shared
 /// replacement knows its type; its written form may not.
 fn written_leaf_rewrite_for<'a>(
-    from: MachineOperandView<'a>,
-    to: MachineOperandView<'a>,
+    from: &'a KernelTerm,
+    to: &'a KernelTerm,
     wide_equality: bool,
 ) -> impl Fn(&OldMachineTerm, MachineIntegerType) -> OldMachineTerm + 'a {
     let written = std::cell::LazyCell::new(move || {
-        [from, to].map(MachineOperandView::written_predicate_operand)
+        [from, to].map(|root| MachineOperandView::Shared(root).written_predicate_operand())
     });
-    let to_format = match to {
-        MachineOperandView::Shared(root) if wide_equality => match root.ty() {
-            KernelType::Program(program) => MachineIntegerType::from_program_type(*program),
-            _ => None,
-        },
+    let to_format = match to.ty() {
+        KernelType::Program(program) if wide_equality => {
+            MachineIntegerType::from_program_type(*program)
+        }
         _ => None,
     };
     move |leaf, format| rewrite_term_as(leaf, Some(format), &written[0], &written[1], to_format)
@@ -87,17 +96,17 @@ fn rewrite_retained_integer<const SIGNED: bool, const BITS: u8>(
 
 fn rewrite_pointer_index<'a>(
     value: &SharedMachineIntegerTerm,
-    from: impl Into<MachineOperandView<'a>>,
-    to: impl Into<MachineOperandView<'a>>,
+    from: &'a KernelTerm,
+    to: &'a KernelTerm,
 ) -> SharedMachineIntegerTerm {
-    let (from, to) = (from.into(), to.into());
+    let to = to.into();
     rewrite_machine_argument(value, from, to, written_leaf_rewrite(from, to))
 }
 
 fn rewrite_machine_argument<'a>(
     value: &SharedMachineIntegerTerm,
-    from: MachineOperandView<'a>,
-    to: MachineOperandView<'a>,
+    from: &'a KernelTerm,
+    to: &'a KernelTerm,
     rewrite_leaf: impl Fn(&OldMachineTerm, MachineIntegerType) -> OldMachineTerm,
 ) -> SharedMachineIntegerTerm {
     if let Some(root) = value.shared_operand() {
@@ -118,23 +127,23 @@ fn rewrite_machine_argument<'a>(
 fn rewrite_byte_count<'a>(
     bytes: &StoredMachineTerm,
     wide: bool,
-    from: impl Into<MachineOperandView<'a>>,
-    to: impl Into<MachineOperandView<'a>>,
+    from: &'a KernelTerm,
+    to: &'a KernelTerm,
 ) -> StoredMachineTerm {
     let format = if wide {
         MachineIntegerType::UInt64
     } else {
         MachineIntegerType::Int32
     };
-    rewrite_stored_word(bytes, format, from.into(), to.into())
+    rewrite_stored_word(bytes, format, from, to.into())
 }
 
 /// A stored machine word rewritten from its root, kept at `format`.
 fn rewrite_stored_word(
     bytes: &StoredMachineTerm,
     format: MachineIntegerType,
-    from: MachineOperandView<'_>,
-    to: MachineOperandView<'_>,
+    from: &KernelTerm,
+    to: &KernelTerm,
 ) -> StoredMachineTerm {
     let rewrite_leaf = written_leaf_rewrite(from, to);
     if let Some(root) = bytes.root() {
@@ -224,7 +233,7 @@ fn rebuild_goal_machine_comparison(
 /// algebraic match operand keeps its native rewrite.
 fn shared_goal_machine_comparison(
     condition: &StoredConditionTerm,
-    [from, to]: [MachineOperandView<'_>; 2],
+    (from, to): (&KernelTerm, &KernelTerm),
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
     let (format, relation, operands) = condition.producer_view().comparison()?;
     // A stored old-tree operand enters the shared walker through its
@@ -1606,7 +1615,12 @@ fn rewrite_term_as(
                 index: value,
                 byte_width,
             } => crate::kernel::memory_history::rebuild_scaled_pointer_index(
-                rewrite_pointer_index(&value, from, to),
+                rewrite_pointer_index(
+                    &value,
+                    // TODO(M5-delete): goes with this written walk.
+                    &KernelTermImport::default().machine(value.ty(), from),
+                    &KernelTerm::retained_machine_operand(value.ty(), MachineOperandView::Old(to)),
+                ),
                 byte_width,
                 None,
             ),
@@ -1615,7 +1629,12 @@ fn rewrite_term_as(
                 byte_width,
                 unsigned,
             } => crate::kernel::memory_history::rebuild_scaled_pointer_index(
-                rewrite_pointer_index(&value, from, to),
+                rewrite_pointer_index(
+                    &value,
+                    // TODO(M5-delete): goes with this written walk.
+                    &KernelTermImport::default().machine(value.ty(), from),
+                    &KernelTerm::retained_machine_operand(value.ty(), MachineOperandView::Old(to)),
+                ),
                 byte_width,
                 Some(unsigned),
             ),
@@ -1764,7 +1783,12 @@ fn rewrite_term_as(
                 return term.clone();
             };
             let root = KernelTermImport::default().machine(format, term);
-            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(from, to);
+            // TODO(M5-delete): goes with this leaf arm; the source enters
+            // the walker as a root.
+            let source = KernelTermImport::default().machine(format, from);
+            let replacement =
+                KernelTerm::retained_machine_operand(format, MachineOperandView::Old(to));
+            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(&source, &replacement);
             let rewritten = rewrite.shared_machine_operand(&root);
             // The walker reports a scope it will not substitute through,
             // or exhausted work, as a refusal. Declining an occurrence is
@@ -1856,12 +1880,11 @@ fn rewrite_atomic_by_word_equality(
         condition.producer_view(),
     )
     .expect("projected word comparison");
+    let source = cited_source_root(view.format, view.operands[0].operand_view());
+    let cited = KernelTerm::retained_machine_operand(view.format, view.operands[1].operand_view());
     let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(
-        view.operands[0].operand_view(),
-        replacement.map_or_else(
-            || view.operands[1].operand_view(),
-            |(_, written)| MachineOperandView::Shared(written),
-        ),
+        &source,
+        replacement.map_or(&cited, |(_, written)| written),
     );
     rewrite.preserve_written_bit_replacement(replacement);
     rewrite.enable_registered_load_resolution();
@@ -2103,19 +2126,21 @@ fn rewrite_atomic_proposition_by_exact_equality(
     if let Proposition::ConditionIs(condition, _) = goal
         && (condition.operand_view().pointer_addresses().is_some()
             || condition.operand_view().pointer_values().is_some())
+        && let Proposition::ConditionIs(equality_condition, true) = equality
         && let Some((
             // A complete 64-bit word can also be the numeric address of a
             // pointer. Rewriting it retains the pointer's provenance.
-            MachineIntegerType::Int32
+            format @ (MachineIntegerType::Int32
             | MachineIntegerType::UInt32
             | MachineIntegerType::Int64
-            | MachineIntegerType::UInt64,
+            | MachineIntegerType::UInt64),
             CompareRelation::Equal,
             [left, right],
-            true,
-        )) = equality.written_machine_comparison()
+        )) = equality_condition.producer_view().comparison()
     {
-        let mut rewrite = super::term_rewrite::TermRewrite::for_bits(left, right);
+        let source = cited_source_root(format, left);
+        let replacement = KernelTerm::retained_machine_operand(format, right);
+        let mut rewrite = super::term_rewrite::TermRewrite::for_bits(&source, &replacement);
         let rewritten = rewrite.proposition(goal);
         if rewrite.refusal().is_none() && rewritten != *goal {
             return Ok(rewritten);
@@ -2180,8 +2205,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::Float32(term) => crate::kernel::float32(rewrite_term(term.old_form())),
-            ProgramValue::Float64(term) => crate::kernel::float64(rewrite_term(term.old_form())),
+            ProgramValue::Float32(term) => {
+                crate::kernel::KernelFloatType::Float32.value(rewrite_term(term.old_form()))
+            }
+            ProgramValue::Float64(term) => {
+                crate::kernel::KernelFloatType::Float64.value(rewrite_term(term.old_form()))
+            }
             ProgramValue::Pointer(pointer) => {
                 ProgramValue::Pointer(pointer.map_addresses(rewrite_pointer, rewrite_term))
             }
@@ -3014,14 +3043,17 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let written =
         std::cell::LazyCell::new(|| operands.map(MachineOperandView::written_predicate_operand));
     let written_pair = || written.each_ref().map(|operand| operand.as_ref());
+    let source = cited_source_root(format, operands[0]);
+    let replacement = KernelTerm::retained_machine_operand(format, operands[1]);
+    let operands = (&source, &replacement);
     fn rewrite_offset_term(
         offset: &AddressOffset,
-        [from, to]: [MachineOperandView<'_>; 2],
+        (from, to): (&KernelTerm, &KernelTerm),
     ) -> AddressOffset {
         match offset.view() {
             OffsetView::Add(left, right) => AddressOffset::add(
-                rewrite_offset_term(left, [from, to]),
-                rewrite_offset_term(right, [from, to]),
+                rewrite_offset_term(left, (from, to)),
+                rewrite_offset_term(right, (from, to)),
             ),
             OffsetView::Int32Scaled {
                 index: value,
@@ -3058,7 +3090,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
     /// selected goal's distinct nodes. An exhausted budget is reported to the
     /// caller, never taken as an unchanged term.
     struct IntegerObservationRewrite<'a> {
-        operands: [MachineOperandView<'a>; 2],
+        operands: (&'a KernelTerm, &'a KernelTerm),
         rewritten: std::collections::HashMap<u64, SharedIntegerTerm>,
         exhausted: bool,
     }
@@ -3126,7 +3158,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
         term: &SharedIntegerTerm,
         walk: &mut IntegerObservationRewrite<'_>,
     ) -> SharedIntegerTerm {
-        let [from, to] = walk.operands;
+        let (from, to) = walk.operands;
         let rewrite_leaf = written_leaf_rewrite(from, to);
         let node = term.node();
         match &node {
@@ -3296,7 +3328,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
         if range.has_wide_bounds() && !full_width_equality {
             bound.clone()
         } else {
-            rewrite_stored_word(bound, range.bound_format(), operands[0], operands[1])
+            rewrite_stored_word(bound, range.bound_format(), operands.0, operands.1)
         }
     };
     let rewrite_resource_leaf = |resource: &Resource| match resource {
@@ -3336,7 +3368,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let rewritten = match goal {
         Proposition::Equal(Term::Sequence(_), Term::Sequence(_))
         | Proposition::SequenceMembership { .. } => {
-            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands[0], operands[1]);
+            let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
             let result = rewrite.proposition(goal);
             if rewrite.refusal().is_some() {
                 return Err(AtomicRewriteRefusal::Refused(
@@ -3505,7 +3537,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             point: point.clone(),
             memory: memory.clone(),
             base: base.with_offset(rewrite_offset_term(&base.offset, operands)),
-            bytes: rewrite_byte_count(bytes, *wide, operands[0], operands[1]),
+            bytes: rewrite_byte_count(bytes, *wide, operands.0, operands.1),
             wide: *wide,
         },
         Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
@@ -3523,7 +3555,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 pointer.with_offset(rewrite_offset_term(&pointer.offset, operands))
             };
             let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                rewrite_machine_argument(value, operands[0], operands[1], rewrite_leaf)
+                rewrite_machine_argument(value, operands.0, operands.1, rewrite_leaf)
             };
             Proposition::Equal(
                 Term::Algebraic(

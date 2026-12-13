@@ -505,10 +505,7 @@ mod tests {
     fn fact(family: &str, value: u32) -> ResourceFact {
         ResourceFact::own(Resource::Composite {
             name: family.into(),
-            arguments: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(value),
-            ))]
-            .into(),
+            arguments: vec![AlgebraicValue::Program(crate::kernel::int32(value))].into(),
         })
     }
 
@@ -529,9 +526,7 @@ mod tests {
             declaration: ResourceSpec::composite(
                 ResourceAccessMode::Own,
                 "list".into(),
-                vec![ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(0),
-                ))],
+                vec![ProgramExpression::value(crate::kernel::int32(0))],
                 vec![ProgramType::Int32],
             ),
         };

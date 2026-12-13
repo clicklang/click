@@ -116,7 +116,10 @@ fn quantified_variable_substitution_visits_shared_nodes_once() {
         let input = observed(root);
         let exports = KernelTermExport::machine_export_count();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits_checked(&source, &replacement).integer(&input)
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits_checked(&source_root, &replacement_replacement).integer(&input)
         });
         assert_eq!(result, observed(expected));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -202,7 +205,10 @@ fn compound_source_rewrites_import_the_selected_source_once() {
         }
         let exports = KernelTermExport::machine_export_count();
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits_checked(&source, &replacement)
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            let replacement_replacement =
+                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+            TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
                 .shared_machine_operand(&input)
                 .unwrap()
         });
@@ -372,7 +378,8 @@ fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
             );
         }
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_bits_checked(&source, MachineOperandView::Shared(&replacement))
+            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+            TermRewrite::for_bits_checked(&source_root, &replacement)
                 .shared_machine_operand(&root)
                 .unwrap()
         });

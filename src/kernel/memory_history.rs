@@ -1448,8 +1448,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt128(term) => {
             ProgramValue::UInt128(canonicalize_retained_integer(term, true))
         }
-        ProgramValue::Float32(term) => crate::kernel::float32(scalar(term.old_form())),
-        ProgramValue::Float64(term) => crate::kernel::float64(scalar(term.old_form())),
+        ProgramValue::Float32(term) => {
+            crate::kernel::KernelFloatType::Float32.value(scalar(term.old_form()))
+        }
+        ProgramValue::Float64(term) => {
+            crate::kernel::KernelFloatType::Float64.value(scalar(term.old_form()))
+        }
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
         }
@@ -1458,7 +1462,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         |pointer, value| (canonicalize_pointer_loads(pointer), map_value(value)),
         |pointer, value| {
             let key = canonicalize_pointer_loads(pointer);
-            if value.written_machine_read().is_some() {
+            if value.holds_owned_read() {
                 // The concrete cell already owns this immutable read. The
                 // pointer key can canonicalize independently of its value.
                 return (key, value.clone());
@@ -1563,12 +1567,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::Float32(term) => {
-                crate::kernel::float32(canonicalize_atomic_loads(term.old_form()))
-            }
-            ProgramValue::Float64(term) => {
-                crate::kernel::float64(canonicalize_atomic_loads(term.old_form()))
-            }
+            ProgramValue::Float32(term) => crate::kernel::KernelFloatType::Float32
+                .value(canonicalize_atomic_loads(term.old_form())),
+            ProgramValue::Float64(term) => crate::kernel::KernelFloatType::Float64
+                .value(canonicalize_atomic_loads(term.old_form())),
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
                 pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
             ),
@@ -4321,7 +4323,7 @@ fn shown_cell_value(
         |stored| {
             let carrier = narrow?;
             let read = stored.written_machine_read()?;
-            if stored.byte_width() != bytes || stored.narrow_read_carrier(read) != Some(carrier) {
+            if stored.byte_width() != bytes || stored.narrow_read_carrier(&*read) != Some(carrier) {
                 return None;
             }
             let (load, kind) = read.identity();
@@ -5021,7 +5023,7 @@ fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryV
 
     let (stored, charge) = without_charging(|| {
         let input = value.written_machine_read()?;
-        value.narrow_read_carrier(input)?;
+        value.narrow_read_carrier(&*input)?;
         let (point, address, kind) = input.written_read_parts();
         let (load, _) = input.identity();
         let key = canonical_read_key(point, address, kind, &load);
@@ -5053,7 +5055,7 @@ fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemo
         return None;
     }
     let input =
-        StoredMachineTerm::from_written_read(carrier, value.written_machine_read()?.clone());
+        StoredMachineTerm::from_written_read(carrier, value.written_machine_read()?.into_owned());
     let (_, read) = input.exact_written_read()?;
     let (point, address, kind) = read.written_read_parts();
     let (load, _) = read.identity();
@@ -5886,7 +5888,7 @@ fn canonical_read_cell_value(
         {
             let (point, _, read_kind) = read.written_read_parts();
             if read_kind == kind && point.read_version_id().is_some() {
-                return Some(RootReadValue::Produced(carrier, read.clone()));
+                return Some(RootReadValue::Produced(carrier, read.clone().into_owned()));
             }
         }
     }
@@ -6308,7 +6310,7 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let initial = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block("global:canonical-wide-read", 16))
         .begin_function_entry_memory();
-    let word = |n| crate::kernel::uint64(OldMachineTerm::uint64_constant(n)).unwrap();
+    let word = |n| ProgramValue::uint64_literal(n);
     let stored = initial
         .clone()
         .with_memory(initial.memory().clone().store(cell.clone(), word(u64::MAX)));
@@ -7120,31 +7122,42 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
 
 /// Canonicalizes legacy offset operands while retaining shared index children.
 pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
-    enum OffsetTask<'a> {
+    pointer.with_offset(map_written_offset_indices(
+        &pointer.offset,
+        canonicalize_atomic_loads_deep,
+    ))
+}
+
+/// Rebuild sums iteratively without reopening shared indices or changing their read states.
+pub(super) fn map_written_offset_indices(
+    offset: &AddressOffset,
+    canonicalize: fn(&OldMachineTerm) -> OldMachineTerm,
+) -> AddressOffset {
+    enum Task<'a> {
         Visit(&'a AddressOffset),
         RebuildAdd,
     }
-    let mut tasks = vec![OffsetTask::Visit(&pointer.offset)];
+    let mut tasks = vec![Task::Visit(offset)];
     let mut results = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            OffsetTask::Visit(offset) => match offset.view() {
+            Task::Visit(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => results.push(offset.clone()),
                 OffsetView::Add(left, right) => {
-                    tasks.push(OffsetTask::RebuildAdd);
-                    tasks.push(OffsetTask::Visit(right));
-                    tasks.push(OffsetTask::Visit(left));
+                    tasks.push(Task::RebuildAdd);
+                    tasks.push(Task::Visit(right));
+                    tasks.push(Task::Visit(left));
                 }
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
                     if index.shared_operand().is_some() =>
                 {
-                    // A shared index retains its chosen read states. Its
-                    // stored values are comparison evidence, not address syntax.
+                    // This child was constructed already. Reopening its read
+                    // would change its identity and repeatedly walk its prefix.
                     results.push(offset.clone());
                 }
                 OffsetView::Int32Scaled { index, byte_width } => {
                     results.push(AddressOffset::scale_int32(
-                        canonicalize_atomic_loads_deep(
+                        canonicalize(
                             index
                                 .retained_written_operand()
                                 .expect("shared indices handled above"),
@@ -7157,7 +7170,7 @@ pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
                     byte_width,
                     unsigned,
                 } => results.push(AddressOffset::scale_int64(
-                    canonicalize_atomic_loads_deep(
+                    canonicalize(
                         index
                             .retained_written_operand()
                             .expect("shared indices handled above"),
@@ -7166,14 +7179,14 @@ pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
                     unsigned,
                 )),
             },
-            OffsetTask::RebuildAdd => {
+            Task::RebuildAdd => {
                 let right = results.pop().expect("visited right offset");
                 let left = results.pop().expect("visited left offset");
                 results.push(AddressOffset::add(left, right));
             }
         }
     }
-    pointer.with_offset(results.pop().expect("canonicalization produces one offset"))
+    results.pop().expect("canonicalization produces one offset")
 }
 
 /// Compares two condition facts operandwise under memory-resolution
@@ -8110,7 +8123,7 @@ fn transport_framed_atomic_pointer(
             .integer_address_operand()
             .and_then(RetainedProgramValue::written_machine_read)
     {
-        let read = transport_framed_read(read, after, assumptions)?;
+        let read = transport_framed_read(&*read, after, assumptions)?;
         Address::from_registered_word_address(RetainedUInt64::from_read(read).ok()?)
             .base
             .clone()

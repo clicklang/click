@@ -452,14 +452,16 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(crate::kernel::float32(
-                    OldMachineTerm::var(Variable(arguments.len() as u64)),
-                )));
+                arguments.push(ProgramExpression::value(
+                    crate::kernel::KernelFloatType::Float32
+                        .value(OldMachineTerm::var(Variable(arguments.len() as u64))),
+                ));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(crate::kernel::float64(
-                    OldMachineTerm::var(Variable(arguments.len() as u64)),
-                )));
+                arguments.push(ProgramExpression::value(
+                    crate::kernel::KernelFloatType::Float64
+                        .value(OldMachineTerm::var(Variable(arguments.len() as u64))),
+                ));
             }
             InterfaceType::Int8Array(_) => {
                 return Err(ClickError::new(format!(
@@ -3023,7 +3025,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 ClickError::new("an arbitrary Integer literal requires Integer context")
             })?;
             let value = if value <= i32::MAX as u64 {
-                crate::kernel::int32(OldMachineTerm::constant(value as u32))
+                crate::kernel::int32(value as u32)
             } else if value <= i64::MAX as u64 {
                 ProgramValue::int64_literal(value as i64)
             } else {
@@ -3036,9 +3038,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 && let Ok(value) = text.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Ok(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
-                )));
+                return Ok(ProgramExpression::value(crate::kernel::int32(0u32.wrapping_sub(value as u32))));
             }
             Ok(ProgramExpression::Negate(Box::new(
                 resource_argument_to_program_expression(expression)?,

@@ -2206,12 +2206,16 @@ fn quantity_relations_ignore_unrelated_facts() {
             );
             let (decided, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let holds = |relation, literal| {
-                    quantity_comparison_holds(
+                    quantity_comparison_holds_views(
                         &assumptions,
                         MachineIntegerType::Int32,
                         relation,
-                        &count,
-                        &OldMachineTerm::constant(literal),
+                        [
+                            crate::kernel::MachineOperandView::Old(&count),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                literal,
+                            )),
+                        ],
                     )
                 };
                 [

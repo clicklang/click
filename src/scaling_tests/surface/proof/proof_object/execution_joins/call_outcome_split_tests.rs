@@ -84,8 +84,14 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
     .unwrap();
     let function_block = &click_file.function_blocks()[0];
     let arguments = vec![
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_112)))),
-        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_113)))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_112),
+        ))),
+        ProgramExpression::value(bool_value(crate::kernel::StoredMachineTerm::variable(
+            crate::kernel::MachineIntegerType::UInt8,
+            Variable(80_113),
+        ))),
     ];
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);

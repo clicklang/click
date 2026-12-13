@@ -1679,8 +1679,12 @@ mod word_call_tests {
             )
             .is_eq()
         );
-        let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, &words[0]);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&words[0]);
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source_root,
+            &replacement,
+        );
         let result = rewrite.shared_machine_operand(&root).unwrap();
         assert_eq!(rewrite.refusal(), None);
         assert!(matches!(

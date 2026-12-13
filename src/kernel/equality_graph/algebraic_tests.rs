@@ -1,4 +1,7 @@
 use super::*;
+use crate::kernel::test_terms::{
+    click_call, int32_literal, int32_var, root_condition, uint64_literal, uint64_var,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -129,10 +132,12 @@ fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() 
 fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let (a, b) = (variable(&ty, 20), variable(&ty, 21));
-    let call = |v| OldMachineTerm::ClickFunctionApplication {
-        name: "model_size".into(),
-        arguments: vec![PureFunctionArgument::algebraic(v)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let call = |v| {
+        click_call(
+            "model_size",
+            vec![PureFunctionArgument::algebraic(v)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&call(a.clone()), &call(b.clone())));
@@ -141,10 +146,7 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let lhs = constructor(&ty, "Node", vec![scalar(22)]);
     let rhs = constructor(&ty, "Node", vec![scalar(23)]);
     assert!(!graph.are_algebraic_equal(&lhs, &rhs));
-    graph.add_int32_equality(
-        &OldMachineTerm::var(Variable(22)),
-        &OldMachineTerm::var(Variable(23)),
-    );
+    graph.add_int32_equality(&int32_var(Variable(22)), &int32_var(Variable(23)));
     assert!(graph.are_algebraic_equal(&lhs, &rhs));
 }
 
@@ -257,14 +259,16 @@ fn scalar_conflicts_follow_model_congruence() {
         AlgebraicValueType::Program(ProgramType::Int32),
     );
     let (a, b) = (variable(&ty, 900), variable(&ty, 901));
-    let getter = |v| OldMachineTerm::ClickFunctionApplication {
-        name: "pending".into(),
-        arguments: vec![PureFunctionArgument::algebraic(v)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let getter = |v| {
+        click_call(
+            "pending",
+            vec![PureFunctionArgument::algebraic(v)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let value = |v, n| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(getter(v), OldMachineTerm::constant(n)),
+            root_condition::int32_equal(getter(v), int32_literal(n)),
             true,
         )
     };
@@ -300,14 +304,14 @@ fn scalar_conflicts_follow_model_congruence() {
 fn scalar_constant_conflicts_preserve_machine_widths() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut graph = EqualityGraph::default();
-    let x = OldMachineTerm::var(Variable(700));
-    graph.add_int32_equality(&x, &OldMachineTerm::constant(0));
-    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(1));
+    let (x, wide_x) = (int32_var(Variable(700)), uint64_var(Variable(700)));
+    graph.add_int32_equality(&x, &int32_literal(0));
+    graph.add_uint64_equality(&wide_x, &uint64_literal(1));
     assert!(!graph.has_scalar_constant_conflict());
-    graph.add_uint64_equality(&x, &OldMachineTerm::uint64_constant(0));
+    graph.add_uint64_equality(&wide_x, &uint64_literal(0));
     assert!(graph.has_scalar_constant_conflict());
     let mut graph = EqualityGraph::default();
-    graph.add_int32_equality(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1));
+    graph.add_int32_equality(&int32_literal(0), &int32_literal(1));
     assert!(graph.has_scalar_constant_conflict());
 }
 
@@ -326,7 +330,7 @@ fn scalar_read_conflicts_require_the_same_state() {
     let memory = crate::kernel::intern_memory(before);
     let changed = crate::kernel::intern_memory(after);
     let read = |memory: crate::kernel::SharedMemory| {
-        OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
+        int32_var(crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &p,
             crate::kernel::LoadKind::Int32,
@@ -335,10 +339,7 @@ fn scalar_read_conflicts_require_the_same_state() {
         ))
     };
     let value = |term, n| {
-        Proposition::condition_is(
-            StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(n)),
-            true,
-        )
+        Proposition::condition_is(root_condition::int32_equal(term, int32_literal(n)), true)
     };
     for (right_memory, conflict) in [(memory.clone(), true), (changed, false)] {
         let context = PureFactContext::new()
@@ -432,10 +433,7 @@ fn constructor_classes_join_fields_and_refute_distinct_variants() {
     let first = eq(&model, &constructor(&ty, "Node", vec![scalar(92)]));
     let second = eq(&constructor(&ty, "Node", vec![scalar(93)]), &alias);
     let fields = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(92)),
-            OldMachineTerm::var(Variable(93)),
-        ),
+        root_condition::int32_equal(int32_var(Variable(92)), int32_var(Variable(93))),
         true,
     );
     let edge = eq(&model, &alias);
@@ -548,17 +546,17 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
         Address::symbolic(Variable(98)),
         Address::symbolic(Variable(99)),
     );
-    let (n, m) = (
-        OldMachineTerm::var(Variable(100)),
-        OldMachineTerm::var(Variable(101)),
-    );
-    let node = |address: &Address, count: &OldMachineTerm| {
+    let (n, m) = (uint64_var(Variable(100)), uint64_var(Variable(101)));
+    let node = |address: &Address, count: &KernelTerm| {
+        let crate::kernel::KernelTermNode::Variable(count) = count.node() else {
+            panic!("a count variable");
+        };
         constructor(
             &ty,
             "Node",
             vec![AlgebraicValue::Program(ProgramValue::Pointer(
                 Pointer::new(address.clone(), ProgramType::UInt8Pointer)
-                    .with_element_count(count.clone()),
+                    .with_element_count_variable(*count),
             ))],
         )
     };

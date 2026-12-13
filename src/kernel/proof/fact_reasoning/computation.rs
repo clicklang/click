@@ -2334,10 +2334,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let address = Address::new("promoted byte".into(), AddressOffset::constant(0));
         let store = |value| {
-            ProgramPoint::at(&intern_memory(SymbolicMemory::new().store(
-                address.clone(),
-                crate::kernel::uint8(OldMachineTerm::constant(value)),
-            )))
+            ProgramPoint::at(&intern_memory(
+                SymbolicMemory::new().store(address.clone(), crate::kernel::uint8(value)),
+            ))
         };
         let format = MachineIntegerType::Int32;
         let limit = KernelTerm::int32_literal(200);

@@ -76,7 +76,8 @@ impl PureFactContext {
         }
         // Inspect native inputs directly. Retain endpoints only after a
         // cancellation succeeds, rather than importing every failed query.
-        let mut current = shared_bitvector_equality_cancellation(left, right)?;
+        let mut current =
+            shared_bitvector_equality_cancellation(MachineIntegerType::Int32, left, right)?;
         let mut reductions = Vec::new();
         loop {
             reductions.push(current.clone());
@@ -94,6 +95,7 @@ impl PureFactContext {
                 return Some(evidence);
             }
             let reduced = shared_bitvector_equality_cancellation(
+                MachineIntegerType::Int32,
                 current.0.operand_view(),
                 current.1.operand_view(),
             )?;

@@ -100,10 +100,13 @@ pub(super) fn tag_word(value: &ProgramValue) -> Option<KernelTerm> {
 /// A tag sum with a zero side is the other side, so a tag read from a fact
 /// such as `word == address(next) + color` is exactly `color`.
 fn tag_constant(value: u64) -> crate::kernel::SharedMachineIntegerTerm {
-    crate::kernel::SharedMachineIntegerTerm::intern(
-        MachineIntegerType::UInt64,
-        OldMachineTerm::uint64_constant(value),
-    )
+    crate::kernel::SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, uint64(value))
+        .expect("a uint64 literal is a machine operand")
+}
+
+/// The `uint64` literal `value`.
+fn uint64(value: u64) -> crate::kernel::KernelTerm {
+    crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
 fn tag_binary(
@@ -332,12 +335,8 @@ pub(in crate::kernel) fn tag_bound_citing(
         T::UInt64 => &assumptions.uint64_order_bounds,
         _ => unreachable!("tag bound format"),
     };
-    let constant = |value| match format {
-        T::Int32 | T::UInt32 => OldMachineTerm::constant(value),
-        T::Int64 => OldMachineTerm::int64_constant(i64::from(value)),
-        T::UInt64 => OldMachineTerm::uint64_constant(u64::from(value)),
-        _ => unreachable!("tag bound format"),
-    };
+    let constant =
+        |value: u32| crate::kernel::KernelTerm::written_machine_literal(format, u128::from(value));
     // The common order index selects the original premise for this exact
     // non-strict edge. No other bounds or equality classes are searched.
     fn exact(
@@ -353,11 +352,11 @@ pub(in crate::kernel) fn tag_bound_citing(
             false
         }
     }
-    if signed && !exact(bounds, V::Old(&constant(0)), value, used) {
+    if signed && !exact(bounds, V::Shared(&constant(0)), value, used) {
         return None;
     }
     for mask in [1u32, 3, 7] {
-        if exact(bounds, value, V::Old(&constant(mask)), used) {
+        if exact(bounds, value, V::Shared(&constant(mask)), used) {
             return Some(u64::from(mask));
         }
     }
@@ -381,7 +380,7 @@ fn require(
             tag_condition(
                 CompareRelation::LessThan,
                 form.tag.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(alignment)),
+                MachineOperandView::Shared(&uint64(alignment)),
             ),
             format!("the tag below {alignment}"),
         ),
@@ -692,7 +691,7 @@ fn structural_form_of(
                             tag_binary(
                                 MachineBinaryOp::BitwiseAnd,
                                 form.tag.operand_view(),
-                                MachineOperandView::Old(&OldMachineTerm::uint64_constant(constant)),
+                                MachineOperandView::Shared(&uint64(constant)),
                             )
                         },
                     })
@@ -875,7 +874,7 @@ pub(in crate::kernel) fn masked_tag_value(
     let value = tag_binary(
         MachineBinaryOp::BitwiseAnd,
         form.tag.operand_view(),
-        MachineOperandView::Old(&OldMachineTerm::uint64_constant(mask)),
+        MachineOperandView::Shared(&uint64(mask)),
     );
     // A tag read that rewrites to itself makes no progress; deciding it
     // again would only recurse.
@@ -895,11 +894,11 @@ pub(in crate::kernel) fn discharge_word_tag_check(
     obligations: &mut Vec<ProofObligation>,
 ) -> Result<(), String> {
     let operand = MachineOperandView::Shared(&check.operand);
-    let mask = OldMachineTerm::uint64_constant(check.mask);
+    let mask = uint64(check.mask);
     let masked = tag_binary(
         MachineBinaryOp::BitwiseAnd,
         operand,
-        MachineOperandView::Old(&mask),
+        MachineOperandView::Shared(&mask),
     );
     let condition = StoredConditionTerm::pointer_word_is_zero(masked.operand_view());
     if condition.producer_view().constant() == Some(true) {
@@ -964,7 +963,7 @@ pub(in crate::kernel) fn cast_tagged_address_to_pointer_view(
     let tag_is_zero = tag_condition(
         CompareRelation::Equal,
         form.tag.operand_view(),
-        MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        MachineOperandView::Shared(&uint64(0)),
     );
     match assumptions.decide_boolean_operand(tag_is_zero.producer_view()) {
         Some(true) => Ok(Some(

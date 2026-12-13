@@ -1347,8 +1347,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(root) => {
                 if let Some(slot) = root.written_machine_slot() {
-                    let (_, read) = slot.written_machine_read()?;
-                    let (point, address, kind) = read.written_read_parts();
+                    let (point, address, kind) = slot.written_read_parts()?;
                     return Some((point, address.clone(), kind));
                 }
                 if let Some(slot) = root.node().written_word_slot() {
@@ -1405,9 +1404,7 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         if let Self::Shared(root) = self {
             if let Some(slot) = root.written_machine_slot() {
-                return slot
-                    .written_machine_read()
-                    .map(|(_, read)| read.written_read_parts());
+                return slot.written_read_parts();
             }
             if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
                 return Some(read.written_read_parts());
@@ -1423,9 +1420,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(root) => {
                 if let Some(slot) = root.written_machine_slot() {
-                    return slot
-                        .written_machine_read()
-                        .map(|(_, read)| read.written_read_parts());
+                    return slot.written_read_parts();
                 }
                 if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) =
                     root.integer_read_form()

@@ -1147,9 +1147,8 @@ fn synthesize_read_at_recorded_point(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let (selector, state) = recorded_point_of_load(read)?;
-    let expression = raise_old_word(
-        None,
-        &read.clone().into_word(),
+    let expression = raise_kernel_term(
+        &read.integer_operand()?,
         parameter_binding,
         &state,
         bound_variables,
@@ -1158,6 +1157,38 @@ fn synthesize_read_at_recorded_point(
         selector,
         expression: Box::new(expression),
     })
+}
+
+/// The locals holding `term`, in name order: a root by its own key and a
+/// written variable by its leaf.
+// TODO(M5-delete): U — any other written word is looked up by its recorded
+// key (a written Boolean word), else as its import at its written format;
+// one with neither names no local. This arm goes with
+// `MachineOperandView::Old`.
+fn names_holding_view<'a>(
+    locals: &'a crate::kernel::LocalEnvironment,
+    term: MachineOperandView<'a>,
+) -> Box<dyn Iterator<Item = &'a crate::kernel::BindingName> + 'a> {
+    match term {
+        MachineOperandView::Shared(root) => locals.names_holding_operand(root),
+        MachineOperandView::Old(word) => {
+            if let Some(variable) = word.written_variable() {
+                return Box::new(locals.names_holding_variable(*variable));
+            }
+            let mut recorded = locals
+                .names_holding_recorded(crate::kernel::RecordedInteger::from(word))
+                .peekable();
+            if recorded.peek().is_some() {
+                return Box::new(recorded);
+            }
+            match word.written_format_hint() {
+                Some(format) => locals.names_holding_operand(
+                    &crate::kernel::KernelTermImport::default().machine(format, word),
+                ),
+                None => Box::new(std::iter::empty()),
+            }
+        }
+    }
 }
 
 /// The `at(<selector>, name)` spelling of a term the state state's own
@@ -1172,10 +1203,7 @@ fn synthesize_state_local(term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
                 crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some()
             })
         };
-        let name = state
-            .locals()
-            .names_holding_operand(term)
-            .find(integer_local)?;
+        let name = names_holding_view(state.locals(), term).find(integer_local)?;
         if !has_surface_iterator_binding(name) {
             return None;
         }
@@ -3696,9 +3724,8 @@ fn synthesize_load_defining_equation(
             retained_state,
             bound_variables,
         )?;
-        let right = raise_old_word(
-            None,
-            &load.into_word(),
+        let right = raise_kernel_term(
+            &load.integer_operand()?,
             parameter_binding,
             retained_state,
             bound_variables,
@@ -6128,7 +6155,6 @@ fn raise_machine_variable(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let view = MachineOperandView::Shared(term);
-    let old = OldMachineTerm::var(variable);
     if let Some(name) = proof_binder_name(variable) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -6145,9 +6171,7 @@ fn raise_machine_variable(
         return Some(SyntaxTerm::RegionResult(region));
     }
     if let Some(results) = &state.step_results
-        && let Some(result) = state_call_result(results.keyed_by_written_integer(&old), |value| {
-            value.matches_written_integer(&old)
-        })
+        && let Some(result) = state_call_result(results.keyed_by_variable(variable), |_| true)
     {
         return result;
     }
@@ -6174,16 +6198,16 @@ fn raise_machine_variable(
         return synthesize_scalar_model_field(variable, state);
     }
     if variable.counted_slice().is_some() {
-        return slices::raise_slice_count(&old, parameter_binding, state, bound_variables);
+        return slices::raise_slice_count(view, parameter_binding, state, bound_variables);
     }
     if !variable.is_ordinary() {
         return None.or_declined(|| format!("{variable:?}: no raise for its binder origin"));
     }
-    synthesize_local_aggregate_field(MachineOperandView::Old(&old), state)
-        .or_else(|| synthesize_state_local(MachineOperandView::Old(&old)))
-        .or_else(|| synthesize_recorded_local(MachineOperandView::Old(&old)))
+    synthesize_local_aggregate_field(view, state)
+        .or_else(|| synthesize_state_local(view))
+        .or_else(|| synthesize_recorded_local(view))
         .or_else(|| {
-            synthesize_recorded_cell_value_with(MachineOperandView::Old(&old), |cell_state| {
+            synthesize_recorded_cell_value_with(view, |cell_state| {
                 raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
             })
         })
@@ -6225,9 +6249,8 @@ fn raise_load_minted_variable(
         return Some(named);
     }
     if let Some(load) = registered_load_in_state(&variable, state) {
-        return raise_old_word(
-            None,
-            &load.into_word(),
+        return raise_kernel_term(
+            &load.integer_operand()?,
             parameter_binding,
             state,
             bound_variables,
@@ -6238,9 +6261,8 @@ fn raise_load_minted_variable(
             let slot = slot.borrow();
             let entry = slot.as_ref()?;
             let load = registered_load_in_state(&variable, entry)?;
-            Some(SyntaxTerm::Old(Box::new(raise_old_word(
-                None,
-                &load.into_word(),
+            Some(SyntaxTerm::Old(Box::new(raise_kernel_term(
+                &load.integer_operand()?,
                 parameter_binding,
                 entry,
                 bound_variables,
@@ -8798,8 +8820,8 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
             .and_then(|step| results.get(&step)),
         // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
         MachineOperandView::Old(word) => results
-            .keyed_by_written_integer(word)
-            .find(|(_, value)| value.matches_written_integer(word))
+            .keyed_by_variable(*word.written_variable()?)
+            .next()
             .map(|(_, value)| value),
     });
     if let Some(value) = step {
@@ -9084,9 +9106,7 @@ fn synthesize_unsigned_comparison(
         Some(bits) => Some(SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::uint32_literal(bits),
         )),
-        None => state
-            .locals()
-            .names_holding_operand(term)
+        None => names_holding_view(state.locals(), term)
             .find_map(|name| {
                 if name.is_named("result")
                     || name == &crate::kernel::CONTRACT_RESULT
@@ -11687,7 +11707,7 @@ fn variable_spells_uint64(
     state: &ExecutionState,
 ) -> bool {
     let term = OldMachineTerm::var(variable);
-    if let Some(name) = state.locals().names_holding_integer(&term).next() {
+    if let Some(name) = state.locals().names_holding_variable(variable).next() {
         return state
             .locals()
             .get(name)
@@ -11720,7 +11740,7 @@ fn bitvector_spells_uint32(
     if term.word32_constant().is_some() {
         return false;
     }
-    if let Some(name) = state.locals().names_holding_operand(term).next() {
+    if let Some(name) = names_holding_view(state.locals(), term).next() {
         return state
             .locals()
             .get(name)
@@ -12253,7 +12273,7 @@ fn synthesize_bitvector_holding(
     spell_at_cell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
 ) -> Option<Option<SyntaxTerm>> {
     if let Some(named) =
-        synthesize_named_integer_local(state, state.locals().names_holding_operand(term))
+        synthesize_named_integer_local(state, names_holding_view(state.locals(), term))
     {
         return Some(Some(named));
     }
@@ -12285,8 +12305,10 @@ fn synthesize_bitvector_holding(
     if let Some(results) = &state.step_results {
         let result = match term {
             MachineOperandView::Old(term) => {
-                state_call_result(results.keyed_by_written_integer(term), |value| {
-                    value.matches_written_integer(term)
+                // TODO(M5-delete): U — a written call step is named only by
+                // its result variable.
+                term.written_variable().and_then(|variable| {
+                    state_call_result(results.keyed_by_variable(*variable), |_| true)
                 })
             }
             MachineOperandView::Shared(root) => results

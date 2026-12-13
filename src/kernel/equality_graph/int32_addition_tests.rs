@@ -1,13 +1,15 @@
 use super::*;
-use crate::kernel::binary_node;
-fn var(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+use crate::kernel::test_terms::{
+    binary_root, int32_literal, int32_var, root_condition, scale_int32_root,
+};
+fn var(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
-fn add(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    binary_node!(Int32, Add, left, right)
+fn add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    binary_root!(Int32, Add, left, right)
 }
-fn eq(left: OldMachineTerm, right: OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    StoredConditionTerm::int32_equal(left, right)
+fn eq(left: KernelTerm, right: KernelTerm) -> crate::kernel::StoredConditionTerm {
+    root_condition::int32_equal(left, right)
 }
 
 #[test]
@@ -21,7 +23,7 @@ fn int32_addition_closes_both_operands_early_and_late_through_scaled_offsets() {
         let right = add(add(var(2), var(4)), var(5));
         graph.add_int32_equality(&left, &var(10));
         graph.add_int32_equality(&right, &var(11));
-        let offset = |v| AddressOffset::scale_int32(v, 4);
+        let offset = |v| scale_int32_root(v, 4);
         let alias = |i| AddressOffset::variable(Variable(i));
         graph.add_offset_equality(&offset(left).clone(), &alias(20).clone());
         graph.add_offset_equality(&offset(right).clone(), &alias(21).clone());
@@ -47,24 +49,20 @@ fn int32_addition_folds_literal_classes_using_bitvector_semantics() {
         for early in [false, true] {
             let mut graph = EqualityGraph::default();
             if early {
-                graph.add_int32_equality(&var(1), &OldMachineTerm::constant(a));
-                graph.add_int32_equality(&var(2), &OldMachineTerm::constant(b));
+                graph.add_int32_equality(&var(1), &int32_literal(a));
+                graph.add_int32_equality(&var(2), &int32_literal(b));
             }
             graph.add_int32_equality(&add(var(1), var(2)), &var(10));
             if !early {
-                graph.add_int32_equality(&OldMachineTerm::constant(a), &var(1));
-                graph.add_int32_equality(&OldMachineTerm::constant(b), &var(2));
+                graph.add_int32_equality(&int32_literal(a), &var(1));
+                graph.add_int32_equality(&int32_literal(b), &var(2));
             }
-            let result = OldMachineTerm::constant(a.wrapping_add(b));
+            let result = int32_literal(a.wrapping_add(b));
             assert!(graph.are_int32_equal(&var(10), &result));
-            assert!(graph.are_int32_equal(
-                &add(OldMachineTerm::constant(a), OldMachineTerm::constant(b)),
-                &result
-            ));
-            assert!(!graph.are_int32_equal(
-                &var(10),
-                &OldMachineTerm::constant(a.wrapping_add(b).wrapping_add(1))
-            ));
+            assert!(graph.are_int32_equal(&add(int32_literal(a), int32_literal(b)), &result));
+            assert!(
+                !graph.are_int32_equal(&var(10), &int32_literal(a.wrapping_add(b).wrapping_add(1)))
+            );
         }
     }
 }
@@ -76,12 +74,10 @@ fn int32_addition_does_not_cancel_commute_or_merge_other_sorts() {
     assert!(!graph.are_int32_equal(&var(1), &var(2)));
     assert!(!graph.are_int32_equal(&add(var(1), var(3)), &add(var(3), var(1))));
     graph.add_int32_equality(&var(1), &var(2));
-    let wide = |v| {
-        OldMachineTerm::written_binary(MachineIntegerType::Int64, MachineBinaryOp::Add, v, var(3))
-    };
+    let wide = |v| binary_root!(Int64, Add, v, var(3));
     assert!(!graph.are_int32_equal(&wide(var(1)), &wide(var(2))));
     assert!(!graph.are_int32_equal(&add(var(1), var(3)), &wide(var(1))));
-    let scalar_offset = AddressOffset::scale_int32(add(var(1), var(3)), 4);
+    let scalar_offset = scale_int32_root(add(var(1), var(3)), 4);
     let offset_sum = AddressOffset::raw_add(
         AddressOffset::variable(Variable(1)),
         AddressOffset::variable(Variable(3)),
