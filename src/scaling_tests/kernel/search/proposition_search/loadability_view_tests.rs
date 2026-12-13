@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, stored};
 #[test]
 fn ambient_loadability_enumeration_charges_every_visited_fact() {
     for size in [8u64, 32, 128] {
@@ -8,7 +9,7 @@ fn ambient_loadability_enumeration_charges_every_visited_fact() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(670_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             });
         }
@@ -37,7 +38,7 @@ fn witness_collection_stops_when_its_work_budget_is_exhausted() {
                 point: Default::default(),
                 memory: state.memory().clone(),
                 base: Address::symbolic(Variable(680_000 + index)),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: stored(int32_literal(4)),
                 wide: false,
             });
         }
