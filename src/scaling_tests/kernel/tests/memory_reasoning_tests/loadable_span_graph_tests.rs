@@ -19,8 +19,10 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
-            context = context
-                .assume_condition_field(conditions::int32_equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                root_condition::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -181,7 +183,7 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
         let mut facts = PureFactContext::new();
         for i in 0..count {
             facts = facts.assume_condition_field(
-                conditions::int32_equal(read.clone(), var(9_331_000 + i)),
+                root_condition::int32_equal(read.clone(), var(9_331_000 + i)),
                 true,
             );
         }
@@ -194,7 +196,7 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
         assert!(work <= 1);
         assert_eq!(
             facts.decide_boolean_operand(
-                conditions::int32_equal(read.clone(), var(9_331_000)).producer_view()
+                root_condition::int32_equal(read.clone(), var(9_331_000)).producer_view()
             ),
             Some(true)
         );

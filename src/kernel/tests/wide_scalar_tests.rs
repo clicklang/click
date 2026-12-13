@@ -675,7 +675,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
             )
         };
     let bound = Proposition::condition_is(
-        conditions::uint64_less_equal(bits.clone(), uint64_literal(i64::MAX as u64)),
+        root_condition::uint64_less_equal(bits.clone(), uint64_literal(i64::MAX as u64)),
         true,
     );
     let mut obligations = Vec::new();
@@ -709,7 +709,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     assert!(remaining.is_empty());
     let weaker = Proposition::condition_is(
-        conditions::uint64_less_equal(bits.clone(), uint64_literal((i64::MAX as u64) + 1)),
+        root_condition::uint64_less_equal(bits.clone(), uint64_literal((i64::MAX as u64) + 1)),
         true,
     );
     let mut remaining = Vec::new();

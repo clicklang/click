@@ -3446,7 +3446,8 @@ mod slice_index_tests {
     fn low_word_index_transport_keeps_the_literal_addend_restriction() {
         use crate::kernel::KernelTermExport;
         use crate::kernel::test_terms::{
-            conditions, int32_add, int32_literal, machine_binary, uint64_literal, uint64_var,
+            int32_add, int32_literal, machine_binary, root_condition as conditions, uint64_literal,
+            uint64_var,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let n = uint64_var(Variable(998191));
@@ -3478,7 +3479,7 @@ mod slice_index_tests {
     fn shared_low_word_index_order_keeps_range_guards_without_export() {
         use crate::kernel::KernelTermExport;
         use crate::kernel::test_terms::{
-            conditions, machine_binary, machine_literal, machine_variable,
+            machine_binary, machine_literal, machine_variable, root_condition as conditions,
         };
         for format in [MachineIntegerType::UInt64, MachineIntegerType::Int64] {
             for bounded in [false, true] {
