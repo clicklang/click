@@ -674,6 +674,78 @@ pub(super) fn evaluate_index_address_paths(
     .collect())
 }
 
+/// On a single path, a sequence of exact reads can prove each signed
+/// addition locally. Carry the value used for definedness beside the
+/// written sum and the already admitted prefix of its path facts.
+struct ExactSum {
+    value: i32,
+    context: PureFactContext,
+}
+
+struct BinaryPaths {
+    paths: Vec<ExecutionValuePath>,
+    // Keep the context off the recursive evaluator stack, including
+    // when this operation has no exact sum to pass on.
+    sum: Option<Box<ExactSum>>,
+}
+
+impl ExactSum {
+    fn extend(
+        prefix: Option<&Self>,
+        left: (&ExecutionValue, &ExecutionFacts),
+        right: (&ExecutionValue, &ExecutionFacts),
+        admitted: &PureFactContext,
+    ) -> Option<Box<Self>> {
+        // A certified suffix is appended verbatim by the fact merge.
+        // Its admission extends the same prefix the right operand saw.
+        if right.1.len() > 1 || !right.1.iter().all(|fact| fact.is_certified()) {
+            return None;
+        }
+        let a = prefix
+            .map(|sum| sum.value)
+            .or_else(|| path_int32(left.0, left.1))?;
+        let b = path_int32(right.0, right.1)?;
+        Some(Box::new(Self {
+            value: a.checked_add(b)?,
+            context: assumptions_with_path_context(admitted, right.1, &[]),
+        }))
+    }
+}
+
+/// The equation must be for this exact typed load at this point. Only
+/// read the operand's own producer, never search previous path facts.
+fn path_int32(value: &ExecutionValue, facts: &ExecutionFacts) -> Option<i32> {
+    let (MachineIntegerType::Int32, operand) = value.machine()? else {
+        return None;
+    };
+    if let Some(bits) = operand.word32_constant() {
+        return Some(bits as i32);
+    }
+    operand.written_read_parts()?;
+    if facts.len() != 1 {
+        return None;
+    }
+    let fact = facts.plain_fact_at(0)?;
+    if !fact.is_certified() {
+        return None;
+    }
+    let Proposition::ConditionIs(field, true) = fact.proposition() else {
+        return None;
+    };
+    let (MachineIntegerType::Int32, CompareRelation::Equal, [left, right]) =
+        field.producer_view().comparison()?
+    else {
+        return None;
+    };
+    if left.same_written_cell(operand) {
+        Some(right.word32_constant()? as i32)
+    } else if right.same_written_cell(operand) {
+        Some(left.word32_constant()? as i32)
+    } else {
+        None
+    }
+}
+
 fn evaluate_binary_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -684,29 +756,98 @@ fn evaluate_binary_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
     budget.consume_expression_step()?;
-    let (left_step_width, right_step_width) = if matches!(
+    // Evaluate a left-associated sum from its first operand outwards.
+    // Do not reassociate: every original addition still checks its own
+    // domain, in order, before the next operand is evaluated.
+    let mut pending = Vec::new();
+    let mut first = left;
+    if matches!(operation, Binary::Machine(Op::Add))
+        && !retains_written_statement_domains(assumptions)
+    {
+        while let ProgramExpression::Add(a, b) = first {
+            budget.consume_expression_step()?;
+            pending.push((first, b.as_ref()));
+            first = a;
+        }
+    }
+    let mut result = BinaryPaths {
+        paths: evaluate_arithmetic_operand(state, first, operation, assumptions, budget)?,
+        sum: None,
+    };
+    let widths = matches!(
         operation,
         Binary::Machine(Op::Add | Op::Subtract) | Binary::Comparison(_)
-    ) {
-        (
-            program_expression_pointer_step_width(state, left),
-            program_expression_pointer_step_width(state, right),
-        )
-    } else {
-        (None, None)
+    );
+    let width = |operand| {
+        widths
+            .then(|| program_expression_pointer_step_width(state, operand))
+            .flatten()
     };
+    let mut left_width = width(first);
+    for (node, next) in pending.into_iter().rev() {
+        let next_width = width(next);
+        result = finish_binary_paths(
+            state,
+            node,
+            operation,
+            next,
+            [left_width, next_width],
+            PointerResultUse::Value,
+            assumptions,
+            budget,
+            result,
+        )?;
+        // An addition inherits the first pointer operand's step width.
+        left_width = left_width.or(next_width);
+    }
+    Ok(finish_binary_paths(
+        state,
+        expression,
+        operation,
+        right,
+        [left_width, width(right)],
+        pointer_result_use,
+        assumptions,
+        budget,
+        result,
+    )?
+    .paths)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_binary_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operation: Binary,
+    right: &ProgramExpression,
+    [left_step_width, right_step_width]: [Option<u32>; 2],
+    pointer_result_use: PointerResultUse,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    left_result: BinaryPaths,
+) -> ExecutionResult<BinaryPaths> {
     let mut paths = Vec::new();
-    for mut left_path in evaluate_arithmetic_operand(state, left, operation, assumptions, budget)? {
+    let mut sum = None;
+    let adding = matches!(operation, Binary::Machine(Op::Add))
+        && !retains_written_statement_domains(assumptions);
+    let single_left = left_result.paths.len() == 1;
+    for mut left_path in left_result.paths {
         refuse_freed_pointer(state, &mut left_path, assumptions);
         let ExpressionOutcome::Value(left_value) = left_path.outcome else {
             paths.push(left_path);
             continue;
         };
-        let right_assumptions =
-            assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
-        for mut right_path in
-            evaluate_arithmetic_operand(state, right, operation, &right_assumptions, budget)?
-        {
+        let right_assumptions = left_result
+            .sum
+            .as_ref()
+            .map(|s| s.context.clone())
+            .unwrap_or_else(|| {
+                assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations)
+            });
+        let right_paths =
+            evaluate_arithmetic_operand(state, right, operation, &right_assumptions, budget)?;
+        let single_sum = adding && single_left && right_paths.len() == 1;
+        for mut right_path in right_paths {
             // Match the native binary evaluator: pointer validity uses the
             // incoming context, while the right expression sees left debts.
             refuse_freed_pointer(state, &mut right_path, assumptions);
@@ -923,6 +1064,28 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            // Keep the written operands for the result. A failed checked
+            // addition falls through to the ordinary overflow split.
+            if single_sum
+                && obligations.is_empty()
+                && left_path.obligations.is_empty()
+                && !facts.is_empty()
+                && let Some(extended) = ExactSum::extend(
+                    left_result.sum.as_deref(),
+                    (&left_value, &left_path.facts),
+                    (&right_value, &right_path.facts),
+                    &right_assumptions,
+                )
+                && let Some(written) = retained_binary(op, &left_value, &right_value)
+            {
+                sum = Some(extended);
+                paths.push(ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(written),
+                    facts,
+                    obligations,
+                });
+                continue;
+            }
             apply_retained_machine_operator(
                 state,
                 expression,
@@ -940,7 +1103,120 @@ fn evaluate_binary_paths(
         }
     }
     budget.check_path_width(paths.len())?;
-    Ok(paths)
+    Ok(BinaryPaths { paths, sum })
+}
+
+/// The paths of the machine operator `op` whose result `value`
+/// [`retained_binary`] formed from `a` and `b`: a division's divisor
+/// domain, signed arithmetic's overflow, and a tag mask's equation.
+pub(super) fn retained_operator_result_paths(
+    op: Op,
+    [a, b]: [&ExecutionValue; 2],
+    value: ExecutionValue,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExecutionValuePath> {
+    if matches!(op, Op::Divide | Op::Remainder)
+        && let Some((format, left)) = a.machine()
+    {
+        return super::operators::division_domains::retained_paths(
+            format,
+            [left, b.machine().expect("machine divisor").1],
+            value,
+            facts,
+            obligations,
+            assumptions,
+        );
+    }
+    if let Some(format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64)) =
+        MachineIntegerType::from_program_type(value.program_type())
+        && let Some(operation) = match op {
+            Op::Add => Some(OverflowOperation::Add),
+            Op::Subtract => Some(OverflowOperation::Subtract),
+            Op::Multiply => Some(OverflowOperation::Multiply),
+            _ => None,
+        }
+    {
+        let operands = [a, b].map(|value| value.machine().expect("signed word").1);
+        if let Some(requirement) = super::operators::retained_signed_arithmetic_requirement(
+            format,
+            op,
+            operands,
+            assumptions,
+        ) {
+            let mut obligations = obligations;
+            obligations.push(requirement);
+            return vec![ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            }];
+        }
+        let overflow = match (format, op) {
+            (MachineIntegerType::Int32, Op::Add) => {
+                let terms = operands.map(|word| {
+                    assumptions.simplify_machine_operand_under_assumptions(word, format)
+                });
+                StoredConditionTerm::machine_overflows_views(
+                    format,
+                    operation,
+                    terms.each_ref().map(|term| term.operand_view()),
+                )
+            }
+            (MachineIntegerType::Int32, Op::Multiply) => {
+                let terms = operands.map(|word| {
+                    let term = word.retain(format);
+                    crate::kernel::memory_history::normalize_exact_machine_operand(
+                        &term,
+                        assumptions,
+                    )
+                    .unwrap_or_else(|| {
+                        crate::kernel::SharedMachineIntegerTerm::intern(
+                            format,
+                            crate::kernel::memory_history::normalize_exact_memory_loads_in_bitvector(
+                                term.value(),
+                                assumptions,
+                            ),
+                        )
+                    })
+                });
+                StoredConditionTerm::machine_overflows_views(
+                    format,
+                    operation,
+                    terms.each_ref().map(|term| term.operand_view()),
+                )
+            }
+            _ => StoredConditionTerm::machine_overflows_views(format, operation, operands),
+        };
+        return super::operators::split_on_undefined_behavior(
+            overflow,
+            UndefinedBehavior::SignedOverflow,
+            facts,
+            obligations,
+            assumptions,
+            |facts, obligations| {
+                vec![ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    facts,
+                    obligations,
+                }]
+            },
+        );
+    }
+    if op == Op::BitwiseAnd
+        && let ExecutionValue::Shared(root) = &value
+        && let Some(equation) = crate::kernel::spec::bitwise_tag_equation(root, assumptions)
+    {
+        facts.push(ExecutionPureFact::new(Proposition::condition_is(
+            equation, true,
+        )));
+    }
+    vec![ExecutionValuePath {
+        outcome: ExpressionOutcome::Value(value),
+        facts,
+        obligations,
+    }]
 }
 
 // The operands have already been evaluated. Keep their operator's temporary
@@ -956,7 +1232,7 @@ fn apply_retained_machine_operator(
     pointer_result_use: PointerResultUse,
     left_value: &ExecutionValue,
     right_value: ExecutionValue,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     paths: &mut Vec<ExecutionValuePath>,
@@ -1042,109 +1318,14 @@ fn apply_retained_machine_operator(
         .map(|pair| pair.each_ref())
         .unwrap_or([left_word, right_word]);
     if let Some(value) = retained_binary(op, a, b) {
-        if matches!(op, Op::Divide | Op::Remainder)
-            && let Some((format, left)) = a.machine()
-        {
-            paths.extend(super::operators::division_domains::retained_paths(
-                format,
-                [left, b.machine().expect("machine divisor").1],
-                value,
-                facts,
-                obligations,
-                assumptions,
-            ));
-            return;
-        }
-        if let Some(format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64)) =
-            MachineIntegerType::from_program_type(value.program_type())
-            && let Some(operation) = match op {
-                Op::Add => Some(OverflowOperation::Add),
-                Op::Subtract => Some(OverflowOperation::Subtract),
-                Op::Multiply => Some(OverflowOperation::Multiply),
-                _ => None,
-            }
-        {
-            let operands = [a, b].map(|value| value.machine().expect("signed word").1);
-            if let Some(requirement) = super::operators::retained_signed_arithmetic_requirement(
-                format,
-                op,
-                operands,
-                assumptions,
-            ) {
-                let mut obligations = obligations;
-                obligations.push(requirement);
-                paths.push(ExecutionValuePath {
-                    outcome: ExpressionOutcome::Value(value),
-                    facts,
-                    obligations,
-                });
-                return;
-            }
-            let overflow = match (format, op) {
-                (MachineIntegerType::Int32, Op::Add) => {
-                    let terms = operands.map(|word| {
-                        assumptions.simplify_machine_operand_under_assumptions(word, format)
-                    });
-                    StoredConditionTerm::machine_overflows_views(
-                        format,
-                        operation,
-                        terms.each_ref().map(|term| term.operand_view()),
-                    )
-                }
-                (MachineIntegerType::Int32, Op::Multiply) => {
-                    let terms = operands.map(|word| {
-                        let term = word.retain(format);
-                        crate::kernel::memory_history::normalize_exact_machine_operand(
-                            &term,
-                            assumptions,
-                        )
-                        .unwrap_or_else(|| {
-                            crate::kernel::SharedMachineIntegerTerm::intern(
-                                format,
-                                crate::kernel::memory_history::normalize_exact_memory_loads_in_bitvector(
-                                    term.value(),
-                                    assumptions,
-                                ),
-                            )
-                        })
-                    });
-                    StoredConditionTerm::machine_overflows_views(
-                        format,
-                        operation,
-                        terms.each_ref().map(|term| term.operand_view()),
-                    )
-                }
-                _ => StoredConditionTerm::machine_overflows_views(format, operation, operands),
-            };
-            paths.extend(super::operators::split_on_undefined_behavior(
-                overflow,
-                UndefinedBehavior::SignedOverflow,
-                facts,
-                obligations,
-                assumptions,
-                |facts, obligations| {
-                    vec![ExecutionValuePath {
-                        outcome: ExpressionOutcome::Value(value),
-                        facts,
-                        obligations,
-                    }]
-                },
-            ));
-            return;
-        }
-        if op == Op::BitwiseAnd
-            && let ExecutionValue::Shared(root) = &value
-            && let Some(equation) = crate::kernel::spec::bitwise_tag_equation(root, assumptions)
-        {
-            facts.push(ExecutionPureFact::new(Proposition::condition_is(
-                equation, true,
-            )));
-        }
-        paths.push(ExecutionValuePath {
-            outcome: ExpressionOutcome::Value(value),
+        paths.extend(retained_operator_result_paths(
+            op,
+            [a, b],
+            value,
             facts,
             obligations,
-        });
+            assumptions,
+        ));
         return;
     }
     // Preserve the exact produced operands before native formation
@@ -4692,22 +4873,15 @@ mod tests {
     #[test]
     fn signed_subtraction_preserves_the_value_and_overflow_paths() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
         for (left, right) in [
-            (OldMachineTerm::constant(5), OldMachineTerm::constant(3)),
-            (
-                OldMachineTerm::constant(i32::MIN as u32),
-                OldMachineTerm::constant(1),
-            ),
-            (
-                OldMachineTerm::var(Variable(991110)),
-                OldMachineTerm::constant(1),
-            ),
+            (int32_literal(5), int32_literal(3)),
+            (int32_literal(i32::MIN as u32), int32_literal(1)),
+            (int32_variable(991110), int32_literal(1)),
         ] {
-            let expr = |word| Box::new(ProgramExpression::value(crate::kernel::int32(word)));
-            let paths = evaluate(&ProgramExpression::Subtract(
-                expr(left.clone()),
-                expr(right.clone()),
-            ));
+            let expr =
+                |word: &KernelTerm| Box::new(ProgramExpression::value(int32_value(word.clone())));
+            let paths = evaluate(&ProgramExpression::Subtract(expr(&left), expr(&right)));
             for path in &paths {
                 if let ExpressionOutcome::Value(value) = &path.outcome {
                     assert!(value.shared().is_some());
@@ -6112,8 +6286,10 @@ mod tests {
                     StoredConditionTerm::machine_compare(
                         comparison_format,
                         relation,
-                        word.clone(),
-                        endpoint,
+                        [
+                            crate::kernel::MachineOperandView::Old(&word),
+                            crate::kernel::MachineOperandView::Old(&endpoint),
+                        ],
                     ),
                     true,
                 )
@@ -6922,9 +7098,14 @@ mod promoted_integer_comparison_tests {
                         &context,
                     )
                 };
-                // Term ids differ only by interning order.
+                // Term ids differ only by interning order, including the
+                // root ids that key the guard bound index.
                 let shape = |value: ProgramValue| {
-                    let text = format!("{:?}", compare(value));
+                    let mut text = format!("{:?}", compare(value));
+                    while let Some(start) = text.find("guard_upper_bounds: {") {
+                        let end = start + text[start..].find('}').unwrap_or(0);
+                        text.replace_range(start..=end, "guard_upper_bounds");
+                    }
                     let mut parts = text.split("id: ");
                     let mut shape = parts.next().unwrap_or_default().to_string();
                     for part in parts {

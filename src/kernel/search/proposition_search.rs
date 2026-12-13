@@ -154,6 +154,53 @@ fn connected_trial(
 
 /// Logical proposition discovery over the supplied kernel fact context.
 impl super::ProofSearch<PureFactContext> {
+    /// Extend a retained literal lower bound by one written int32 edge.
+    /// Searching forward from the literal would visit every earlier bound
+    /// each time a statement asks about the next index.
+    pub(crate) fn signed_lower_bound_extension(
+        context: &PureFactContext,
+        goal: &Proposition,
+    ) -> Option<Vec<Proposition>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("signed_lower_bound_extension");
+        use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return None;
+        };
+        let (MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, upper]) =
+            condition.producer_view().comparison()?
+        else {
+            return None;
+        };
+        lower.word32_constant()?;
+        let key = ScalarOperandKey::for_format(MachineIntegerType::Int32, upper);
+        for edge in context.order_facts_by_lower.written_to(&key) {
+            if crate::instrumentation::deadline_exceeded() {
+                return None;
+            }
+            let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [middle, _])) =
+                edge.producer_view().comparison()
+            else {
+                continue;
+            };
+            if context.condition_facts.stored_value(edge) != Some(true) {
+                continue;
+            }
+            let prefix = Proposition::condition_is(
+                StoredConditionTerm::signed_word32_comparison_views(
+                    CompareRelation::LessEqual,
+                    lower,
+                    middle,
+                ),
+                true,
+            );
+            if context.contains_assumed_exact(&prefix) {
+                return Some(vec![prefix, Proposition::condition_is(edge.clone(), true)]);
+            }
+        }
+        None
+    }
+
     pub(crate) fn signed_order_chain_premises(
         context: &PureFactContext,
         goal: &Proposition,
@@ -306,7 +353,7 @@ impl super::ProofSearch<PureFactContext> {
                 bytes,
                 wide: true,
                 ..
-            } => context.proves_native_memory_loadable(memory, point, base, bytes.old_form()),
+            } => context.proves_native_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryLoadable {
                 memory,
                 point,
@@ -314,7 +361,7 @@ impl super::ProofSearch<PureFactContext> {
                 bytes,
                 wide: false,
                 ..
-            } => context.proves_memory_loadable(memory, point, base, bytes.old_form()),
+            } => context.proves_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryCanStore {
                 memory,
                 point,
@@ -900,7 +947,7 @@ impl super::ProofSearch<PureFactContext> {
             wide: false,
         } = proposition
             && let Some(premises) =
-                context.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                context.adjacent_loadable_region_facts(memory, point, base, bytes)
             && (!exclude_exact_goal || !premises.contains(&proposition.clone()))
             && let Some(found) = trial(&premises)
         {
@@ -930,7 +977,7 @@ impl super::ProofSearch<PureFactContext> {
             )?;
             let sources = atomic_context_from_facts(context, &conditions, &propositions);
             if let Some(premises) =
-                sources.adjacent_loadable_region_facts(memory, point, base, bytes.old_form())
+                sources.adjacent_loadable_region_facts(memory, point, base, bytes)
                 && let Some(found) = trial(&premises)
             {
                 return Some(found);

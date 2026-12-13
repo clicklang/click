@@ -555,24 +555,25 @@ fn bool_arm<'a>(
 }
 
 fn algebraic_arm(
-    value: &AlgebraicTerm,
-    other: &AlgebraicTerm,
+    value: &KernelTerm,
+    other: &KernelTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let AlgebraicTermNode::If {
-        condition,
-        then_term,
-        else_term,
-    } = &value.node
+    let KernelTermNode::If {
+        arguments: [guard, then_term, else_term],
+    } = value.node()
     else {
         return false;
     };
-    value.algebraic_type == other.algebraic_type
+    value.ty() == other.ty()
         && [(true, then_term), (false, else_term)]
             .into_iter()
             .any(|(polarity, arm)| {
-                arm.as_ref() == other
-                    && holds(&condition.producer_view().truth_claim(polarity), available)
+                arm == other
+                    && holds(
+                        &BooleanOperandView::Shared(guard).truth_claim(polarity),
+                        available,
+                    )
             })
 }
 
@@ -954,11 +955,11 @@ pub(crate) fn known_bridge_leaf(
                     guards.into_iter().all(|guard| holds(&Proposition::condition_is(guard, true), available)))
         }
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
-            algebraic_arm(a.old_form(), b.old_form(), available)
-                || algebraic_arm(b.old_form(), a.old_form(), available)
+            let (a, b) = (a.kernel_operand(), b.kernel_operand());
+            algebraic_arm(&a, &b, available) || algebraic_arm(&b, &a, available)
         }
         Proposition::ConditionIs(field, true)
-            if let Some((a, b)) = field.written_algebraic_sides() =>
+            if let Some([a, b]) = field.producer_view().algebraic_equality_operands() =>
         {
             algebraic_arm(a, b, available) || algebraic_arm(b, a, available)
         }
@@ -1203,7 +1204,8 @@ mod tests {
             [write].into_iter().collect(),
             true,
         ));
-        let boundary = base.offset_by_elements(endpoint.clone(), 4);
+        let boundary =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&endpoint), 4);
         let held = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(0u32.into(), endpoint),
             true,

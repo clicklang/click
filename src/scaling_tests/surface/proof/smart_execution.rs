@@ -2,6 +2,7 @@
 // theorem application's argument guards must visit the selected argument and
 // indexed evidence, not ambient facts, source forms, or values.
 use super::*;
+use crate::kernel::test_terms::{int32_value, int32_var};
 use crate::surface::proof::pure_theorems::PureTheoremContext;
 
 #[test]
@@ -41,9 +42,7 @@ fn prepared_pure_application_ignores_unrelated_facts() {
     for size in [4usize, 16, 64, 256] {
         let mut values = ProgramValueBindings::from([(
             "x".into(),
-            crate::kernel::int32(crate::kernel::OldMachineTerm::var(crate::kernel::Variable(
-                90_000,
-            ))),
+            int32_value(int32_var(crate::kernel::Variable(90_000))),
         )]);
         let point = crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new());
         let arrays = ClickArrayRefs::new();
@@ -60,9 +59,7 @@ fn prepared_pure_application_ignores_unrelated_facts() {
         forms.record_lowering(&guard, &lowered).unwrap();
         for index in 0..size {
             let name = format!("unused_{index}");
-            let value = crate::kernel::int32(crate::kernel::OldMachineTerm::var(
-                crate::kernel::Variable(100_000 + index as u64),
-            ));
+            let value = int32_value(int32_var(crate::kernel::Variable(100_000 + index as u64)));
             values.insert(name.clone(), value);
             let surface = SyntaxProposition::Comparison {
                 left: SyntaxTerm::Binding(name),

@@ -125,7 +125,9 @@ fn algebraic_match_normalization_substitutes_simultaneously_and_reduces_nested_m
 fn algebraic_match_normalization_avoids_capturing_a_field_under_a_nested_binder() {
     let inner = select(var(8), 3, 4, pair(var(1), var(3)));
     let input = select(pair(var(3), empty()), 1, 2, inner);
-    let reduced = TermRewrite::normalize_algebraic(&input).unwrap();
+    let reduced = TermRewrite::normalize_algebraic(&input.into())
+        .unwrap()
+        .into_native_compat();
     let AlgebraicTermNode::Match { arms, .. } = reduced.node else {
         panic!("symbolic match must remain")
     };
@@ -171,7 +173,7 @@ fn algebraic_match_normalization_refuses_malformed_matches() {
             _ => unreachable!(),
         }
         assert!(
-            TermRewrite::normalize_algebraic(&malformed).is_none(),
+            TermRewrite::normalize_algebraic(&malformed.clone().into()).is_none(),
             "mutation {mutation}"
         );
         assert!(!normalizes(malformed, empty()), "mutation {mutation}");

@@ -247,8 +247,8 @@ pub(in crate::kernel) fn unsigned_index_in_range(
         return None;
     }
     let index = value.clone();
-    let end_term = OldMachineTerm::uint64_constant(end as u64);
-    let last = OldMachineTerm::uint64_constant((end - 1) as u64);
+    let end_term = KernelTerm::machine_word(MachineIntegerType::UInt64, end as u128);
+    let last = KernelTerm::machine_word(MachineIntegerType::UInt64, (end - 1) as u128);
     let written_atom = matches!(
         index.operand_view().written_leaf(),
         Some(
@@ -266,7 +266,7 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     .into_iter()
     .map(move |(relation, bound, reverse)| {
         let index = guard_index.operand_view();
-        let mut operands = [index, MachineOperandView::Old(&bound)];
+        let mut operands = [index, MachineOperandView::Shared(&bound)];
         if reverse {
             operands.swap(0, 1);
         }
@@ -437,7 +437,7 @@ impl PositiveTermEvidence {
         }
         let exact = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
             term,
         );
         if assumptions.selected_stored_comparison_value(&exact) == Some(true) {
@@ -445,7 +445,7 @@ impl PositiveTermEvidence {
         }
         let lower_bound = crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
-            MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
             term,
         );
         (assumptions.selected_stored_comparison_value(&lower_bound) == Some(true))
@@ -960,7 +960,8 @@ mod wide_range_reader_tests {
             OldMachineTerm::var(Variable(984_301)),
             OldMachineTerm::var(Variable(984_302)),
         );
-        let signed_access = base.offset_by_elements(signed_index, 4);
+        let signed_access =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&signed_index), 4);
         assert!(PointerInRangeEvidence::for_pointer(&signed_access, &wide, &facts).is_none());
         assert!(!range_structurally_covers_allocation(
             &wide,
@@ -1044,7 +1045,7 @@ mod separated_range_frame_tests {
         let initial = SymbolicMemory::new();
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
-            data.offset_by_elements(actual_index, 4),
+            data.offset_by_elements(crate::kernel::MachineOperandView::Old(&actual_index), 4),
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         (
@@ -1316,10 +1317,7 @@ mod shared_range_bound_evidence_tests {
         let next = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            [
-                product.clone(),
-                KernelTermImport::default().machine(format, &OldMachineTerm::constant(1)),
-            ],
+            [product.clone(), KernelTerm::machine_word(format, 1)],
         );
         let observed = SharedMachineIntegerTerm::from_shared(format, product.clone()).unwrap();
         let compare = |a, b| {

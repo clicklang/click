@@ -52,8 +52,10 @@ impl super::StoredConditionTerm {
         crate::kernel::StoredConditionTerm::machine_compare(
             byte,
             super::CompareRelation::Equal,
-            word.clone(),
-            zero,
+            [
+                crate::kernel::MachineOperandView::Old(&word),
+                crate::kernel::MachineOperandView::Old(&zero),
+            ],
         )
         .negated()
     }

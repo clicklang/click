@@ -5,6 +5,7 @@ use super::*;
 mod rewrite;
 mod written;
 pub(crate) use rewrite::{PointerRewrite, PointerRewriteError};
+use std::sync::{Mutex, OnceLock};
 pub(in crate::kernel) use written::ArrayObject;
 use written::MachineComponent;
 pub(in crate::kernel) use written::PointerMetadata;
@@ -163,7 +164,117 @@ pub(crate) struct KernelPointer {
     pub(crate) qualifiers: Option<Arc<KernelPointerQualifiers>>,
     /// `None` for a thin pointer. Shared so a thin pointer pays one word.
     pub(crate) metadata: Option<Arc<KernelPointerMetadata>>,
+    /// This allocation's evidence-qualified forms
+    /// ([`Pointer::derived_with_evidence`]). A copied payload starts empty.
+    pub(crate) evidence_derivations: EvidenceDerivations,
 }
+
+/// The pointers derived from one allocation by attaching evidence, one per
+/// distinct evidence. The table is bounded by the evidence variants attached
+/// to this allocation and is read by exact evidence, never scanned beyond it.
+#[derive(Default)]
+pub(crate) struct EvidenceDerivations(OnceLock<Mutex<Vec<(ObjectTypeEvidence, SharedPointer)>>>);
+
+impl EvidenceDerivations {
+    pub(super) fn table(&self) -> EvidenceTable<'_> {
+        EvidenceTable(self.0.get_or_init(Default::default))
+    }
+}
+
+/// A copy of a pointer payload is a new producer: it derives its own forms.
+impl Clone for EvidenceDerivations {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for EvidenceDerivations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EvidenceDerivations")
+    }
+}
+
+pub(super) struct EvidenceTable<'a>(&'a Mutex<Vec<(ObjectTypeEvidence, SharedPointer)>>);
+
+impl EvidenceTable<'_> {
+    pub(super) fn get(&self, evidence: &ObjectTypeEvidence) -> Option<SharedPointer> {
+        self.0
+            .lock()
+            .expect("pointer evidence table poisoned")
+            .iter()
+            .find(|(stored, _)| stored == evidence)
+            .map(|(_, derived)| derived.clone())
+    }
+
+    /// Record `derived` for `evidence`, or return the form another caller
+    /// recorded first, so every caller shares one allocation.
+    pub(super) fn insert(
+        &self,
+        evidence: ObjectTypeEvidence,
+        derived: SharedPointer,
+    ) -> SharedPointer {
+        let mut table = self.0.lock().expect("pointer evidence table poisoned");
+        if let Some((_, stored)) = table.iter().find(|(stored, _)| *stored == evidence) {
+            return stored.clone();
+        }
+        table.push((evidence, derived.clone()));
+        derived
+    }
+}
+/// The key of a theorem parameter's pointer value: every input of its
+/// construction ([`Pointer::session_theorem_parameter`]).
+type TheoremParameterPointerKey = (
+    ProgramType,
+    i64,
+    Variable,
+    Option<crate::kernel::effective_type::CAccessClass>,
+    bool,
+);
+
+thread_local! {
+    /// One value per theorem pointer parameter shape in this verification
+    /// session, so theorems with the same parameters share their pointers.
+    /// Cleared when a session starts or restores its tables.
+    static THEOREM_PARAMETER_POINTERS: std::cell::RefCell<
+        HashMap<TheoremParameterPointerKey, Pointer>,
+    > = Default::default();
+}
+
+impl Pointer {
+    /// The pointer value of a theorem parameter, built once per session for
+    /// each `(type, element width, pointer variable, object class, generic)`,
+    /// the whole input of `build`.
+    ///
+    /// Two theorems over the same parameters name the same variables, so
+    /// their pointer values are equal; built twice they would be two
+    /// allocations of one value, and a term interned while one theorem was
+    /// checked would not be the term the other lowers. The table holds one
+    /// entry per distinct parameter shape of the verified program.
+    pub(crate) fn session_theorem_parameter(
+        program_type: ProgramType,
+        element_width: i64,
+        variable: Variable,
+        class: Option<crate::kernel::effective_type::CAccessClass>,
+        generic: bool,
+        build: impl FnOnce() -> Pointer,
+    ) -> Pointer {
+        let key = (program_type, element_width, variable, class, generic);
+        if let Some(pointer) =
+            THEOREM_PARAMETER_POINTERS.with(|pointers| pointers.borrow().get(&key).cloned())
+        {
+            return pointer;
+        }
+        let pointer = build();
+        THEOREM_PARAMETER_POINTERS
+            .with(|pointers| pointers.borrow_mut().insert(key, pointer.clone()));
+        pointer
+    }
+
+    pub(crate) fn clear_session_theorem_parameters() {
+        THEOREM_PARAMETER_POINTERS.with(|pointers| pointers.borrow_mut().clear());
+    }
+}
+
 impl KernelPointer {
     fn same_metadata_payload(&self, other: &Self) -> bool {
         match (&self.metadata, &other.metadata) {
@@ -524,6 +635,85 @@ mod tests {
     pub(super) fn element_source() -> Pointer {
         complete_source().with_type(ProgramType::Int32Pointer)
     }
+    fn evidence_source(base: Variable) -> Pointer {
+        let address = Address::symbolic(base);
+        Pointer::from_parts(
+            address.clone(),
+            address.clone(),
+            ArrayObject::opaque(Some(address)),
+            ProgramType::Int32Pointer,
+        )
+    }
+
+    /// Evidence is proof metadata beside the producer: attaching the same
+    /// evidence to one pointer twice yields one allocation and one term,
+    /// while different evidence is a different producer and the source keeps
+    /// its own payload.
+    #[test]
+    fn attaching_the_same_evidence_twice_yields_one_term() {
+        let source = evidence_source(Variable(1000020));
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let evidence = ObjectTypeEvidence::from(class.clone());
+        let first = source
+            .clone()
+            .with_object_type_evidence(Some(evidence.clone()));
+        let second = source.clone().with_object_type_evidence(Some(evidence));
+        assert!(first.shared() == second.shared());
+        assert_eq!(
+            KernelTerm::shared_pointer_value(first.shared().clone()),
+            KernelTerm::shared_pointer_value(second.shared().clone())
+        );
+        let other = source
+            .clone()
+            .with_object_type_evidence(Some(ObjectTypeEvidence::parameter(
+                class, 0, 1000021, false,
+            )));
+        assert!(other.shared() != first.shared());
+        assert!(source.object_type_evidence().is_none());
+        assert!(first.object_type_evidence().is_some());
+    }
+
+    /// A Click call over an evidence-qualified pointer, lowered twice in one
+    /// state, is one Integer identity, whether or not its pointer names a
+    /// binder.
+    #[test]
+    fn a_pointer_carrying_call_lowered_twice_is_one_identity() {
+        use crate::kernel::{
+            DeclaredResultType, MachineIntegerType, OldMachineTerm, ProgramValue,
+            PureFunctionArgument, SharedMachineIntegerTerm,
+        };
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        for base in [
+            Variable(1000022),
+            Variable::produced(crate::kernel::Producer::AlgebraicBinder, 1),
+        ] {
+            let source = evidence_source(base);
+            let lower = || {
+                let argument = source
+                    .clone()
+                    .with_object_type_evidence(Some(ObjectTypeEvidence::from(class.clone())));
+                SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::ClickFunctionApplication {
+                        name: "pointer_weight".into(),
+                        arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
+                            argument,
+                        ))],
+                        declared: DeclaredResultType::int32(),
+                    },
+                )
+            };
+            let first = lower();
+            let second = lower();
+            assert_eq!(first.id(), second.id(), "base={base:?}");
+            assert_eq!(
+                first.shared_operand(),
+                second.shared_operand(),
+                "base={base:?}"
+            );
+        }
+    }
+
     /// A setter given the value the pointer already holds keeps its handle,
     /// so a rewrite that changes nothing yields the same term.
     #[test]

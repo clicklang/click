@@ -563,7 +563,6 @@ fn dynamic_body_fact_dependency(
 
 pub(super) fn materialize_folded_composite_resource_cells(
     resource_environment: &ResourceEnvironment,
-    parameter_binding: ParameterBinding<'_>,
     mut state: ExecutionState,
     claim_label: &str,
     spec_definitions: SpecDefinitions<'_>,
@@ -571,7 +570,6 @@ pub(super) fn materialize_folded_composite_resource_cells(
 ) -> Result<ExecutionState, ClickError> {
     let naming_state = name_folded_composite_resource_cells(
         resource_environment,
-        parameter_binding,
         &state,
         spec_definitions,
         assumptions,
@@ -583,7 +581,6 @@ pub(super) fn materialize_folded_composite_resource_cells(
 
 fn name_folded_composite_resource_cells(
     resource_environment: &ResourceEnvironment,
-    parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     spec_definitions: SpecDefinitions<'_>,
     assumptions: &PureFactContext,
@@ -591,11 +588,11 @@ fn name_folded_composite_resource_cells(
     // Clause evaluation uses just the memory view and the caller's point.
     let mut naming_state = ExecutionState::at_state(state);
     for resource in state.resources().facts() {
-        let (name, resource_arguments) = match resource.resource() {
+        let name = match resource.resource() {
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
                 continue;
             }
-            Resource::Composite { name, arguments } => (name, arguments),
+            Resource::Composite { name, .. } => name,
             Resource::Memory(_)
             | Resource::Token { .. }
             | Resource::Instance(_)
@@ -618,26 +615,20 @@ fn name_folded_composite_resource_cells(
         if composite_body.condition().is_some() {
             continue;
         }
-        let substitutions = resource_value_substitutions_with_witnesses(
-            definition,
-            resource_arguments,
-            state,
-            assumptions,
+        let compiled = crate::surface::verification::compiled_composite_resource_definitions(
             resource_environment,
             spec_definitions,
-            None,
         )
-        .map_err(|message| {
-            format!("could not instantiate composite resource `{name}` body: {message}")
-        })?;
-        naming_state = materialize_composite_resource_memory(
+        .map_err(|error| error.raw_summary().to_string())?;
+        let (memory, _) = instantiate_composite_resource_body_from_definition(
             name,
+            resource.resource(),
             composite_body,
-            &substitutions,
-            parameter_binding,
-            naming_state,
+            compiled,
+            &naming_state,
             assumptions,
         )?;
+        naming_state = naming_state.with_materialized_memory_at_current_point(memory);
     }
     Ok(naming_state)
 }
@@ -1074,11 +1065,9 @@ pub(super) fn project_initial_composite_resource_cores(
             continue;
         }
         let head = resource.clone();
-        let (name, resource_arguments, is_owned) = match resource {
-            ResourceFact::View(Resource::Composite { name, arguments }) => (name, arguments, false),
-            ResourceFact::Own(Resource::Composite { name, arguments }, _) => {
-                (name, arguments, true)
-            }
+        let (name, is_owned) = match resource {
+            ResourceFact::View(Resource::Composite { name, .. }) => (name, false),
+            ResourceFact::Own(Resource::Composite { name, .. }, _) => (name, true),
             _ => continue,
         };
         let Some(definition) = resource_environment.get(&name) else {
@@ -1090,27 +1079,14 @@ pub(super) fn project_initial_composite_resource_cores(
         if is_owned && !include_owned {
             continue;
         }
-        let substitutions = resource_value_substitutions_with_witnesses(
-            definition,
-            &resource_arguments,
-            &state,
-            &assumptions,
+        let compiled = crate::surface::verification::compiled_composite_resource_definitions(
             resource_environment,
             spec_definitions,
-            None,
-        )
-        .map_err(|message| {
-            ClickError::new(format!(
-                "`{claim_label}` setup failed: could not project composite resource core `{name}`: {message}"
-            ))
-        })?;
+        )?;
         let Some(body_active) = try_select_composite_resource_body(
             definition,
             head.resource(),
-            crate::surface::verification::compiled_composite_resource_definitions(
-                resource_environment,
-                spec_definitions,
-            )?,
+            compiled,
             &state,
             &assumptions,
         )
@@ -1125,11 +1101,11 @@ pub(super) fn project_initial_composite_resource_cores(
         if !body_active {
             continue;
         }
-        let (memory, contained_resources) = instantiate_composite_resource_body_resources(
+        let (memory, contained_resources) = instantiate_composite_resource_body_from_definition(
             &name,
+            head.resource(),
             composite_body,
-            &substitutions,
-            parameter_binding,
+            compiled,
             &state,
             &assumptions.clone().assume_entry_clause_spans().assume_held_resource_domains(),
     )
@@ -1713,7 +1689,8 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     }
     if explicit_quantity {
         let quantity = abstract_resource
-            .owned_quantity_term()
+            .owned_quantity_stored()
+            .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
             .expect("an explicitly quantified observation lowers to owned authority");
         let positive = quantity.as_const().is_some_and(|value| value > 0)
             || holds_by_lookup_or_decision(
@@ -2184,7 +2161,10 @@ fn project_held_resource_observable_facts(
     // `amount of R(..)` holds `amount` instances of `R`'s body, so its body
     // describes an instance only where `amount > 0` is known; with zero there
     // is none, and its facts need not hold. `observe` makes the same check.
-    if let Some(quantity) = resource.owned_quantity_term()
+    // TODO(M5-delete): U
+    if let Some(quantity) = resource
+        .owned_quantity_stored()
+        .map(crate::kernel::StoredMachineTerm::old_form)
         && !owned_quantity_is_positive(quantity, available_pure_facts.assumptions())
     {
         return Ok(state.memory().clone());
@@ -2339,21 +2319,6 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         return Ok((state.memory().clone(), ResourceContext::new(), false));
     };
 
-    let substitutions = resource_value_substitutions_with_witnesses(
-        definition,
-        resource_arguments,
-        state,
-        available_pure_facts.assumptions(),
-        resource_environment,
-        spec_definitions,
-        compiled_definitions,
-    )
-    .map_err(|message| {
-        format!(
-            "could not instantiate resource `{}` facts: {message}",
-            definition.name()
-        )
-    })?;
     let compiled = match compiled_definitions {
         Some(compiled) => compiled,
         None => crate::surface::verification::compiled_composite_resource_definitions(
@@ -2401,18 +2366,22 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
             )
         }
         CompositeObservation::Implicit => {
-            let (memory, contained_resources) = instantiate_composite_resource_body_resources(
-                definition.name(),
-                composite_body,
-                &substitutions,
-                parameter_binding,
-                state,
-                &available_pure_facts
-                    .assumptions()
-                    .clone()
-                    .assume_entry_clause_spans()
-                    .assume_held_resource_domains(),
-            )?;
+            let (memory, contained_resources) =
+                instantiate_composite_resource_body_from_definition(
+                    definition.name(),
+                    &Resource::Composite {
+                        name: definition.name().to_owned(),
+                        arguments: resource_arguments.clone(),
+                    },
+                    composite_body,
+                    compiled,
+                    state,
+                    &available_pure_facts
+                        .assumptions()
+                        .clone()
+                        .assume_entry_clause_spans()
+                        .assume_held_resource_domains(),
+                )?;
             (
                 state
                     .clone()
@@ -2664,55 +2633,37 @@ fn describe_resource_context_validity_error(
     }
 }
 
-fn materialize_composite_resource_memory(
+/// The children of a held composite's body, from its compiled definition
+/// evaluated at the held arguments in `state`, with the cells each memory
+/// child exposes named in the returned memory. Every cell is named from the
+/// state before the expansion began. The resources are provisional until the
+/// caller composes them with assumptions and checks validity.
+fn instantiate_composite_resource_body_from_definition(
     name: &str,
+    composite: &Resource,
     composite_body: &CompositeResourceBody,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
-    parameter_binding: ParameterBinding<'_>,
-    mut state: ExecutionState,
+    compiled: &[CompositeResourceDefinition],
+    state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<ExecutionState, String> {
-    // This pass names cells only. Tokens and nested resource heads cannot
-    // materialize a cell, and their formation belongs to resource admission,
-    // not to preparing the memory in which that admission will be checked.
-    // All cells exposed by this body are named from its starting view.
-    // Later clauses can read the cells exposed by earlier clauses.
+) -> Result<(SymbolicMemory, ResourceContext), String> {
+    let children =
+        crate::kernel::lower_composite_resource_contained(composite, compiled, state, assumptions)
+            .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
     let naming_point = state.program_point();
-    for source in composite_body.contains() {
-        if !matches!(
-            source,
-            ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
-        ) {
-            continue;
-        }
-        let contained = instantiate_resource_clause(source, substitutions).map_err(|message| {
-            format!("could not instantiate composite resource `{name}` body: {message}")
-        })?;
-        let lowered = lower_resource_clause_at_state_with_assumptions(
-            &contained,
-            parameter_binding,
-            &state,
-            None,
-            assumptions,
-            None,
-        )
-        .map_err(|error| {
-            format!(
-                "could not name resource `{name}` cells: {}",
-                error.raw_summary()
-            )
-        })?;
-        let memory = materialize_composite_resource_cells_from_state(
-            state.memory().clone(),
+    let mut memory = state.memory().clone();
+    let mut resources = ResourceContext::new();
+    for (source, child) in composite_body.contains().iter().zip(children) {
+        memory = materialize_composite_resource_cells_from_state(
+            memory,
             &naming_point,
             source,
-            &lowered,
+            &child,
             composite_body.names_plain_scalar_body_at_entry(),
         )
         .map_err(|error| error.message)?;
-        state = state.with_materialized_memory_at_current_point(memory);
+        resources = resources.unchecked_with_fact(child);
     }
-    Ok(state)
+    Ok((memory, resources))
 }
 
 /// Instantiates the resource-state side of a composite definition. The result
@@ -2778,83 +2729,6 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
         resources = resources.unchecked_with_fact(lowered);
     }
     Ok((memory, resources))
-}
-
-fn resource_value_substitutions(
-    definition: &ResourceDefinition,
-    arguments: &ResourceFieldValues,
-) -> Result<BTreeMap<String, SyntaxTerm>, String> {
-    if definition.parameters().len() != arguments.len() {
-        return Err(format!(
-            "resource `{}` expects {} argument(s), got {}",
-            definition.name(),
-            definition.parameters().len(),
-            arguments.len()
-        ));
-    }
-    definition
-        .parameters()
-        .iter()
-        .enumerate()
-        .map(|(index, parameter)| {
-            let argument = arguments
-                .program_value(index)
-                .ok_or_else(|| "algebraic resource bodies are not supported yet".to_string())?;
-            Ok((
-                parameter.name().to_string(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(argument)),
-            ))
-        })
-        .collect::<Result<_, String>>()
-}
-
-/// Value substitutions for a held composite resource fact, with its
-/// existential witnesses bound to the values the kernel binds them to at
-/// `state` under `assumptions`.
-fn resource_value_substitutions_with_witnesses(
-    definition: &ResourceDefinition,
-    arguments: &ResourceFieldValues,
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-    resource_environment: &ResourceEnvironment,
-    spec_definitions: SpecDefinitions<'_>,
-    compiled_definitions: Option<&[CompositeResourceDefinition]>,
-) -> Result<BTreeMap<String, SyntaxTerm>, String> {
-    let mut substitutions = resource_value_substitutions(definition, arguments)?;
-    let Some(body) = definition.composite_body() else {
-        return Ok(substitutions);
-    };
-    if body.witnesses().is_empty() {
-        return Ok(substitutions);
-    }
-    let definitions = if let Some(definitions) = compiled_definitions {
-        definitions
-    } else {
-        crate::surface::verification::compiled_composite_resource_definitions(
-            resource_environment,
-            spec_definitions,
-        )
-        .map_err(|error| error.raw_summary().to_string())?
-    };
-    let fact = ResourceFact::own(Resource::Composite {
-        name: definition.name().to_string(),
-        arguments: arguments.clone(),
-    });
-    let values =
-        crate::kernel::composite_resource_witness_values(&fact, definitions, state, assumptions)
-            .ok_or_else(|| {
-                format!(
-                    "could not bind the witnesses of resource `{}`",
-                    definition.name()
-                )
-            })?;
-    for (witness, value) in body.witnesses().iter().zip(values) {
-        substitutions.insert(
-            witness.name().to_string(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
-        );
-    }
-    Ok(substitutions)
 }
 
 pub(super) struct CheckedResourceUnfold {
@@ -3114,7 +2988,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &[]
     };
     let requested_quantity = abstract_resource
-        .owned_quantity_term()
+        .owned_quantity_stored()
+        .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
         .cloned()
         .unwrap_or(OldMachineTerm::constant(1));
     let assumptions = available_pure_facts.assumptions().clone();
@@ -3961,7 +3836,8 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Some(spec_definitions),
             )?;
             let quantity = population
-                .owned_quantity_term()
+                .owned_quantity_stored()
+                .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
                 .expect("fold requires owned composite authority")
                 .clone();
             let name = match population.resource() {
@@ -6248,7 +6124,6 @@ mod guarded_unmatched_materialization_tests {
         ));
         let named = materialize_folded_composite_resource_cells(
             &resources,
-            parameters,
             state.clone(),
             "entry naming",
             specs,
@@ -6304,7 +6179,6 @@ mod guarded_unmatched_materialization_tests {
         let point = state.observation_point_id().unwrap();
         let named = materialize_folded_composite_resource_cells(
             &resources,
-            ParameterBinding::new(&[], &[]),
             state,
             "linked entry naming",
             SpecDefinitions::new(&predicates, &functions),
@@ -6581,75 +6455,6 @@ mod guarded_unmatched_materialization_tests {
     }
 
     #[test]
-    fn resource_body_substitution_keeps_the_selected_float_read_cold() {
-        use crate::kernel::{
-            ExecutionValue, IntegerTerm, KernelFloatType, KernelTerm, StoredResourceField,
-        };
-
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut file = crate::surface::parser::parse_file_items(
-            "resource captured(x: double) { fact x == x; }",
-        )
-        .unwrap();
-        crate::surface::lowering::elaborate_definition_range_types(&mut file);
-        let definition = &file.resource_definitions[0];
-        assert!(definition.composite_body().unwrap().witnesses().is_empty());
-        let resources = ResourceEnvironment::new(&file.resource_definitions);
-        let predicates = PredicateEnvironment::new(&[]);
-        let functions = ClickFunctionEnvironment::new(&[]);
-        let specs = SpecDefinitions::new(&predicates, &functions);
-        let cell = Address::new("local:captured".into(), AddressOffset::constant(0));
-        let first = ExecutionState::new()
-            .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 8));
-        let second = first.clone().begin_function_entry_memory();
-        assert_eq!(first.memory(), second.memory());
-        let assumptions = PureFactContext::new();
-
-        let [selected, other] = [&first, &second].map(|state| {
-            KernelTerm::float_read(
-                KernelFloatType::Float64,
-                state.program_point(),
-                cell.shared().clone(),
-            )
-        });
-        assert_ne!(selected, other);
-        let arguments = ResourceFieldValues::from_stored([StoredResourceField::from_program(
-            ExecutionValue::Shared(selected.clone()),
-        )]);
-        let substitutions = resource_value_substitutions_with_witnesses(
-            definition,
-            &arguments,
-            &second,
-            &assumptions,
-            &resources,
-            specs,
-            None,
-        )
-        .unwrap();
-        let SyntaxTerm::ProgramExpression(expression) = &substitutions["x"] else {
-            panic!("a captured program expression");
-        };
-        let (value, _) = crate::kernel::evaluate_checked_resource_value(
-            &second,
-            &SpecExpression::ProgramExpression(expression.clone()),
-            None,
-            &assumptions,
-        )
-        .unwrap();
-        assert_eq!(value.shared(), Some(&selected));
-        assert!(!selected.has_cached_native_argument());
-        assert!(!other.has_cached_native_argument());
-
-        let algebraic = ResourceFieldValues::from(vec![AlgebraicValue::Integer(
-            IntegerTerm::constant(0.into()),
-        )]);
-        assert_eq!(
-            resource_value_substitutions(definition, &algebraic).unwrap_err(),
-            "algebraic resource bodies are not supported yet"
-        );
-    }
-
-    #[test]
     fn body_instantiation_keeps_a_store_in_the_observation_log() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut file = crate::surface::parser::parse_file_items(
@@ -6659,12 +6464,18 @@ mod guarded_unmatched_materialization_tests {
         crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let definition = &file.resource_definitions[0];
         let pointer = Address::symbolic(crate::kernel::Variable(88_028));
-        let substitutions = resource_value_substitutions(
-            definition,
-            &ResourceFieldValues::from(vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
-                pointer.clone(),
-                ProgramType::Int32Pointer,
-            ))]),
+        let composite = Resource::Composite {
+            name: definition.name().to_owned(),
+            arguments: ResourceFieldValues::from(vec![AlgebraicValue::Program(
+                ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
+            )]),
+        };
+        let resources = ResourceEnvironment::new(&file.resource_definitions);
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let compiled = crate::surface::verification::compiled_composite_resource_definitions(
+            &resources,
+            SpecDefinitions::new(&predicates, &functions),
         )
         .unwrap();
         let slot = Address::new("local:slot".into(), AddressOffset::constant(0));
@@ -6676,11 +6487,11 @@ mod guarded_unmatched_materialization_tests {
         );
         let state = start.with_memory(memory);
         let point = state.observation_point_id().unwrap();
-        let (memory, _) = instantiate_composite_resource_body_resources(
+        let (memory, _) = instantiate_composite_resource_body_from_definition(
             definition.name(),
+            &composite,
             definition.composite_body().unwrap(),
-            &substitutions,
-            ParameterBinding::new(&[], &[]),
+            compiled,
             &state,
             &PureFactContext::new(),
         )

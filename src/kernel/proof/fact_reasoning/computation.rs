@@ -96,21 +96,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             })
             .map(|value| value == *truth),
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            let left_root = left.root().map(select_closed_algebraic_root);
-            let right_root = right.root().map(select_closed_algebraic_root);
-            if let (Some(left), Some(right)) = (left_root, right_root)
-                && left == right
-            {
-                Some(true)
-            } else {
-                let left = left_root
-                    .and_then(KernelTerm::algebraic_native_term)
-                    .unwrap_or_else(|| left.old_form());
-                let right = right_root
-                    .and_then(KernelTerm::algebraic_native_term)
-                    .unwrap_or_else(|| right.old_form());
-                algebraic_equality(left, right)
-            }
+            algebraic_equality(&left.kernel_operand(), &right.kernel_operand())
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
             let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
@@ -132,9 +118,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             ..
         } => {
             let size = if *wide {
-                bytes
-                    .old_form()
-                    .uint64_as_const()
+                crate::kernel::written_uint64_constant(bytes.operand_view())
                     .and_then(|size| u32::try_from(size).ok())
             } else {
                 bytes.as_const()
@@ -238,9 +222,10 @@ fn observed_machine_folds_alpha_equal(left: &SharedIntegerTerm, right: &SharedIn
         && super::super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true)
 }
 
-fn unchanged_machine_folds_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let left = MachineOperandView::Old(left);
-    let right = MachineOperandView::Old(right);
+fn unchanged_machine_folds_equal(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> bool {
     let a = unchanged_fold_initial(left);
     let b = unchanged_fold_initial(right);
     if a.is_none() && b.is_none() {
@@ -380,8 +365,8 @@ pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> b
 
 /// A by-value copy can hold the source member as its exact typed view.
 /// Read that immutable entry without resolving aliases or earlier writes.
-fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
-    let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::Int32) = read else {
+fn stored_int32_union_member(read: MachineOperandView<'_>) -> Option<ScalarStorageKey> {
+    let (point, pointer, LoadKind::Int32) = read.written_read_parts()? else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
@@ -392,13 +377,13 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     else {
         return None;
     };
-    value.export_written_word()
+    Some(operand_key(value.operand_view()))
 }
 
 /// A native comparison can read a literal already stored at its exact
 /// typed cell. Run slots, aliases, and earlier memory states stay opaque.
-fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant> {
-    let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::Int32) = term else {
+fn stored_int32_literal(term: MachineOperandView<'_>) -> Option<MachineIntegerConstant> {
+    let (point, pointer, LoadKind::Int32) = term.written_read_parts()? else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
@@ -596,7 +581,7 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         .or_else(|| integer_operation_bound_comparison(operator, [left, right]));
     }
     let view = condition.operand_view();
-    if let Some([left, right]) = view.written_algebraic_equality() {
+    if let Some([left, right]) = view.algebraic_equality_operands() {
         return algebraic_equality(left, right);
     }
     if view.float_predicate().is_some() {
@@ -625,126 +610,138 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         {
             return Some(value);
         }
+        return operand_comparison_value(condition, format, relation, operands);
     }
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
-        let a = MachineOperandView::Old(left);
-        let b = MachineOperandView::Old(right);
-        let width = format.format().bits();
-        if relation == CompareRelation::Equal
-            && ((literal_word_bits(a, width) == Some(0) && bitwise_or_has_set_bit(b, width))
-                || (literal_word_bits(b, width) == Some(0) && bitwise_or_has_set_bit(a, width)))
-        {
-            return Some(false);
-        }
-        if format == MachineIntegerType::Int32
-            && relation == CompareRelation::Equal
-            && (unchanged_machine_folds_equal(left, right)
-                || stored_int32_union_member(left).as_ref() == Some(right)
-                || stored_int32_union_member(right).as_ref() == Some(left))
-        {
-            return Some(true);
-        }
-        if format == MachineIntegerType::Int32
-            && relation == CompareRelation::Equal
-            && (a.conditional_view().is_some() || b.conditional_view().is_some())
-            && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
-            && let Some(equal) =
-                conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
-        {
-            return Some(equal);
-        }
-        if left == right {
-            return Some(matches!(
-                relation,
-                CompareRelation::Equal | CompareRelation::LessEqual | CompareRelation::GreaterEqual
-            ));
-        }
-        if [a, b]
-            .iter()
-            .any(|operand| operand.integer_conversion_destination().is_some())
-            && let Some(value) =
-                crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
-                    format,
-                    relation,
-                    [a, b],
-                )
-        {
-            return Some(value);
-        }
-        let literals = (
-            format.constant_from_term(left),
-            format.constant_from_term(right),
-        );
-        let literals = if format == MachineIntegerType::Int32 {
-            match literals {
-                (Some(value), None) => (Some(value), stored_int32_literal(right)),
-                (None, Some(value)) => (stored_int32_literal(left), Some(value)),
-                both => both,
-            }
-        } else {
-            literals
-        };
-        let (left_literal, right_literal) = literals;
-        if let (Some(left), Some(right)) = (
-            left_literal.or_else(|| stored_uint8_literal(format, a)),
-            right_literal.or_else(|| stored_uint8_literal(format, b)),
-        ) {
-            let (left, right) = (left.to_integer(), right.to_integer());
-            return Some(relation.holds(left, right));
-        }
-        let strict_upper_bound = match relation {
-            CompareRelation::LessThan => Some((left, right)),
-            CompareRelation::GreaterThan => Some((right, left)),
-            _ => None,
-        };
-        if let Some((value, bound)) = strict_upper_bound
-            && let Some(divisor) =
-                positive_literal_remainder_divisor(format, MachineOperandView::Old(value))
-            && format
-                .constant_from_term(bound)
-                .is_some_and(|bound| bound.to_integer() == divisor)
-        {
-            return Some(true);
-        }
-        if matches!(
+    condition.reflexive_value()
+}
+
+/// An operand's identity: a root's storage key, a written word's own.
+fn operand_key(operand: MachineOperandView<'_>) -> ScalarStorageKey {
+    match operand {
+        MachineOperandView::Shared(root) => root.scalar_storage_key(),
+        MachineOperandView::Old(word) => ScalarStorageKey::native(word),
+    }
+}
+
+/// A literal operand's value at the comparison's format.
+fn literal_at(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+) -> Option<MachineIntegerConstant> {
+    operand.written_literal()?.constant_at(format)
+}
+
+/// The comparison rules read from the condition's operand views.
+fn operand_comparison_value(
+    condition: &StoredConditionTerm,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [a, b]: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    let width = format.format().bits();
+    if relation == CompareRelation::Equal
+        && ((literal_word_bits(a, width) == Some(0) && bitwise_or_has_set_bit(b, width))
+            || (literal_word_bits(b, width) == Some(0) && bitwise_or_has_set_bit(a, width)))
+    {
+        return Some(false);
+    }
+    if format == MachineIntegerType::Int32
+        && relation == CompareRelation::Equal
+        && (unchanged_machine_folds_equal(a, b)
+            || stored_int32_union_member(a) == Some(operand_key(b))
+            || stored_int32_union_member(b) == Some(operand_key(a)))
+    {
+        return Some(true);
+    }
+    if format == MachineIntegerType::Int32
+        && relation == CompareRelation::Equal
+        && (a.conditional_view().is_some() || b.conditional_view().is_some())
+        && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
+        && let Some(equal) =
+            conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
+    {
+        return Some(equal);
+    }
+    if operand_key(a) == operand_key(b) {
+        return Some(matches!(
             relation,
-            CompareRelation::LessEqual | CompareRelation::GreaterEqual
+            CompareRelation::Equal | CompareRelation::LessEqual | CompareRelation::GreaterEqual
+        ));
+    }
+    if [a, b]
+        .iter()
+        .any(|operand| operand.integer_conversion_destination().is_some())
+        && let Some(value) =
+            crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+                format,
+                relation,
+                [a, b],
+            )
+    {
+        return Some(value);
+    }
+    let literals = (literal_at(format, a), literal_at(format, b));
+    let literals = if format == MachineIntegerType::Int32 {
+        match literals {
+            (Some(value), None) => (Some(value), stored_int32_literal(b)),
+            (None, Some(value)) => (stored_int32_literal(a), Some(value)),
+            both => both,
+        }
+    } else {
+        literals
+    };
+    let (left_literal, right_literal) = literals;
+    if let (Some(left), Some(right)) = (
+        left_literal.or_else(|| stored_uint8_literal(format, a)),
+        right_literal.or_else(|| stored_uint8_literal(format, b)),
+    ) {
+        let (left, right) = (left.to_integer(), right.to_integer());
+        return Some(relation.holds(left, right));
+    }
+    let strict_upper_bound = match relation {
+        CompareRelation::LessThan => Some((a, b)),
+        CompareRelation::GreaterThan => Some((b, a)),
+        _ => None,
+    };
+    if let Some((value, bound)) = strict_upper_bound
+        && let Some(divisor) = positive_literal_remainder_divisor(format, value)
+        && literal_at(format, bound).is_some_and(|bound| bound.to_integer() == divisor)
+    {
+        return Some(true);
+    }
+    if matches!(
+        relation,
+        CompareRelation::LessEqual | CompareRelation::GreaterEqual
+    ) {
+        // Native comparisons retain their format rather than changing
+        // lowering to an Integer condition. Its exact extrema are local.
+        let (min, max) = format.format().bounds();
+        let left = literal_at(format, a).map(|n| n.to_integer());
+        let right = literal_at(format, b).map(|n| n.to_integer());
+        if matches!(relation, CompareRelation::LessEqual)
+            && (left.as_ref() == Some(&min) || right.as_ref() == Some(&max))
+            || matches!(relation, CompareRelation::GreaterEqual)
+                && (left.as_ref() == Some(&max) || right.as_ref() == Some(&min))
+        {
+            return Some(true);
+        }
+        // A promoted narrow operand retains its smaller intrinsic range.
+        for reading in crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
+            &Proposition::condition_is(condition.clone(), true),
         ) {
-            // Native comparisons retain their format rather than changing
-            // lowering to an Integer condition. Its exact extrema are local.
-            let (min, max) = format.format().bounds();
-            let a = format.constant_from_term(left).map(|n| n.to_integer());
-            let b = format.constant_from_term(right).map(|n| n.to_integer());
-            if matches!(relation, CompareRelation::LessEqual)
-                && (a.as_ref() == Some(&min) || b.as_ref() == Some(&max))
-                || matches!(relation, CompareRelation::GreaterEqual)
-                    && (a.as_ref() == Some(&max) || b.as_ref() == Some(&min))
+            if let Proposition::ConditionIs(reading, true) = reading
+                && let Some((op, operands)) = written_integer_comparison(reading.operand_view())
+                && integer_operation_bound_comparison(op, operands.each_ref()) == Some(true)
             {
                 return Some(true);
             }
-            // A promoted narrow operand retains its smaller intrinsic range.
-            for reading in
-                crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    &Proposition::condition_is(condition.clone(), true),
-                )
-            {
-                if let Proposition::ConditionIs(reading, true) = reading
-                    && let Some((op, operands)) = written_integer_comparison(reading.operand_view())
-                    && integer_operation_bound_comparison(op, operands.each_ref()) == Some(true)
-                {
-                    return Some(true);
-                }
-            }
         }
-        // Raw goal atoms retain their exact typed state identities.
-        // In particular, this key must never canonicalize a memory read.
-        return machine_affine_equality(format, relation, [a, b], |operand| {
-            Some(ScalarStorageKey::native(
-                &operand.written_predicate_operand(),
-            ))
-        });
     }
-    condition.reflexive_value()
+    // Raw goal atoms retain their exact typed state identities.
+    // In particular, this key must never canonicalize a memory read.
+    machine_affine_equality(format, relation, [a, b], |operand| {
+        Some(operand_key(operand))
+    })
 }
 
 pub(in crate::kernel) fn reduce_known_int32_match_comparison(
@@ -877,6 +874,7 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
                         MachineOperandView::Shared(root) => {
                             matches!(root.node(), KernelTermNode::Match(_))
                         }
+                        // TODO(M5-delete): goes with `MachineOperandView::Old` (S).
                         MachineOperandView::Old(term) => {
                             matches!(term, OldMachineTerm::AlgebraicMatch { .. })
                         }
@@ -937,15 +935,10 @@ pub(in crate::kernel) fn closed_algebraic_if_comparison(goal: &Proposition) -> O
         return None;
     };
     let reduced = |term: &StoredAlgebraicTerm| {
-        if let Some(root) = term.root() {
-            let selected = select_closed_algebraic_root(root);
-            return (selected != root).then(|| {
-                StoredAlgebraicTerm::from_root(selected.clone()).expect("typed algebraic arm")
-            });
-        }
-        let input = term.old_form();
-        let selected = select_closed_algebraic_arm(input);
-        (!std::ptr::eq(input, selected)).then(|| selected.clone().into())
+        let root = term.kernel_operand();
+        let selected = select_closed_algebraic_root(&root);
+        (*selected != root)
+            .then(|| StoredAlgebraicTerm::from_root(selected.clone()).expect("typed algebraic arm"))
     };
     let (a, b) = (reduced(left), reduced(right));
     if a.is_none() && b.is_none() {
@@ -998,36 +991,21 @@ pub(super) fn map_integer_comparison(
     Some(operator.written(left_result.unwrap_or(left), right_result.unwrap_or(right)))
 }
 
-fn select_closed_algebraic_arm(mut term: &AlgebraicTerm) -> &AlgebraicTerm {
-    while let AlgebraicTermNode::If {
-        condition,
-        then_term,
-        else_term,
-    } = &term.node
-    {
-        let Some(truth) = literal_value_if_guard(condition.producer_view()) else {
-            break;
-        };
-        crate::instrumentation::record_deterministic_work(1);
-        term = if truth { then_term } else { else_term };
-    }
-    term
-}
-
-fn algebraic_equality(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Option<bool> {
-    let left = select_closed_algebraic_arm(left);
-    let right = select_closed_algebraic_arm(right);
-    if left.algebraic_type != right.algebraic_type {
+/// Decide an algebraic equation from its operand roots: closed arms,
+/// identity reconstructions, scoped constructor selections, field
+/// projections and distinct constructors.
+fn algebraic_equality(left: &KernelTerm, right: &KernelTerm) -> Option<bool> {
+    let left = select_closed_algebraic_root(left);
+    let right = select_closed_algebraic_root(right);
+    if left.ty() != right.ty() {
         return None;
     }
     if left == right {
         return Some(true);
     }
     use crate::kernel::reasoning::path_facts::algebraic_match_rebuilds_scrutinee;
-    if (algebraic_match_rebuilds_scrutinee(left, right)
-        || algebraic_match_rebuilds_scrutinee(right, left))
-        && left.is_well_formed()
-        && right.is_well_formed()
+    if algebraic_match_rebuilds_scrutinee(left, right)
+        || algebraic_match_rebuilds_scrutinee(right, left)
     {
         return Some(true);
     }
@@ -1041,67 +1019,95 @@ fn algebraic_equality(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Option<boo
     if (projected_left.is_some() || projected_right.is_some()) && left == right {
         return Some(true);
     }
-    match (&left.node, &right.node) {
-        (
-            AlgebraicTermNode::Constructor { variant: left, .. },
-            AlgebraicTermNode::Constructor { variant: right, .. },
-        ) if left != right => Some(false),
-        (
-            AlgebraicTermNode::Constructor { fields: left, .. },
-            AlgebraicTermNode::Constructor { fields: right, .. },
-        ) if left.len() == right.len() => left
-            .iter()
-            .zip(right)
-            .any(|(left, right)| {
-                crate::instrumentation::record_deterministic_work(1);
-                match (left, right) {
-                    (AlgebraicValue::Program(left), AlgebraicValue::Program(right)) => {
-                        crate::kernel::reasoning::path_facts::program_values_definitely_distinct(
-                            left, right,
-                        )
-                    }
-                    _ => false,
-                }
-            })
-            .then_some(false),
+    let (KernelTermNode::Constructor(left), KernelTermNode::Constructor(right)) =
+        (left.node(), right.node())
+    else {
+        return None;
+    };
+    if left.variant != right.variant {
+        return Some(false);
+    }
+    (left.fields.len() == right.fields.len()
+        && left.fields.iter().zip(&right.fields).any(|(left, right)| {
+            crate::instrumentation::record_deterministic_work(1);
+            program_literals_distinct(left, right)
+        }))
+    .then_some(false)
+}
+
+/// Two program machine literals of one type with different values.
+fn program_literals_distinct(left: &KernelTerm, right: &KernelTerm) -> bool {
+    let KernelType::Program(ty) = left.ty() else {
+        return false;
+    };
+    let (Some(format), KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) = (
+        MachineIntegerType::from_program_type(*ty),
+        left.node(),
+        right.node(),
+    ) else {
+        return false;
+    };
+    left.ty() == right.ty()
+        && matches!(
+            (a.constant_at(format), b.constant_at(format)),
+            (Some(a), Some(b)) if a != b
+        )
+}
+
+/// The carrier a constructor payload is compared at. A program Bool field
+/// may be held by its logical condition root.
+fn payload_type(root: &KernelTerm) -> &KernelType {
+    static PROGRAM_BOOL: KernelType = KernelType::Program(ProgramType::Bool);
+    match root.ty() {
+        KernelType::Bool => &PROGRAM_BOOL,
+        ty => ty,
+    }
+}
+
+fn same_payload_type(left: &KernelTerm, right: &KernelTerm) -> bool {
+    payload_type(left) == payload_type(right)
+}
+
+/// A scalar or algebraic variable payload. Pointer projections, floats and
+/// program-carried parameters are not constructor binders here.
+fn constructor_payload_variable(field: &KernelTerm) -> Option<Variable> {
+    let KernelTermNode::Variable(variable) = field.node() else {
+        return None;
+    };
+    match payload_type(field) {
+        KernelType::Integer | KernelType::Algebraic(_) | KernelType::Program(ProgramType::Bool) => {
+            Some(*variable)
+        }
+        KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some() => {
+            Some(*variable)
+        }
         _ => None,
     }
 }
 
-fn is_constructor_payload_literal(field: &AlgebraicValue) -> bool {
-    match field {
-        AlgebraicValue::Integer(IntegerTerm::Constant(_)) => true,
-        AlgebraicValue::Program(ProgramValue::Bool(word)) => word.bool_constant_value().is_some(),
-        AlgebraicValue::Program(value) => {
-            written_constructor_machine_payload(value).is_some_and(|(format, operand)| {
-                operand
-                    .written_literal_bits()
-                    .is_some_and(|(written, _)| written == format)
-            })
-        }
+fn is_constructor_payload_literal(field: &KernelTerm) -> bool {
+    match field.node() {
+        KernelTermNode::IntegerLiteral(_) | KernelTermNode::BoolLiteral(_) => true,
+        KernelTermNode::MachineLiteral(literal) => match field.ty() {
+            KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty)
+                .is_some_and(|format| literal.constant_at(format).is_some()),
+            _ => false,
+        },
         _ => false,
     }
 }
 
-fn is_constructor_payload(field: &AlgebraicValue) -> bool {
-    let AlgebraicValue::Algebraic(AlgebraicTerm {
-        node: AlgebraicTermNode::Constructor { fields, .. },
-        ..
-    }) = field
-    else {
+fn is_constructor_payload(field: &KernelTerm) -> bool {
+    let KernelTermNode::Constructor(constructor) = field.node() else {
         return constructor_payload_variable(field).is_some()
             || is_constructor_payload_literal(field);
     };
-    let mut pending = vec![fields.as_slice()];
+    let mut pending = vec![constructor.fields.as_slice()];
     while let Some(fields) = pending.pop() {
         crate::instrumentation::record_deterministic_work(fields.len());
         for field in fields {
-            if let AlgebraicValue::Algebraic(AlgebraicTerm {
-                node: AlgebraicTermNode::Constructor { fields, .. },
-                ..
-            }) = field
-            {
-                pending.push(fields);
+            if let KernelTermNode::Constructor(constructor) = field.node() {
+                pending.push(&constructor.fields);
             } else if constructor_payload_variable(field).is_none()
                 && !is_constructor_payload_literal(field)
             {
@@ -1112,50 +1118,9 @@ fn is_constructor_payload(field: &AlgebraicValue) -> bool {
     true
 }
 
-fn constructor_payload_variable(field: &AlgebraicValue) -> Option<Variable> {
-    match field {
-        AlgebraicValue::Integer(IntegerTerm::Variable(variable))
-        | AlgebraicValue::Algebraic(AlgebraicTerm {
-            node: AlgebraicTermNode::Variable(variable),
-            ..
-        }) => Some(*variable),
-        AlgebraicValue::Program(ProgramValue::Bool(word))
-            if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand() =>
-        {
-            BooleanOperandView::Shared(condition).variable().copied()
-        }
-        AlgebraicValue::Program(value) => written_constructor_machine_payload(value)?
-            .1
-            .variable()
-            .copied(),
-        _ => None,
-    }
-}
-
-fn written_constructor_machine_payload(
-    value: &ProgramValue,
-) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-    // The numeric projection of a pointer record is not a scalar binder.
-    if matches!(value, ProgramValue::PointerInteger(_)) {
-        return None;
-    }
-    let format = MachineIntegerType::from_program_type(value.program_type())?;
-    let word = crate::kernel::spec::program_value_bitvector_input(value)?;
-    Some((format, word))
-}
-
-fn same_constructor_payload_type(left: &AlgebraicValue, right: &AlgebraicValue) -> bool {
-    match (left, right) {
-        (AlgebraicValue::Algebraic(left), AlgebraicValue::Algebraic(right)) => {
-            left.algebraic_type == right.algebraic_type
-        }
-        _ => left.value_type() == right.value_type(),
-    }
-}
-
 #[derive(Clone, Copy)]
 struct ConstructorPayload<'a> {
-    value: &'a AlgebraicValue,
+    value: &'a KernelTerm,
     scope: usize,
 }
 
@@ -1173,8 +1138,8 @@ impl<'a> ConstructorPayload<'a> {
 }
 
 fn constructor_result_fields_match(
-    result: &[AlgebraicValue],
-    expected: &[AlgebraicValue],
+    result: &[KernelTerm],
+    expected: &[KernelTerm],
     left: &ConstructorResult<'_>,
     right: &ConstructorResult<'_>,
 ) -> bool {
@@ -1196,34 +1161,23 @@ fn constructor_result_fields_match(
             }
             .resolve(&right.bindings);
             let payload = resolved.value;
-            if !same_constructor_payload_type(payload, field)
-                || !same_constructor_payload_type(expected_resolved.value, expected)
+            if !same_payload_type(payload, field)
+                || !same_payload_type(expected_resolved.value, expected)
             {
                 return false;
             }
             let expected = expected_resolved.value;
-            if let (
-                AlgebraicValue::Algebraic(AlgebraicTerm {
-                    node: AlgebraicTermNode::Constructor { variant, fields },
-                    ..
-                }),
-                AlgebraicValue::Algebraic(AlgebraicTerm {
-                    node:
-                        AlgebraicTermNode::Constructor {
-                            variant: expected_variant,
-                            fields: expected_fields,
-                        },
-                    ..
-                }),
-            ) = (payload, expected)
+            if let (KernelTermNode::Constructor(payload), KernelTermNode::Constructor(expected)) =
+                (payload.node(), expected.node())
             {
-                if variant != expected_variant || !same_constructor_payload_type(payload, expected)
+                if payload.variant != expected.variant
+                    || payload.algebraic_type != expected.algebraic_type
                 {
                     return false;
                 }
                 pending.push((
-                    fields,
-                    expected_fields,
+                    &payload.fields,
+                    &expected.fields,
                     resolved.scope,
                     expected_resolved.scope,
                 ));
@@ -1239,64 +1193,69 @@ fn constructor_result_fields_match(
 }
 
 struct ConstructorResult<'a> {
-    term: &'a AlgebraicTerm,
+    term: &'a KernelTerm,
     scope: usize,
     bindings: ConstructorBindings<'a>,
 }
 
 /// Resolve each selected binding in its scrutinee's scope, keeping the
 /// bindings for this side of the equality together with the result.
-fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'_>> {
+fn scoped_constructor_result(term: &KernelTerm) -> Option<ConstructorResult<'_>> {
     let mut payloads = ConstructorBindings::new();
     let mut scope = 0;
     let mut bindings = Vec::new();
     let mut selected = term;
     loop {
-        if let AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        } = &selected.node
+        if let KernelTermNode::If {
+            arguments: [guard, then_term, else_term],
+        } = selected.node()
         {
             crate::instrumentation::record_deterministic_work(1);
-            let truth = if let Some(variable) = condition.producer_view().variable() {
+            let guard = BooleanOperandView::Shared(guard);
+            let truth = if let Some(variable) = guard.variable() {
                 let (_, payload) = payloads.get(variable)?;
-                let AlgebraicValue::Program(ProgramValue::Bool(word)) = payload.value else {
+                let KernelTermNode::BoolLiteral(truth) = payload.value.node() else {
                     return None;
                 };
-                word.bool_constant_value()?
+                *truth
             } else {
-                literal_value_if_guard(condition.producer_view())?
+                literal_value_if_guard(guard)?
             };
             selected = if truth { then_term } else { else_term };
             continue;
         }
-        let AlgebraicTermNode::Match { scrutinee, arms } = &selected.node else {
+        let KernelTermNode::Match(matched) = selected.node() else {
             break;
         };
+        let scrutinee = &matched.arguments[0];
         let (scrutinee, scrutinee_scope, already_checked) =
-            if let AlgebraicTermNode::Variable(variable) = &scrutinee.node {
+            if let KernelTermNode::Variable(variable) = scrutinee.node() {
                 let (_, payload) = payloads.get(variable)?;
-                let AlgebraicValue::Algebraic(value) = payload.value else {
-                    return None;
-                };
-                if value.algebraic_type != scrutinee.algebraic_type {
+                if !matches!(payload.value.ty(), KernelType::Algebraic(_))
+                    || payload.value.ty() != scrutinee.ty()
+                {
                     return None;
                 }
-                (value, payload.scope, true)
+                (payload.value, payload.scope, true)
             } else {
-                (scrutinee.as_ref(), scope, false)
+                (scrutinee, scope, false)
             };
-        let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
+        let KernelTermNode::Constructor(constructor) = scrutinee.node() else {
             return None;
         };
-        crate::instrumentation::record_deterministic_work(arms.len() + fields.len());
-        let arm = arms.iter().find(|arm| arm.variant == *variant)?;
-        if arm.bindings.len() != fields.len() {
+        crate::instrumentation::record_deterministic_work(
+            matched.arms.len() + constructor.fields.len(),
+        );
+        let index = matched
+            .arms
+            .iter()
+            .position(|arm| arm.variant == constructor.variant)?;
+        let arm = &matched.arms[index];
+        if arm.bindings.len() != constructor.fields.len() {
             return None;
         }
         // The new bindings are in scope in the arm body, but not in its scrutinee.
-        for (binder, field) in arm.bindings.iter().zip(fields) {
+        for (binder, field) in arm.bindings.iter().zip(&constructor.fields) {
             let variable = constructor_payload_variable(binder)?;
             // Previously bound constructors already passed the shape check.
             if !already_checked && !is_constructor_payload(field) {
@@ -1307,9 +1266,7 @@ fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'
                 scope: scrutinee_scope,
             }
             .resolve(&payloads);
-            if !same_constructor_payload_type(binder, field)
-                || !same_constructor_payload_type(payload.value, field)
-            {
+            if !same_payload_type(binder, field) || !same_payload_type(payload.value, field) {
                 return None;
             }
             bindings.push((variable, payload));
@@ -1320,20 +1277,17 @@ fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'
                 return None;
             }
         }
-        selected = &arm.body;
+        selected = &matched.arguments[index + 1];
     }
 
-    let result = if let AlgebraicTermNode::Variable(variable) = &selected.node
+    let result = if let KernelTermNode::Variable(variable) = selected.node()
         && let Some((_, payload)) = payloads.get(variable)
     {
-        let AlgebraicValue::Algebraic(value) = payload.value else {
-            return None;
-        };
-        if value.algebraic_type != selected.algebraic_type {
+        if payload.value.ty() != selected.ty() {
             return None;
         }
         scope = payload.scope;
-        value
+        payload.value
     } else {
         selected
     };
@@ -1344,18 +1298,15 @@ fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'
     })
 }
 
-fn scoped_constructor_matches_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
-    if !matches!(left.node, AlgebraicTermNode::Match { .. })
-        && !matches!(right.node, AlgebraicTermNode::Match { .. })
-    {
+fn scoped_constructor_matches_equal(left: &KernelTerm, right: &KernelTerm) -> bool {
+    let is_match = |term: &KernelTerm| matches!(term.node(), KernelTermNode::Match(_));
+    if !is_match(left) && !is_match(right) {
         return false;
     }
     if ![left, right].iter().all(|term| {
         matches!(
-            term.node,
-            AlgebraicTermNode::Match { .. }
-                | AlgebraicTermNode::Constructor { .. }
-                | AlgebraicTermNode::Variable(_)
+            term.node(),
+            KernelTermNode::Match(_) | KernelTermNode::Constructor(_) | KernelTermNode::Variable(_)
         )
     }) {
         return false;
@@ -1366,56 +1317,55 @@ fn scoped_constructor_matches_equal(left: &AlgebraicTerm, right: &AlgebraicTerm)
     ) else {
         return false;
     };
-    let equal = match (&a.term.node, &b.term.node) {
-        (
-            AlgebraicTermNode::Constructor { variant, fields },
-            AlgebraicTermNode::Constructor {
-                variant: expected_variant,
-                fields: expected_fields,
-            },
-        ) => {
-            variant == expected_variant
-                && constructor_result_fields_match(fields, expected_fields, &a, &b)
+    match (a.term.node(), b.term.node()) {
+        (KernelTermNode::Constructor(result), KernelTermNode::Constructor(expected)) => {
+            result.variant == expected.variant
+                && constructor_result_fields_match(&result.fields, &expected.fields, &a, &b)
         }
-        (AlgebraicTermNode::Variable(variable), AlgebraicTermNode::Variable(expected)) => {
+        (KernelTermNode::Variable(variable), KernelTermNode::Variable(expected)) => {
             variable == expected
         }
         _ => false,
-    };
-    equal && left.is_well_formed() && right.is_well_formed()
+    }
 }
 
 /// Select an algebraic field when the match names its constructor and
 /// the selected arm returns that field's binder directly.
-fn constructor_match_projection(term: &AlgebraicTerm) -> Option<&AlgebraicTerm> {
-    let AlgebraicTermNode::Match { scrutinee, arms } = &term.node else {
+fn constructor_match_projection(term: &KernelTerm) -> Option<&KernelTerm> {
+    let KernelTermNode::Match(matched) = term.node() else {
         return None;
     };
-    let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
+    let KernelTermNode::Constructor(constructor) = matched.arguments[0].node() else {
         return None;
     };
-    crate::instrumentation::record_deterministic_work(arms.len());
-    let arm = arms.iter().find(|arm| arm.variant == *variant)?;
-    let AlgebraicTermNode::Variable(variable) = arm.body.node else {
+    crate::instrumentation::record_deterministic_work(matched.arms.len());
+    let index = matched
+        .arms
+        .iter()
+        .position(|arm| arm.variant == constructor.variant)?;
+    let arm = &matched.arms[index];
+    let KernelTermNode::Variable(variable) = matched.arguments[index + 1].node() else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(arm.bindings.len());
     let mut selected = None;
-    use crate::kernel::proof::term_rewrite::{BindingCarrier, typed_declaration_variable};
     let mut binders = std::collections::HashSet::with_capacity(arm.bindings.len());
-    for (binding, field) in arm.bindings.iter().zip(fields) {
-        let (carrier, binder) = typed_declaration_variable(binding)?;
+    for (binding, field) in arm.bindings.iter().zip(&constructor.fields) {
+        let (algebraic, binder) = crate::kernel::reasoning::path_facts::match_binder(binding)?;
         if !binders.insert(binder) {
             return None;
         }
-        if matches!(carrier, BindingCarrier::Algebraic) && binder == variable {
-            let AlgebraicValue::Algebraic(field) = field else {
+        if algebraic && binder == *variable {
+            if !matches!(binding.node(), KernelTermNode::Variable(_))
+                || !matches!(field.ty(), KernelType::Algebraic(_))
+                || field.ty() != binding.ty()
+            {
                 return None;
-            };
+            }
             selected = Some(field);
         }
     }
-    selected.filter(|_| term.is_well_formed())
+    selected
 }
 
 fn retained_affine_atom_key(operand: MachineOperandView<'_>) -> Option<ScalarStorageKey> {
@@ -1448,6 +1398,12 @@ pub(super) fn canonical_affine_atom_key(
                 CanonicalReadValue::Written(word) => ScalarStorageKey::native(&word),
             });
         }
+    }
+    if let MachineOperandView::Shared(root) = operand
+        && let KernelType::Program(ty) = root.ty()
+        && MachineIntegerType::from_program_type(*ty).is_some()
+    {
+        return Some(crate::kernel::eval::canonical_root(root).scalar_storage_key());
     }
     let written = operand.written_predicate_operand();
     Some(ScalarStorageKey::native(
@@ -2219,49 +2175,47 @@ mod tests {
     }
 
     #[test]
-    fn constructor_machine_payload_keeps_the_written_type_and_binder() {
+    fn constructor_payload_roots_keep_their_type_and_binder() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable};
         let _session = VerificationSession::enter();
         let variable = Variable(993022);
         let scalar = MachineIntegerType::UInt64.symbolic_value(variable);
         assert_eq!(
-            constructor_payload_variable(&scalar.clone().into()),
+            constructor_payload_variable(&machine_variable(MachineIntegerType::UInt64, variable)),
             Some(variable)
         );
+        // The numeric projection of a pointer record is not a scalar binder.
+        let projection = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+            scalar.complete_word(Address::symbolic(variable)),
+        ));
+        assert_eq!(constructor_payload_variable(&projection), None);
         assert_eq!(
-            constructor_payload_variable(&scalar.complete_word(Address::symbolic(variable)).into()),
+            constructor_payload_variable(&KernelTerm::variable(
+                KernelType::Program(ProgramType::Float64),
+                variable
+            )),
             None
         );
-        assert_eq!(
-            constructor_payload_variable(
-                &crate::kernel::float64(OldMachineTerm::var(variable)).into()
-            ),
-            None
-        );
-        let boolean = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: StoredConditionTerm::variable(variable),
-        });
-        assert_eq!(
-            constructor_payload_variable(&boolean.into()),
-            Some(variable)
-        );
+        // A program Bool binder may be held by its logical condition.
+        let condition = KernelTerm::variable(KernelType::Bool, variable);
+        assert_eq!(constructor_payload_variable(&condition), Some(variable));
+        assert!(same_payload_type(
+            &condition,
+            &KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(993023))
+        ));
 
-        let wide = OldMachineTerm::literal_word(MachineIntegerType::UInt64, 1u128 << 63);
-        assert!(is_constructor_payload_literal(
-            &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(wide.clone()))
-                .into()
-        ));
-        assert!(!is_constructor_payload_literal(
-            &ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(wide)).into()
-        ));
-        let full = OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1u128 << 100);
-        assert!(is_constructor_payload_literal(
-            &ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_written_word(
-                full.clone()
-            ))
-            .into()
-        ));
-        assert!(crate::kernel::RetainedUInt64::from_exact_word(full).is_none());
+        assert!(is_constructor_payload_literal(&machine_literal(
+            MachineIntegerType::UInt64,
+            1u128 << 63
+        )));
+        assert!(is_constructor_payload_literal(&machine_literal(
+            MachineIntegerType::UInt128,
+            1u128 << 100
+        )));
+        assert!(!is_constructor_payload_literal(&machine_variable(
+            MachineIntegerType::Int64,
+            variable
+        )));
     }
 
     #[test]

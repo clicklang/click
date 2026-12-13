@@ -133,6 +133,7 @@ pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::canonical_form_of_load;
+pub(crate) use memory_loads::canonical_root;
 pub(in crate::kernel) use memory_loads::canonical_selected_read_value;
 pub(crate) use memory_loads::canonical_term;
 pub(crate) use memory_loads::canonicalized_offset_index_term;
@@ -188,6 +189,7 @@ pub(crate) use memory_loads::registered_load_read_for_variable;
 pub(crate) use memory_loads::registered_load_term_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
+pub(in crate::kernel) use memory_loads::select_scalar_reads;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(crate) use memory_loads::terms_have_same_canonical_form;
 pub(in crate::kernel) use memory_loads::viewed_as_written_read;

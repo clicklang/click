@@ -15,11 +15,11 @@ impl TermRewrite<'_> {
             .as_ref()
             .and_then(|replacements| replacements.program_values.get(&variable));
         if !self.scope.program_values.contains_key(&variable)
-            && let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word)
-            && let Some(condition) = word.bool_cast_operand()
+            && let Some(condition) =
+                replacement.and_then(TypedProgramValueReplacement::bool_cast_condition)
         {
             self.changed = true;
-            return condition.clone();
+            return condition;
         }
         if let Some(value) = self.cited_logical_value(&field) {
             return StoredConditionTerm::constant(value);
@@ -36,9 +36,9 @@ impl TermRewrite<'_> {
         if let Some(mapped) = self.scope.program_values.get(&variable) {
             return StoredConditionTerm::variable(*mapped);
         }
-        if let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word) {
+        if let Some(truth) = replacement.and_then(TypedProgramValueReplacement::bool_truth) {
             self.changed = true;
-            return StoredConditionTerm::truth_of_bool_word(word);
+            return truth;
         }
         field
     }
@@ -714,15 +714,13 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(992100);
         for replacement in [
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
-            OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                crate::kernel::StoredConditionTerm::variable(Variable(992102)),
+            crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 0),
+            crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 1),
+            crate::kernel::proof::term_rewrite::bool_cast_root(
+                &crate::kernel::StoredConditionTerm::variable(Variable(992102)),
             ),
         ] {
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();
             for a in [
@@ -896,14 +894,21 @@ mod tests {
         let integer = BTreeMap::new();
         let algebraic = BTreeMap::new();
         for replacement in [
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-            OldMachineTerm::var(Variable(992121)),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                ),
+            ),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    1,
+                ),
+            ),
+            TypedProgramValueReplacement::Variable(Variable(992121)),
         ] {
-            let program = BTreeMap::from([(
-                Variable(992120),
-                TypedProgramValueReplacement::Bitvector(replacement),
-            )]);
+            let program = BTreeMap::from([(Variable(992120), replacement)]);
             let mut baseline = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
             let expected = baseline.rewrite_boolean_field(&from).unwrap();
             assert!(

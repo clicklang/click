@@ -977,7 +977,7 @@ fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
         OldMachineTerm::add(held_start.clone(), length.clone()),
     ));
     let required = ResourceFact::own_memory(MemoryRange::new(
-        owner.offset_by_int32_elements(required_start.clone()),
+        owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&required_start)),
         OldMachineTerm::constant(0),
         length,
     ));
@@ -1240,10 +1240,13 @@ fn free_of_external_allocation_forgets_cells_without_separation() {
             .memory()
             .is_deallocated_heap_address(&allocation_base, &PureFactContext::new())
     );
-    assert!(after.memory().is_deallocated_heap_address(
-        &allocation_base.offset_by_int32_elements(1.into()),
-        &PureFactContext::new()
-    ));
+    assert!(
+        after.memory().is_deallocated_heap_address(
+            &allocation_base
+                .offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1.into())),
+            &PureFactContext::new()
+        )
+    );
 }
 
 #[test]

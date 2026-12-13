@@ -537,8 +537,10 @@ fn odd_wrapping_product_reads_only_the_operand_disequality() {
             StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                operand,
-                OldMachineTerm::constant(literal),
+                [
+                    crate::kernel::MachineOperandView::Old(&operand),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(literal)),
+                ],
             ),
             false,
         )

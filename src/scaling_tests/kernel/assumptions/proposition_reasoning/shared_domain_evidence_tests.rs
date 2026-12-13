@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn domain_source_selection_ignores_unrelated_prefix_and_preserves_branches() {
@@ -29,9 +30,9 @@ fn domain_source_selection_ignores_unrelated_prefix_and_preserves_branches() {
         let mut base = PureFactContext::new();
         for i in 0..size {
             base = base.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(980000 + i)),
-                    OldMachineTerm::constant(i as u32),
+                root_condition::signed_less_than(
+                    int32_var(Variable(980000 + i)),
+                    int32_literal(i as u32),
                 ),
                 true,
             );

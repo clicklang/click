@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, int32_value, int32_var, root_condition};
 #[test]
 fn shared_contract_scope_walk_visits_dag_nodes_once() {
     let mut samples = Vec::new();
@@ -36,23 +37,20 @@ fn symbolic_ternary_lowering_ignores_unrelated_facts_and_retains_its_guard() {
     let mut results = Vec::new();
     for (size, flag_is_zero) in [(0, None), (16, Some(true)), (256, Some(false))] {
         let _session = crate::kernel::VerificationSession::enter();
-        let flag = OldMachineTerm::var(Variable(1017210));
-        let y = OldMachineTerm::var(Variable(1017211));
+        let flag = int32_var(Variable(1017210));
+        let y = int32_var(Variable(1017211));
         let state = ExecutionState::new()
-            .with_local("flag", crate::kernel::int32(flag.clone()))
-            .with_local("y", crate::kernel::int32(y));
+            .with_local("flag", int32_value(flag.clone()))
+            .with_local("y", int32_value(y));
         let mut facts = (0..size).fold(PureFactContext::new(), |facts, index| {
             facts.assume_proposition(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1017300 + index)),
-                    OldMachineTerm::constant(1),
-                ),
+                root_condition::int32_equal(int32_var(Variable(1017300 + index)), int32_literal(1)),
                 true,
             ))
         });
         if let Some(flag_is_zero) = flag_is_zero {
             facts = facts.assume_proposition(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(flag, OldMachineTerm::constant(0)),
+                root_condition::int32_equal(flag, int32_literal(0)),
                 flag_is_zero,
             ));
         }

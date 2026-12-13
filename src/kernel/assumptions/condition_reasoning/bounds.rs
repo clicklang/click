@@ -4,7 +4,7 @@ use crate::kernel::machine_integer::{
     Relation,
     comparison::{ComparisonOperand, NativeComparisonView},
 };
-use crate::kernel::{MachineOperandView as V, SharedMachineIntegerTerm};
+use crate::kernel::{KernelTerm, MachineOperandView as V, SharedMachineIntegerTerm};
 
 /// One collected order fact: `left (<|<=) right` with its strictness.
 pub(in crate::kernel) type OrderFact = (OrderOperand, OrderOperand, bool);
@@ -56,22 +56,6 @@ struct NestedBoundSearch;
 pub(in crate::kernel) enum OrderKind {
     Signed32,
     Unsigned32,
-}
-
-impl OrderKind {
-    /// The order condition `lower < upper` (strict) or `lower <= upper`.
-    pub(in crate::kernel) fn order(
-        self,
-        lower: OldMachineTerm,
-        upper: OldMachineTerm,
-        strict: bool,
-    ) -> crate::kernel::StoredConditionTerm {
-        match (self, strict) {
-            (Self::Signed32, _) => order_condition(lower, upper, strict),
-            (Self::Unsigned32, true) => StoredConditionTerm::unsigned_less_than(lower, upper),
-            (Self::Unsigned32, false) => StoredConditionTerm::unsigned_less_equal(lower, upper),
-        }
-    }
 }
 
 impl NestedBoundSearch {
@@ -261,15 +245,6 @@ impl PureFactContext {
 
     /// Whether a recorded upper bound of `left` lies at or below `right`
     /// (below it when the bound is not strict), so `left < right`.
-    #[cfg(test)]
-    pub(in crate::kernel) fn has_upper_bound_below(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.has_upper_bound_below_views(V::Old(left), V::Old(right))
-    }
-
     pub(in crate::kernel) fn has_upper_bound_below_views(&self, left: V<'_>, right: V<'_>) -> bool {
         self.bounds_for_search_view(OrderKind::Signed32, left, true)
             .into_iter()
@@ -285,15 +260,6 @@ impl PureFactContext {
 
     /// Whether a recorded upper bound of `left` lies at or below `right`, so
     /// `left <= right`.
-    #[cfg(test)]
-    pub(in crate::kernel) fn has_upper_bound_at_or_below(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.has_upper_bound_at_or_below_views(V::Old(left), V::Old(right))
-    }
-
     pub(in crate::kernel) fn has_upper_bound_at_or_below_views(
         &self,
         left: V<'_>,
@@ -344,7 +310,7 @@ impl PureFactContext {
                 shared_signed_const_add(upper.operand_view(), addend).is_some_and(|upper| {
                     self.bound_proves_order_views(
                         OrderKind::Signed32,
-                        V::Old(&upper),
+                        V::Shared(&upper),
                         right,
                         !strict,
                     )
@@ -367,7 +333,12 @@ impl PureFactContext {
             .into_iter()
             .any(|(upper, _)| {
                 shared_signed_const_add(upper.operand_view(), addend).is_some_and(|upper| {
-                    self.bound_proves_order_views(OrderKind::Signed32, V::Old(&upper), right, false)
+                    self.bound_proves_order_views(
+                        OrderKind::Signed32,
+                        V::Shared(&upper),
+                        right,
+                        false,
+                    )
                 })
             })
     }
@@ -407,7 +378,8 @@ impl PureFactContext {
             let Some(shifted) = (upper as i32).checked_sub(subtrahend_value) else {
                 return false;
             };
-            let shifted = OldMachineTerm::constant(shifted as u32);
+            let shifted =
+                KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(shifted as u32));
             // `base < upper` gives `base - c < upper - c`; `base <= upper`
             // gives `base - c <= upper - c`.
             self.decide_operand_comparison(
@@ -417,7 +389,7 @@ impl PureFactContext {
                 } else {
                     Relation::LessEqual
                 },
-                V::Old(&shifted),
+                V::Shared(&shifted),
                 right,
             ) == Some(true)
         })
@@ -448,7 +420,8 @@ impl PureFactContext {
             let Some(shifted) = (lower as i32).checked_sub(subtrahend_value) else {
                 return false;
             };
-            let shifted = OldMachineTerm::constant(shifted as u32);
+            let shifted =
+                KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(shifted as u32));
             self.decide_operand_comparison(
                 MachineIntegerType::Int32,
                 if strict_goal && !strict_fact {
@@ -457,7 +430,7 @@ impl PureFactContext {
                     Relation::LessEqual
                 },
                 bound,
-                V::Old(&shifted),
+                V::Shared(&shifted),
             ) == Some(true)
         })
     }
@@ -608,26 +581,21 @@ impl PureFactContext {
                 lower <= upper
             };
         }
-        let condition = match (lower, upper) {
-            (V::Old(lower), V::Old(upper)) => kind.order(lower.clone(), upper.clone(), strict),
-            _ => {
-                let format = match kind {
-                    OrderKind::Signed32 => MachineIntegerType::Int32,
-                    OrderKind::Unsigned32 => MachineIntegerType::UInt32,
-                };
-                NativeComparisonView {
-                    format,
-                    relation: if strict {
-                        Relation::Less
-                    } else {
-                        Relation::LessEqual
-                    },
-                    operands: [lower, upper]
-                        .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
-                }
-                .integer_condition()
-            }
+        let format = match kind {
+            OrderKind::Signed32 => MachineIntegerType::Int32,
+            OrderKind::Unsigned32 => MachineIntegerType::UInt32,
         };
+        let condition = NativeComparisonView {
+            format,
+            relation: if strict {
+                Relation::Less
+            } else {
+                Relation::LessEqual
+            },
+            operands: [lower, upper]
+                .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
+        }
+        .integer_condition();
         if self.exact_written_condition_value(&condition) == Some(true)
             || self.difference_graph_proves_stored(&condition)
         {
@@ -639,17 +607,8 @@ impl PureFactContext {
         self.decide_boolean_operand(condition.producer_view()) == Some(true)
     }
 
-    #[cfg(test)]
     /// Whether a recorded lower bound of `left` lies above `right`, so
     /// `left > right`.
-    pub(in crate::kernel) fn has_lower_bound_above(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.has_lower_bound_above_views(V::Old(left), V::Old(right))
-    }
-
     pub(in crate::kernel) fn has_lower_bound_above_views(&self, left: V<'_>, right: V<'_>) -> bool {
         self.bounds_for_search_view(OrderKind::Signed32, left, false)
             .into_iter()
@@ -667,15 +626,6 @@ impl PureFactContext {
 
     /// Whether a recorded lower bound of `left` lies at or above `right`, so
     /// `left >= right`.
-    #[cfg(test)]
-    pub(in crate::kernel) fn has_lower_bound_at_or_above(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.has_lower_bound_at_or_above_views(V::Old(left), V::Old(right))
-    }
-
     pub(in crate::kernel) fn has_lower_bound_at_or_above_views(
         &self,
         left: V<'_>,
@@ -713,7 +663,7 @@ impl PureFactContext {
                     self.bound_proves_order_views(
                         OrderKind::Signed32,
                         right,
-                        V::Old(&lower),
+                        V::Shared(&lower),
                         !strict,
                     )
                 })
@@ -738,7 +688,12 @@ impl PureFactContext {
             .into_iter()
             .any(|(lower, _)| {
                 shared_signed_const_add(lower.operand_view(), addend).is_some_and(|lower| {
-                    self.bound_proves_order_views(OrderKind::Signed32, right, V::Old(&lower), false)
+                    self.bound_proves_order_views(
+                        OrderKind::Signed32,
+                        right,
+                        V::Shared(&lower),
+                        false,
+                    )
                 })
             })
     }
@@ -779,15 +734,7 @@ impl PureFactContext {
         subtract: bool,
     ) -> Option<bool> {
         use crate::kernel::machine_integer::{Operation, definedness::OverflowQueryView};
-        let literal = OldMachineTerm::constant(offset);
-        if let V::Old(base) = base {
-            let condition = if subtract {
-                StoredConditionTerm::signed_subtract_overflows(base.clone(), literal)
-            } else {
-                StoredConditionTerm::signed_add_overflows(base.clone(), literal)
-            };
-            return self.decide_boolean_operand(condition.producer_view());
-        }
+        let literal = KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(offset));
         let query = OverflowQueryView::from_operands(
             MachineIntegerType::Int32,
             if subtract {
@@ -795,7 +742,7 @@ impl PureFactContext {
             } else {
                 Operation::Add
             },
-            [base, V::Old(&literal)],
+            [base, V::Shared(&literal)],
         )?;
         self.decide_overflow_query(&query)
     }
@@ -988,15 +935,15 @@ impl SelectedFacts<'_> {
 // These consumers need only a literal or one additive root, never a boxed
 // expansion of a retained bound.
 
-fn shared_signed_const_add(term: V<'_>, addend: u32) -> Option<OldMachineTerm> {
+fn shared_signed_const_add(term: V<'_>, addend: u32) -> Option<KernelTerm> {
     let sum = (term.word32_constant()? as i32).checked_add(i32::try_from(addend).ok()?)?;
-    Some(OldMachineTerm::constant(sum as u32))
+    Some(KernelTerm::machine_word(
+        MachineIntegerType::Int32,
+        u128::from(sum as u32),
+    ))
 }
 
 fn shared_successor_of(term: V<'_>, right: V<'_>) -> bool {
-    if let (V::Old(term), V::Old(right)) = (term, right) {
-        return term.add_const_base(1).is_some_and(|base| base == *right);
-    }
     let Some((format, crate::kernel::MachineBinaryOp::Add, [left, right_operand])) = term.binary()
     else {
         return false;
@@ -1009,8 +956,9 @@ fn shared_successor_of(term: V<'_>, right: V<'_>) -> bool {
         Key::for_format(MachineIntegerType::Int32, operand)
             == Key::for_format(MachineIntegerType::Int32, right)
     };
-    (right_operand.literal() == Some(OldMachineTerm::constant(1)) && same(left))
-        || (left.literal() == Some(OldMachineTerm::constant(1)) && same(right_operand))
+    let one =
+        |operand: V<'_>| operand.written_literal_bits() == Some((MachineIntegerType::Int32, 1));
+    (one(right_operand) && same(left)) || (one(left) && same(right_operand))
 }
 
 #[cfg(test)]
@@ -1122,16 +1070,18 @@ mod shared_bound_tests {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(a),
-                    OldMachineTerm::constant(1),
+                int32_compare(
+                    crate::kernel::CompareRelation::Equal,
+                    &int32_var(a),
+                    &int32_word(1),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(b),
-                    OldMachineTerm::constant(2),
+                int32_compare(
+                    crate::kernel::CompareRelation::Equal,
+                    &int32_var(b),
+                    &int32_word(2),
                 ),
                 true,
             );
@@ -1160,9 +1110,7 @@ mod shared_bound_tests {
         let variable = Variable(994801);
         let root = KernelTerm::variable(KernelType::Program(Ty::Int32.program_type()), variable);
         let base = SharedMachineIntegerTerm::from_shared(Ty::Int32, root.clone()).unwrap();
-        let literal = crate::kernel::KernelTermImport::default()
-            .machine_arithmetic(Ty::Int32, &OldMachineTerm::constant(1))
-            .unwrap();
+        let literal = int32_word(1);
         for (op, operation) in [
             (Op::Add, Operation::Add),
             (Op::Subtract, Operation::Subtract),
@@ -1218,9 +1166,10 @@ mod shared_bound_tests {
             }
             if op == Op::Subtract {
                 let excluded = parent.clone().assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(variable),
-                        OldMachineTerm::constant(i32::MIN as u32),
+                    int32_compare(
+                        crate::kernel::CompareRelation::Equal,
+                        &root,
+                        &int32_word(i32::MIN),
                     ),
                     false,
                 );
@@ -1233,14 +1182,16 @@ mod shared_bound_tests {
             let endpoint = if op == Op::Add { i32::MAX } else { i32::MIN };
             let safe = parent.clone().assume_condition_field(
                 if op == Op::Add {
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(variable),
-                        OldMachineTerm::constant(endpoint as u32),
+                    int32_compare(
+                        crate::kernel::CompareRelation::LessThan,
+                        &root,
+                        &int32_word(endpoint),
                     )
                 } else {
-                    StoredConditionTerm::signed_greater_than(
-                        OldMachineTerm::var(variable),
-                        OldMachineTerm::constant(endpoint as u32),
+                    int32_compare(
+                        crate::kernel::CompareRelation::GreaterThan,
+                        &root,
+                        &int32_word(endpoint),
                     )
                 },
                 true,
@@ -1251,9 +1202,10 @@ mod shared_bound_tests {
             );
             assert!(!term.has_boxed_operand());
             let overflowing = parent.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(variable),
-                    OldMachineTerm::constant(endpoint as u32),
+                int32_compare(
+                    crate::kernel::CompareRelation::Equal,
+                    &root,
+                    &int32_word(endpoint),
                 ),
                 true,
             );
@@ -1268,6 +1220,25 @@ mod shared_bound_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
 
+    fn int32_var(variable: Variable) -> KernelTerm {
+        KernelTerm::variable(
+            KernelType::Program(MachineIntegerType::Int32.program_type()),
+            variable,
+        )
+    }
+
+    fn int32_compare(
+        relation: crate::kernel::CompareRelation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            relation,
+            [V::Shared(left), V::Shared(right)],
+        )
+    }
+
     #[test]
     fn shared_bounds_keep_strictness_and_require_the_second_premise() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1281,22 +1252,23 @@ mod shared_bound_tests {
             ],
         );
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-        let x = OldMachineTerm::var(Variable(994103));
-        let y = OldMachineTerm::var(Variable(994104));
-        let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
+        let x = int32_var(Variable(994103));
+        let y = int32_var(Variable(994104));
+        let observe = |term: KernelTerm| V::Shared(&term).observe(ty).unwrap();
         let first = crate::kernel::IntegerComparisonOperator::LessEqual
             .condition(observe(x.clone()), IntegerTerm::Machine(operand.clone()));
         let second = crate::kernel::IntegerComparisonOperator::LessEqual
             .condition(IntegerTerm::Machine(operand.clone()), observe(y.clone()));
         let parent = PureFactContext::new().assume_condition_field(first, true);
         let facts = parent.clone().assume_condition_field(second, true);
-        assert!(facts.has_upper_bound_at_or_below(&x, &y));
+        let [x, y] = [&x, &y].map(V::Shared);
+        assert!(facts.has_upper_bound_at_or_below_views(x, y));
         assert!(!operand.has_boxed_operand());
         // Unresolved queries still reach the general decision dispatcher's
         // native compatibility conversion. Preserve its refusal behavior;
         // migrating that boundary is separate from retaining selected bounds.
-        assert!(!facts.has_upper_bound_below(&x, &y));
-        assert!(!parent.has_upper_bound_at_or_below(&x, &y));
+        assert!(!facts.has_upper_bound_below_views(x, y));
+        assert!(!parent.has_upper_bound_at_or_below_views(x, y));
     }
 }
 
@@ -1308,24 +1280,32 @@ mod scaling_tests {
 #[cfg(test)]
 mod shared_offset_bound_consumers {
     use super::*;
-    use crate::kernel::{KernelTerm, KernelTermImport, MachineBinaryOp};
+    use crate::kernel::{KernelTerm, MachineBinaryOp};
 
     #[test]
     fn shared_shifted_bounds_require_domains_and_keep_strictness() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let written = OldMachineTerm::written_binary(
+        let variable = |id| {
+            KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                Variable(id),
+            )
+        };
+        let word = |value: i32| KernelTerm::machine_word(format, u128::from(value as u32));
+        let root = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(998701)),
-            OldMachineTerm::var(Variable(998702)),
+            [variable(998701), variable(998702)],
         );
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, &written)
-            .unwrap();
-        let two = KernelTermImport::default()
-            .machine_arithmetic(format, &OldMachineTerm::constant(2))
-            .unwrap();
+        let compare = |relation, right: &KernelTerm| {
+            StoredConditionTerm::word32_compare_views(
+                format,
+                relation,
+                [V::Shared(&root), V::Shared(right)],
+            )
+        };
+        let two = word(2);
         let shifted = |op| {
             SharedMachineIntegerTerm::from_shared(
                 format,
@@ -1337,56 +1317,63 @@ mod shared_offset_bound_consumers {
         let sub = shifted(MachineBinaryOp::Subtract);
         let parent = PureFactContext::new();
         let upper_only = parent.clone().assume_condition_field(
-            StoredConditionTerm::signed_less_equal(written.clone(), OldMachineTerm::constant(10)),
+            compare(crate::kernel::CompareRelation::LessEqual, &word(10)),
             true,
         );
         let bounded = upper_only.clone().assume_condition_field(
-            StoredConditionTerm::signed_greater_equal(written, OldMachineTerm::constant(0)),
+            compare(crate::kernel::CompareRelation::GreaterEqual, &word(0)),
             true,
         );
-        let eight = OldMachineTerm::constant(8);
-        let twelve = OldMachineTerm::constant(12);
-        let two = OldMachineTerm::constant(2);
-        let negative_two = OldMachineTerm::constant((-2i32) as u32);
+        let eight = word(8);
+        let twelve = word(12);
+        let two = word(2);
+        let negative_two = word(-2);
+        assert!(
+            bounded.has_add_const_upper_bound_at_or_below_views(
+                add.operand_view(),
+                V::Shared(&twelve)
+            )
+        );
+        assert!(
+            !bounded.has_add_const_upper_bound_below_views(add.operand_view(), V::Shared(&twelve))
+        );
         assert!(
             bounded
-                .has_add_const_upper_bound_at_or_below_views(add.operand_view(), V::Old(&twelve))
+                .has_add_const_lower_bound_at_or_above_views(add.operand_view(), V::Shared(&two))
         );
         assert!(
-            !bounded.has_add_const_upper_bound_below_views(add.operand_view(), V::Old(&twelve))
+            !bounded.has_add_const_lower_bound_above_views(add.operand_view(), V::Shared(&two))
         );
-        assert!(
-            bounded.has_add_const_lower_bound_at_or_above_views(add.operand_view(), V::Old(&two))
-        );
-        assert!(!bounded.has_add_const_lower_bound_above_views(add.operand_view(), V::Old(&two)));
         assert!(bounded.has_subtract_const_upper_bound_views(
             sub.operand_view(),
-            V::Old(&eight),
+            V::Shared(&eight),
             false
         ));
         assert!(!bounded.has_subtract_const_upper_bound_views(
             sub.operand_view(),
-            V::Old(&eight),
+            V::Shared(&eight),
             true
         ));
         assert!(bounded.has_subtract_const_lower_bound_views(
             sub.operand_view(),
-            V::Old(&negative_two),
+            V::Shared(&negative_two),
             false
         ));
         assert!(!bounded.has_subtract_const_lower_bound_views(
             sub.operand_view(),
-            V::Old(&negative_two),
+            V::Shared(&negative_two),
             true
         ));
         assert!(!upper_only.has_subtract_const_upper_bound_views(
             sub.operand_view(),
-            V::Old(&eight),
+            V::Shared(&eight),
             false
         ));
         assert!(
-            !parent
-                .has_add_const_upper_bound_at_or_below_views(add.operand_view(), V::Old(&twelve))
+            !parent.has_add_const_upper_bound_at_or_below_views(
+                add.operand_view(),
+                V::Shared(&twelve)
+            )
         );
         assert!(!add.has_boxed_operand());
         assert!(!sub.has_boxed_operand());

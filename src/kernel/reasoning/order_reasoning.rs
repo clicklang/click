@@ -44,19 +44,6 @@ pub(in crate::kernel) fn condition_as_order_fact<'a>(
     ))
 }
 
-/// The signed condition `lower < upper` (strict) or `lower <= upper`.
-pub(in crate::kernel) fn order_condition(
-    lower: OldMachineTerm,
-    upper: OldMachineTerm,
-    strict: bool,
-) -> crate::kernel::StoredConditionTerm {
-    if strict {
-        StoredConditionTerm::signed_less_than(lower, upper)
-    } else {
-        StoredConditionTerm::signed_less_equal(lower, upper)
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FiniteForAllRange {
     /// Sorted, disjoint inclusive intervals inside the bounding box.
@@ -1767,8 +1754,10 @@ mod retained_fold_endpoint_tests {
             let source = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                native(Variable(999102)),
-                native(Variable(999101)),
+                [
+                    crate::kernel::MachineOperandView::Old(&native(Variable(999102))),
+                    crate::kernel::MachineOperandView::Old(&native(Variable(999101))),
+                ],
             );
             let empty = PureFactContext::new();
             let cold_exports = KernelTermExport::machine_export_count();

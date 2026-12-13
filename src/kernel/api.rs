@@ -14,7 +14,6 @@ pub(super) use super::memory_history::*;
 use super::prelude::*;
 pub(super) use super::resource_tracker::cell_source::*;
 use crate::kernel::ResourceDescription;
-use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::proof::PropositionSource;
@@ -96,7 +95,15 @@ pub(crate) fn memory_access_element_bound(
     };
     Some(MemoryAccessElementBound {
         index,
-        count: crate::kernel::reasoning::element_count_from_bytes(size, stride)?,
+        // TODO(M5-delete): U — the refusal describes written words.
+        count: MachineOperandView::Shared(
+            &crate::kernel::reasoning::element_count_from_byte_operand(
+                MachineOperandView::Old(size),
+                stride,
+            )?,
+        )
+        .written_predicate_operand()
+        .into_owned(),
         stride,
     })
 }
@@ -940,9 +947,15 @@ mod loop_exit_sharing_tests {
     #[test]
     fn retained_exit_context_records_opposite_truth_without_changing_parent() {
         use crate::kernel::proof::PureFactStore;
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(9_901_100)),
-            OldMachineTerm::constant(0),
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(9_901_100));
+        let condition = StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&variable),
+                MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+            ],
         );
         let before = Proposition::condition_is(condition.clone(), true);
         let after = Proposition::condition_is(condition, false);
@@ -2110,82 +2123,77 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .iter()
                 .all(|sibling| sibling.locals.get(name) == Some(value)),
         };
-        let abstract_value =
-            if stable {
-                value.clone()
-            } else {
-                match program_type {
-                    ProgramType::Void => continue,
-                    // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                    ProgramType::Bool => {
-                        ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
-                    }
-                    ProgramType::Int8 => int8(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::Int16 => int16(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::Int32 => {
-                        ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
-                    }
-                    ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
-                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt8 => uint8(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt16 => uint16(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
-                    ProgramType::UInt64 => MachineIntegerType::UInt64
-                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(
-                        join_variable(&mut variables, &mut budget)?,
-                    )),
-                    ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(
-                        join_variable(&mut variables, &mut budget)?,
-                    )),
-                    ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
-                        Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
-                        *program_type,
-                    ),
-                    ProgramType::Int8Array(_) => {
-                        unreachable!("array objects use LocalBinding::ArrayObject")
-                    }
-                    ProgramType::Int32Array(_)
-                    | ProgramType::UInt8Array(_)
-                    | ProgramType::Int16Array(_)
-                    | ProgramType::UInt16Array(_)
-                    | ProgramType::UInt32Array(_)
-                    | ProgramType::Int128Array(_)
-                    | ProgramType::Int64Array(_)
-                    | ProgramType::UInt128Array(_)
-                    | ProgramType::UInt64Array(_)
-                    | ProgramType::Float32Array(_)
-                    | ProgramType::Float64Array(_) => {
-                        unreachable!("array objects use LocalBinding::ArrayObject")
-                    }
-                    // A slice the arms disagree on is a fresh slice binder, its
-                    // data pointer and count named by one variable.
-                    ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
-                        *program_type,
-                        join_variable(&mut variables, &mut budget)?,
-                    ),
-                    _ => ProgramValue::typed_pointer(
-                        Address::symbolic(join_variable(&mut variables, &mut budget)?),
-                        *program_type,
-                    ),
+        let abstract_value = if stable {
+            value.clone()
+        } else {
+            match program_type {
+                ProgramType::Void => continue,
+                // A `Bool` the arms disagree on is a fresh `Bool` binder.
+                ProgramType::Bool => {
+                    ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
                 }
-                .into()
-            };
+                ProgramType::Int8 => MachineIntegerType::Int8
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::Int16 => MachineIntegerType::Int16
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::Int32 => {
+                    ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
+                }
+                ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::UInt32 => MachineIntegerType::UInt32
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::UInt8 => MachineIntegerType::UInt8
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::UInt16 => MachineIntegerType::UInt16
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::UInt64 => MachineIntegerType::UInt64
+                    .symbolic_value(join_variable(&mut variables, &mut budget)?),
+                ProgramType::Float32 => {
+                    crate::kernel::KernelFloatType::Float32.retain(KernelTerm::variable(
+                        KernelType::Program(ProgramType::Float32),
+                        join_variable(&mut variables, &mut budget)?,
+                    ))
+                }
+                ProgramType::Float64 => {
+                    crate::kernel::KernelFloatType::Float64.retain(KernelTerm::variable(
+                        KernelType::Program(ProgramType::Float64),
+                        join_variable(&mut variables, &mut budget)?,
+                    ))
+                }
+                ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
+                    Address::symbolic_function(join_variable(&mut variables, &mut budget)?),
+                    *program_type,
+                ),
+                ProgramType::Int8Array(_) => {
+                    unreachable!("array objects use LocalBinding::ArrayObject")
+                }
+                ProgramType::Int32Array(_)
+                | ProgramType::UInt8Array(_)
+                | ProgramType::Int16Array(_)
+                | ProgramType::UInt16Array(_)
+                | ProgramType::UInt32Array(_)
+                | ProgramType::Int128Array(_)
+                | ProgramType::Int64Array(_)
+                | ProgramType::UInt128Array(_)
+                | ProgramType::UInt64Array(_)
+                | ProgramType::Float32Array(_)
+                | ProgramType::Float64Array(_) => {
+                    unreachable!("array objects use LocalBinding::ArrayObject")
+                }
+                // A slice the arms disagree on is a fresh slice binder, its
+                // data pointer and count named by one variable.
+                ProgramType::SlicePointer(_) => crate::kernel::symbolic_call_result(
+                    *program_type,
+                    join_variable(&mut variables, &mut budget)?,
+                ),
+                _ => ProgramValue::typed_pointer(
+                    Address::symbolic(join_variable(&mut variables, &mut budget)?),
+                    *program_type,
+                ),
+            }
+            .into()
+        };
         preserved_blocks.insert(slot.base.clone());
         abstract_objects.push((name.clone(), abstract_value, *program_type));
     }
@@ -5181,8 +5189,17 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
 }
 
 #[cfg(test)]
-pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
-    StoredConditionTerm::signed_less_than(a, b)
+pub fn program_max_lt_condition(a: Variable, b: Variable) -> StoredConditionTerm {
+    let [a, b] = [a, b]
+        .map(|variable| KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable));
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&a),
+            MachineOperandView::Shared(&b),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -7048,8 +7065,8 @@ pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<P
     let ResourceFact::Own(_, quantity) = owned else {
         return None;
     };
-    let zero = OldMachineTerm::constant(0);
-    let operands = [MachineOperandView::Old(&zero), quantity.operand_view()];
+    let zero = KernelTerm::int32_literal(0);
+    let operands = [MachineOperandView::Shared(&zero), quantity.operand_view()];
     let format = MachineIntegerType::Int32;
     let relation = CompareRelation::LessEqual;
     // A checked call is opaque to the signed order. Keep that exact call
@@ -7094,11 +7111,9 @@ pub(crate) fn population_observations_equal(left: &ExecutionState, right: &Execu
 
 #[cfg(test)]
 pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
-    let a_value = int32(a_bits.clone());
-    let b_value = int32(b_bits.clone());
-    let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let a_value = ProgramValue::int32_variable(a);
+    let b_value = ProgramValue::int32_variable(b);
+    let condition = program_max_lt_condition(a, b);
     let state = program_max_state(a_value, b_value.clone());
     let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
@@ -7130,11 +7145,9 @@ pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Th
 
 #[cfg(test)]
 pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option<Theorem> {
-    let a_bits = OldMachineTerm::var(a);
-    let b_bits = OldMachineTerm::var(b);
-    let a_value = int32(a_bits.clone());
-    let b_value = int32(b_bits.clone());
-    let condition = program_max_lt_condition(a_bits, b_bits);
+    let a_value = ProgramValue::int32_variable(a);
+    let b_value = ProgramValue::int32_variable(b);
+    let condition = program_max_lt_condition(a, b);
     let state = program_max_state(a_value.clone(), b_value);
     let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), false);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
@@ -7166,20 +7179,24 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 
 /// Two signed int32 values are equal when the first is no greater than the
 /// second and is not strictly less than it.
-pub fn prove_int32_le_antisymmetric(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    let le_premise = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
-        true,
-    );
-    let reverse_le_premise = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
-        true,
-    );
+pub(crate) fn prove_int32_le_antisymmetric(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    let less_equal = |operands| {
+        StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            operands,
+        )
+    };
+    let le_premise = Proposition::condition_is(less_equal([left, right]), true);
+    let reverse_le_premise = Proposition::condition_is(less_equal([right, left]), true);
     let conclusion = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
+        StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&left, &right],
+            [left, right],
         ),
         true,
     );
@@ -7269,38 +7286,27 @@ fn shifted_fold_endpoint(
     format: MachineIntegerType,
     operation: MachineBinaryOp,
 ) -> SharedIntegerRangeEndpoint {
-    use crate::kernel::{KernelTermImport, MachineOperandView as V};
-    let one = match format {
-        MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-        MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
-        _ => unreachable!("machine fold endpoint format"),
-    };
+    assert!(
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt64
+        ),
+        "machine fold endpoint format"
+    );
     let operand = endpoint.machine_operand().operand_view();
-    let root = match operand {
-        V::Old(term) => {
-            return SharedIntegerRangeEndpoint::intern(OldMachineTerm::machine_binary(
-                format,
-                operation,
-                term.clone(),
-                one,
-            ));
-        }
-        V::Shared(root) => root.with_machine_observation_type(format),
-    };
+    let root = KernelTerm::written_machine_operand_view(format, operand);
     // The native uint64 constructor reads constant arithmetic and casts;
     // int32 constructors read only literal roots. The shared constant reading
     // is cached with the syntax node, including unsuccessful readings.
     let root = if format == MachineIntegerType::UInt64 {
         operand
             .uint64_constant()
-            .map(|bits| {
-                KernelTermImport::default().machine(format, &OldMachineTerm::uint64_constant(bits))
-            })
+            .map(|bits| KernelTerm::machine_word(format, u128::from(bits)))
             .unwrap_or(root)
     } else {
         root
     };
-    let one = KernelTermImport::default().machine(format, &one);
+    let one = KernelTerm::machine_word(format, 1);
     let shifted = crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
         format, operation, root, one,
     )
@@ -7393,7 +7399,7 @@ pub fn prove_integer_range_fold_append(
                 CompareRelation::LessThan,
                 [
                     end.machine_operand().operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::int32_literal(
                         i32::MAX as u32,
                     )),
                 ],
@@ -7432,8 +7438,9 @@ pub fn prove_integer_range_fold_append(
                 CompareRelation::LessThan,
                 [
                     end.machine_operand().operand_view(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                        u64::MAX,
+                    crate::kernel::MachineOperandView::Shared(&KernelTerm::machine_word(
+                        MachineIntegerType::UInt64,
+                        u128::from(u64::MAX),
                     )),
                 ],
             );
@@ -7718,12 +7725,18 @@ pub fn integer_range_fold_predecessor_application(
             )?)
         }
         PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::subtract(
-                MachineOperandView::Shared(endpoint.operand_root())
-                    .written_predicate_operand()
-                    .into_owned(),
-                OldMachineTerm::constant(1),
-            )))
+            let previous = KernelTerm::machine_binary_folded(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Subtract,
+                [
+                    MachineOperandView::Shared(endpoint.operand_root()),
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+                ],
+            );
+            PureFunctionArgument::Value(ProgramValue::Int32(
+                crate::kernel::RetainedInt32::from_exact_root(&previous)
+                    .expect("an int32 endpoint's predecessor is an int32 producer"),
+            ))
         }
         PureFunctionArgument::Value(ProgramValue::UInt64(endpoint)) => {
             let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
@@ -8823,30 +8836,91 @@ pub(crate) fn prove_universally_quantified_pure_implication_by_int32_rewrites(
     universally_close_pure_implication(requirements, conclusion, variables)
 }
 
+/// An operand's root at `format`, for a law that builds an operation over it.
+fn law_operand(format: MachineIntegerType, operand: MachineOperandView<'_>) -> KernelTerm {
+    KernelTerm::written_machine_operand_view(format, operand)
+}
+
+/// The exact Integer observation of a law's machine operand or operation.
+fn law_observation(format: MachineIntegerType, operand: MachineOperandView<'_>) -> IntegerTerm {
+    operand
+        .observe(format)
+        .expect("every machine bit pattern has an exact Integer interpretation")
+}
+
+/// The unfolded node `left op right` at `format`, as a law states it.
+fn law_node(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_shared(format, op, [left.clone(), right.clone()])
+}
+
+/// `operand <= 65535` at an unsigned word format.
+fn uint16_field_bound(format: MachineIntegerType, operand: &KernelTerm) -> Proposition {
+    let bound = KernelTerm::machine_word(format, 65535);
+    let views = [
+        MachineOperandView::Shared(operand),
+        MachineOperandView::Shared(&bound),
+    ];
+    Proposition::condition_is(
+        match format {
+            MachineIntegerType::UInt64 => StoredConditionTerm::unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                views[0],
+                views[1],
+            ),
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::UInt32,
+                CompareRelation::LessEqual,
+                views,
+            ),
+        },
+        true,
+    )
+}
+
 /// Observe unsigned machine division in Integer arithmetic. Both domains
 /// explicitly exclude a zero divisor; no no-wrap premise is needed.
-pub fn prove_uint32_divide_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    prove_uint32_integer_division_bridge(left, right, false)
+pub(crate) fn prove_uint32_divide_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, false)
 }
 
 /// Observe unsigned machine remainder in nonnegative Integer arithmetic.
-pub fn prove_uint32_remainder_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    prove_uint32_integer_division_bridge(left, right, true)
+pub(crate) fn prove_uint32_remainder_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_integer_division_bridge(MachineIntegerType::UInt32, left, right, true)
 }
 
-fn prove_uint32_integer_division_bridge(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+/// `left / right` (or `%`) at an unsigned word format, observed exactly.
+/// The 32-bit operation is built as C arithmetic builds it; the 64-bit one
+/// is its written node.
+fn prove_unsigned_integer_division_bridge(
+    format: MachineIntegerType,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     remainder: bool,
 ) -> Theorem {
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::UInt32, value)
-            .expect("every uint32 bit pattern has an unsigned Integer interpretation")
-    };
-    let dividend = observe(left.clone());
-    let divisor = observe(right.clone());
+    let dividend = law_observation(format, left);
+    let divisor = law_observation(format, right);
+    let zero = KernelTerm::machine_word(format, 0);
+    let zero = MachineOperandView::Shared(&zero);
     let native_nonzero = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(0)),
+        match format {
+            MachineIntegerType::UInt64 => StoredConditionTerm::word64_equal_views([right, zero]),
+            _ => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [right, zero],
+            ),
+        },
         false,
     );
     let integer_nonzero = Proposition::condition_is(
@@ -8854,20 +8928,30 @@ fn prove_uint32_integer_division_bridge(
             .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
-    let (machine, exact) = if remainder {
-        (
-            OldMachineTerm::unsigned_remainder(left, right),
-            IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into()),
-        )
+    let op = if remainder {
+        MachineBinaryOp::Remainder
     } else {
-        (
-            OldMachineTerm::unsigned_divide(left, right),
-            IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into()),
-        )
+        MachineBinaryOp::Divide
+    };
+    let machine = match format {
+        MachineIntegerType::UInt64 => law_node(
+            format,
+            op,
+            &law_operand(format, left),
+            &law_operand(format, right),
+        ),
+        _ => KernelTerm::machine_binary_folded(format, op, [left, right]),
+    };
+    let exact = if remainder {
+        IntegerTerm::TruncatingRemainder(dividend.into(), divisor.into())
+    } else {
+        IntegerTerm::TruncatingQuotient(dividend.into(), divisor.into())
     };
     let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal
-            .written(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal.written(
+            law_observation(format, MachineOperandView::Shared(&machine)).into(),
+            exact.into(),
+        ),
         true,
     );
     implication([native_nonzero, integer_nonzero], conclusion)
@@ -8876,84 +8960,84 @@ fn prove_uint32_integer_division_bridge(
 /// Exact mathematical observation of two unsigned 16-bit fields packed
 /// into a 32- or 64-bit word. Both bounds are necessary: the fields must be
 /// disjoint, and the high shift must preserve all bits.
-pub fn prove_unsigned_pack_u16_to_integer(
+pub(crate) fn prove_unsigned_pack_u16_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
 ) -> Option<Theorem> {
     prove_unsigned_pack_u16_in_order_to_integer(ty, low, high, false)
 }
 
 /// The same disjoint-field packing law for `(high << 16) | low`.
-pub fn prove_unsigned_pack_u16_high_first_to_integer(
+pub(crate) fn prove_unsigned_pack_u16_high_first_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
 ) -> Option<Theorem> {
     prove_unsigned_pack_u16_in_order_to_integer(ty, low, high, true)
 }
 
+/// `high << 16` at an unsigned word format: the 32-bit node as written,
+/// and the 64-bit shift by an `int64` count as C arithmetic builds it.
+fn shifted_uint16_field(format: MachineIntegerType, high: &KernelTerm) -> KernelTerm {
+    match format {
+        MachineIntegerType::UInt64 => KernelTerm::machine_binary_folded(
+            format,
+            MachineBinaryOp::ShiftLeft,
+            [
+                MachineOperandView::Shared(high),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::Int64,
+                    16,
+                )),
+            ],
+        ),
+        _ => law_node(
+            format,
+            MachineBinaryOp::ShiftLeft,
+            high,
+            &KernelTerm::machine_word(format, 16),
+        ),
+    }
+}
+
+/// `left | right` at an unsigned word format: the 32-bit node as written,
+/// and the 64-bit operation as C arithmetic builds it.
+fn packed_uint16_fields(
+    format: MachineIntegerType,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    match format {
+        MachineIntegerType::UInt64 => KernelTerm::machine_binary_folded(
+            format,
+            MachineBinaryOp::BitwiseOr,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ],
+        ),
+        _ => law_node(format, MachineBinaryOp::BitwiseOr, left, right),
+    }
+}
+
 fn prove_unsigned_pack_u16_in_order_to_integer(
     ty: MachineIntegerType,
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
     high_first: bool,
 ) -> Option<Theorem> {
-    let (packed, low_bound, high_bound) = match ty {
-        MachineIntegerType::UInt32 => (
-            binary_node!(
-                UInt32,
-                BitwiseOr,
-                low.clone(),
-                binary_node!(
-                    UInt32,
-                    ShiftLeft,
-                    high.clone(),
-                    OldMachineTerm::uint32_constant(16),
-                ),
-            ),
-            StoredConditionTerm::unsigned_less_equal(low.clone(), OldMachineTerm::constant(65535)),
-            StoredConditionTerm::unsigned_less_equal(high.clone(), OldMachineTerm::constant(65535)),
-        ),
-        MachineIntegerType::UInt64 => (
-            OldMachineTerm::uint64_bitwise_or(
-                low.clone(),
-                OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-            ),
-            StoredConditionTerm::uint64_less_equal(
-                low.clone(),
-                OldMachineTerm::uint64_constant(65535),
-            ),
-            StoredConditionTerm::uint64_less_equal(
-                high.clone(),
-                OldMachineTerm::uint64_constant(65535),
-            ),
-        ),
-        _ => return None,
-    };
+    if !matches!(ty, MachineIntegerType::UInt32 | MachineIntegerType::UInt64) {
+        return None;
+    }
+    let (low_root, high_root) = (law_operand(ty, low), law_operand(ty, high));
+    let shifted = shifted_uint16_field(ty, &high_root);
     let packed = if high_first {
-        match ty {
-            MachineIntegerType::UInt32 => binary_node!(
-                UInt32,
-                BitwiseOr,
-                binary_node!(
-                    UInt32,
-                    ShiftLeft,
-                    high.clone(),
-                    OldMachineTerm::uint32_constant(16),
-                ),
-                low.clone(),
-            ),
-            MachineIntegerType::UInt64 => OldMachineTerm::uint64_bitwise_or(
-                OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-                low.clone(),
-            ),
-            _ => unreachable!("packing accepts unsigned word types"),
-        }
+        packed_uint16_fields(ty, &shifted, &low_root)
     } else {
-        packed
+        packed_uint16_fields(ty, &low_root, &shifted)
     };
-    let observe = |value| IntegerTerm::from_machine(ty, value);
+    let observe = |value: MachineOperandView<'_>| value.observe(ty);
     let exact = IntegerTerm::Add(
         observe(low)?.into(),
         IntegerTerm::Multiply(
@@ -8964,11 +9048,12 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
     );
     Some(implication(
         [
-            Proposition::condition_is(low_bound, true),
-            Proposition::condition_is(high_bound, true),
+            uint16_field_bound(ty, &low_root),
+            uint16_field_bound(ty, &high_root),
         ],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.condition(observe(packed)?, exact),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observe(MachineOperandView::Shared(&packed))?, exact),
             true,
         ),
     ))
@@ -8976,197 +9061,169 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
 
 /// Recover the low word of `(high << 16) | low` for two bounded uint16 fields.
 /// The bounds are part of the issued theorem, never inferred from its operands.
-pub fn prove_uint32_unpack_uint16_low(low: OldMachineTerm, high: OldMachineTerm) -> Theorem {
-    prove_uint32_unpack_uint16_word(low, high, false)
+pub(crate) fn prove_uint32_unpack_uint16_low(
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_unpack_uint16_word(MachineIntegerType::UInt32, low, high, false)
 }
 
 /// Recover the high word using an unsigned (logical) right shift and mask.
-pub fn prove_uint32_unpack_uint16_high(low: OldMachineTerm, high: OldMachineTerm) -> Theorem {
-    prove_uint32_unpack_uint16_word(low, high, true)
+pub(crate) fn prove_uint32_unpack_uint16_high(
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
+) -> Theorem {
+    prove_unsigned_unpack_uint16_word(MachineIntegerType::UInt32, low, high, true)
 }
 
-fn prove_uint32_unpack_uint16_word(
-    low: OldMachineTerm,
-    high: OldMachineTerm,
+/// Recover a bounded uint16 field from its packing at an unsigned word
+/// format. Each bound confines the field to 16 bits. Shifting high left 16
+/// then ORing low puts the fields in disjoint halves without discarding high
+/// bits. Masking selects the low half; logically shifting right first selects
+/// the high half, including when the packed word's sign bit is set. The
+/// 32-bit law packs `(high << 16) | low` as written; the 64-bit law is the
+/// LP64 C expression `low | (high << 16)`.
+fn prove_unsigned_unpack_uint16_word(
+    format: MachineIntegerType,
+    low: MachineOperandView<'_>,
+    high: MachineOperandView<'_>,
     high_word: bool,
 ) -> Theorem {
-    // Each bound confines the field to 16 bits. Shifting high left 16 then
-    // ORing low puts the fields in disjoint halves without discarding high
-    // bits. Masking selects the low half; logically shifting right first
-    // selects the high half, including when the packed word's sign bit is set.
-    let packed = binary_node!(
-        UInt32,
-        BitwiseOr,
-        binary_node!(
-            UInt32,
-            ShiftLeft,
-            high.clone(),
-            OldMachineTerm::uint32_constant(16)
+    let (low_root, high_root) = (law_operand(format, low), law_operand(format, high));
+    let shifted = shifted_uint16_field(format, &high_root);
+    let wide = format == MachineIntegerType::UInt64;
+    let packed = if wide {
+        packed_uint16_fields(format, &low_root, &shifted)
+    } else {
+        packed_uint16_fields(format, &shifted, &low_root)
+    };
+    let count = KernelTerm::machine_word(
+        if wide {
+            MachineIntegerType::Int64
+        } else {
+            format
+        },
+        16,
+    );
+    let mask = KernelTerm::machine_word(format, 65535);
+    let operation = |op, left: &KernelTerm, right: &KernelTerm| {
+        if wide {
+            KernelTerm::machine_binary_folded(
+                format,
+                op,
+                [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ],
+            )
+        } else {
+            law_node(format, op, left, right)
+        }
+    };
+    let selected = if high_word {
+        operation(MachineBinaryOp::ShiftRight, &packed, &count)
+    } else {
+        packed
+    };
+    let extracted = operation(MachineBinaryOp::BitwiseAnd, &selected, &mask);
+    let exact = if high_word { &high_root } else { &low_root };
+    let views = [
+        MachineOperandView::Shared(&extracted),
+        MachineOperandView::Shared(exact),
+    ];
+    implication(
+        [
+            uint16_field_bound(format, &low_root),
+            uint16_field_bound(format, &high_root),
+        ],
+        Proposition::condition_is(
+            if wide {
+                StoredConditionTerm::word64_equal_views(views)
+            } else {
+                StoredConditionTerm::word32_compare_views(format, CompareRelation::Equal, views)
+            },
+            true,
         ),
-        low.clone(),
-    );
-    let selected = if high_word {
-        binary_node!(
-            UInt32,
-            ShiftRight,
-            packed,
-            OldMachineTerm::uint32_constant(16)
-        )
-    } else {
-        packed
-    };
-    let extracted = binary_node!(
-        UInt32,
-        BitwiseAnd,
-        selected,
-        OldMachineTerm::uint32_constant(65535)
-    );
-    let exact = if high_word { high.clone() } else { low.clone() };
-    implication(
-        [
-            Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_equal(low, OldMachineTerm::constant(65535)),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_equal(high, OldMachineTerm::constant(65535)),
-                true,
-            ),
-        ],
-        Proposition::condition_is(StoredConditionTerm::uint32_equal(extracted, exact), true),
-    )
-}
-
-/// Recover a bounded uint16 field from the LP64 C packing expression.
-/// Both bounds are necessary: no operand may overlap the other field.
-fn prove_uint64_unpack_uint16_word(
-    low: OldMachineTerm,
-    high: OldMachineTerm,
-    high_word: bool,
-) -> Theorem {
-    let packed = OldMachineTerm::uint64_bitwise_or(
-        low.clone(),
-        OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
-    );
-    let selected = if high_word {
-        OldMachineTerm::uint64_logical_shift_right(packed, OldMachineTerm::int64_constant(16))
-    } else {
-        packed
-    };
-    let extracted =
-        OldMachineTerm::uint64_bitwise_and(selected, OldMachineTerm::uint64_constant(65535));
-    let exact = if high_word { high.clone() } else { low.clone() };
-    implication(
-        [
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
-                true,
-            ),
-            Proposition::condition_is(
-                StoredConditionTerm::uint64_less_equal(
-                    high,
-                    OldMachineTerm::uint64_constant(65535),
-                ),
-                true,
-            ),
-        ],
-        Proposition::condition_is(StoredConditionTerm::uint64_equal(extracted, exact), true),
     )
 }
 
 /// The `uint64` kernel laws: 16-bit packing and unpacking, and exact
 /// division and remainder observations. Division and remainder exclude zero
 /// in both evaluation domains, but impose no bound on the dividend.
-pub fn prove_uint64_integer_bridge(
+pub(crate) fn prove_uint64_integer_bridge(
     name: &str,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> Option<Theorem> {
-    if name == "click::integer::uint64_pack_uint16_to_integer" {
-        return prove_unsigned_pack_u16_to_integer(MachineIntegerType::UInt64, left, right);
-    }
-    if matches!(
-        name,
-        "click::integer::uint64_unpack_uint16_low" | "click::integer::uint64_unpack_uint16_high"
-    ) {
-        return Some(prove_uint64_unpack_uint16_word(
+    let uint64 = MachineIntegerType::UInt64;
+    match name {
+        "click::integer::uint64_pack_uint16_to_integer" => {
+            prove_unsigned_pack_u16_to_integer(uint64, left, right)
+        }
+        "click::integer::uint64_unpack_uint16_low"
+        | "click::integer::uint64_unpack_uint16_high" => Some(prove_unsigned_unpack_uint16_word(
+            uint64,
             left,
             right,
             name == "click::integer::uint64_unpack_uint16_high",
-        ));
-    }
-    if !matches!(
-        name,
-        "click::integer::uint64_divide_to_integer" | "click::integer::uint64_remainder_to_integer"
-    ) {
-        return None;
-    }
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::UInt64, value)
-            .expect("every uint64 bit pattern has an unsigned Integer interpretation")
-    };
-    let a = observe(left.clone());
-    let b = observe(right.clone());
-    let native_nonzero = Proposition::condition_is(
-        StoredConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
-        false,
-    );
-    let integer_nonzero = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(b.clone(), IntegerTerm::constant_i64(0)),
-        true,
-    );
-    let (machine, exact) = if name == "click::integer::uint64_divide_to_integer" {
-        (
-            OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Divide,
+        )),
+        "click::integer::uint64_divide_to_integer"
+        | "click::integer::uint64_remainder_to_integer" => {
+            Some(prove_unsigned_integer_division_bridge(
+                uint64,
                 left,
                 right,
-            ),
-            IntegerTerm::TruncatingQuotient(a.into(), b.into()),
-        )
-    } else {
-        (
-            OldMachineTerm::written_binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::Remainder,
-                left,
-                right,
-            ),
-            IntegerTerm::TruncatingRemainder(a.into(), b.into()),
-        )
-    };
-    let conclusion = Proposition::condition_is(
-        crate::kernel::IntegerComparisonOperator::Equal
-            .written(observe(machine).into(), exact.into()),
-        true,
-    );
-    Some(implication([native_nonzero, integer_nonzero], conclusion))
+                name == "click::integer::uint64_remainder_to_integer",
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Exact mathematical remainder of a defined signed 32-bit operation.
 /// Both zero division and MIN / -1 are excluded by the native definedness
 /// premise, even though mathematical remainder itself has no overflow.
-pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
-    let observe = |value| {
-        IntegerTerm::from_machine(MachineIntegerType::Int32, value)
-            .expect("typed operands have exact Integer interpretations")
-    };
-    let native_defined =
-        Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right);
+pub(crate) fn prove_int32_remainder_to_integer(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Theorem {
+    let int32 = MachineIntegerType::Int32;
+    let zero = KernelTerm::int32_literal(0);
+    let native_defined = Proposition::And(
+        Box::new(Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                int32,
+                CompareRelation::Equal,
+                [right, MachineOperandView::Shared(&zero)],
+            ),
+            false,
+        )),
+        Box::new(Proposition::signed_division_exclusion_views(
+            int32, left, right,
+        )),
+    );
     let integer_nonzero = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::NotEqual
-            .condition(observe(right.clone()), IntegerTerm::constant_i64(0)),
+            .condition(law_observation(int32, right), IntegerTerm::constant_i64(0)),
         true,
     );
-    let exact = IntegerTerm::truncating_remainder(observe(left.clone()), observe(right.clone()));
-    let machine = binary_node!(Int32, Remainder, left, right);
+    let exact = IntegerTerm::truncating_remainder(
+        law_observation(int32, left),
+        law_observation(int32, right),
+    );
+    let machine = law_node(
+        int32,
+        MachineBinaryOp::Remainder,
+        &law_operand(int32, left),
+        &law_operand(int32, right),
+    );
     implication(
         [native_defined, integer_nonzero],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .written(observe(machine).into(), exact.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(
+                law_observation(int32, MachineOperandView::Shared(&machine)).into(),
+                exact.into(),
+            ),
             true,
         ),
     )
@@ -9334,7 +9391,7 @@ mod retained_lowering_result_tests {
             vec![],
         );
         let quantity = StoredMachineTerm::from_root(count.clone()).unwrap();
-        let owned = ResourceFact::own_quantity_stored(
+        let owned = ResourceFact::own_quantity(
             ResourceFact::own_token("ticket".into(), vec![])
                 .resource()
                 .clone(),

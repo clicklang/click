@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
@@ -86,9 +87,9 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
         let mut assumptions = PureFactContext::new().assume_condition_field(guard.clone(), true);
         for index in 0..size as u32 {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(u64::from(500_000 + index))),
-                    OldMachineTerm::constant(index),
+                root_condition::int32_equal(
+                    int32_var(Variable(u64::from(500_000 + index))),
+                    int32_literal(index),
                 ),
                 true,
             );
@@ -273,9 +274,9 @@ fn statement_theorems_do_not_list_the_context_they_executed_under() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1_910_000 + u64::from(index))),
-                    OldMachineTerm::constant(index),
+                root_condition::int32_equal(
+                    int32_var(Variable(1_910_000 + u64::from(index))),
+                    int32_literal(index),
                 ),
                 true,
             );

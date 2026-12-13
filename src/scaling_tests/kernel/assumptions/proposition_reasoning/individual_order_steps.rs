@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[test]
 fn individual_order_steps_keep_growing_shared_endpoints() {
     let mut samples = Vec::new();
@@ -6,7 +7,7 @@ fn individual_order_steps_keep_growing_shared_endpoints() {
         let ty = MachineIntegerType::Int32;
         let mut root =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(995211));
-        let upper = OldMachineTerm::constant(100);
+        let upper = int32_literal(100);
         let mut facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -23,9 +24,9 @@ fn individual_order_steps_keep_growing_shared_endpoints() {
                 );
                 facts = facts
                     .assume_condition_field(
-                        StoredConditionTerm::signed_less_equal(
-                            0u32.into(),
-                            OldMachineTerm::var(Variable(996000 + index)),
+                        root_condition::signed_less_equal(
+                            int32_literal(0),
+                            int32_var(Variable(996000 + index)),
                         ),
                         true,
                     )
@@ -33,7 +34,7 @@ fn individual_order_steps_keep_growing_shared_endpoints() {
                 let step = facts
                     .exact_direct_operand_order_step(
                         MachineOperandView::Shared(&root),
-                        MachineOperandView::Old(&upper),
+                        MachineOperandView::Shared(&upper),
                         true,
                     )
                     .unwrap();

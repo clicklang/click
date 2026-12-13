@@ -17,7 +17,8 @@ fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
             );
         }
         let bits = OldMachineTerm::var(Variable(960_004));
-        let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
+        let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+            .expect("numeric test address");
         assert!(graph.are_uint64_equal(&raw_address(&decoded), &bits));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -88,7 +89,12 @@ fn range_values_and_constants_resolve_long_wide_equality_chains() {
                 StoredConditionTerm::uint64_equal(var(size), OldMachineTerm::uint64_constant(37)),
                 true,
             );
-            assert_eq!(facts.wide_constant_from_equalities(&var(0)), Some(37));
+            assert_eq!(
+                facts.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+                    &var(0)
+                )),
+                Some(37)
+            );
             assert!(facts.uint64_values_equal_for_range_resolution(
                 &var(0),
                 &OldMachineTerm::uint64_constant(37)

@@ -5,6 +5,7 @@ use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
 use crate::kernel::binary_term;
+use crate::kernel::equality_graph::AlgebraicOperand;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
@@ -311,7 +312,12 @@ impl TermClasses {
     }
 
     pub(super) fn intern_algebraic(&mut self, term: &crate::kernel::AlgebraicTerm) -> u64 {
-        self.intern_expression(None, Some(term), None, None, None)
+        self.intern_algebraic_operand(AlgebraicOperand::Written(term))
+    }
+
+    /// Intern an algebraic operand; a root is read from its root.
+    pub(super) fn intern_algebraic_operand(&mut self, operand: AlgebraicOperand<'_>) -> u64 {
+        self.intern_expression(None, Some(operand), None, None, None)
     }
 
     pub(super) fn intern_integer(&mut self, term: &crate::kernel::IntegerTerm) -> u64 {
@@ -846,7 +852,7 @@ impl TermClasses {
     fn intern_expression(
         &mut self,
         machine: Option<(&T, W)>,
-        algebraic: Option<&crate::kernel::AlgebraicTerm>,
+        algebraic: Option<AlgebraicOperand<'_>>,
         integer: Option<IntegerInput<'_>>,
         value: Option<&ProgramValue>,
         application: Option<(CallInput<'_>, CallHead)>,
@@ -951,7 +957,10 @@ impl TermClasses {
         } else if let Some((call, head)) = application {
             vec![Work::Application(call, head)]
         } else {
-            vec![Work::Algebraic(algebraic.expect("expression"))]
+            vec![match algebraic.expect("expression") {
+                AlgebraicOperand::Written(term) => Work::Algebraic(term),
+                AlgebraicOperand::Root(root) => Work::AlgebraicRoot(root),
+            }]
         };
         // Shared Integer children form a DAG: process each selected node once,
         // including when a source uses the same large child twice.
@@ -2437,24 +2446,24 @@ impl TermClasses {
 
     pub(super) fn algebraic_nodes(
         &mut self,
-        a: &crate::kernel::AlgebraicTerm,
-        b: &crate::kernel::AlgebraicTerm,
+        a: AlgebraicOperand<'_>,
+        b: AlgebraicOperand<'_>,
     ) -> Option<(u64, u64)> {
-        if self.algebraic_type_token(&a.algebraic_type)
-            != self.algebraic_type_token(&b.algebraic_type)
+        if self.algebraic_type_token(a.algebraic_type())
+            != self.algebraic_type_token(b.algebraic_type())
         {
             return None;
         }
-        let a = self.intern_algebraic(a);
-        let b = self.intern_algebraic(b);
+        let a = self.intern_algebraic_operand(a);
+        let b = self.intern_algebraic_operand(b);
         self.register_pending_loads();
         Some((a, b))
     }
 
     pub(in crate::kernel::equality_graph) fn are_algebraic_equal(
         &mut self,
-        a: &crate::kernel::AlgebraicTerm,
-        b: &crate::kernel::AlgebraicTerm,
+        a: AlgebraicOperand<'_>,
+        b: AlgebraicOperand<'_>,
     ) -> bool {
         self.algebraic_nodes(a, b)
             .is_some_and(|(a, b)| self.root(a) == self.root(b))
@@ -2462,19 +2471,32 @@ impl TermClasses {
 
     pub(in crate::kernel::equality_graph) fn add_algebraic_equality(
         &mut self,
-        a: &crate::kernel::AlgebraicTerm,
-        b: &crate::kernel::AlgebraicTerm,
+        a: AlgebraicOperand<'_>,
+        b: AlgebraicOperand<'_>,
     ) -> bool {
         let Some((left, right)) = self.algebraic_nodes(a, b) else {
             return false;
         };
         let changed = self.close(vec![(left, right)]);
-        for (node, term) in [(left, a), (right, b)] {
-            if matches!(
-                term.node,
-                crate::kernel::AlgebraicTermNode::Constructor { .. }
-            ) {
-                self.retain_algebraic_constructor(node, term);
+        for (node, operand) in [(left, a), (right, b)] {
+            match operand {
+                AlgebraicOperand::Written(term) => {
+                    if matches!(
+                        term.node,
+                        crate::kernel::AlgebraicTermNode::Constructor { .. }
+                    ) {
+                        self.retain_algebraic_constructor(node, term.clone().into());
+                    }
+                }
+                AlgebraicOperand::Root(root) => {
+                    if matches!(root.node(), crate::kernel::KernelTermNode::Constructor(_)) {
+                        self.retain_algebraic_constructor(
+                            node,
+                            crate::kernel::StoredAlgebraicTerm::from_root(root.clone())
+                                .expect("algebraic constructor root"),
+                        );
+                    }
+                }
             }
         }
         self.fire_queued_constructor_matches();
@@ -2487,9 +2509,10 @@ impl TermClasses {
     ) -> Option<crate::kernel::AlgebraicTerm> {
         let node = self.intern_algebraic(model);
         self.register_pending_loads();
+        // TODO(M5) consumer still written: callers read the written constructor.
         self.algebraic_constructors
             .get(&self.root(node))
-            .map(|constructor| constructor.as_ref().clone())
+            .map(|constructor| constructor.old_form().clone())
     }
 
     pub(in crate::kernel::equality_graph) fn add_pointer_equality(
@@ -3000,13 +3023,15 @@ impl TermClasses {
         {
             return Some(node);
         }
-        self.algebraic_condition_node(condition.operand_view().written_algebraic_equality()?)
+        self.algebraic_condition_node(
+            condition
+                .operand_view()
+                .algebraic_equality_operands()?
+                .map(AlgebraicOperand::Root),
+        )
     }
 
-    fn algebraic_condition_node(
-        &mut self,
-        [a, b]: [&crate::kernel::AlgebraicTerm; 2],
-    ) -> Option<u64> {
+    fn algebraic_condition_node(&mut self, [a, b]: [AlgebraicOperand<'_>; 2]) -> Option<u64> {
         let (left, right) = self.algebraic_nodes(a, b)?;
         Some(self.intern_node(Node::Condition(ConditionKind::AlgebraicEq, left, right)))
     }
@@ -3017,7 +3042,7 @@ impl TermClasses {
 
     pub(in crate::kernel::equality_graph) fn knows_algebraic_disequality(
         &mut self,
-        operands: [&crate::kernel::AlgebraicTerm; 2],
+        operands: [AlgebraicOperand<'_>; 2],
     ) -> bool {
         self.algebraic_condition_node(operands)
             .is_some_and(|node| self.knows_condition_node(node, false, None))
@@ -3025,7 +3050,7 @@ impl TermClasses {
 
     pub(in crate::kernel::equality_graph) fn admit_algebraic_disequality(
         &mut self,
-        operands: [&crate::kernel::AlgebraicTerm; 2],
+        operands: [AlgebraicOperand<'_>; 2],
     ) -> bool {
         let Some(node) = self.algebraic_condition_node(operands) else {
             return false;
@@ -3230,8 +3255,8 @@ impl TermClasses {
                 self.machine_predicate_node(operator, operands)
             });
         }
-        if let Some(operands) = operand.written_algebraic_equality() {
-            return self.algebraic_condition_node(operands);
+        if let Some(operands) = operand.algebraic_equality_operands() {
+            return self.algebraic_condition_node(operands.map(AlgebraicOperand::Root));
         }
         if operand.float_predicate().is_some() {
             return None;
@@ -4034,8 +4059,12 @@ mod root_bool_call_tests {
             condition: crate::kernel::StoredConditionTerm::machine_compare(
                 MachineIntegerType::Int32,
                 crate::kernel::CompareRelation::Equal,
-                OldMachineTerm::var(Variable(base + 2)),
-                OldMachineTerm::constant(0),
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        base + 2,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             ),
             then_term: Box::new(variable(base + 3)),
             else_term: Box::new(leaf.clone()),

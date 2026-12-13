@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::int32_literal;
 #[test]
 fn retained_delta_and_affine_queries_scale_with_the_selected_dag() {
     let mut samples = Vec::new();
@@ -27,7 +28,7 @@ fn retained_delta_and_affine_queries_scale_with_the_selected_dag() {
             assert_eq!(
                 affine_bitvector_difference_constant_views(
                     MachineOperandView::Shared(&root),
-                    MachineOperandView::Old(&OldMachineTerm::constant(0))
+                    MachineOperandView::Shared(&int32_literal(0))
                 ),
                 Some(0)
             );

@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
 use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
@@ -21,13 +20,70 @@ pub(in crate::kernel) use spec_arithmetic::{
 };
 
 type ValidShiftCountEvaluator = fn(
-    OldMachineTerm,
-    OldMachineTerm,
+    KernelTerm,
+    KernelTerm,
     ExecutionFacts,
     Vec<ProofObligation>,
     &PureFactContext,
     bool,
 ) -> Vec<ExpressionPath>;
+
+/// The `int32` literal `bits`.
+fn int32_literal(bits: u32) -> KernelTerm {
+    KernelTerm::written_machine_literal(MachineIntegerType::Int32, bits.into())
+}
+
+/// The `int64` literal `value`.
+fn int64_literal(value: i64) -> KernelTerm {
+    KernelTerm::written_machine_literal(MachineIntegerType::Int64, u128::from(value as u64))
+}
+
+/// The `uint64` literal `value`.
+fn uint64_literal(value: u64) -> KernelTerm {
+    KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
+}
+
+/// The program value of a 32-bit machine producer root.
+fn word32_value(root: KernelTerm) -> ProgramValue {
+    ExecutionValue::Shared(root).into_native()
+}
+
+/// `left op right` at `format`, with the operator's constructor folds.
+fn folded_word(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_folded(
+        format,
+        op,
+        [
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ],
+    )
+}
+
+/// Whether `left op right` overflows `format`, decided for two literals as
+/// `StoredConditionTerm::machine_overflows` decides it.
+fn overflow_condition(
+    format: MachineIntegerType,
+    op: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> StoredConditionTerm {
+    if let [Some(left), Some(right)] = operands.map(MachineOperandView::written_literal)
+        && let Some(value) = left.overflows(format, op, &right)
+    {
+        return StoredConditionTerm::constant(value);
+    }
+    StoredConditionTerm::machine_overflows_views(format, op, operands)
+}
+
+/// A `Bool` carrier's C integer value at `format` (rule C1).
+fn bool_word_root(bits: &crate::kernel::RetainedBool, format: MachineIntegerType) -> KernelTerm {
+    KernelTerm::boolean_cast(format, bits.truth())
+}
 
 fn program_type_mismatch_expression_path(
     facts: ExecutionFacts,
@@ -143,28 +199,26 @@ pub(super) fn signed_arithmetic_requirement(
 #[test]
 fn signed_arithmetic_obligations_keep_the_original_operands_when_a_fact_proves_them() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::var(Variable(994733));
-    let two = OldMachineTerm::constant(2);
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+    let x = int32_variable(994733);
+    let two = int32_literal(2);
     let unknown = PureFactContext::new().retaining_written_statement_domains();
     let known = unknown.clone().assume_condition(
-        StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(7)),
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&x, &int32_literal(7)].map(MachineOperandView::Shared),
+        ),
         true,
     );
-    type Apply = fn(
-        OldMachineTerm,
-        OldMachineTerm,
-        ExecutionFacts,
-        Vec<ProofObligation>,
-        &PureFactContext,
-    ) -> Vec<ExpressionPath>;
-    let operators: [(MachineBinaryOp, Apply); 3] = [
-        (MachineBinaryOp::Add, apply_program_int32_add),
-        (MachineBinaryOp::Subtract, apply_program_int32_subtract),
-        (MachineBinaryOp::Multiply, apply_program_int32_multiply),
-    ];
-    for (op, apply) in operators {
+    for op in [
+        MachineBinaryOp::Add,
+        MachineBinaryOp::Subtract,
+        MachineBinaryOp::Multiply,
+    ] {
         let prepare = |facts: &PureFactContext| {
-            let [path]: [ExpressionPath; 1] = apply(
+            let [path]: [ExpressionPath; 1] = apply_program_word32_operator(
+                op,
                 x.clone(),
                 two.clone(),
                 ExecutionFacts::new(),
@@ -183,7 +237,12 @@ fn signed_arithmetic_obligations_keep_the_original_operands_when_a_fact_proves_t
         assert_eq!(before.obligations, after.obligations);
         assert_eq!(
             before.obligations[0].proposition(),
-            &Proposition::signed_arithmetic_domain(MachineIntegerType::Int32, op, &x, &two),
+            &Proposition::signed_arithmetic_domain_views(
+                MachineIntegerType::Int32,
+                op,
+                MachineOperandView::Shared(&x),
+                MachineOperandView::Shared(&two),
+            ),
         );
     }
 }
@@ -364,10 +423,7 @@ fn promote_program_bool_scalar_operands(
     }
     // Rule C1: the promoted `Bool` is its cast to `int32`.
     let promote = |value| match value {
-        ProgramValue::Bool(bits) => int32(OldMachineTerm::bool_word_as(
-            MachineIntegerType::Int32,
-            bits.old_form(),
-        )),
+        ProgramValue::Bool(bits) => word32_value(bool_word_root(&bits, MachineIntegerType::Int32)),
         value => value,
     };
     (promote(left), promote(right))
@@ -612,9 +668,10 @@ pub(super) fn fold_program_int32_constant_increment(mut path: ExpressionPath) ->
             MachineOperandView::Shared(word.operand_root()).binary()
         && let Some((inner, sum)) = combined_int32_increment(operands)
     {
-        path.outcome = ExpressionOutcome::Value(int32(OldMachineTerm::add(
-            inner.written_predicate_operand().into_owned(),
-            OldMachineTerm::constant(sum),
+        let sum = KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(sum));
+        path.outcome = ExpressionOutcome::Value(word32_value(KernelTerm::machine_add_folded32(
+            MachineIntegerType::Int32,
+            [inner, MachineOperandView::Shared(&sum)],
         )));
     }
     path
@@ -772,17 +829,18 @@ pub(in crate::kernel) fn apply_program_add(
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::UInt32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::UInt32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::add_at(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    left,
-                    right,
+                outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::Add,
+                    &left,
+                    &right,
                 ))),
                 facts,
                 obligations,
@@ -793,10 +851,10 @@ pub(in crate::kernel) fn apply_program_add(
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::Int32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             apply_program_int32_add(left, right, facts, obligations, assumptions)
@@ -1066,10 +1124,10 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
 fn apply_program_scalar_terms(
     left: ProgramValue,
     right: ProgramValue,
-) -> Option<(OldMachineTerm, OldMachineTerm, ScalarWidth)> {
+) -> Option<(KernelTerm, KernelTerm, ScalarWidth)> {
     let width = scalar_width(&left, &right)?;
-    let left_term = promote_program_path_value(left, width.format())?;
-    let right_term = promote_program_path_value(right, width.format())?;
+    let left_term = promote_program_path_root(&left, width.format())?;
+    let right_term = promote_program_path_root(&right, width.format())?;
     Some((left_term, right_term, width))
 }
 
@@ -1191,48 +1249,27 @@ fn apply_program_wide_comparison(
     let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
-    let condition = match (width, operator) {
-        (ScalarWidth::Int64, ComparisonOperator::LessThan) => {
-            crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
-        }
-        (ScalarWidth::Int64, ComparisonOperator::LessEqual) => {
-            crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
-        }
-        (ScalarWidth::Int64, ComparisonOperator::GreaterThan) => {
-            crate::kernel::StoredConditionTerm::int64_signed_greater_than(left, right)
-        }
-        (ScalarWidth::Int64, ComparisonOperator::GreaterEqual) => {
-            crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
-        }
-        (ScalarWidth::UInt64, ComparisonOperator::LessThan) => {
-            StoredConditionTerm::uint64_less_than(left, right)
-        }
-        (ScalarWidth::UInt64, ComparisonOperator::LessEqual) => {
-            StoredConditionTerm::uint64_less_equal(left, right)
-        }
-        (ScalarWidth::UInt64, ComparisonOperator::GreaterThan) => {
-            StoredConditionTerm::uint64_greater_than(left, right)
-        }
-        (ScalarWidth::UInt64, ComparisonOperator::GreaterEqual) => {
-            StoredConditionTerm::uint64_greater_equal(left, right)
-        }
-        (ScalarWidth::Int64 | ScalarWidth::UInt64, ComparisonOperator::Equal) => {
-            if matches!(width, ScalarWidth::Int64) {
-                StoredConditionTerm::int64_equal(left, right)
-            } else {
-                StoredConditionTerm::uint64_equal(left, right)
-            }
-        }
-        (ScalarWidth::Int64 | ScalarWidth::UInt64, ComparisonOperator::NotEqual) => {
-            let equal = if matches!(width, ScalarWidth::Int64) {
-                StoredConditionTerm::int64_equal(left, right)
-            } else {
-                StoredConditionTerm::uint64_equal(left, right)
-            };
-            return condition_as_program_int32_not_paths(equal, facts, obligations, assumptions);
-        }
-        (ScalarWidth::Int32 | ScalarWidth::UInt32, _) => unreachable!(),
+    let [left, right] = [&left, &right].map(MachineOperandView::Shared);
+    let relation = match operator {
+        ComparisonOperator::LessThan => CompareRelation::LessThan,
+        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
     };
+    let condition = match width {
+        _ if relation == CompareRelation::Equal => {
+            StoredConditionTerm::word64_equal_views([left, right])
+        }
+        ScalarWidth::Int64 => StoredConditionTerm::signed_word64_order_views(relation, left, right),
+        ScalarWidth::UInt64 => {
+            StoredConditionTerm::unsigned_word64_order_views(relation, left, right)
+        }
+        ScalarWidth::Int32 | ScalarWidth::UInt32 => unreachable!(),
+    };
+    if operator == ComparisonOperator::NotEqual {
+        return condition_as_program_int32_not_paths(condition, facts, obligations, assumptions);
+    }
     condition_as_program_int32_paths(condition, facts, obligations, assumptions)
 }
 
@@ -1268,22 +1305,17 @@ pub(in crate::kernel) fn apply_program_multiply(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     }
     let facts = facts;
-    let Some((left, right, width)) = apply_program_scalar_terms(left, right) else {
+    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
-    if matches!(width, ScalarWidth::UInt32) {
-        vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::multiply_at(
-                crate::kernel::MachineIntegerType::UInt32,
-                left,
-                right,
-            ))),
-            facts,
-            obligations,
-        }]
-    } else {
-        apply_program_int32_multiply(left, right, facts, obligations, assumptions)
-    }
+    apply_program_word32_operator(
+        MachineBinaryOp::Multiply,
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+    )
 }
 
 /// Signed wide multiplication is exact multiplication followed by the shared
@@ -1954,21 +1986,17 @@ pub(in crate::kernel) fn apply_program_divide(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     }
     let facts = facts;
-    let Some((left, right, width)) = apply_program_scalar_terms(left, right) else {
+    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
-    if matches!(width, ScalarWidth::UInt32) {
-        apply_program_uint32_division_like(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            OldMachineTerm::unsigned_divide,
-        )
-    } else {
-        apply_program_int32_divide(left, right, facts, obligations, assumptions)
-    }
+    apply_program_word32_operator(
+        MachineBinaryOp::Divide,
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+    )
 }
 
 pub(in crate::kernel) fn apply_program_remainder(
@@ -2008,21 +2036,17 @@ pub(in crate::kernel) fn apply_program_remainder(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     }
     let facts = facts;
-    let Some((left, right, width)) = apply_program_scalar_terms(left, right) else {
+    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
-    if matches!(width, ScalarWidth::UInt32) {
-        apply_program_uint32_division_like(
-            left,
-            right,
-            facts,
-            obligations,
-            assumptions,
-            OldMachineTerm::unsigned_remainder,
-        )
-    } else {
-        apply_program_int32_remainder(left, right, facts, obligations, assumptions)
-    }
+    apply_program_word32_operator(
+        MachineBinaryOp::Remainder,
+        left,
+        right,
+        facts,
+        obligations,
+        assumptions,
+    )
 }
 
 /// Whether `word & mask` is zero by construction, without any fact. Evaluation
@@ -2040,14 +2064,19 @@ fn word_low_bits_clear_by_construction(word: &KernelTerm, mask: u64) -> bool {
     if operand.variable().is_some() || operand.written_read_parts().is_some() {
         return false;
     }
-    // The remaining shapes use the same fact-free constructor as before.
-    StoredConditionTerm::uint64_equal(
-        OldMachineTerm::uint64_bitwise_and(
-            operand.written_predicate_operand().into_owned(),
-            OldMachineTerm::uint64_constant(mask),
-        ),
-        OldMachineTerm::uint64_constant(0),
-    )
+    // The remaining shapes use the same fact-free constructors as before.
+    let format = MachineIntegerType::UInt64;
+    let masked = folded_word(
+        format,
+        MachineBinaryOp::BitwiseAnd,
+        word,
+        &KernelTerm::machine_word(format, u128::from(mask)),
+    );
+    let zero = KernelTerm::machine_word(format, 0);
+    StoredConditionTerm::word64_equal_views([
+        MachineOperandView::Shared(&masked),
+        MachineOperandView::Shared(&zero),
+    ])
     .producer_view()
     .constant()
         == Some(true)
@@ -2185,32 +2214,18 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
     let Some((left, right, width)) = apply_program_scalar_terms(left, right) else {
         return Vec::new();
     };
+    let op = match operation {
+        BitwiseOperation::And => MachineBinaryOp::BitwiseAnd,
+        BitwiseOperation::Or => MachineBinaryOp::BitwiseOr,
+        BitwiseOperation::Xor => MachineBinaryOp::BitwiseXor,
+    };
     vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(if matches!(width, ScalarWidth::UInt32) {
-            uint32(match operation {
-                BitwiseOperation::And => OldMachineTerm::bitwise_and_at(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    left,
-                    right,
-                ),
-                BitwiseOperation::Or => OldMachineTerm::bitwise_or_at(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    left,
-                    right,
-                ),
-                BitwiseOperation::Xor => OldMachineTerm::bitwise_xor_at(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    left,
-                    right,
-                ),
-            })
-        } else {
-            int32(match operation {
-                BitwiseOperation::And => OldMachineTerm::bitwise_and(left, right),
-                BitwiseOperation::Or => OldMachineTerm::bitwise_or(left, right),
-                BitwiseOperation::Xor => OldMachineTerm::bitwise_xor(left, right),
-            })
-        }),
+        outcome: ExpressionOutcome::Value(word32_value(folded_word(
+            width.format(),
+            op,
+            &left,
+            &right,
+        ))),
         facts,
         obligations,
     }]
@@ -2231,8 +2246,10 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
     match value.numeric_value().clone() {
         // Rule C1: C promotes a `Bool` to its cast at `int32` first.
         ProgramValue::Bool(value) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(
-                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
+            outcome: ExpressionOutcome::Value(word32_value(KernelTerm::machine_unary_folded(
+                MachineIntegerType::Int32,
+                MachineUnaryOp::BitwiseNot,
+                MachineOperandView::Shared(&bool_word_root(&value, MachineIntegerType::Int32)),
             ))),
             facts,
             obligations,
@@ -2241,17 +2258,10 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
             let Some((format, operand)) = value.written_integer_operand() else {
                 unreachable!("ordinary 32-bit word");
             };
-            let Ok(word) = operand.try_written_predicate_operand() else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
-            };
-            let word = OldMachineTerm::bitwise_not_at(format, word.into_owned());
-            let value = if format == MachineIntegerType::Int32 {
-                int32(word)
-            } else {
-                uint32(word)
-            };
+            let word =
+                KernelTerm::machine_unary_folded(format, MachineUnaryOp::BitwiseNot, operand);
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(value),
+                outcome: ExpressionOutcome::Value(word32_value(word)),
                 facts,
                 obligations,
             }]
@@ -2261,11 +2271,15 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
             // C promotes a narrow operand to `int32` first: its widening.
-            let Some(value) = promote_program_path_value(narrow, MachineIntegerType::Int32) else {
+            let Some(value) = promote_program_path_root(&narrow, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(value))),
+                outcome: ExpressionOutcome::Value(word32_value(KernelTerm::machine_unary_folded(
+                    MachineIntegerType::Int32,
+                    MachineUnaryOp::BitwiseNot,
+                    MachineOperandView::Shared(&value),
+                ))),
                 facts,
                 obligations,
             }]
@@ -2476,9 +2490,7 @@ fn apply_pointer_difference(
                 condition: crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessEqual,
                     value.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                        (i64::MAX - advance) as u64,
-                    )),
+                    MachineOperandView::Shared(&uint64_literal((i64::MAX - advance) as u64)),
                 ),
                 value: true,
             });
@@ -2597,38 +2609,41 @@ fn apply_pointer_difference(
     )
 }
 
-pub(in crate::kernel) fn pointer_order_condition(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    operator: ComparisonOperator,
-) -> StoredConditionTerm {
+fn order_relation(operator: ComparisonOperator) -> CompareRelation {
     match operator {
-        ComparisonOperator::LessThan => StoredConditionTerm::signed_less_than(left, right),
-        ComparisonOperator::LessEqual => StoredConditionTerm::signed_less_equal(left, right),
-        ComparisonOperator::GreaterThan => StoredConditionTerm::signed_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => StoredConditionTerm::signed_greater_equal(left, right),
+        ComparisonOperator::LessThan => CompareRelation::LessThan,
+        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-            unreachable!("pointer order condition received equality operator")
+            unreachable!("order condition received equality operator")
         }
     }
 }
 
-fn uint32_order_condition(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+/// The signed 32-bit order of two element or byte coordinates.
+pub(in crate::kernel) fn pointer_order_condition(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     operator: ComparisonOperator,
 ) -> StoredConditionTerm {
-    match operator {
-        ComparisonOperator::LessThan => StoredConditionTerm::unsigned_less_than(left, right),
-        ComparisonOperator::LessEqual => StoredConditionTerm::unsigned_less_equal(left, right),
-        ComparisonOperator::GreaterThan => StoredConditionTerm::unsigned_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => {
-            StoredConditionTerm::unsigned_greater_equal(left, right)
-        }
-        ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-            unreachable!("uint32 order condition received equality operator")
-        }
-    }
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        order_relation(operator),
+        [left, right],
+    )
+}
+
+fn uint32_order_condition(
+    left: &KernelTerm,
+    right: &KernelTerm,
+    operator: ComparisonOperator,
+) -> StoredConditionTerm {
+    StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::UInt32,
+        order_relation(operator),
+        [left, right].map(MachineOperandView::Shared),
+    )
 }
 
 fn apply_same_allocation_pointer_operation(
@@ -3101,7 +3116,11 @@ pub(super) fn apply_program_comparison(
                         }];
                     };
                     condition_as_program_int32_paths(
-                        pointer_order_condition(left, right, operator),
+                        pointer_order_condition(
+                            MachineOperandView::Old(&left),
+                            MachineOperandView::Old(&right),
+                            operator,
+                        ),
                         facts,
                         obligations,
                         assumptions,
@@ -3114,14 +3133,14 @@ pub(super) fn apply_program_comparison(
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::UInt32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::UInt32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
             condition_as_program_int32_paths(
-                uint32_order_condition(left, right, operator),
+                uint32_order_condition(&left, &right, operator),
                 facts,
                 obligations,
                 assumptions,
@@ -3132,14 +3151,18 @@ pub(super) fn apply_program_comparison(
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::Int32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             condition_as_program_int32_paths(
-                pointer_order_condition(left, right, operator),
+                pointer_order_condition(
+                    MachineOperandView::Shared(&left),
+                    MachineOperandView::Shared(&right),
+                    operator,
+                ),
                 facts,
                 obligations,
                 assumptions,
@@ -3188,10 +3211,10 @@ pub(in crate::kernel) fn apply_program_subtract(
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::Int32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             apply_program_int32_subtract(left, right, facts, obligations, assumptions)
@@ -3201,17 +3224,18 @@ pub(in crate::kernel) fn apply_program_subtract(
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::UInt32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::UInt32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
             vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::subtract_at(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    left,
-                    right,
+                outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::Subtract,
+                    &left,
+                    &right,
                 ))),
                 facts,
                 obligations,
@@ -3219,7 +3243,7 @@ pub(in crate::kernel) fn apply_program_subtract(
         }
         (ProgramValue::Pointer(pointer), right @ (crate::kernel::int_promoted_c_value!(_))) => {
             let facts = facts;
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             let Some(byte_width) = pointer_operation_step_width(
@@ -3232,9 +3256,11 @@ pub(in crate::kernel) fn apply_program_subtract(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                MachineOperandView::Old(&OldMachineTerm::subtract(
-                    OldMachineTerm::constant(0),
-                    right,
+                MachineOperandView::Shared(&folded_word(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Subtract,
+                    &KernelTerm::machine_word(MachineIntegerType::Int32, 0),
+                    &right,
                 )),
                 byte_width,
                 false,
@@ -3255,6 +3281,9 @@ pub(in crate::kernel) fn apply_program_subtract(
                 return vec![program_type_mismatch_expression_path(facts, obligations)];
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
+            // TODO(M5-delete): pointer formation treats a shared offset view
+            // differently from a written one (`pointer_offset_by_elements_paths`
+            // and its index guards); move this block with that path.
             let (offset, unsigned) = match right {
                 ProgramValue::UInt32(value) => {
                     let Some(word) = value.export_written_word() else {
@@ -3438,9 +3467,12 @@ impl PointerIndex {
                 MachineOperandView::Shared(root).retain(MachineIntegerType::Int32),
                 byte_width,
             ),
-            Self::Wide(word, unsigned) => {
-                address.offset_by_typed_elements(word.clone(), byte_width, *unsigned, true)
-            }
+            Self::Wide(word, unsigned) => address.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&word),
+                byte_width,
+                *unsigned,
+                true,
+            ),
         }
     }
 }
@@ -3630,9 +3662,12 @@ fn pointer_offset_by_elements_paths(
         pointer.clone()
     } else {
         match offset {
-            MachineOperandView::Old(offset) => {
-                pointer.offset_by_typed_elements(offset.clone(), byte_width, unsigned, wide)
-            }
+            MachineOperandView::Old(offset) => pointer.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&offset),
+                byte_width,
+                unsigned,
+                wide,
+            ),
             MachineOperandView::Shared(_) => pointer
                 .offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width),
         }
@@ -3964,11 +3999,17 @@ fn pointer_index_from_offset_term(
     offset: &AddressOffset,
     byte_width: u32,
 ) -> Option<OldMachineTerm> {
-    if byte_width == 1 {
-        byte_offset_from_pointer_offset(offset)
-    } else {
-        element_index_from_offset(offset, byte_width)
+    // TODO(M5-delete): A — the pointer index arithmetic below still builds
+    // written words. A constant offset is its literal index, with no export.
+    if let OffsetView::Constant(bytes) = offset.view() {
+        return pointer_index_from_concrete_offset(bytes, byte_width);
     }
+    if byte_width == 1 {
+        crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(offset)
+    } else {
+        crate::kernel::reasoning::shared_element_index_from_offset(offset, byte_width)
+    }
+    .map(|index| index.structural_value().clone())
 }
 
 fn pointer_index_from_concrete_offset(offset: i64, byte_width: u32) -> Option<OldMachineTerm> {
@@ -4148,7 +4189,7 @@ fn exact_pointer_index_i64_with_guards(
             Some(exact_offset_operation(
                 Operation::Multiply,
                 left.operand_view(),
-                V::Old(&OldMachineTerm::int64_constant(scale)),
+                V::Shared(&int64_literal(scale)),
                 guards,
             ))
         }
@@ -4168,7 +4209,7 @@ fn exact_pointer_index_i64_with_guards(
                     condition: crate::kernel::assumptions::wide_index_comparison(
                         CompareRelation::LessEqual,
                         value.operand_view(),
-                        V::Old(&OldMachineTerm::uint64_constant(i64::MAX as u64 / width)),
+                        V::Shared(&uint64_literal(i64::MAX as u64 / width)),
                     ),
                     value: true,
                 });
@@ -4186,7 +4227,7 @@ fn exact_pointer_index_i64_with_guards(
             Some(exact_offset_operation(
                 Operation::Multiply,
                 value.operand_view(),
-                V::Old(&OldMachineTerm::int64_constant(scale)),
+                V::Shared(&int64_literal(scale)),
                 guards,
             ))
         }
@@ -4335,7 +4376,7 @@ fn address_base_bounds(
                     MachineIntegerType::Int64,
                     CompareRelation::GreaterEqual,
                     value.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                    MachineOperandView::Shared(&int64_literal(0)),
                 ),
                 value: true,
             });
@@ -4366,7 +4407,7 @@ fn address_base_bounds(
                     MachineIntegerType::Int64,
                     CompareRelation::GreaterEqual,
                     offset.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                    MachineOperandView::Shared(&int64_literal(0)),
                 ),
                 value: true,
             },
@@ -4412,7 +4453,7 @@ fn address_base_bounds(
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::GreaterEqual,
                 offset.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal(0)),
             ),
             value: true,
         },
@@ -4449,7 +4490,7 @@ fn written_accumulated_wide_block_bounds(
     let (lower, upper) = written_wide_pointer_index_bounds(
         MachineIntegerType::Int32,
         MachineOperandView::Old(&index),
-        MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        MachineOperandView::Shared(&uint64_literal(0)),
         count.operand_view(),
         CompareRelation::LessEqual,
     )?;
@@ -4549,7 +4590,7 @@ fn wide_block_bounds_of_32_bit_offset(
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterEqual,
                     value.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    MachineOperandView::Shared(&int32_literal(0)),
                 ),
                 value: true,
             },
@@ -4576,7 +4617,7 @@ fn wide_block_bounds_of_32_bit_offset(
                 MachineIntegerType::Int64,
                 CompareRelation::GreaterEqual,
                 offset.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                MachineOperandView::Shared(&int64_literal(0)),
             ),
             value: true,
         },
@@ -4640,7 +4681,7 @@ fn strided_block_bounds(
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::GreaterEqual,
                 index.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal(0)),
             ),
             value: true,
         },
@@ -4899,7 +4940,7 @@ fn held_range_membership(
         if survey.consider(
             assumptions,
             facts,
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            MachineOperandView::Shared(&int32_literal(0)),
             offset.operand_view(),
             bytes.operand_view(),
             true,
@@ -5042,266 +5083,117 @@ fn owed_guard_paths(
 /// This runs only after the operation's original overflow guard is checked;
 /// it does not reassociate the C expression or discard intermediate guards.
 /// Keep the combined offset signed-representable for interval reconstruction.
-fn program_int32_add_value(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    if let (
-        binary_term!(Int32, Add, base, trailing),
-        Some((
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            right,
-        )),
-    ) = (&left, &right.written_literal_bits())
-        && let Some((
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            trailing,
-        )) = &trailing.as_ref().written_literal_bits()
-        && let Some(offset) =
-            (constant_u32(*trailing) as i32).checked_add(constant_u32(*right) as i32)
+/// The C operator `op` over two `int32` or two `uint32` producers, built with
+/// the operator's constructor folds, with its signed overflow or divisor
+/// domain as the retained evaluator applies it.
+fn apply_program_word32_operator(
+    op: MachineBinaryOp,
+    left: KernelTerm,
+    right: KernelTerm,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let format = match left.ty() {
+        KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
+        _ => None,
+    };
+    let Some(format) = format else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    // An executed `(x + a) + b` of int32 literals is `x + (a + b)` when the
+    // literals' signed sum is an int32; the operands keep their own domain.
+    let value = if format == MachineIntegerType::Int32
+        && op == MachineBinaryOp::Add
+        && let Some((inner, sum)) =
+            combined_int32_increment([&left, &right].map(MachineOperandView::Shared))
     {
-        return OldMachineTerm::add(
-            base.as_ref().clone(),
-            OldMachineTerm::constant(offset as u32),
-        );
-    }
-    OldMachineTerm::add(left, right)
+        KernelTerm::machine_add_folded32(
+            format,
+            [inner, MachineOperandView::Shared(&int32_literal(sum))],
+        )
+    } else {
+        folded_word(format, op, &left, &right)
+    };
+    let operands = [left, right].map(ExecutionValue::Shared);
+    super::retained_expression::retained_operator_result_paths(
+        op,
+        operands.each_ref(),
+        ExecutionValue::Shared(value),
+        facts,
+        obligations,
+        assumptions,
+    )
+    .into_iter()
+    .map(ExpressionPath::into_native)
+    .collect()
 }
 
 pub(in crate::kernel) fn apply_program_int32_add(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
-    mut obligations: Vec<ProofObligation>,
+    obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if let Some(requirement) = retained_signed_arithmetic_requirement(
-        MachineIntegerType::Int32,
+    apply_program_word32_operator(
         MachineBinaryOp::Add,
-        [
-            MachineOperandView::Old(&left),
-            MachineOperandView::Old(&right),
-        ],
-        assumptions,
-    ) {
-        obligations.push(requirement);
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(program_int32_add_value(left, right))),
-            facts,
-            obligations,
-        }];
-    }
-    let overflow = StoredConditionTerm::signed_add_overflows(
-        assumptions.simplify_bitvector_under_assumptions(&left),
-        assumptions.simplify_bitvector_under_assumptions(&right),
-    );
-    let decision = crate::instrumentation::measure_operation(
-        "kernel",
-        "independent kernel execution",
-        "int32 add overflow decision",
-        || decide_stored_with_facts(assumptions, &facts, &overflow),
-    );
-    match decision {
-        Some(true) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
-            facts,
-            obligations,
-        }],
-        Some(false) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(program_int32_add_value(left, right))),
-            facts,
-            obligations,
-        }],
-        None => {
-            if let Some(requirement) =
-                conditional_signed_overflow_requirement(overflow.producer_view())
-            {
-                let mut obligations = obligations;
-                obligations.push(requirement);
-                return vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(int32(program_int32_add_value(left, right))),
-                    facts,
-                    obligations,
-                }];
-            }
-            let mut normal_facts = facts.clone();
-            add_arithmetic_branch_fact(&mut normal_facts, assumptions, overflow.clone(), false)
-                .expect("unknown overflow fact should be consistent");
-
-            let mut overflow_facts = facts;
-            add_arithmetic_branch_fact(&mut overflow_facts, assumptions, overflow, true)
-                .expect("unknown overflow fact should be consistent");
-
-            vec![
-                ExpressionPath {
-                    outcome: ExpressionOutcome::Value(int32(program_int32_add_value(left, right))),
-                    facts: normal_facts,
-                    obligations: obligations.clone(),
-                },
-                ExpressionPath {
-                    outcome: ExpressionOutcome::UndefinedBehavior(
-                        UndefinedBehavior::SignedOverflow,
-                    ),
-                    facts: overflow_facts,
-                    obligations,
-                },
-            ]
-        }
-    }
-}
-
-pub(in crate::kernel) fn apply_program_int32_subtract(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    mut obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-) -> Vec<ExpressionPath> {
-    if let Some(requirement) = retained_signed_arithmetic_requirement(
-        MachineIntegerType::Int32,
-        MachineBinaryOp::Subtract,
-        [
-            MachineOperandView::Old(&left),
-            MachineOperandView::Old(&right),
-        ],
-        assumptions,
-    ) {
-        obligations.push(requirement);
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::subtract(left, right))),
-            facts,
-            obligations,
-        }];
-    }
-    let overflow = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
-    split_on_undefined_behavior(
-        overflow,
-        UndefinedBehavior::SignedOverflow,
+        left,
+        right,
         facts,
         obligations,
         assumptions,
-        |facts, obligations| {
-            vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(int32(OldMachineTerm::subtract(left, right))),
-                facts,
-                obligations,
-            }]
-        },
     )
 }
 
-pub(in crate::kernel) fn apply_program_int32_multiply(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+pub(in crate::kernel) fn apply_program_int32_subtract(
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
-    mut obligations: Vec<ProofObligation>,
+    obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if let Some(requirement) = retained_signed_arithmetic_requirement(
-        MachineIntegerType::Int32,
-        MachineBinaryOp::Multiply,
-        [
-            MachineOperandView::Old(&left),
-            MachineOperandView::Old(&right),
-        ],
-        assumptions,
-    ) {
-        obligations.push(requirement);
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::multiply(left, right))),
-            facts,
-            obligations,
-        }];
-    }
-    let overflow = StoredConditionTerm::signed_multiply_overflows(
-        normalize_exact_memory_loads_in_bitvector(&left, assumptions),
-        normalize_exact_memory_loads_in_bitvector(&right, assumptions),
-    );
-    split_on_undefined_behavior(
-        overflow,
-        UndefinedBehavior::SignedOverflow,
+    apply_program_word32_operator(
+        MachineBinaryOp::Subtract,
+        left,
+        right,
         facts,
         obligations,
         assumptions,
-        |facts, obligations| {
-            vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(int32(OldMachineTerm::multiply(left, right))),
-                facts,
-                obligations,
-            }]
-        },
     )
 }
 
 pub(in crate::kernel) fn apply_program_int32_divide(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    apply_program_int32_division_like(
+    apply_program_word32_operator(
+        MachineBinaryOp::Divide,
         left,
         right,
         facts,
         obligations,
         assumptions,
-        OldMachineTerm::divide,
     )
 }
 
 pub(in crate::kernel) fn apply_program_int32_remainder(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    apply_program_int32_division_like(
+    apply_program_word32_operator(
+        MachineBinaryOp::Remainder,
         left,
         right,
         facts,
         obligations,
         assumptions,
-        OldMachineTerm::remainder,
-    )
-}
-
-fn apply_program_int32_division_like(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    mut obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
-) -> Vec<ExpressionPath> {
-    let format = MachineIntegerType::Int32;
-    let zero = StoredConditionTerm::machine_compare(
-        format,
-        CompareRelation::Equal,
-        right.clone(),
-        OldMachineTerm::constant(0),
-    );
-    if let Some(requirement) = division_domains::retained_signed_requirement(
-        format,
-        [(&left).into(), (&right).into()],
-        &zero,
-        assumptions,
-    ) {
-        obligations.push(requirement);
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(result(left, right))),
-            facts,
-            obligations,
-        }];
-    }
-    let decision = division_domains::decide_zero((&right).into(), &zero, assumptions, &facts);
-    division_domains::split_zero(
-        decision,
-        zero,
-        facts,
-        obligations,
-        assumptions,
-        |facts, obligations| {
-            division_domains::apply_nonzero(left, right, facts, obligations, assumptions, result)
-        },
     )
 }
 
@@ -5375,14 +5267,7 @@ fn apply_retained_int64_binary(
         }
         _ => unreachable!("wide arithmetic operation"),
     };
-    let overflow = if let [Some(left), Some(right)] =
-        operands.map(MachineOperandView::written_literal)
-        && let Some(value) = left.overflows(format, operation, &right)
-    {
-        StoredConditionTerm::constant(value)
-    } else {
-        StoredConditionTerm::machine_overflows_views(format, operation, operands)
-    };
+    let overflow = overflow_condition(format, operation, operands);
     split_on_undefined_behavior(
         overflow,
         UndefinedBehavior::SignedOverflow,
@@ -5399,57 +5284,22 @@ fn apply_retained_int64_binary(
     )
 }
 
-/// Keep the unsigned divisor domain unless it is already among the path facts.
-fn apply_program_uint32_division_like(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    mut obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
-) -> Vec<ExpressionPath> {
-    #[cfg(test)]
-    let _fast = crate::kernel::search::FastOperationScope::enter("unsigned division domain");
-    let zero = OldMachineTerm::constant(0);
-    let equals = |left, right| {
-        StoredConditionTerm::machine_compare(
-            MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            left,
-            right,
-        )
-    };
-    let zero_divisor = equals(right.clone(), zero.clone());
-    division_domains::unsigned_requirement(
-        &facts,
-        zero_divisor,
-        || equals(zero, right.clone()),
-        &mut obligations,
-        assumptions,
-    );
-    vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(uint32(result(left, right))),
-        facts,
-        obligations,
-    }]
-}
-
-fn promote_program_shift_count(value: ProgramValue) -> Option<(OldMachineTerm, bool, bool)> {
+fn promote_program_shift_count(value: ProgramValue) -> Option<(KernelTerm, bool, bool)> {
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(value) => Some((
-            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
+            bool_word_root(&value, MachineIntegerType::Int32),
             false,
             false,
         )),
-        ProgramValue::UInt32(value) => Some((value.export_written_word()?, true, false)),
-        ProgramValue::Int32(value) => Some((value.export_written_word()?, false, false)),
+        ProgramValue::UInt32(value) => Some((value.operand_root().clone(), true, false)),
+        ProgramValue::Int32(value) => Some((value.operand_root().clone(), false, false)),
         // C promotes a narrow count to `int32` first: its widening.
         narrow @ (ProgramValue::UInt8(_)
         | ProgramValue::Int8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)) => Some((
-            promote_program_path_value(narrow, MachineIntegerType::Int32)?,
+            promote_program_path_root(&narrow, MachineIntegerType::Int32)?,
             false,
             false,
         )),
@@ -5614,8 +5464,8 @@ fn apply_program_shift(
         | ProgramValue::Int16(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
-            match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => int32(word),
+            match promote_program_path_root(&narrow, MachineIntegerType::Int32) {
+                Some(word) => word32_value(word),
                 None => return vec![program_type_mismatch_expression_path(facts, obligations)],
             }
         }
@@ -5624,10 +5474,7 @@ fn apply_program_shift(
     let Some((format, operand)) = left.written_integer_operand() else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
-    let Ok(left) = operand.try_written_predicate_operand() else {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    };
-    let left = left.into_owned();
+    let left = KernelTerm::written_machine_operand_view(format, operand);
     let apply: ValidShiftCountEvaluator = match (format, op) {
         (MachineIntegerType::Int32, MachineBinaryOp::ShiftLeft) => {
             apply_program_int32_shift_left_valid_count
@@ -5635,9 +5482,12 @@ fn apply_program_shift(
         (MachineIntegerType::Int32, MachineBinaryOp::ShiftRight) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(int32(
-                        OldMachineTerm::arithmetic_shift_right(left, right),
-                    )),
+                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                        MachineIntegerType::Int32,
+                        MachineBinaryOp::ShiftRight,
+                        &left,
+                        &right,
+                    ))),
                     facts,
                     obligations,
                 }]
@@ -5646,8 +5496,11 @@ fn apply_program_shift(
         (MachineIntegerType::UInt32, MachineBinaryOp::ShiftLeft) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::uint32_shift_left(
-                        left, right,
+                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                        MachineIntegerType::UInt32,
+                        MachineBinaryOp::ShiftLeft,
+                        &left,
+                        &right,
                     ))),
                     facts,
                     obligations,
@@ -5657,8 +5510,11 @@ fn apply_program_shift(
         (MachineIntegerType::UInt32, MachineBinaryOp::ShiftRight) => {
             |left, right, facts, obligations, _, _| {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::logical_shift_right(
-                        left, right,
+                    outcome: ExpressionOutcome::Value(word32_value(folded_word(
+                        MachineIntegerType::UInt32,
+                        MachineBinaryOp::ShiftRight,
+                        &left,
+                        &right,
                     ))),
                     facts,
                     obligations,
@@ -5966,13 +5822,21 @@ fn retained_uint64_shift_count(
     // The count is widened for the shift operation. Check its bounds before
     // widening so the proof sees the range of the promoted count expression.
     let check = |relation, bound: u32| {
-        let bound = match check_format {
-            MachineIntegerType::Int64 => OldMachineTerm::int64_constant(i64::from(bound)),
-            MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(u64::from(bound)),
-            _ => OldMachineTerm::uint32_constant(bound),
-        };
-        let condition =
-            StoredConditionTerm::machine_compare(check_format, relation, word.clone(), bound);
+        let bound = KernelTerm::machine_word(
+            match check_format {
+                MachineIntegerType::Int32 => MachineIntegerType::UInt32,
+                format => format,
+            },
+            u128::from(bound),
+        );
+        let condition = StoredConditionTerm::machine_compare(
+            check_format,
+            relation,
+            [
+                MachineOperandView::Shared(&word),
+                MachineOperandView::Shared(&bound),
+            ],
+        );
         // A fixed right shift of a promoted unsigned count can establish a
         // bound without a path assumption. Use the same rule as proof search
         // before creating an invalid execution path.
@@ -5987,23 +5851,30 @@ fn retained_uint64_shift_count(
     };
     let negative = (!unsigned).then(|| check(CompareRelation::LessThan, 0));
     let too_large = check(CompareRelation::GreaterEqual, limit);
-    let (format, count) = match (unsigned, wide) {
-        (true, true) => (MachineIntegerType::UInt64, word),
-        (true, false) => (
+    use crate::kernel::MachineCastSpelling as E;
+    let widen = |encoding, source, destination| {
+        KernelTerm::machine_cast_folded(
+            encoding,
+            source,
+            destination,
+            MachineOperandView::Shared(&word),
+        )
+    };
+    let count = match (unsigned, wide) {
+        (true, true) => word.with_machine_observation_type(MachineIntegerType::UInt64),
+        (true, false) => widen(
+            E::UInt64From32,
+            MachineIntegerType::UInt32,
             MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_from_32(word),
         ),
-        (false, true) => (MachineIntegerType::Int64, word),
-        (false, false) => (
+        (false, true) => word.with_machine_observation_type(MachineIntegerType::Int64),
+        (false, false) => widen(
+            E::Int64From32,
+            MachineIntegerType::Int32,
             MachineIntegerType::Int64,
-            OldMachineTerm::int64_from_32(word),
         ),
     };
-    Some((
-        KernelTerm::owned_written_machine_operand(format, count),
-        negative,
-        too_large,
-    ))
+    Some((count, negative, too_large))
 }
 
 fn apply_retained_uint64_shift(
@@ -6065,8 +5936,8 @@ fn apply_retained_uint64_shift(
 }
 
 fn apply_program_int32_with_valid_shift_count(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -6096,8 +5967,14 @@ fn apply_program_int32_with_valid_shift_count(
             apply_valid_count,
         );
     }
-    let negative_count =
-        StoredConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
+    let negative_count = StoredConditionTerm::machine_compare(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&right),
+            MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int32, 0)),
+        ],
+    );
     match decide_stored_with_facts(assumptions, &facts, &negative_count) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -6151,8 +6028,8 @@ fn apply_program_int32_with_valid_shift_count(
 }
 
 fn apply_program_int32_with_valid_wide_shift_count(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -6171,9 +6048,13 @@ fn apply_program_int32_with_valid_wide_shift_count(
         );
     }
 
-    let negative_count = crate::kernel::StoredConditionTerm::int64_signed_less_than(
-        right.clone(),
-        OldMachineTerm::int64_constant(0),
+    let negative_count = StoredConditionTerm::machine_compare(
+        MachineIntegerType::Int64,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&right),
+            MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int64, 0)),
+        ],
     );
     split_on_undefined_behavior(
         negative_count,
@@ -6196,8 +6077,8 @@ fn apply_program_int32_with_valid_wide_shift_count(
 }
 
 fn apply_program_int32_with_nonnegative_wide_shift_count(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -6205,14 +6086,28 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        StoredConditionTerm::uint64_greater_equal(
-            right.clone(),
-            OldMachineTerm::uint64_constant(32),
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::UInt64,
+            CompareRelation::GreaterEqual,
+            [
+                MachineOperandView::Shared(&right),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::UInt64,
+                    32,
+                )),
+            ],
         )
     } else {
-        crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
-            right.clone(),
-            OldMachineTerm::int64_constant(32),
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::Int64,
+            CompareRelation::GreaterEqual,
+            [
+                MachineOperandView::Shared(&right),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::Int64,
+                    32,
+                )),
+            ],
         )
     };
     split_on_undefined_behavior(
@@ -6224,7 +6119,12 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
         |facts, obligations| {
             apply_valid_count(
                 left,
-                OldMachineTerm::uint32_from_64(right),
+                KernelTerm::machine_cast_folded(
+                    crate::kernel::MachineCastSpelling::UInt32From64,
+                    MachineIntegerType::UInt64,
+                    MachineIntegerType::UInt32,
+                    MachineOperandView::Shared(&right),
+                ),
                 facts,
                 obligations,
                 assumptions,
@@ -6235,8 +6135,8 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
 }
 
 fn apply_program_int32_with_nonnegative_shift_count(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -6244,9 +6144,29 @@ fn apply_program_int32_with_nonnegative_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        StoredConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::UInt32,
+            CompareRelation::GreaterEqual,
+            [
+                MachineOperandView::Shared(&right),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::Int32,
+                    32,
+                )),
+            ],
+        )
     } else {
-        StoredConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::machine_compare(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            [
+                MachineOperandView::Shared(&right),
+                MachineOperandView::Shared(&KernelTerm::machine_word(
+                    MachineIntegerType::Int32,
+                    32,
+                )),
+            ],
+        )
     };
     split_on_undefined_behavior(
         too_large_count,
@@ -6261,15 +6181,21 @@ fn apply_program_int32_with_nonnegative_shift_count(
 }
 
 fn apply_program_int32_shift_left_valid_count(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     unsigned_count: bool,
 ) -> Vec<ExpressionPath> {
-    let negative_left =
-        StoredConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
+    let negative_left = StoredConditionTerm::machine_compare(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int32, 0)),
+        ],
+    );
     match decide_stored_with_facts(assumptions, &facts, &negative_left) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -6316,8 +6242,8 @@ fn apply_program_int32_shift_left_valid_count(
 }
 
 fn apply_program_int32_shift_left_nonnegative(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: KernelTerm,
+    right: KernelTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -6325,8 +6251,8 @@ fn apply_program_int32_shift_left_nonnegative(
 ) -> Vec<ExpressionPath> {
     let fits = if signed_shift_fits_from_bounds(
         MachineIntegerType::Int32,
-        MachineOperandView::Old(&left),
-        MachineOperandView::Old(&right),
+        MachineOperandView::Shared(&left),
+        MachineOperandView::Shared(&right),
         unsigned_count,
         assumptions,
         &facts,
@@ -6335,13 +6261,18 @@ fn apply_program_int32_shift_left_nonnegative(
     } else {
         StoredConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int32,
-            left.clone(),
-            right.clone(),
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
             unsigned_count,
         )
     };
     signed_shift_result_path(fits, facts, obligations, assumptions, || {
-        int32(OldMachineTerm::shift_left(left, right))
+        word32_value(folded_word(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::ShiftLeft,
+            &left,
+            &right,
+        ))
     })
 }
 
@@ -6654,16 +6585,15 @@ pub(super) fn apply_program_equality(
         );
     }
     let (left, right) = promote_program_bool_scalar_operands(left, right);
-    if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
+    if let Some(ScalarWidth::Int64 | ScalarWidth::UInt64) = scalar_width(&left, &right) {
         let facts = facts;
         let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
             return Vec::new();
         };
-        let condition = if matches!(width, ScalarWidth::Int64) {
-            StoredConditionTerm::int64_equal(left, right)
-        } else {
-            StoredConditionTerm::uint64_equal(left, right)
-        };
+        let condition = StoredConditionTerm::word64_equal_views([
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+        ]);
         return condition_as_program_int32_paths_valued(
             condition,
             facts,
@@ -6727,14 +6657,18 @@ pub(super) fn apply_program_equality(
             right @ (crate::kernel::integer32_c_value!(_)),
         ) if scalar_width(&left, &right) == Some(ScalarWidth::UInt32) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::UInt32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::UInt32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::UInt32) else {
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                StoredConditionTerm::uint32_equal(left, right),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    [&left, &right].map(MachineOperandView::Shared),
+                ),
                 facts,
                 obligations,
                 assumptions,
@@ -6746,14 +6680,18 @@ pub(super) fn apply_program_equality(
             right @ (crate::kernel::int_promoted_c_value!(_)),
         ) => {
             let facts = facts;
-            let Some(left) = promote_program_path_value(left, MachineIntegerType::Int32) else {
+            let Some(left) = promote_program_path_root(&left, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
-            let Some(right) = promote_program_path_value(right, MachineIntegerType::Int32) else {
+            let Some(right) = promote_program_path_root(&right, MachineIntegerType::Int32) else {
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                StoredConditionTerm::int32_equal(left, right),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [&left, &right].map(MachineOperandView::Shared),
+                ),
                 facts,
                 obligations,
                 assumptions,
@@ -6779,9 +6717,9 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
                     && let Some(condition) = retained_program_nonzero_test(&value) =>
             {
                 paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
+                    outcome: ExpressionOutcome::Value(word32_value(KernelTerm::boolean_cast(
                         MachineIntegerType::Int32,
-                        condition.negated(),
+                        condition.negated().kernel_operand(),
                     ))),
                     facts: path.facts,
                     obligations: path.obligations,
@@ -6874,15 +6812,14 @@ fn connective_bool_value_paths(
     ) else {
         return Ok(None);
     };
-    let mut import = KernelTermImport::for_exact_field_inputs();
     let combined = combine(
-        import.stored_condition(&left_condition),
-        import.stored_condition(&right_condition),
+        left_condition.kernel_operand(),
+        right_condition.kernel_operand(),
     );
     Ok(Some(vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
+        outcome: ExpressionOutcome::Value(word32_value(KernelTerm::boolean_cast(
             MachineIntegerType::Int32,
-            crate::kernel::StoredConditionTerm::from_root(combined).expect("Boolean connective"),
+            combined,
         ))),
         facts,
         obligations,
@@ -7129,14 +7066,16 @@ fn pointer_at_block_end_condition(
         (Some(offset), Some(size)) => {
             (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
-        _ => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(crate::kernel::assumptions::index_comparison(
-                CompareRelation::Equal,
-                MachineOperandView::Old(&offset),
-                size,
-            )),
-            None => Some(StoredConditionTerm::constant(true)),
-        },
+        _ => {
+            match crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&displacement) {
+                Some(offset) => Some(crate::kernel::assumptions::index_comparison(
+                    CompareRelation::Equal,
+                    offset.operand_view(),
+                    size,
+                )),
+                None => Some(StoredConditionTerm::constant(true)),
+            }
+        }
     }
 }
 
@@ -7149,13 +7088,19 @@ fn pointer_at_object_start_condition(pointer: &Address) -> Option<StoredConditio
     match displacement.as_const() {
         Some(0) => Some(StoredConditionTerm::constant(true)),
         Some(_) => None,
-        None => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(StoredConditionTerm::int32_equal(
-                offset,
-                OldMachineTerm::constant(0),
-            )),
-            None => Some(StoredConditionTerm::constant(true)),
-        },
+        None => {
+            match crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&displacement) {
+                Some(offset) => Some(StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [
+                        offset.operand_view(),
+                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(0)),
+                    ],
+                )),
+                None => Some(StoredConditionTerm::constant(true)),
+            }
+        }
     }
 }
 
@@ -7203,7 +7148,7 @@ fn subobject_bounds_guards(
         PointerFormationGuard {
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                MachineOperandView::Shared(&int32_literal(0)),
                 offset.operand_view(),
             ),
             value: true,
@@ -7214,7 +7159,7 @@ fn subobject_bounds_guards(
                 crate::kernel::assumptions::index_binary(
                     MachineBinaryOp::Add,
                     offset.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
+                    MachineOperandView::Shared(&int32_literal(bytes)),
                 )
                 .operand_view(),
                 MachineOperandView::Old(bounds.width()),
@@ -7246,8 +7191,10 @@ fn subobject_bounds_proven(
         pointer,
         bytes,
         bounds.start(),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(bounds.width()),
+        crate::kernel::assumptions::RangeBound::View(crate::kernel::MachineOperandView::Shared(
+            &crate::kernel::KernelTerm::int32_literal(0),
+        )),
+        crate::kernel::assumptions::RangeBound::View(bounds.width().into()),
         1,
     )
 }
@@ -7873,7 +7820,9 @@ mod held_range_scaling_tests {
                         .assume_proposition(owner_of(&Address::symbolic(Variable(992_100 + index))))
                 })
                 .assume_proposition(owner_of(&base));
-            let pointer = base.offset_by_int32_elements(OldMachineTerm::constant(1));
+            let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::constant(1),
+            ));
             HELD_RANGE_COMPOSITIONS.with(|visits| visits.set(0));
             let (inside, work) = crate::instrumentation::measure_deterministic_work(|| {
                 matches!(
@@ -8021,7 +7970,12 @@ mod pointer_index_root_tests {
             for byte_width in [1, 4] {
                 assert_eq!(
                     PointerIndex::Int32(root.clone()).offset_address(&base, byte_width),
-                    base.offset_by_typed_elements(written.clone(), byte_width, false, false),
+                    base.offset_by_typed_elements(
+                        crate::kernel::MachineOperandView::Old(&written),
+                        byte_width,
+                        false,
+                        false
+                    ),
                     "{source:?} at {byte_width}"
                 );
             }

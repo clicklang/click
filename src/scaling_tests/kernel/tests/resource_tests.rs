@@ -232,7 +232,7 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
                 true,
             );
         symbolic.synchronize_memory_equalities(&facts);
-        let query = at(size).offset_by_elements(index, 4);
+        let query = at(size).offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
         let required = |base| {
             ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base, 1, 2))
         };
@@ -960,17 +960,20 @@ fn symbolic_resource_indices_exact_transfer_scales_with_same_family_indices() {
 
 #[test]
 fn zero_resource_identity_ignores_unrelated_resources() {
-    let quantity = OldMachineTerm::var(Variable(911_000));
-    let intermediate = OldMachineTerm::var(Variable(911_001));
+    let quantity = crate::kernel::test_terms::int32_var(Variable(911_000));
+    let intermediate = crate::kernel::test_terms::int32_var(Variable(911_001));
     let assumptions = PureFactContext::new()
         .assume_proposition(equality(quantity.clone(), intermediate.clone()))
-        .assume_proposition(equality(intermediate, OldMachineTerm::constant(0)));
+        .assume_proposition(equality(
+            intermediate,
+            crate::kernel::test_terms::int32_literal(0),
+        ));
     let required = ResourceFact::own_quantity(
         Resource::Token {
             name: "empty".to_string(),
             arguments: vec![int32(7).into()].into(),
         },
-        quantity,
+        crate::kernel::test_terms::stored(quantity),
     );
     let samples = [16, 64, 256, 1024]
         .into_iter()
@@ -3515,8 +3518,7 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
     let mut samples = Vec::new();
     for count in [4u32, 16, 64] {
         let context = ResourceContext::new().unchecked_with_facts(
-            (2..count + 2)
-                .map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity.into())),
+            (2..count + 2).map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity)),
         );
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.directly_supporting_owned_entry(&required, &facts)
@@ -3535,8 +3537,8 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
         samples.windows(2).all(|pair| pair[0] == pair[1]),
         "{samples:?}"
     );
-    let empty_owner = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32.into()));
+    let empty_owner =
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32));
     assert!(
         empty_owner
             .directly_supporting_owned_entry(&required, &facts)
@@ -3825,7 +3827,7 @@ fn memory_split_origin_ignores_incident_bounds() {
             |start: OldMachineTerm, end: OldMachineTerm| MemoryRange::new(base.clone(), start, end);
         let slice = |start: u32, end: u32| {
             crate::kernel::test_terms::int32_literal_range(
-                base.offset_by_elements(i.clone(), 4),
+                base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4),
                 start,
                 end,
             )
@@ -4608,7 +4610,9 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
             );
             let first = if case == "rebased" {
                 ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-                    value.address().offset_by_elements(endpoint.clone(), 4),
+                    value
+                        .address()
+                        .offset_by_elements(crate::kernel::MachineOperandView::Old(&endpoint), 4),
                     0,
                     1,
                 ))
@@ -4770,7 +4774,7 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
             );
             let first = if case == "rebased" {
                 ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
-                    base.offset_by_elements(endpoint.clone(), 4),
+                    base.offset_by_elements(crate::kernel::MachineOperandView::Old(&endpoint), 4),
                     0,
                     1,
                 ))

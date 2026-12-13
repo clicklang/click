@@ -27,7 +27,7 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
         let from = OldMachineTerm::read_named(point.clone(), cell.clone(), kind);
         let to = OldMachineTerm::read_named(point.clone(), other_cell.clone(), kind);
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(from.clone()).unwrap(),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&from)).unwrap(),
             ProgramType::UInt64Pointer,
             &point,
             &cell,
@@ -39,7 +39,7 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
             });
         assert_eq!(
             rewritten.address(),
-            &Address::from_integer_address(to.clone()).unwrap()
+            &Address::from_integer_address(crate::kernel::MachineOperandView::Old(&to)).unwrap()
         );
         assert!(rewritten.same_provenance_as(&cast));
         assert_eq!(untouched_null, null);
@@ -2701,12 +2701,17 @@ fn shared_variable_leaf_work_is_independent_of_unrelated_typed_replacements() {
         let input = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
         let mut program_values = BTreeMap::from([(
             variable(0),
-            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(Variable(970_099))),
+            TypedProgramValueReplacement::Variable(Variable(970_099)),
         )]);
         for index in 0..unrelated {
             program_values.insert(
                 Variable(971_000 + index as u64),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();
@@ -2744,12 +2749,17 @@ fn word_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         let replacement = OldMachineTerm::var(Variable(972_001));
         let mut program_values = BTreeMap::from([(
             Variable(972_000),
-            TypedProgramValueReplacement::Bitvector(replacement.clone()),
+            TypedProgramValueReplacement::Variable(*replacement.written_variable().unwrap()),
         )]);
         for index in 0..unrelated {
             program_values.insert(
                 Variable(973_000 + index as u64),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();
@@ -2795,7 +2805,12 @@ fn load_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
             .map(|index| {
                 (
                     Variable(975_000 + index as u64),
-                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+                    TypedProgramValueReplacement::Root(
+                        crate::kernel::proof::term_rewrite::machine_literal_root(
+                            MachineIntegerType::Int32,
+                            (index as u32) as u128,
+                        ),
+                    ),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -2841,12 +2856,17 @@ fn cast_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         let replacement = OldMachineTerm::var(Variable(976_001));
         let mut program_values = BTreeMap::from([(
             Variable(976_000),
-            TypedProgramValueReplacement::Bitvector(replacement.clone()),
+            TypedProgramValueReplacement::Variable(*replacement.written_variable().unwrap()),
         )]);
         for index in 0..unrelated {
             program_values.insert(
                 Variable(977_000 + index as u64),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();

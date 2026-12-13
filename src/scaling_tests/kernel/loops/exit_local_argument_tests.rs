@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 // A declared argument selects one local; growing the unrelated environment
 // must not introduce a scan or a search for equal-looking value vectors.
@@ -83,10 +84,7 @@ fn exit_argument_checks_reuse_the_checked_path_context() {
     let _session = crate::kernel::VerificationSession::enter();
     let fact = |id, value| {
         Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(id)),
-                OldMachineTerm::constant(value),
-            ),
+            root_condition::int32_equal(int32_var(Variable(id)), int32_literal(value)),
             true,
         )
     };

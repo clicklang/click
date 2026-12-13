@@ -363,6 +363,10 @@ pub struct AddressParts {
 struct SharedAddressData {
     parts: AddressParts,
     identity: BlockIdentity,
+    /// Whether a quantifier, match, fold or algebraic-pattern binder occurs
+    /// in this address: in its block variable or its offset. Computed once
+    /// here from the offset's own flag.
+    mentions_binder: bool,
 }
 
 /// The kernel's address handle. Cloning inspects only the handle; equality
@@ -433,7 +437,9 @@ impl SharedAddress {
     }
 
     fn from_parts(identity: BlockIdentity, base: AddressBase, offset: AddressOffset) -> Self {
+        let mentions_binder = base_mentions_binder(&base) || offset.shared().mentions_binder();
         Self(Arc::new(SharedAddressData {
+            mentions_binder,
             parts: AddressParts {
                 base,
                 offset,
@@ -451,6 +457,11 @@ impl SharedAddress {
             base.atom,
             AddressOffset::from_shared_unchecked(offset),
         )
+    }
+
+    /// Whether a binder occurs in this address ([`SharedAddressData`]).
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.mentions_binder
     }
 
     /// The producer's block atom.
@@ -882,8 +893,10 @@ mod tests {
                 let equality = StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    read,
-                    OldMachineTerm::constant(0),
+                    [
+                        crate::kernel::MachineOperandView::Old(&read),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    ],
                 );
                 let (_, CompareRelation::Equal, [left, _]) =
                     equality.written_comparison_operands().unwrap()
@@ -1224,4 +1237,19 @@ mod tests {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/primitives/kernel_term/addresses.rs");
+}
+
+/// Whether a block atom names a binder. Variable atoms answer directly; an
+/// application answers from its identity's construction-time flag.
+fn base_mentions_binder(base: &AddressBase) -> bool {
+    match base {
+        AddressBase::Symbolic(variable)
+        | AddressBase::FunctionSymbolic(variable)
+        | AddressBase::ExternalObject(variable) => variable.is_binder(),
+        AddressBase::PureFunctionApplication(application) => application.mentions_binder(),
+        // TODO(M5): a load base holds a native cell address with no
+        // construction-time flag; a binder in it is not seen here.
+        AddressBase::Load(_) | AddressBase::SliceData(_) => false,
+        _ => false,
+    }
 }

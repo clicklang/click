@@ -45,7 +45,8 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
     let _session = VerificationSession::enter();
     let bits = OldMachineTerm::var(Variable(960_001));
     let pointer = Address::symbolic(Variable(960_002));
-    let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
+    let decoded = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+        .expect("numeric test address");
     let equation = fact(bits.clone(), raw_address(&pointer));
     let goal = Proposition::condition_is(
         StoredConditionTerm::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
@@ -96,8 +97,10 @@ fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
     let _session = VerificationSession::enter();
     let a = OldMachineTerm::var(Variable(960_005));
     let b = OldMachineTerm::var(Variable(960_006));
-    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
-    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
+    let p = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&a))
+        .expect("numeric test address");
+    let q = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&b))
+        .expect("numeric test address");
     let mut context = PureFactContext::new();
     assert!(
         !context
@@ -332,8 +335,10 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
         let goal = crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            parent(round_trip),
-            parent(leaf),
+            [
+                crate::kernel::MachineOperandView::Old(&parent(round_trip)),
+                crate::kernel::MachineOperandView::Old(&parent(leaf)),
+            ],
         );
         assert_eq!(
             crate::kernel::PureFactContext::new().decide_boolean_operand(goal.producer_view()),
@@ -362,11 +367,20 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
         let goal = StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            converted,
-            y.clone(),
+            [
+                crate::kernel::MachineOperandView::Old(&converted),
+                crate::kernel::MachineOperandView::Old(&y),
+            ],
         );
         let edge = Proposition::condition_is(
-            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, x, y),
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Old(&x),
+                    crate::kernel::MachineOperandView::Old(&y),
+                ],
+            ),
             true,
         );
         let parent = PureFactContext::new();

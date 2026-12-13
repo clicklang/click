@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
@@ -11,13 +12,10 @@ fn source_reference_selected_observation_merge_does_not_scan_ambient_facts() {
         let mut prefix = ExecutionFacts::new();
         for index in 0..size {
             prefix.push(ExecutionPureFact::condition(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [
-                        &OldMachineTerm::var(Variable(index)),
-                        &OldMachineTerm::constant(7),
-                    ],
+                    [&int32_var(Variable(index)), &int32_literal(7)],
                 ),
                 true,
             ));

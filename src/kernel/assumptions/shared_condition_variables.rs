@@ -57,19 +57,19 @@ impl Index {
             match value.node() {
                 IntegerNode::Constant(_) => {}
                 IntegerNode::Machine(value) => {
-                    let root = match value.operand_view() {
+                    let view = value.operand_view();
+                    let root = match view {
                         MachineOperandView::Shared(root) => {
                             shared = true;
                             root.clone()
                         }
-                        MachineOperandView::Old(OldMachineTerm::RetainedVariable(variable)) => {
-                            let variable = variable.variable();
-                            KernelTerm::variable(
-                                KernelType::Program(value.ty().program_type()),
-                                *variable,
-                            )
-                        }
-                        MachineOperandView::Old(value) if value.as_const().is_some() => continue,
+                        // A written operand contributes only as a variable;
+                        // a written literal has none.
+                        _ if let Some(variable) = view.variable() => KernelTerm::variable(
+                            KernelType::Program(value.ty().program_type()),
+                            *variable,
+                        ),
+                        _ if view.written_literal_bits().is_some() => continue,
                         _ => return None,
                     };
                     // Read addresses and states have their own dependency
@@ -233,6 +233,8 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::test_terms::root_condition::*;
+    use crate::kernel::test_terms::*;
 
     fn source_identity(condition: &StoredConditionTerm) -> (u8, usize) {
         AtomicConnectedFact::Condition(condition, true).identity()
@@ -284,10 +286,7 @@ mod tests {
         let first = bound(xy.clone(), 7);
         let second = bound(product(xy.clone(), variable(994702)), 8);
         let third = bound(product(xy.clone(), xy), 9);
-        let native = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::var(Variable(994700)),
-            OldMachineTerm::constant(10),
-        );
+        let native = signed_less_equal(int32_variable(994700), int32_literal(10));
         let parent = PureFactContext::new().assume_condition_field(first.clone(), true);
         let call =
             KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
@@ -356,21 +355,11 @@ mod tests {
     fn selected_premises_preserve_the_admitted_condition_handle() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(994799);
-        let condition = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::var(variable),
-            OldMachineTerm::constant(10),
+        let condition = signed_less_equal(
+            machine_variable(MachineIntegerType::Int32, variable),
+            int32_literal(10),
         );
-        for stored in [
-            condition.clone(),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessEqual,
-                [
-                    &OldMachineTerm::var(variable),
-                    &OldMachineTerm::constant(10),
-                ],
-            ),
-        ] {
+        for stored in [condition.clone()] {
             let context = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(stored.clone(), false));
             let (singleton, value) = context.singleton_condition_variable(variable).unwrap();
@@ -399,21 +388,11 @@ mod tests {
             LoadKind::Int32,
             4,
         );
-        let condition = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(load),
-            OldMachineTerm::var(Variable(994811)),
+        let condition = int32_equal(
+            machine_variable(MachineIntegerType::Int32, load),
+            int32_variable(994811),
         );
-        for stored in [
-            condition.clone(),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    &OldMachineTerm::var(load),
-                    &OldMachineTerm::var(Variable(994811)),
-                ],
-            ),
-        ] {
+        for stored in [condition.clone()] {
             for truth in [true, false] {
                 let context = PureFactContext::new()
                     .assume_proposition(Proposition::condition_is(stored.clone(), truth));

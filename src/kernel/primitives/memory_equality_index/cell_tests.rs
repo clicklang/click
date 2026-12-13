@@ -752,7 +752,7 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
         .unchecked_with_fact(ResourceFact::view_memory(range.clone()))
         .unchecked_with_fact(owner.clone());
     resources.synchronize_memory_equalities(&empty);
-    let query = alias.offset_by_elements(i.clone(), 1);
+    let query = alias.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
     assert_eq!(
         resources.memory_write_range(&query, 1, &facts),
         Some(&range)
@@ -761,7 +761,11 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     assert!(resources.memory_write_range(&base, 1, &facts).is_none());
     assert!(
         resources
-            .memory_write_range(&alias.offset_by_elements(n, 1), 1, &facts)
+            .memory_write_range(
+                &alias.offset_by_elements(crate::kernel::MachineOperandView::Old(&n), 1),
+                1,
+                &facts
+            )
             .is_none()
     );
     assert!(resources.memory_write_range(&query, 2, &facts).is_none());
@@ -1029,7 +1033,7 @@ fn object_evidence_uses_provenance_classes_and_live_nonempty_occurrences() {
                 4u32.into(),
                 1,
             )),
-            0u32.into(),
+            0u32,
         ),
     ] {
         assert!(

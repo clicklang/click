@@ -103,8 +103,10 @@ mod tests {
                 &memory,
                 &crate::kernel::SymbolicMemory::global_pointer("raw-pointer"),
             ),
-            Address::from_integer_address(OldMachineTerm::var(Variable(999002)))
-                .expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+                &OldMachineTerm::var(Variable(999002)),
+            ))
+            .expect("test value reconstructs a numeric address"),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),

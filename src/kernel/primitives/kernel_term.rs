@@ -652,6 +652,13 @@ impl MachineLeafCache {
             }
         }
     }
+    #[cfg(test)]
+    fn has_export(&self) -> bool {
+        match self.0.get() {
+            Some(MachineLeaf::Old(_) | MachineLeaf::PredicateOperands(..)) => true,
+            Some(MachineLeaf::Application(_) | MachineLeaf::BooleanApplication(_)) | None => false,
+        }
+    }
     fn retain_application(&self, application: &SharedPureApplication) {
         crate::instrumentation::record_deterministic_work(1);
         self.0
@@ -736,7 +743,13 @@ struct NodeKeyData {
     machine_folds: bool,
     machine_matches: bool,
     plain_machine_without_binders: bool,
+    /// Whether a quantifier, match arm, fold or algebraic binder variable
+    /// occurs below this node, through its immediate operands only.
+    mentions_binder: bool,
     machine_constant: OnceLock<Option<KernelMachineLiteral>>,
+    /// A Click call's application identity over its argument roots, built
+    /// at most once per node (`call_application_identity`).
+    call_identity: OnceLock<Option<Arc<crate::kernel::PureApplicationIdentity>>>,
     /// The memory arena an address observation belongs to. A machine
     /// observation of an address is interned per arena
     /// (`MachineIntegerKey::address`), and the observation nodes above an
@@ -1289,8 +1302,13 @@ impl NodeKey {
             | KernelTermNode::CallArgument(_) => OnceLock::new(),
             _ => OnceLock::from(machine::constant_reading(&node)),
         };
+        let mentions_binder = matches!(&node, KernelTermNode::Variable(variable) if variable.is_binder())
+            || payload_mentions_binder(&node)
+            || node_children(&node).iter().any(KernelTerm::mentions_binder);
         Self(Arc::new(NodeKeyData {
+            mentions_binder,
             machine_constant,
+            call_identity: OnceLock::new(),
             arena,
             declared,
             mathematical_integer,
@@ -1335,6 +1353,70 @@ impl NodeKey {
             ty,
             node,
         }))
+    }
+}
+
+/// Immediate expression operands; unmigrated leaves remain opaque.
+/// Whether a leaf's native payload names a binder. Each answer reads the
+/// payload's own construction-time flag (an address, its offset, or an
+/// application identity), so this reads only the node being interned.
+// TODO(M5): written machine, imported scalar and native descriptor payloads
+// are native trees with no construction-time flag; a binder in them is not
+// seen here. They go away with the native machine type.
+fn payload_mentions_binder(node: &KernelTermNode) -> bool {
+    let pointer = |value: &SharedPointer| {
+        let value = value.node();
+        value.address.mentions_binder()
+            || value.provenance.mentions_binder()
+            || matches!(&value.array, KernelArrayObject::Opaque(Some(array)) if array.mentions_binder())
+    };
+    match node {
+        KernelTermNode::Pointer(value) => pointer(value),
+        KernelTermNode::PointerCall { value, .. }
+        | KernelTermNode::PointerArithmetic { value, .. } => pointer(value),
+        KernelTermNode::PointerRead { value, address, .. } => {
+            pointer(value) || address.mentions_binder()
+        }
+        KernelTermNode::MemoryLoad { address, .. }
+        | KernelTermNode::IntegerAddress { address, .. } => address.mentions_binder(),
+        KernelTermNode::CallArgument(argument) => argument.application.mentions_binder(),
+        KernelTermNode::ObservedArgument(observed) => observed.0.mentions_binder(),
+        _ => false,
+    }
+}
+
+fn node_children(node: &KernelTermNode) -> &[KernelTerm] {
+    match node {
+        KernelTermNode::ObservedPointer(value) => std::slice::from_ref(value.source()),
+        KernelTermNode::Fold(fold) => &fold.arguments,
+        KernelTermNode::Match(matched) => &matched.arguments,
+        KernelTermNode::Constructor(constructor) => &constructor.fields,
+        KernelTermNode::AlgebraicCall(call) => &call.arguments,
+        KernelTermNode::FloatCall(call) => &call.arguments,
+        KernelTermNode::IntegerOperation { arguments, .. }
+        | KernelTermNode::MachineWordCall { arguments, .. }
+        | KernelTermNode::Call { arguments, .. } => arguments,
+        KernelTermNode::MachineBinary { arguments, .. }
+        | KernelTermNode::FloatBinary { arguments, .. }
+        | KernelTermNode::FloatIdentity { arguments, .. }
+        | KernelTermNode::FloatCompare { arguments, .. }
+        | KernelTermNode::BoolOverflow { arguments, .. }
+        | KernelTermNode::BoolCompare { arguments, .. }
+        | KernelTermNode::IntegerCompare { arguments, .. }
+        | KernelTermNode::PointerTermEqual { arguments }
+        | KernelTermNode::AlgebraicEqual { arguments }
+        | KernelTermNode::BoolEqual { arguments } => arguments,
+        KernelTermNode::If { arguments } => arguments,
+        KernelTermNode::BoolCast { operand, .. }
+        | KernelTermNode::ProgramParameter { operand }
+        | KernelTermNode::FloatConvert { operand, .. }
+        | KernelTermNode::FloatNegate { operand }
+        | KernelTermNode::FloatClassify { operand, .. }
+        | KernelTermNode::IntegerToMachine { operand, .. }
+        | KernelTermNode::MachineObservation { operand, .. }
+        | KernelTermNode::MachineUnary { operand, .. }
+        | KernelTermNode::MachineCast { operand, .. } => std::slice::from_ref(operand),
+        _ => &[],
     }
 }
 
@@ -1552,6 +1634,15 @@ impl KernelTerm {
         }
     }
 
+    /// Keep a Click call's supplied application on its call root, so the
+    /// root lends its producer wherever it is observed. Builds no output.
+    pub(in crate::kernel::primitives) fn retain_call_application(
+        &self,
+        application: &SharedPureApplication,
+    ) {
+        self.0.machine_leaf.retain_application(application);
+    }
+
     /// Whether this root's compatibility machine leaf was built.
     #[cfg(test)]
     pub(crate) fn has_machine_leaf_output(&self) -> bool {
@@ -1745,6 +1836,22 @@ impl KernelTerm {
 
     pub(crate) fn id(&self) -> u64 {
         self.0.id
+    }
+
+    /// The application identity of a Click call root, from its argument
+    /// roots; computed once per node.
+    pub(in crate::kernel) fn call_application_identity(
+        &self,
+    ) -> Option<&Arc<crate::kernel::PureApplicationIdentity>> {
+        let KernelTermNode::Call { name, arguments } = self.node() else {
+            return None;
+        };
+        self.0
+            .key
+            .0
+            .call_identity
+            .get_or_init(|| SharedPureApplication::identity_for_machine_roots(name, arguments))
+            .as_ref()
     }
 
     pub(crate) fn machine_constant_reading(&self) -> Option<&KernelMachineLiteral> {
@@ -2073,7 +2180,7 @@ impl KernelTerm {
     }
 
     /// [`Self::intern_call_node`], charged as an ordinary node intern.
-    fn charged_call_node(
+    pub(in crate::kernel::primitives) fn charged_call_node(
         ty: KernelType,
         name: String,
         arguments: Vec<Self>,
@@ -2184,38 +2291,13 @@ impl KernelTerm {
     }
     /// Immediate expression operands; unmigrated leaves remain opaque.
     pub fn children(&self) -> &[Self] {
-        match self.node() {
-            KernelTermNode::ObservedPointer(value) => std::slice::from_ref(value.source()),
-            KernelTermNode::Fold(fold) => &fold.arguments,
-            KernelTermNode::Match(matched) => &matched.arguments,
-            KernelTermNode::Constructor(constructor) => &constructor.fields,
-            KernelTermNode::AlgebraicCall(call) => &call.arguments,
-            KernelTermNode::FloatCall(call) => &call.arguments,
-            KernelTermNode::IntegerOperation { arguments, .. }
-            | KernelTermNode::MachineWordCall { arguments, .. }
-            | KernelTermNode::Call { arguments, .. } => arguments,
-            KernelTermNode::MachineBinary { arguments, .. }
-            | KernelTermNode::FloatBinary { arguments, .. }
-            | KernelTermNode::FloatIdentity { arguments, .. }
-            | KernelTermNode::FloatCompare { arguments, .. }
-            | KernelTermNode::BoolOverflow { arguments, .. }
-            | KernelTermNode::BoolCompare { arguments, .. }
-            | KernelTermNode::IntegerCompare { arguments, .. }
-            | KernelTermNode::PointerTermEqual { arguments }
-            | KernelTermNode::AlgebraicEqual { arguments }
-            | KernelTermNode::BoolEqual { arguments } => arguments,
-            KernelTermNode::If { arguments } => arguments,
-            KernelTermNode::BoolCast { operand, .. }
-            | KernelTermNode::ProgramParameter { operand }
-            | KernelTermNode::FloatConvert { operand, .. }
-            | KernelTermNode::FloatNegate { operand }
-            | KernelTermNode::FloatClassify { operand, .. }
-            | KernelTermNode::IntegerToMachine { operand, .. }
-            | KernelTermNode::MachineObservation { operand, .. }
-            | KernelTermNode::MachineUnary { operand, .. }
-            | KernelTermNode::MachineCast { operand, .. } => std::slice::from_ref(operand),
-            _ => &[],
-        }
+        node_children(self.node())
+    }
+
+    /// Whether a binder variable occurs among this term's operands
+    /// (see [`Self::children`]); cached on the node.
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.key.0.mentions_binder
     }
 
     pub(crate) fn bool_cast(
@@ -3895,20 +3977,22 @@ impl KernelTermExport {
         &mut self,
         term: &KernelTerm,
     ) -> Result<PureFunctionArgument, &'static str> {
+        // An already written complete pointer word (a boxed descriptor, or a
+        // slot of the call that supplied it) keeps its pointer record at this
+        // return boundary. Plain UInt64 admission still refuses it.
+        // TODO(M5): return the root once pointer words carry their record on
+        // the root; until then this written read has its own census label.
+        if term.ty() == &KernelType::Program(ProgramType::UInt64)
+            && let Some(argument @ PureFunctionArgument::Value(ProgramValue::PointerInteger(_))) =
+                term.written_argument()
+        {
+            let _conversion = crate::omt_census::enter("argument_pointer_word");
+            return Ok(argument.clone());
+        }
         // A float root's export only wraps the root (`Self::float`).
         let _conversion =
             crate::omt_census::enter_if(FloatOperandView::from_shared(term).is_none(), "argument");
         if term.ty() == &KernelType::Program(ProgramType::UInt64) {
-            // An already boxed complete pointer word keeps its pointer record
-            // at this return boundary. Plain UInt64 admission still refuses it.
-            if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
-                && matches!(
-                    descriptor.0.as_ref(),
-                    PureFunctionArgument::Value(ProgramValue::PointerInteger(_))
-                )
-            {
-                return Ok(descriptor.0.as_ref().clone());
-            }
             return Self::retained_wide_output::<false>(term)?
                 .map(ProgramValue::UInt64)
                 .map(PureFunctionArgument::Value)

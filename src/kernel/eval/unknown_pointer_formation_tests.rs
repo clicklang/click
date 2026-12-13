@@ -145,7 +145,7 @@ fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
     assert!(!permits(&p, 16, &context, &ResourceContext::new()));
     let resources = ResourceContext::new().unchecked_with_fact(allocation.clone());
     assert!(!resources.permits_memory_read(p.address(), 4, &context));
-    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32.into());
+    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32);
     assert!(empty.allocation_bounds_fact(&root).is_none());
 }
 
@@ -297,8 +297,12 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     let coverage = p.opaque_coverage_fact(&range).unwrap();
     let context = PureFactContext::new().assume_proposition(coverage.clone());
     let position = |index| {
-        p.address()
-            .offset_by_typed_elements(OldMachineTerm::uint64_constant(index), 4, true, true)
+        p.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(index)),
+            4,
+            true,
+            true,
+        )
     };
     assert!(context.opaque_pointer_covers(&p, &position(start + 1), 4));
     assert!(context.opaque_pointer_covers(&p, &position(start + 2), 0));
@@ -355,7 +359,9 @@ fn split_formation_fixture() -> (
             StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
-    let position = p.address().offset_by_elements(i, 4);
+    let position = p
+        .address()
+        .offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4);
     let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
         &p,
         from.clone(),
@@ -392,10 +398,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         .clone()
         .without_exact_representation(&owner)
         .unwrap()
-        .unchecked_with_fact(ResourceFact::own_quantity(
-            owner.resource().clone(),
-            0u32.into(),
-        ));
+        .unchecked_with_fact(ResourceFact::own_quantity(owner.resource().clone(), 0u32));
     zero.synchronize_memory_equalities(&facts);
     assert!(!permits_at(&p, &position, &facts, &zero));
     assert!(permits_at(&p, &position, &facts, &resources));

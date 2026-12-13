@@ -105,14 +105,13 @@ fn signedness_producer_leaves_other_cast_boundaries_unchanged() {
     )
     .unwrap();
     assert_eq!(SpecValue::Shared(converted).into_native(), expected);
-    let general_call = SpecValue::Shared(KernelTermImport::default().machine(
+    let general_call = SpecValue::Shared(crate::kernel::test_terms::word_call(
         MachineIntegerType::Int32,
-        &OldMachineTerm::opaque_conversion(
-            "unmigrated_call",
-            OldMachineTerm::var(Variable(995426)),
-        ),
+        "unmigrated_call",
+        vec![crate::kernel::test_terms::int32_var(Variable(995426))],
     ));
-    assert!(shared_machine::cast_signedness(&general_call, ProgramType::UInt32).is_none());
+    // A typed word call is a machine root, which the signedness producer casts.
+    assert!(shared_machine::cast_signedness(&general_call, ProgramType::UInt32).is_some());
     let root = KernelTermImport::default().machine(
         MachineIntegerType::Int32,
         &OldMachineTerm::var(Variable(995423)),
@@ -166,8 +165,10 @@ fn cast_variable_guards_keep_native_spelling_without_exporting_arithmetic() {
                 crate::kernel::StoredConditionTerm::machine_compare(
                     destination,
                     relation,
-                    zero.clone(),
-                    native.clone()
+                    [
+                        crate::kernel::MachineOperandView::Old(&zero),
+                        crate::kernel::MachineOperandView::Old(&native)
+                    ]
                 )
             );
         }

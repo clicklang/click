@@ -47,14 +47,16 @@ fn exact_producer_fingerprints_do_not_depend_on_allocation_addresses() {
         else {
             panic!("retained cast operand");
         };
-        let KernelTermNode::MachineObservationInput {
-            observation,
-            exact: true,
-            ..
-        } = operand.node()
-        else {
-            panic!("exact mixed call observation");
+        // A Click call operand is its call root, read under its own spelling.
+        assert!(matches!(operand.node(), KernelTermNode::Call { .. }), "mixed call observation root");
+        let KernelType::Program(operand_type) = operand.ty() else {
+            panic!("mixed call observation type");
         };
+        let observation = SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::from_program_type(*operand_type).unwrap(),
+            operand.clone(),
+        )
+        .expect("mixed call observation");
         observation.captured_machine_application().unwrap().payload_id()
     };
     assert_ne!(producer(&first[0]), producer(&second[0]));
@@ -112,14 +114,16 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
             panic!("retained cast");
         };
         assert_eq!((from, to), (format, destination));
-        let KernelTermNode::MachineObservationInput {
-            observation,
-            exact: true,
-            ..
-        } = operand.node()
-        else {
-            panic!("exact mixed call observation");
+        // A Click call operand is its call root, read under its own spelling.
+        assert!(matches!(operand.node(), KernelTermNode::Call { .. }), "mixed call observation root");
+        let KernelType::Program(operand_type) = operand.ty() else {
+            panic!("mixed call observation type");
         };
+        let observation = SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::from_program_type(*operand_type).unwrap(),
+            operand.clone(),
+        )
+        .expect("mixed call observation");
         let producer = observation.captured_machine_application().unwrap();
         assert!(std::ptr::eq(
             producer,
@@ -986,12 +990,7 @@ fn root_formed_algebraic_call_arguments_import_and_connect_without_export() {
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         Proposition::condition_is(
-            StoredConditionTerm::machine_compare(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                call,
-                OldMachineTerm::constant(0),
-            ),
+            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, CompareRelation::Equal, [crate::kernel::MachineOperandView::Old(&call), crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))]),
             true,
         )
     };
@@ -1016,5 +1015,40 @@ fn root_formed_algebraic_call_arguments_import_and_connect_without_export() {
     assert_eq!(
         from_root,
         connected(&condition(AlgebraicArgument::from(variable)))
+    );
+}
+
+#[test]
+fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_each_class() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    let _session = crate::kernel::VerificationSession::enter();
+    let calls = [None, Some(CAccessClass::Scalar(CScalarClass::Int))].map(|class| {
+        let pointer = Pointer::new(Address::symbolic(Variable(995_808)), ProgramType::Int32Pointer)
+            .with_declared_object_class(class);
+        SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "classed_pointer_call".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        )
+    });
+    // Declaration metadata is payload, not identity, as in native equality.
+    assert_eq!(calls[0].id(), calls[1].id());
+    let classes = calls.each_ref().map(|call| {
+        let PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) = call
+            .captured_machine_application()
+            .expect("call producer")
+            .argument(0)
+        else {
+            panic!("pointer argument");
+        };
+        pointer.object_class()
+    });
+    assert_eq!(
+        classes,
+        [None, Some(CAccessClass::Scalar(CScalarClass::Int))],
+        "each producer keeps its own declared class"
     );
 }

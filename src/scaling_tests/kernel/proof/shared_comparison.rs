@@ -341,8 +341,10 @@ fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
             let guard = crate::kernel::StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                source.clone(),
-                bound.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&source),
+                    crate::kernel::MachineOperandView::Old(&bound),
+                ],
             );
             let original = KernelTerm::machine_if_shared(
                 format,

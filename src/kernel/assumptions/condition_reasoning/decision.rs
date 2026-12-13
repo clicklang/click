@@ -66,17 +66,6 @@ impl PureFactContext {
         }
         self.exact_stored_condition_value(&StoredConditionTerm::algebraic_equal(left, right))
     }
-    pub(in crate::kernel) fn direct_bitvector_equality_evidence(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<DirectBitvectorEqualityEvidence> {
-        self.direct_bitvector_equality_evidence_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(in crate::kernel) fn direct_bitvector_equality_evidence_views(
         &self,
         left: MachineOperandView<'_>,
@@ -191,13 +180,6 @@ impl PureFactContext {
         Some((value, Box::new(source)))
     }
 
-    fn signed_constant_evidence(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<(i64, SignedConstantEvidence)> {
-        self.signed_constant_evidence_view(MachineOperandView::Old(term))
-    }
-
     fn signed_constant_evidence_view(
         &self,
         term: MachineOperandView<'_>,
@@ -213,7 +195,12 @@ impl PureFactContext {
         let mut upper: Option<(i64, IndexedSignedOrderBoundEvidence)> = None;
         for source in self
             .checked_order_bounds
-            .constant_evidence_sources(&OldMachineTerm::var(variable))
+            .constant_evidence_sources(MachineOperandView::Shared(
+                &crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                    variable,
+                ),
+            ))
             .into_iter()
             .flatten()
         {
@@ -282,8 +269,12 @@ impl PureFactContext {
         &self,
         variable: Variable,
     ) -> Option<(i64, DirectBitvectorEqualityEvidence)> {
-        let term = OldMachineTerm::var(variable);
-        let (value, variable_evidence) = self.signed_constant_evidence(&term)?;
+        let term = KernelTerm::variable(
+            crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
+            variable,
+        );
+        let (value, variable_evidence) =
+            self.signed_constant_evidence_view(MachineOperandView::Shared(&term))?;
         Some((
             value,
             DirectBitvectorEqualityEvidence::EqualSignedConstants {
@@ -803,8 +794,14 @@ impl PureFactContext {
                 return StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    self.simplify_bitvector_under_assumptions(left),
-                    self.simplify_bitvector_under_assumptions(right),
+                    [
+                        crate::kernel::MachineOperandView::Old(
+                            &self.simplify_bitvector_under_assumptions(left),
+                        ),
+                        crate::kernel::MachineOperandView::Old(
+                            &self.simplify_bitvector_under_assumptions(right),
+                        ),
+                    ],
                 );
             }
             // A typed promotion root simplifies through the shared rules,
@@ -1036,8 +1033,11 @@ impl PureFactContext {
         let (format, operator, [left, right]) = condition.float_comparison()?;
         let (left, right) = (left.written_operand()?, right.written_operand()?);
         if left != right
-            && !super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                left, right, self,
+            // TODO(M5-delete): float comparison operands are read as written words.
+            && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+                self,
             )
         {
             return None;
@@ -1792,13 +1792,13 @@ impl PureFactContext {
         }
         let signed_literal = operands.map(|operand| {
             (format == MachineIntegerType::Int32 || relation == CompareRelation::Equal)
-                .then(|| operand.written_word32().map(OldMachineTerm::constant))
+                .then(|| operand.written_word32().map(|word| int32_word(word as i32)))
                 .flatten()
         });
         let [left, right] = std::array::from_fn(|index| {
             signed_literal[index]
                 .as_ref()
-                .map_or(operands[index], MachineOperandView::Old)
+                .map_or(operands[index], MachineOperandView::Shared)
         });
         let read = |format, relation, operands| {
             self.condition_facts
@@ -2061,18 +2061,6 @@ impl PureFactContext {
             .or_else(|| spelled(converse, left, right).map(|value| !value))
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn decide_bitvector_equality_shallow(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<bool> {
-        self.decide_bitvector_equality_shallow_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(in crate::kernel) fn decide_bitvector_equality_shallow_views(
         &self,
         left: MachineOperandView<'_>,
@@ -2103,12 +2091,11 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn bitvector_constant_from_direct_equalities(
+    pub(in crate::kernel) fn bitvector_constant_from_direct_equalities_view(
         &self,
-        term: &OldMachineTerm,
+        term: MachineOperandView<'_>,
     ) -> Option<u32> {
-        self.equality_graph
-            .direct_scalar_constant(MachineOperandView::Old(term))
+        self.equality_graph.direct_scalar_constant(term)
     }
 
     /// Preserve the existing wide constant rules on borrowed operand roots.
@@ -2182,9 +2169,9 @@ impl PureFactContext {
             } else {
                 value.map(|value| {
                     if view.format == MachineIntegerType::Int64 && !equality {
-                        OldMachineTerm::int64_constant(value as i64)
+                        literal64(MachineIntegerType::Int64, value)
                     } else {
-                        OldMachineTerm::uint64_constant(value)
+                        literal64(MachineIntegerType::UInt64, value)
                     }
                 })
             }
@@ -2197,8 +2184,8 @@ impl PureFactContext {
         self.decide_operand_comparison(
             view.format,
             view.relation,
-            a.as_ref().map(MachineOperandView::Old).unwrap_or(left),
-            b.as_ref().map(MachineOperandView::Old).unwrap_or(right),
+            a.as_ref().map(MachineOperandView::Shared).unwrap_or(left),
+            b.as_ref().map(MachineOperandView::Shared).unwrap_or(right),
         )
     }
 
@@ -2329,14 +2316,6 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn wide_constant_from_equalities(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<u64> {
-        self.equality_graph
-            .wide_constant(self, MachineOperandView::Old(term))
-    }
-
     pub(in crate::kernel) fn wide_constant_from_equalities_view(
         &self,
         term: MachineOperandView<'_>,
@@ -2348,17 +2327,6 @@ impl PureFactContext {
     /// This performs no fact-component walk, arithmetic search, or state
     /// transport. `false` means unknown. Equal residues establish exact byte
     /// offsets only through the separate offset judgment's no-wrap guards.
-    pub(in crate::kernel) fn int32_values_known_equal(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.int32_values_known_equal_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(in crate::kernel) fn int32_values_known_equal_views(
         &self,
         left: MachineOperandView<'_>,
@@ -2386,17 +2354,6 @@ impl PureFactContext {
     /// Retain one deterministic path made only from exact int32 equality
     /// conditions. SymbolicMemory-canonicalized and pointer-offset-derived graph
     /// edges deliberately remain for their own typed evidence kinds.
-    pub(in crate::kernel) fn exact_bitvector_equality_path_evidence(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<Vec<BitvectorEqualityDerivationStep>> {
-        self.exact_bitvector_equality_path_evidence_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(in crate::kernel) fn exact_bitvector_equality_path_evidence_views(
         &self,
         left: MachineOperandView<'_>,
@@ -2678,14 +2635,18 @@ impl PureFactContext {
         &self,
         term: &OldMachineTerm,
     ) -> OldMachineTerm {
-        if let Some(value) = self.bitvector_constant_from_direct_equalities(term) {
+        if let Some(value) =
+            self.bitvector_constant_from_direct_equalities_view(MachineOperandView::Old(term))
+        {
             return OldMachineTerm::constant(value);
         }
         match term {
             OldMachineTerm::SharedLeaf(_) => term.clone(),
             OldMachineTerm::RetainedLiteral(_) => term.clone(),
             OldMachineTerm::RetainedVariable(variable) => OldMachineTerm::var(*variable.variable()),
-            cast_term!(UInt32From64, value) => match self.wide_constant_from_equalities(value) {
+            cast_term!(UInt32From64, value) => match self
+                .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(value))
+            {
                 Some(bits) => OldMachineTerm::constant(bits as u32),
                 None => {
                     OldMachineTerm::uint32_from_64(self.simplify_bitvector_under_assumptions(value))
@@ -2775,17 +2736,6 @@ impl PureFactContext {
         }
     }
 
-    pub(in crate::kernel) fn order_facts_force_equal(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.order_facts_force_equal_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(super) fn order_facts_force_equal_views(
         &self,
         left: MachineOperandView<'_>,
@@ -2842,44 +2792,24 @@ impl PureFactContext {
         )
     }
 
-    pub(in crate::kernel) fn range_facts_force_equal(
+    pub(in crate::kernel) fn range_facts_force_equal_views<'a>(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'a>,
+        right: MachineOperandView<'a>,
     ) -> bool {
-        self.range_facts_force_equal_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
-    pub(super) fn range_facts_force_equal_views(
-        &self,
-        left: MachineOperandView<'_>,
-        right: MachineOperandView<'_>,
-    ) -> bool {
-        let pair = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
-            a.variable().copied().zip(b.word32_constant())
+        let pair = |a: MachineOperandView<'a>, b: MachineOperandView<'a>| {
+            a.variable().is_some().then_some(a).zip(b.word32_constant())
         };
-        let Some((variable, constant)) = pair(left, right).or_else(|| pair(right, left)) else {
+        let Some((term, constant)) = pair(left, right).or_else(|| pair(right, left)) else {
             return false;
         };
-        let term = OldMachineTerm::var(variable);
-        let Some((lower, upper)) = self.indexed_constant_interval(&term) else {
+        let Some((lower, upper)) = self.indexed_constant_interval_view(term, false) else {
             return false;
         };
-        let (lower, upper) =
-            self.checked_scalar_facts
-                .past_exclusions(MachineOperandView::Old(&term), lower, upper);
+        let (lower, upper) = self
+            .checked_scalar_facts
+            .past_exclusions(term, lower, upper);
         lower == upper && lower == i64::from(constant as i32)
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn signed_constant_known_equal(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<i64> {
-        self.signed_constant_known_equal_view(MachineOperandView::Old(term))
     }
 
     pub(in crate::kernel) fn signed_constant_known_equal_view(
@@ -3710,8 +3640,12 @@ fn stored_narrow_comparison_reads_distinct_constant_classes() {
         StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            word,
-            OldMachineTerm::narrow_constant(format, bits),
+            [
+                crate::kernel::MachineOperandView::Old(&word),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                    format, bits,
+                )),
+            ],
         )
     };
     let facts = PureFactContext::new()
@@ -4230,8 +4164,10 @@ mod shared_order_pipeline_tests {
                         let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
-                            term.clone(),
-                            bound.clone(),
+                            [
+                                crate::kernel::MachineOperandView::Old(&term),
+                                crate::kernel::MachineOperandView::Old(&bound),
+                            ],
                         );
                         let shared = condition_for_operand_views(
                             format,
@@ -4564,8 +4500,14 @@ mod shared_equality_dispatch_tests {
                 let native = StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
-                    KernelTermExport::machine(&left).unwrap(),
-                    KernelTermExport::machine(&right).unwrap(),
+                    [
+                        crate::kernel::MachineOperandView::Old(
+                            &KernelTermExport::machine(&left).unwrap(),
+                        ),
+                        crate::kernel::MachineOperandView::Old(
+                            &KernelTermExport::machine(&right).unwrap(),
+                        ),
+                    ],
                 );
                 assert_eq!(actual, expected, "shared {ty:?}, case {case}");
                 assert_eq!(
@@ -4752,7 +4694,11 @@ mod shared_singleton_bound_evidence_tests {
             // This query migration must preserve the native answer either way.
             assert_eq!(
                 facts.proves_condition_from_derived_order_facts(condition.producer_view(), *truth),
-                facts.difference_graph_proves_order(native_left, native_right, false)
+                facts.difference_graph_proves_order_views(
+                    crate::kernel::MachineOperandView::Old(native_left),
+                    crate::kernel::MachineOperandView::Old(native_right),
+                    false
+                )
             );
             assert!(
                 !PureFactContext::new()
@@ -4760,7 +4706,7 @@ mod shared_singleton_bound_evidence_tests {
             );
         }
         let (value, evidence) = facts
-            .signed_constant_evidence(&x)
+            .signed_constant_evidence_view(crate::kernel::MachineOperandView::Old(&x))
             .expect("two pinned bounds");
         assert_eq!(value, 7);
         assert!(matches!(
@@ -5012,22 +4958,9 @@ mod shared_offset_evidence_tests {
     }
 
     #[test]
-    fn shared_element_projection_matches_native_syntax_and_wide_refusal() {
+    fn shared_element_projection_refuses_a_wide_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::var(Variable(1008110));
-        let cases = [
-            offset(&x, 4),
-            offset(&x, -4),
-            AddressOffset::raw_add(offset(&x, 4), AddressOffset::constant(8)),
-            AddressOffset::constant(-12),
-        ];
-        for v in cases {
-            for width in [0, 1, 4, 8] {
-                let native = element_index_from_offset(&v, width);
-                let shared = shared_element_index_from_offset(&v, width);
-                assert_eq!(shared.map(|v| v.value().clone()), native);
-            }
-        }
         for unsigned in [false, true] {
             let wide = AddressOffset::scaled_int64_node(x.clone(), 4, unsigned);
             assert!(shared_element_index_from_offset(&wide, 4).is_none());
@@ -5086,7 +5019,7 @@ mod recovered_word_cast_tests {
         let cell = Address::symbolic(Variable(994_900));
         let pointee = ProgramType::UInt64Pointer;
         let stored = Pointer::new(
-            Address::from_integer_address(stored_word.clone())
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&stored_word))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )
@@ -5109,13 +5042,14 @@ mod recovered_word_cast_tests {
             LoadKind::of_type(ProgramType::UInt64).unwrap(),
         );
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(bits).expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                .expect("test value reconstructs a numeric address"),
             pointee,
             &point,
             &cell,
         );
         let other = Pointer::new(
-            Address::from_integer_address(other.clone())
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&other))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )

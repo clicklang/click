@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::stored;
 
 #[test]
 fn builtin_integer_comparisons_check_shared_literals_without_export() {

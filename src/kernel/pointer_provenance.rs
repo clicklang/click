@@ -150,9 +150,15 @@ mod tests {
         let equality =
             StoredConditionTerm::written_pointer_equal(&pointer(a.clone()), &pointer(b.clone()));
         let context = PureFactContext::new().assume_condition(equality.clone(), true);
-        assert!(context.int32_values_known_equal(&a, &b));
+        assert!(context.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&b)
+        ));
         let unequal = PureFactContext::new().assume_condition(equality, false);
-        assert!(!unequal.int32_values_known_equal(&a, &b));
+        assert!(!unequal.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&b)
+        ));
     }
 
     #[test]
@@ -358,10 +364,12 @@ mod tests {
         let context = facts.iter().fold(PureFactContext::new(), |c, f| {
             c.assume_proposition(f.clone())
         });
-        let displaced = a.clone().with_address(
-            a.address()
-                .offset_by_typed_elements(offset, 4, false, false),
-        );
+        let displaced = a.clone().with_address(a.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&offset),
+            4,
+            false,
+            false,
+        ));
         let goal = equality(&displaced, &b);
         assert!(context.pointer_provenance_match(&displaced, &b));
         assert!(context.pointers_known_equal(displaced.address(), b.address()));

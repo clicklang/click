@@ -1761,7 +1761,12 @@ impl ResourceContext {
                     let value = i64::from(value as i32);
                     (value, value)
                 })
-                .or_else(|| assumptions.indexed_constant_interval(term))
+                .or_else(|| {
+                    assumptions.indexed_constant_interval_view(
+                        crate::kernel::MachineOperandView::Old(term),
+                        false,
+                    )
+                })
         };
         let (Some((start_lo, start_hi)), Some((end_lo, end_hi))) = (bound(start), bound(end))
         else {
@@ -1917,7 +1922,12 @@ impl ResourceContext {
                             let value = i64::from(value as i32);
                             (value, value)
                         })
-                        .or_else(|| assumptions.indexed_constant_interval(term))
+                        .or_else(|| {
+                            assumptions.indexed_constant_interval_view(
+                                crate::kernel::MachineOperandView::Old(term),
+                                false,
+                            )
+                        })
                 };
                 matches!((interval(start), interval(end)), (Some((_, upper)), Some((lower, _))) if upper < lower)
             };
@@ -3034,7 +3044,12 @@ fn direct_endpoint_separation(
                 let value = i64::from(value as i32);
                 (value, value)
             })
-            .or_else(|| assumptions.indexed_constant_interval(term))
+            .or_else(|| {
+                assumptions.indexed_constant_interval_view(
+                    crate::kernel::MachineOperandView::Old(term),
+                    false,
+                )
+            })
     };
     match (interval(end), interval(start)) {
         (Some((_, upper)), Some((lower, _))) => upper <= lower,
@@ -3155,9 +3170,17 @@ mod tests {
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_100)), 1),
         );
-        let narrow = base.offset_by_elements(OldMachineTerm::var(Variable(989_101)), 1);
+        let narrow = base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(989_101))),
+            1,
+        );
         let index = OldMachineTerm::var(Variable(989_102));
-        let wide = base.offset_by_typed_elements(index.clone(), 1, true, true);
+        let wide = base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index),
+            1,
+            true,
+            true,
+        );
         let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
             .assume_condition_field(
@@ -3231,7 +3254,10 @@ mod tests {
     fn native_suffix_view_authorizes_its_first_byte() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
-            .offset_by_elements(OldMachineTerm::var(Variable(983_710)), 1);
+            .offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(983_710))),
+                1,
+            );
         let whole = OldMachineTerm::var(Variable(983_711));
         let remaining = OldMachineTerm::var(Variable(983_712));
         let available = MemoryRange::new_wide(
@@ -3241,7 +3267,10 @@ mod tests {
             1,
         );
         let selected = base.offset_by_typed_elements(
-            OldMachineTerm::uint64_subtract(whole.clone(), remaining.clone()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                whole.clone(),
+                remaining.clone(),
+            )),
             1,
             true,
             true,

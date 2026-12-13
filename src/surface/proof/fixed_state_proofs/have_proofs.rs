@@ -142,35 +142,8 @@ fn proposition_referenced_names(proposition: &SyntaxProposition) -> BTreeSet<Str
     names
 }
 
-/// Fixed-state lowering with the exact algebraic proof locals referenced by
-/// the written proposition. Algebraic `choose` bindings live outside C state,
-/// so callers pass them explicitly just as Integer proof locals are passed by
-/// the companion helper below.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_values(
-    proposition: &SyntaxProposition,
-    assumptions: &PureFactContext,
-    parameter_binding: ParameterBinding<'_>,
-    fixed_state: FixedStateFrame<'_>,
-    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
-    spec_definitions: SpecDefinitions<'_>,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
-) -> Result<Proposition, String> {
-    lower_fixed_state_proposition_with_proof_locals(
-        proposition,
-        assumptions,
-        parameter_binding,
-        fixed_state,
-        algebraic_values,
-        integer_values,
-        local_values,
-        spec_definitions,
-        false,
-        elaborated,
-    )
-}
-
+/// Algebraic choose bindings live outside C state. Supply them explicitly
+/// alongside the integer and program proof locals.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals(
     proposition: &SyntaxProposition,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 fn claim_closing_updates_only_selected_entries_and_preserves_forks() {
@@ -119,11 +120,9 @@ fn outcome_goal_selection_ignores_closed_claims_and_unrelated_proof_facts() {
                 crate::kernel::proof::PureFactStore::from_ordered(&[]),
                 |facts, index| {
                     facts.with_fact(crate::kernel::Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::int32_equal(
-                            crate::kernel::OldMachineTerm::var(crate::kernel::Variable(
-                                976_000 + index,
-                            )),
-                            crate::kernel::OldMachineTerm::constant(0),
+                        root_condition::int32_equal(
+                            int32_var(crate::kernel::Variable(976_000 + index)),
+                            int32_literal(0),
                         ),
                         true,
                     ))
@@ -182,11 +181,9 @@ fn ordinary_closing_steps_ignore_unrelated_facts_and_closed_source_claims() {
                 crate::kernel::proof::PureFactStore::from_ordered(&[]),
                 |facts, index| {
                     facts.with_fact(crate::kernel::Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::int32_equal(
-                            crate::kernel::OldMachineTerm::var(crate::kernel::Variable(
-                                978_000 + index,
-                            )),
-                            crate::kernel::OldMachineTerm::constant(0),
+                        root_condition::int32_equal(
+                            int32_var(crate::kernel::Variable(978_000 + index)),
+                            int32_literal(0),
                         ),
                         true,
                     ))

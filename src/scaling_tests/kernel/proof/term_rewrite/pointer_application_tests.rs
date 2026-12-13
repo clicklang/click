@@ -236,9 +236,8 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
     let replacement = OldMachineTerm::uint64_constant(1);
     let mut costs = Vec::new();
     for depth in [8, 16, 32] {
-        let mut input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let mut input = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
         ))
         .expect("numeric test address");
         for _ in 0..depth {
@@ -288,9 +287,8 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
         // Compare cold queries at each size, and repeated queries separately.
         // Typed application keys populate the session's observation cache.
         let _session = crate::kernel::VerificationSession::enter();
-        let input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
-            word.clone(),
-            OldMachineTerm::uint64_constant(!3),
+        let input = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(!3)),
         ))
         .expect("numeric test address");
         let _unrelated = (0..size)

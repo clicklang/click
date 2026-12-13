@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -205,9 +206,9 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
         }
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(9_000_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                root_condition::int32_equal(
+                    int32_var(Variable(9_000_000 + index)),
+                    int32_literal(index as u32),
                 ),
                 true,
             );
@@ -235,9 +236,9 @@ fn cited_pointer_context_construction_scales_with_selected_conditions() {
         let (goal, mut selected) = selected_cursor_chain();
         for index in 0..size {
             selected.push(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(9_100_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                root_condition::int32_equal(
+                    int32_var(Variable(9_100_000 + index)),
+                    int32_literal(index as u32),
                 ),
                 true,
             ));

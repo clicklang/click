@@ -110,6 +110,20 @@ impl KernelMemoryRead {
         self.written_read(kind).into_word()
     }
 
+    /// The operand of a read a rewrite selected in place of an owned read.
+    /// A rewrite's selection is a read site: its load is interned as one,
+    /// as naming the read does ([`Self::written_read`]), so the descriptor
+    /// owns its read ([`KernelTerm::owned_integer_read`]) and a retained
+    /// word admits it as the original read was admitted.
+    pub(crate) fn selected_scalar_operand(
+        &self,
+        format: MachineIntegerType,
+        kind: LoadKind,
+    ) -> KernelTerm {
+        let _read_site = self.written_read(kind);
+        self.scalar_operand(format, kind)
+    }
+
     pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
         KernelTerm::shared_scalar_read_descriptor(format, &self.point, &self.address, kind)
     }
@@ -362,6 +376,17 @@ impl KernelTerm {
     #[cfg(test)]
     pub(crate) fn has_cached_machine_leaf(&self) -> bool {
         self.0.machine_leaf.0.get().is_some()
+    }
+
+    /// Whether this root exported a machine leaf: a written word
+    /// (`MachineLeaf::Old`) or comparison operands
+    /// (`MachineLeaf::PredicateOperands`). A retained call application
+    /// (`MachineLeaf::Application`, `MachineLeaf::BooleanApplication`) is the
+    /// root's own producer descriptor, not an export. A new variant must
+    /// choose a side here.
+    #[cfg(test)]
+    pub(crate) fn has_exported_machine_leaf(&self) -> bool {
+        self.0.machine_leaf.has_export()
     }
 
     pub(crate) fn scalar_read_descriptor(

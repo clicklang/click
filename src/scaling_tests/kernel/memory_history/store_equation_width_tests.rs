@@ -1,6 +1,7 @@
 // Naming a store equation's read records the store's width for that one
 // cell and names one read. Neither step visits the other cells the state
 // holds or the other stores of the step.
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 fn store_equation_work(unrelated: usize, stores: usize) -> usize {
     use crate::kernel::{ExecutionFacts, ExecutionPureFact};
@@ -8,7 +9,7 @@ fn store_equation_work(unrelated: usize, stores: usize) -> usize {
     let cell = |index: u64| {
         Address::new(
             "array".into(),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 4),
+            scale_int32_root(int32_var(Variable(index)), 4),
         )
     };
     let mut memory = SymbolicMemory::new().with_block("array", 1 << 20);

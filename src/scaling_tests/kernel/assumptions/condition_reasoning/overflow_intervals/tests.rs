@@ -34,7 +34,10 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
                         StoredConditionTerm::int32_equal(root.clone(), alias.clone()),
                         true,
                     );
-                assert_eq!(facts.signed_interval(&alias), Some((0, 100)));
+                assert_eq!(
+                    facts.signed_interval_view(crate::kernel::MachineOperandView::Old(&alias)),
+                    Some((0, 100))
+                );
             }
             assert_eq!(PureFactContext::signed_interval_fallback_fact_visits(), 0);
         });
@@ -83,15 +86,16 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
     let measure = |length: u64, unrelated: u64| {
         let (assumptions, start) = chain_context(length, unrelated);
         let (bound, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assumptions.signed_interval(&start)
+            assumptions.signed_interval_view(crate::kernel::MachineOperandView::Old(&start))
         });
         assert_eq!(bound, Some((0, i64::from(i32::MAX))));
         let explicit = assumptions.assume_condition_field(
             StoredConditionTerm::signed_less_than(start.clone(), OldMachineTerm::constant(1000)),
             true,
         );
-        let (bound, explicit_work) =
-            crate::instrumentation::measure_deterministic_work(|| explicit.signed_interval(&start));
+        let (bound, explicit_work) = crate::instrumentation::measure_deterministic_work(|| {
+            explicit.signed_interval_view(crate::kernel::MachineOperandView::Old(&start))
+        });
         assert_eq!(bound, Some((0, 999)));
         (work, explicit_work)
     };
@@ -388,8 +392,9 @@ fn signed_wide_interval_queries_ignore_bound_bucket_size() {
                 true,
             );
         }
-        let (range, work) =
-            crate::instrumentation::measure_deterministic_work(|| facts.int64_interval(&x));
+        let (range, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.int64_interval_view(crate::kernel::MachineOperandView::Old(&x))
+        });
         assert_eq!(range, Some((-1000, 1000)));
         if let Some(expected) = baseline {
             assert_eq!(work, expected, "size={size}");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal;
 
 #[test]
 fn overflow_conditions_reuse_shared_numeric_dags() {
@@ -29,7 +30,7 @@ fn overflow_conditions_reuse_shared_numeric_dags() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &source,
                     Variable(999902),
-                    &OldMachineTerm::constant(1)
+                    &int32_literal(1)
                 ),
                 Some(source.clone())
             );

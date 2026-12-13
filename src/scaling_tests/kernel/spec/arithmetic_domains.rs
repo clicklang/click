@@ -1,4 +1,5 @@
 // `defined(...)` keeps C's nonzero divisor; a specification quotient owes none.
+use crate::kernel::test_terms::{int32_literal_value, int32_var, root_condition, uint32_literal};
 fn division_paths(context: &PureFactContext) -> Vec<ExpressionPath> {
     apply_spec_arithmetic_with(
         crate::kernel::MachineBinaryOp::Divide,

@@ -421,8 +421,10 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
                 StoredConditionTerm::machine_compare(
                     width,
                     CompareRelation::Equal,
-                    OldMachineTerm::var(divisor),
-                    zero,
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(divisor)),
+                        crate::kernel::MachineOperandView::Old(&zero),
+                    ],
                 ),
                 true,
             );
@@ -542,8 +544,8 @@ fn signed_addition_does_not_walk_the_operands_equality_class() {
             }
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::eval::apply_program_int32_add(
-                    operand.clone(),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::test_terms::int32_variable(994_001),
+                    crate::kernel::test_terms::int32_literal(1),
                     vec![].into(),
                     vec![],
                     &facts,
@@ -619,8 +621,8 @@ fn signed_shift_requirement_checks_one_bound_as_facts_grow() {
     let expression = expr::shift_left(expr::variable("n"), expr::int32_literal(1));
     let fits = StoredConditionTerm::signed_shift_result_fits(
         MachineIntegerType::Int32,
-        operand.clone(),
-        OldMachineTerm::constant(1),
+        crate::kernel::MachineOperandView::Old(&operand),
+        crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::int32_literal(1)),
         false,
     );
     for related in [false, true] {

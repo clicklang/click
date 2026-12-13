@@ -1786,18 +1786,16 @@ fn canonical_memory_range(range: MemoryRange) -> MemoryRange {
     // A literal bound selects no read and is already canonical; keep its
     // stored form rather than canonicalizing its written word.
     let format = range.bound_format();
-    let canonical = |bound: &StoredMachineTerm| {
-        if bound
-            .root()
-            .is_some_and(|root| matches!(root.node(), KernelTermNode::MachineLiteral(_)))
-        {
-            bound.clone()
-        } else {
-            StoredMachineTerm::new(
-                format,
-                crate::kernel::eval::canonical_term(bound.old_form()),
-            )
+    let canonical = |bound: &StoredMachineTerm| match bound.root() {
+        Some(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => bound.clone(),
+        Some(root) if root.ty() == &KernelType::Program(format.program_type()) => {
+            StoredMachineTerm::from_root(crate::kernel::eval::canonical_root(root))
+                .expect("machine-integer bound")
         }
+        _ => StoredMachineTerm::new(
+            format,
+            crate::kernel::eval::canonical_term(bound.old_form()),
+        ),
     };
     let (start, end) = range.retained_bounds();
     range.with_stored_bounds(base, canonical(start), canonical(end))
@@ -5124,7 +5122,10 @@ fn execute_verified_function_applications_with_suspension(
                     }
                     *output = ResourceFact::own_quantity(
                         input.fact.resource().clone(),
-                        output.owned_quantity_term().expect("owned output").clone(),
+                        output
+                            .owned_quantity_stored()
+                            .expect("owned output")
+                            .clone(),
                     );
                 }
                 let consumed_member = if produce {
@@ -11743,18 +11744,12 @@ fn evaluate_resource_population_body_resources(
             ))));
         }
         let mut population_state = callee_state.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let Some(argument) = argument.as_program_value() else {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            };
-            if parameter.program_type() != argument.program_type() {
-                return Ok(Err(RuntimeError::TypeMismatch));
-            }
-            population_state.locals.set_typed(
-                parameter.binding_name().clone(),
-                argument.clone(),
-                parameter.program_type(),
-            );
+        if population_state
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .is_err()
+        {
+            return Ok(Err(RuntimeError::TypeMismatch));
         }
         let Some(body_active) = evaluate_composite_resource_body_condition(
             definition,
@@ -14714,7 +14709,7 @@ fn evaluate_contract_return_resource_context(
             ResourceFact::own_quantity(
                 population.clone(),
                 evaluated
-                    .owned_quantity_term()
+                    .owned_quantity_stored()
                     .expect("owned output")
                     .clone(),
             )
@@ -17901,19 +17896,15 @@ fn construct_composite_resource_body_with_source(
     let mut state = at
         .map_or_else(ExecutionState::stateless, ExecutionState::at_point)
         .with_resource_context(expansion_base.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument
-            .as_program_value()
-            .ok_or_else(|| internal("an argument is not a program value"))?;
-        if parameter.program_type() != argument.program_type() {
-            return Err(internal("an argument has the wrong type"));
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .map_err(|refusal| match refusal {
+            ResourceParameterRefusal::NotProgramValue => {
+                internal("an argument is not a program value")
+            }
+            ResourceParameterRefusal::WrongType(_) => internal("an argument has the wrong type"),
+        })?;
     let held = selected.is_none().then(|| state.resources.clone());
     let mut anonymous_witnesses = Vec::new();
     let witnesses = bind_composite_witness_values(
@@ -18920,18 +18911,12 @@ pub(super) fn assembled_composite_body_facts_hold(
         return false;
     }
     let mut state = ExecutionState::at_point(at).with_resource_context(resources.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let Some(argument) = argument.as_program_value() else {
-            return false;
-        };
-        if parameter.program_type() != argument.program_type() {
-            return false;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
+    if state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .is_err()
+    {
+        return false;
     }
     if bind_composite_witnesses(
         definition,
@@ -21774,7 +21759,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                         "declared resource quantity did not lower to owned authority".to_string(),
                     )));
                 };
-                fact = ResourceFact::own_quantity_stored(inner, quantity);
+                fact = ResourceFact::own_quantity(inner, quantity);
             }
             Ok(Ok(fact))
         }
@@ -23686,7 +23671,18 @@ fn matches_member_exchange(
     final_release: bool,
     assumptions: &PureFactContext,
 ) -> bool {
-    let expected_quantity = expected_member.owned_quantity_term().cloned();
+    let expected_quantity = expected_member.owned_quantity_stored();
+    let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+    // TODO(M5-delete): the population delta (`imported_member_delta_since_entry`)
+    // is still a written word.
+    let quantity_equals = |actual: &StoredMachineTerm, expected: MachineOperandView<'_>| {
+        crate::kernel::quantity_comparison_holds_views(
+            assumptions,
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [actual.operand_view(), expected],
+        )
+    };
     let expected_description = match expected_member.resource() {
         Resource::Composite { name, arguments } => Some(ResourceDescription::new(
             name.clone(),
@@ -23710,55 +23706,36 @@ fn matches_member_exchange(
                         return false;
                     };
                     let consumed = if scope == *description
-                        && expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1)
+                        && expected_quantity
+                            .and_then(|quantity| quantity.operand_view().written_word32())
+                            == Some(1)
                     {
                         after.spent_imported_member_since(before, description)
                     } else {
-                        expected_quantity.as_ref().is_some_and(|expected| {
+                        expected_quantity.is_some_and(|expected| {
                             after
                                 .imported_member_delta_since_entry(description)
                                 .is_some_and(|(produce, actual)| {
                                     (!produce
-                                        || crate::kernel::quantity_comparison_holds(
-                                            assumptions,
-                                            MachineIntegerType::Int32,
-                                            CompareRelation::Equal,
+                                        || quantity_equals(
                                             &actual,
-                                            &OldMachineTerm::constant(0),
+                                            MachineOperandView::Shared(&zero),
                                         ))
-                                        && crate::kernel::quantity_comparison_holds(
-                                            assumptions,
-                                            MachineIntegerType::Int32,
-                                            CompareRelation::Equal,
-                                            &actual,
-                                            expected,
-                                        )
+                                        && quantity_equals(&actual, expected.operand_view())
                                 })
                         })
                     };
                     consumed && after.retired_imported_authority_since(before, &scope)
                 })
             } else if let (Some(description), Some(expected_quantity)) =
-                (expected_description.as_ref(), expected_quantity.as_ref())
+                (expected_description.as_ref(), expected_quantity)
             {
                 after
                     .imported_member_delta_since_entry(description)
                     .is_some_and(|(actual_produce, actual_quantity)| {
                         (actual_produce == produce
-                            || crate::kernel::quantity_comparison_holds(
-                                assumptions,
-                                MachineIntegerType::Int32,
-                                CompareRelation::Equal,
-                                &actual_quantity,
-                                &OldMachineTerm::constant(0),
-                            ))
-                            && crate::kernel::quantity_comparison_holds(
-                                assumptions,
-                                MachineIntegerType::Int32,
-                                CompareRelation::Equal,
-                                &actual_quantity,
-                                expected_quantity,
-                            )
+                            || quantity_equals(&actual_quantity, MachineOperandView::Shared(&zero)))
+                            && quantity_equals(&actual_quantity, expected_quantity.operand_view())
                     })
             } else {
                 false

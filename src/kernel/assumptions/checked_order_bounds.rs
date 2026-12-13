@@ -246,11 +246,6 @@ impl CheckedOrderBounds {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn signed_wide_interval(&self, term: &OldMachineTerm) -> Option<(i64, i64)> {
-        self.signed_wide_interval_view(crate::kernel::MachineOperandView::Old(term))
-    }
-
     pub(super) fn signed_wide_interval_view(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -281,10 +276,6 @@ impl CheckedOrderBounds {
             .iter()
             .next()
             .map(|bound| bound.0)
-    }
-
-    pub(super) fn interval(&self, term: &OldMachineTerm, unsigned: bool) -> Option<(i64, i64)> {
-        self.interval_view(MachineOperandView::Old(term), unsigned)
     }
 
     pub(super) fn interval_view(
@@ -402,13 +393,12 @@ impl CheckedOrderBounds {
     /// direction. The fixed four slots are selected, never a bucket iterator.
     pub(super) fn constant_evidence_sources(
         &self,
-        term: &OldMachineTerm,
+        term: MachineOperandView<'_>,
     ) -> [Option<Proposition>; 4] {
         let _checking =
             crate::instrumentation::CheckingWorkScope::new("select constant bound evidence", 1);
         crate::instrumentation::record_deterministic_work(1);
-        let Some(bounds) = self.endpoints[0].get(&Self::word_key(MachineOperandView::Old(term)))
-        else {
+        let Some(bounds) = self.endpoints[0].get(&Self::word_key(term)) else {
             return [None, None, None, None];
         };
         let proposition =
@@ -478,33 +468,24 @@ mod tests {
 
     #[test]
     fn shared_bounds_keep_closed_arithmetic_and_signedness() {
-        use crate::kernel::{IntegerTerm, KernelTermImport, SharedMachineIntegerTerm};
+        use crate::kernel::{IntegerTerm, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let x = OldMachineTerm::var(Variable(982003));
-            let literal = |n| {
-                if format == MachineIntegerType::Int64 {
-                    OldMachineTerm::int64_constant(n)
-                } else {
-                    OldMachineTerm::constant(n as u32)
-                }
-            };
-            let bound = OldMachineTerm::written_binary(
+            use crate::kernel::test_terms::root_condition::*;
+            use crate::kernel::test_terms::*;
+            let x = machine_variable(format, Variable(982003));
+            let bound = binary(
                 format,
                 MachineBinaryOp::Add,
-                literal(1),
-                literal(2),
+                machine_literal(format, 1),
+                machine_literal(format, 2),
             );
-            let observe = |word: &OldMachineTerm| {
-                SharedMachineIntegerTerm::from_shared(
-                    format,
-                    KernelTermImport::default().machine(format, word),
-                )
-                .unwrap()
+            let observe = |root: &crate::kernel::KernelTerm| {
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap()
             };
             let left = observe(&x);
             let right = observe(&bound);
@@ -530,27 +511,40 @@ mod tests {
     #[test]
     fn signed_wide_extrema_keep_strictness_and_branches() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(982000));
-        let less = |n| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int64,
-                crate::kernel::CompareRelation::LessThan,
-                [&x, &OldMachineTerm::int64_constant(n)],
+        use crate::kernel::test_terms::root_condition::*;
+        use crate::kernel::test_terms::*;
+        let x = machine_variable(MachineIntegerType::Int64, Variable(982000));
+        let less = |n: i64| {
+            int64_signed_less_than(
+                x.clone(),
+                machine_literal(MachineIntegerType::Int64, n as u64 as u128),
             )
         };
         let mut index = CheckedOrderBounds::default();
         index.adjust(&less(10), true);
         index.adjust(&less(0), false);
-        assert_eq!(index.signed_wide_interval(&x), Some((0, 9)));
+        assert_eq!(
+            index.signed_wide_interval_view(MachineOperandView::Shared(&x)),
+            Some((0, 9))
+        );
         let mut branch = index.clone();
         branch.adjust(&less(5), true);
-        assert_eq!(branch.signed_wide_interval(&x), Some((0, 4)));
-        assert_eq!(index.signed_wide_interval(&x), Some((0, 9)));
+        assert_eq!(
+            branch.signed_wide_interval_view(MachineOperandView::Shared(&x)),
+            Some((0, 4))
+        );
+        assert_eq!(
+            index.signed_wide_interval_view(MachineOperandView::Shared(&x)),
+            Some((0, 9))
+        );
         // Preserve the old interval reader's refusal to wrap an impossible
         // strict endpoint. Contradiction handling remains a separate rule.
         let mut impossible = CheckedOrderBounds::default();
         impossible.adjust(&less(i64::MIN), true);
-        assert_eq!(impossible.signed_wide_interval(&x), None);
+        assert_eq!(
+            impossible.signed_wide_interval_view(MachineOperandView::Shared(&x)),
+            None
+        );
     }
 
     #[cfg(test)]

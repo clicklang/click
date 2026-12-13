@@ -863,8 +863,14 @@ fn condition_for_operand_views_in(
         return StoredConditionTerm::machine_compare_views(format, relation, operands);
     }
     if let [V::Old(left), V::Old(right)] = operands {
-        let condition =
-            StoredConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
+        let condition = StoredConditionTerm::machine_compare(
+            format,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
+        );
         // Only identical or literal operands: a comparison the operands'
         // type range decides, such as `0u64 <= k`, keeps its established
         // decision.
@@ -2191,7 +2197,14 @@ pub(in crate::kernel) fn widen_written_narrow_comparison(
     let destination = MachineIntegerType::Int32;
     let [left, right] =
         operands.map(|term| super::conversion::convert_term(format, destination, term.clone()));
-    StoredConditionTerm::machine_compare(destination, relation, left, right)
+    StoredConditionTerm::machine_compare(
+        destination,
+        relation,
+        [
+            crate::kernel::MachineOperandView::Old(&left),
+            crate::kernel::MachineOperandView::Old(&right),
+        ],
+    )
 }
 
 #[test]

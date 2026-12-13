@@ -3649,10 +3649,16 @@ impl MemoryRange {
         let base = pointer.with_offset(base_offset);
         let index = OldMachineTerm::var(variable);
         let reconstructed = match kind {
-            RangeIndexKind::Int32 => base.offset_by_elements(index, element_width),
-            RangeIndexKind::UInt64 => {
-                base.offset_by_typed_elements(index, element_width, true, true)
-            }
+            RangeIndexKind::Int32 => base.offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+            ),
+            RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&index),
+                element_width,
+                true,
+                true,
+            ),
         };
         if &reconstructed != pointer {
             return None;
@@ -4155,25 +4161,16 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
 /// read back at element granularity. The inverse of
 /// [`memory_range_byte_count`], on the term only: it neither simplifies nor
 /// consults facts.
-pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    let binary_term!(Int32, Multiply, left, right) = bytes else {
+pub(crate) fn scaled_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    else {
         return None;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (literal_word, _)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        (_, literal_word)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        _ => None,
-    }
+    [left, right].into_iter().find_map(|literal_word| {
+        let width = constant_u32(literal_word.written_word32_bits()?);
+        (width > 0).then_some(width)
+    })
 }
 
 /// The element width a stated range's byte count was lowered with, when the
@@ -4186,7 +4183,7 @@ pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
 /// or a constant range's size is already a true count of bytes, and its
 /// validity is decided where it was lowered.
 pub(crate) fn stated_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    scaled_span_element_width(bytes).or_else(|| bytes.as_const().is_none().then_some(1))
+    scaled_span_element_width(bytes.into()).or_else(|| bytes.as_const().is_none().then_some(1))
 }
 
 /// The byte-count guards a stated range-loadable proposition carries.
@@ -4285,9 +4282,16 @@ fn collect_stated_loadable_span_guards(
             let Some(element_width) = stated_span_element_width(bytes.old_form()) else {
                 return;
             };
-            let Some(element_count) =
-                crate::kernel::reasoning::element_count_from_bytes(bytes.old_form(), element_width)
-            else {
+            // TODO(M5-delete): B — the byte-count guards below take written words.
+            let Some(element_count) = crate::kernel::reasoning::element_count_from_byte_operand(
+                bytes.operand_view(),
+                element_width,
+            )
+            .map(|count| {
+                crate::kernel::MachineOperandView::Shared(&count)
+                    .written_predicate_operand()
+                    .into_owned()
+            }) else {
                 return;
             };
             let endpoints = if every_spelling {
@@ -4442,10 +4446,16 @@ pub(crate) fn range_element_address(
         MachineOperandView::Shared(root) => root,
         MachineOperandView::Old(input) => {
             return match kind {
-                RangeIndexKind::Int32 => base.offset_by_elements(input.clone(), element_width),
-                RangeIndexKind::UInt64 => {
-                    base.offset_by_typed_elements(input.clone(), element_width, true, true)
-                }
+                RangeIndexKind::Int32 => base.offset_by_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                ),
+                RangeIndexKind::UInt64 => base.offset_by_typed_elements(
+                    crate::kernel::MachineOperandView::Old(&input),
+                    element_width,
+                    true,
+                    true,
+                ),
             };
         }
     };
@@ -4503,19 +4513,18 @@ pub(crate) fn wide_loadable_byte_count(elements: OldMachineTerm, width: u32) -> 
 /// The element count of a wide liveness fact's byte count, for elements of
 /// `width` bytes; nothing when the count was not written for that width.
 pub(crate) fn wide_loadable_element_count(
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     width: u32,
-) -> Option<&OldMachineTerm> {
+) -> Option<MachineOperandView<'_>> {
     if width == 1 {
         return Some(bytes);
     }
-    match bytes {
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Multiply,
-            left: elements,
-            right: by,
-        } if by.uint64_as_const() == Some(u64::from(width)) => Some(elements),
+    match bytes.binary() {
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [elements, by]))
+            if by.uint64_constant() == Some(u64::from(width)) =>
+        {
+            Some(elements)
+        }
         _ => None,
     }
 }
@@ -5458,7 +5467,12 @@ mod guarded_quantified_cell_tests {
 
     /// `p + v` for a byte array `p`, indexed by an unsigned 64-bit `v`.
     fn wide_cell(base: &Address) -> Address {
-        base.offset_by_typed_elements(OldMachineTerm::var(index()), 1, true, true)
+        base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            1,
+            true,
+            true,
+        )
     }
 
     fn parameter() -> Address {
@@ -5555,7 +5569,10 @@ mod guarded_quantified_cell_tests {
             }
         }
 
-        let moving_cell = cell.offset_by_elements(OldMachineTerm::var(index()), 8);
+        let moving_cell = cell.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(index())),
+            8,
+        );
         let read =
             KernelTerm::scalar_read_descriptor(format, &point.for_exact_read(), &moving_cell, kind)
                 .unwrap();
