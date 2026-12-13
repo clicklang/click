@@ -14,8 +14,8 @@ fn rebased_wide_bounds_retain_cold_coordinate_dags() {
         let index = MachineOperandView::Shared(&root).retain(ty);
         let range = MemoryRange::new_wide(
             base.with_offset(AddressOffset::int64_scaled(index.clone(), 8, true)),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),
             8,
         );
         let facts = PureFactContext::new();
@@ -63,8 +63,8 @@ fn wide_normalization_candidates_keep_shared_endpoint_keys() {
         let fact = |start, end| {
             ResourceFact::own_memory(MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(start),
-                OldMachineTerm::uint64_constant(end),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(start)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(end)),
                 8,
             ))
         };

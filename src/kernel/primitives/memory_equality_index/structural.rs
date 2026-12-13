@@ -153,14 +153,17 @@ mod tests {
     #[test]
     fn structural_selection_preserves_width_forks_and_consumption() {
         let base = Address::symbolic(Variable(873_000));
-        let owner =
-            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 4u32.into()));
+        let owner = ResourceFact::own_memory(MemoryRange::new(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ));
         let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         let empty = PureFactContext::new();
         let partial = ResourceFact::view_memory(MemoryRange::new(
             base.offset_by_bytes(4),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         ));
         assert!(resources.satisfies_memory_fact_structurally(&partial));
         let removed = resources
@@ -173,7 +176,11 @@ mod tests {
         assert!(restored.satisfies_memory_fact_structurally(&partial));
 
         let slot = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(base.clone(), 0u32.into(), 1u32.into())),
+            ResourceFact::own_memory(MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+            )),
         );
         assert!(slot.permits_memory_read(&base, 8, &empty));
         assert!(!slot.permits_memory_read(&base, 9, &empty));

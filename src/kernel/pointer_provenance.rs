@@ -188,7 +188,12 @@ mod tests {
             true,
         );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::from_pointer_value(&b, 0u32.into(), 1u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &b,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                4,
+            ),
         ));
         assert!(context.pointers_known_equal(a.address(), b.address()));
         assert!(resources.permits_memory_read(a.address(), 4, &context));
@@ -229,7 +234,12 @@ mod tests {
         let parent_view = parent.clone().with_root_bounds();
         let context = PureFactContext::new().assume_proposition(equality(&byte_view, &parent_view));
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::from_pointer_value(&parent, 0u32.into(), 2u32.into(), 4),
+            MemoryRange::from_pointer_value(
+                &parent,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&2u32.into()),
+                4,
+            ),
         ));
         assert!(context.provenance_equal(input.provenance(), parent.provenance()));
         assert!(!resources.permits_designated_memory_read(
@@ -247,14 +257,14 @@ mod tests {
         let split = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::from_pointer_value(
                 &input,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             )))
             .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::from_pointer_value(
                 &parent,
-                1u32.into(),
-                2u32.into(),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::MachineOperandView::Old(&2u32.into()),
                 4,
             )))
             .normalized(&context);
@@ -269,10 +279,14 @@ mod tests {
             input.address().clone(),
             4u32.into(),
         )));
-        let selected_resources =
-            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::from_pointer_value(&selected, 0u32.into(), 1u32.into(), 4),
-            ));
+        let selected_resources = ResourceContext::new().unchecked_with_fact(
+            ResourceFact::own_memory(MemoryRange::from_pointer_value(
+                &selected,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                4,
+            )),
+        );
         assert!(!selected_resources.permits_designated_memory_read(
             input.address(),
             Some(input.access_provenance()),

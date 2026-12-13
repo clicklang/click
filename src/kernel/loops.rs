@@ -100,8 +100,8 @@ pub(super) fn assign_call_result(
     if let Some(pointer) = state.locals.slot(target) {
         let range = MemoryRange::new_with_element_width(
             pointer.clone(),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             value.byte_width(),
         );
         if let Some(error) = super::mutexes::storage_write_refusal(state, &range, assumptions) {
@@ -3224,8 +3224,8 @@ fn abstract_loop_exit_memory(
             }
             let range = MemoryRange::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(byte_width),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
                 1,
             );
             join_requirements.extend(loop_borrow_separation(
@@ -8740,8 +8740,8 @@ fn loop_written_automatic_objects(
             };
             Some(MemoryRange::new_with_element_width(
                 slot.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
                 1,
             ))
         })

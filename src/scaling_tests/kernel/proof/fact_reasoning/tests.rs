@@ -337,8 +337,8 @@ fn check_footprint_normalization_scaling(sizes: [u64; 4]) {
             let range = |p, bytes: u32| {
                 Resource::Memory(MemoryRange::new_with_element_width(
                     p,
-                    0u32.into(),
-                    bytes.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&bytes.into()),
                     1,
                 ))
             };

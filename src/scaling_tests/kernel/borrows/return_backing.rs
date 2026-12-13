@@ -5,8 +5,8 @@ fn selected_permissions_ignore_related_projection_history() {
     let view = |start: u32| {
         ResourceFact::view_memory(MemoryRange::new(
             p.clone(),
-            start.into(),
-            (start + 1).into(),
+            crate::kernel::MachineOperandView::Old(&start.into()),
+            crate::kernel::MachineOperandView::Old(&(start + 1).into()),
         ))
     };
     let mut samples = Vec::new();

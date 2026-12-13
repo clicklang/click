@@ -28,8 +28,8 @@ pub(crate) fn prove_separation_elements(
         );
         Resource::Memory(MemoryRange::from_pointer_value(
             &base.clone().with_address(address),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
             width,
         ))
     };
@@ -148,10 +148,18 @@ pub(crate) fn prove_separation_subrange(
         (inner_hi.clone(), hi.clone()),
     ];
     let range = |start, end| match format {
-        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(&base, start, end, width),
-        MachineIntegerType::UInt64 => {
-            MemoryRange::from_pointer_value_wide(&base, start, end, width)
-        }
+        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(
+            &base,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+            width,
+        ),
+        MachineIntegerType::UInt64 => MemoryRange::from_pointer_value_wide(
+            &base,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+            width,
+        ),
         _ => unreachable!(),
     };
     let conclusion = Proposition::ResourceContains {
@@ -200,10 +208,18 @@ pub(crate) fn prove_separation_adjacent_ranges(
     crate::instrumentation::record_deterministic_work(1);
     let premises = [(lo.clone(), mid.clone()), (mid.clone(), hi.clone())];
     let range = |start, end| match format {
-        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(&base, start, end, width),
-        MachineIntegerType::UInt64 => {
-            MemoryRange::from_pointer_value_wide(&base, start, end, width)
-        }
+        MachineIntegerType::Int32 => MemoryRange::from_pointer_value(
+            &base,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+            width,
+        ),
+        MachineIntegerType::UInt64 => MemoryRange::from_pointer_value_wide(
+            &base,
+            crate::kernel::MachineOperandView::Old(&start),
+            crate::kernel::MachineOperandView::Old(&end),
+            width,
+        ),
         _ => unreachable!(),
     };
     let first = Resource::Memory(range(lo.clone(), mid.clone()));
@@ -279,9 +295,19 @@ pub(crate) fn prove_separation_rebase(
         ));
     let range = |pointer: &Pointer, start, end| {
         if wide {
-            MemoryRange::from_pointer_value_wide(pointer, start, end, width)
+            MemoryRange::from_pointer_value_wide(
+                pointer,
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+                width,
+            )
         } else {
-            MemoryRange::from_pointer_value(pointer, start, end, width)
+            MemoryRange::from_pointer_value(
+                pointer,
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+                width,
+            )
         }
     };
     let conclusion = Proposition::ResourceContains {
@@ -335,9 +361,19 @@ pub(crate) fn prove_separation_contains_element(
     crate::instrumentation::record_deterministic_work(1);
     let wide = format == MachineIntegerType::UInt64;
     let parent = if wide {
-        MemoryRange::from_pointer_value_wide(&base, lo.clone(), hi.clone(), width)
+        MemoryRange::from_pointer_value_wide(
+            &base,
+            crate::kernel::MachineOperandView::Old(&lo),
+            crate::kernel::MachineOperandView::Old(&hi),
+            width,
+        )
     } else {
-        MemoryRange::from_pointer_value(&base, lo.clone(), hi.clone(), width)
+        MemoryRange::from_pointer_value(
+            &base,
+            crate::kernel::MachineOperandView::Old(&lo),
+            crate::kernel::MachineOperandView::Old(&hi),
+            width,
+        )
     };
     let address = base.address().offset_by_typed_elements(
         crate::kernel::MachineOperandView::Old(&index),
@@ -347,8 +383,8 @@ pub(crate) fn prove_separation_contains_element(
     );
     let child = MemoryRange::from_pointer_value(
         &base.with_address(address),
-        0u32.into(),
-        1u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&1u32.into()),
         width,
     );
     let conclusion = Proposition::ResourceContains {

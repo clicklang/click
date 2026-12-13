@@ -5049,8 +5049,8 @@ mod wide_range_reader_tests {
     fn wide_resource_diagnostics_keep_the_high_bits_of_bounds() {
         let wide = MemoryRange::new_wide(
             Address::symbolic(Variable(985_500)),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
             4,
         );
         let fact = Proposition::ResourceContains {

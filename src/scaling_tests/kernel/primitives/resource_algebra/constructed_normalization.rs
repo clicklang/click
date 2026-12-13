@@ -23,8 +23,8 @@ fn constructed_normalization_bounds_neighbours_and_ignores_alias_classes() {
                     let start = if axis == "duplicates" { 0 } else { index };
                     ResourceFact::View(Resource::Memory(MemoryRange::new(
                         pointer.clone(),
-                        start.into(),
-                        (start + 1).into(),
+                        crate::kernel::MachineOperandView::Old(&start.into()),
+                        crate::kernel::MachineOperandView::Old(&(start + 1).into()),
                     )))
                 }),
             );
@@ -63,7 +63,11 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
                 true,
             )
         });
-        let owner = ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 1u32.into()));
+        let owner = ResourceFact::own_memory(MemoryRange::new(
+            p,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        ));
         let context =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
         let occurrence = context.unique_owned_occurrence_for_fact(&owner).unwrap().0;
@@ -91,8 +95,8 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
     let end = OldMachineTerm::var(Variable(8_968_001));
     let range = ResourceFact::own_memory(MemoryRange::new(
         Address::symbolic(Variable(8_968_002)),
-        start.clone(),
-        end.clone(),
+        crate::kernel::MachineOperandView::Old(&start),
+        crate::kernel::MachineOperandView::Old(&end),
     ));
     let equal = |left, right| {
         StoredConditionTerm::machine_compare(

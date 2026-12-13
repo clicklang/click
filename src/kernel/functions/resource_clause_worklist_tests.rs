@@ -175,8 +175,8 @@ fn concrete_memory_waiters_share_physical_byte_space_across_widths() {
     );
     let dependency = ResourceFact::view_memory(MemoryRange::new_with_element_width(
         base.clone(),
-        OldMachineTerm::constant(8),
-        OldMachineTerm::constant(12),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(12)),
         1,
     ));
     let supplied =

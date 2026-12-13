@@ -2092,8 +2092,8 @@ mod tests {
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(65)), 4),
             ),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
         ));
         let range = |base: OldMachineTerm, end: OldMachineTerm| {
             Resource::Memory(MemoryRange::new(
@@ -2101,8 +2101,8 @@ mod tests {
                     AddressBase::ExternalArgument,
                     AddressOffset::scale_int32(base, 4),
                 ),
-                OldMachineTerm::constant(0),
-                end,
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&end),
             ))
         };
         let goal = Proposition::ResourceSeparate {

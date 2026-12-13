@@ -138,8 +138,8 @@ fn full_pointer_resource_relationship_rewriting_scales_with_its_arguments() {
         let relationship = |value: &Pointer| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(MemoryRange::from_pointer_value(
                 value,
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 4,
             ))),
             right: Box::new(Resource::Composite {

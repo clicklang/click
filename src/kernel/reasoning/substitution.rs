@@ -2943,8 +2943,8 @@ mod resource_frame_substitution_tests {
         );
         let range = MemoryRange::new(
             Address::new(AddressBase::Symbolic(from), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
         );
         let statement = ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(
@@ -8006,10 +8006,10 @@ fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
         "bytes_of".into(),
         vec![argument(OldMachineTerm::var(from))],
     );
-    let size = AllocationSize::new(
+    let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::PureApplicationCount(call.clone()),
-        AllocationSizeKind::UInt64,
-    );
+    ));
     let replacement = OldMachineTerm::constant(7);
     let before = KernelTermExport::machine_export_count();
     let untouched = BitvectorSubstitution::from_operand(

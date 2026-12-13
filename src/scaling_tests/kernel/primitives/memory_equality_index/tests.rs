@@ -90,8 +90,8 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(22208),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(22208)),
                 1,
             ),
         ));
@@ -176,8 +176,8 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::new_wide(
                 bytes,
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(15),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(15)),
                 1,
             ),
         ));
@@ -303,8 +303,13 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
             );
         }
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::new_wide(bytes.clone(), OldMachineTerm::uint64_constant(0), length, 1)
-                .with_pointer_carrier(&bytes_value),
+            MemoryRange::new_wide(
+                bytes.clone(),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&length),
+                1,
+            )
+            .with_pointer_carrier(&bytes_value),
         ));
         resources.synchronize_memory_equalities(&facts);
         let query = cursor.offset_by_typed_elements(
@@ -490,8 +495,8 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
         let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|index| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 old_read.offset_by_bytes(index * 16),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             ))
         }));
@@ -795,7 +800,12 @@ fn check_constant_owner_overlap_population(views: bool, late: bool) {
             true,
         );
         let range = |base: Address, a: u32, b: u32| {
-            MemoryRange::new_with_element_width(base, a.into(), b.into(), 1)
+            MemoryRange::new_with_element_width(
+                base,
+                crate::kernel::MachineOperandView::Old(&a.into()),
+                crate::kernel::MachineOperandView::Old(&b.into()),
+                1,
+            )
         };
         let mut frame = ResourceContext::new_with_equalities(if late { &empty } else { &facts });
         for index in 0..count {
@@ -876,8 +886,14 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
                 true,
             );
         }
-        let range =
-            |pointer, end| MemoryRange::new_with_element_width(pointer, 0u32.into(), end, 1);
+        let range = |pointer, end| {
+            MemoryRange::new_with_element_width(
+                pointer,
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&end),
+                1,
+            )
+        };
         let frame = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(range(held.clone(), 4u32.into())));
         let new_owner = ResourceFact::own_memory(range(

@@ -1225,8 +1225,8 @@ mod tests {
             state.with_resource_context(ResourceContext::new().unchecked_with_fact(
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(
                     pointer,
-                    0.into(),
-                    1.into(),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&1.into()),
                     4,
                 )),
             ))

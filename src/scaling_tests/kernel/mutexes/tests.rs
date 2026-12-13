@@ -318,8 +318,10 @@ fn initialization_storage_lookup_is_indexed_within_one_object() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
-                    ((index * 64) as u32 / width).into(),
-                    ((index * 64 + 40) as u32 / width).into(),
+                    crate::kernel::MachineOperandView::Old(&((index * 64) as u32 / width).into()),
+                    crate::kernel::MachineOperandView::Old(
+                        &((index * 64 + 40) as u32 / width).into(),
+                    ),
                     width,
                 ),
             ));

@@ -485,7 +485,9 @@ pub(super) fn state_observation_key(
     let [left, right] = sides.map(|side| match side {
         FactOperand::Term(view) => memory_operands::operand(view),
         FactOperand::Value(value) => {
-            memory_erased_bitvector_key(&OldMachineTerm::narrow_constant(format, value as u128))
+            memory_operands::operand(crate::kernel::MachineOperandView::Shared(
+                &KernelTerm::written_machine_literal(format, value as u128),
+            ))
         }
     });
     MemoryErasedPropositionKey::Condition(

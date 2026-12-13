@@ -1485,11 +1485,6 @@ impl StoredMachineTerm {
         self.0.producer_root()
     }
 
-    /// The root a rewrite of this word starts from.
-    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
-        self.0.rewrite_root()
-    }
-
     #[cfg(test)]
     pub(crate) fn has_written_output(&self) -> bool {
         self.0.has_written_machine_output()
@@ -5262,7 +5257,10 @@ mod checked_uint64_constructor_tests {
         let wrong = StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, wrong);
         assert_eq!(crate::kernel::uint64(wrong.clone()), Err(wrong));
 
-        let size = AllocationSize::new(word.clone(), AllocationSizeKind::UInt64);
+        let size = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
+            word.clone(),
+        ));
         let exports = KernelTermExport::machine_export_count();
         let Some(ProgramValue::UInt64(token)) = size.token_value() else {
             panic!("symbolic mathematical size");

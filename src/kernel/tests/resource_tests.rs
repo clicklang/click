@@ -4649,8 +4649,9 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
     );
     let projected = ResourceFact::view_memory(MemoryRange::new(
         Address::new("loaded-address-data".into(), AddressOffset::constant(0)),
-        old_word(&int32_literal(0)),
-        // Keep the load nested in the bound expression, as it is after
+        crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(0))),
+        crate::kernel::MachineOperandView::Old(
+            &// Keep the load nested in the bound expression, as it is after
         // lowering an indexed composite member rather than a hand-written
         // standalone cell range.
         old_word(&int32_binary(
@@ -4658,6 +4659,7 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
             selector_load,
             int32_literal(0),
         )),
+        ),
     ));
     let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
