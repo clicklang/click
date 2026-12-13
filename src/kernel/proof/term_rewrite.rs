@@ -520,8 +520,8 @@ fn typed_binding_variable(
 
 /// The integer a `bool` value converts, `w` in C's conversion `w != 0`
 /// (Stage 5: the cast of the `Bool` `not (w == 0)`), or `None`.
-fn bool_operand(term: &OldMachineTerm) -> Option<MachineOperandView<'_>> {
-    let [guard, yes, no] = term.bool_cast_operand()?.producer_view().conditional()?;
+fn bool_operand(term: &crate::kernel::RetainedBool) -> Option<MachineOperandView<'_>> {
+    let [guard, yes, no] = BooleanOperandView::Shared(term.cast_operand()?.1).conditional()?;
     if yes.constant() != Some(false) || no.constant() != Some(true) {
         return None;
     }
@@ -536,20 +536,23 @@ fn bool_operand(term: &OldMachineTerm) -> Option<MachineOperandView<'_>> {
     (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0))).then_some(operand)
 }
 
+/// The variable a `Bool` cast converts, `b as uint8` of a `Bool` variable `b`.
+fn bool_cast_variable(term: &crate::kernel::RetainedBool) -> Option<Variable> {
+    BooleanOperandView::Shared(term.cast_operand()?.1)
+        .variable()
+        .copied()
+}
+
 /// The variable of a `bool` match binder: a `Bool` binder carried as its
 /// cast (Stage 5), or C's conversion of a fresh variable to `bool`.
 fn bool_binder_variable(value: &ProgramValue) -> Option<Variable> {
     let ProgramValue::Bool(term) = value else {
         return None;
     };
-    if let Some(variable) = term
-        .old_form()
-        .bool_cast_operand()
-        .and_then(|c| c.operand_view().variable())
-    {
-        return Some(*variable);
+    if let Some(variable) = bool_cast_variable(term) {
+        return Some(variable);
     }
-    bool_operand(term.old_form())?.variable().copied()
+    bool_operand(term)?.variable().copied()
 }
 
 /// What the variable of match binder `binding` is replaced by for constructor
@@ -568,11 +571,7 @@ fn typed_field_replacement(
             return None;
         };
         if let ProgramValue::Bool(binder) = binding
-            && binder
-                .old_form()
-                .bool_cast_operand()
-                .and_then(|c| c.operand_view().variable())
-                .is_some()
+            && bool_cast_variable(binder).is_some()
         {
             return Some(TypedProgramValueReplacement::Bitvector(
                 term.old_form().clone(),
@@ -585,7 +584,7 @@ fn typed_field_replacement(
             {
                 term.old_form().clone()
             }
-            _ => match bool_operand(term.old_form())? {
+            _ => match bool_operand(term)? {
                 MachineOperandView::Old(atom) => atom.clone(),
                 MachineOperandView::Shared(root) => {
                     KernelTermExport::condition_machine_operand(root).ok()?
@@ -1686,7 +1685,7 @@ fn collect_bool_value_carriers(
         variables.visit();
         return;
     }
-    collect_bitvector_carriers(value.old_form(), variables);
+    collect_machine_operand_carriers(value.operand_view(), variables);
 }
 
 fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierVariables) {
@@ -1704,8 +1703,12 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
         ProgramValue::Bool(term) => collect_bool_value_carriers(term, variables),
-        ProgramValue::Float32(term) => collect_bitvector_carriers(term.old_form(), variables),
-        ProgramValue::Float64(term) => collect_bitvector_carriers(term.old_form(), variables),
+        ProgramValue::Float32(term) => {
+            collect_numeric_carriers(std::slice::from_ref(term.root()), variables)
+        }
+        ProgramValue::Float64(term) => {
+            collect_numeric_carriers(std::slice::from_ref(term.root()), variables)
+        }
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -6090,12 +6093,12 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
             }
-            ProgramValue::Float32(v) => crate::kernel::float32(self.float_word(
-                FloatOperandView::Native(KernelFloatType::Float32, v.old_form()),
-            )),
-            ProgramValue::Float64(v) => crate::kernel::float64(self.float_word(
-                FloatOperandView::Native(KernelFloatType::Float64, v.old_form()),
-            )),
+            ProgramValue::Float32(v) => {
+                KernelFloatType::Float32.retain(self.float_root(v.float_view()))
+            }
+            ProgramValue::Float64(v) => {
+                KernelFloatType::Float64.retain(self.float_root(v.float_view()))
+            }
             ProgramValue::Pointer(v) => {
                 // A wide value equals only a wide one; an equality between a
                 // slice and a thin pointer is false and substitutes nothing.
@@ -10066,13 +10069,27 @@ impl<'a> TermRewrite<'a> {
     }
 
     fn float_word(&mut self, operand: FloatOperandView<'_>) -> OldMachineTerm {
+        let rewritten = self.float_root(operand);
+        FloatOperandView::Shared(&rewritten)
+            .written_operand()
+            .expect("float operand")
+            .clone()
+    }
+
+    /// Rewrite a float operand and return its root.
+    fn float_root(&mut self, operand: FloatOperandView<'_>) -> KernelTerm {
         let written = operand.written_operand().expect("float operand");
         let exact = self.float_exact;
+        let format = operand.format();
         if exact.is_none()
             && let FloatOperandView::Shared(root) = operand
             && let Some(word) = self.float_shared_leaf(root, written)
         {
-            return word;
+            return if &word == written {
+                root.clone()
+            } else {
+                KernelTermImport::for_exact_field_inputs().float(format, &word)
+            };
         }
         // Without an exact replacement, the walk finds no candidate and
         // rewrites each leaf; compound roots no longer fall to `bits()`.
@@ -10161,13 +10178,10 @@ impl<'a> TermRewrite<'a> {
             },
         );
         let Ok(rewritten) = rewritten else {
-            return written.clone();
+            return root;
         };
         self.changed |= rewritten != root;
-        FloatOperandView::Shared(&rewritten)
-            .written_operand()
-            .expect("float operand")
-            .clone()
+        rewritten
     }
 
     #[cfg_attr(feature = "omt-census", track_caller)]
