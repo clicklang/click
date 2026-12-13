@@ -1412,8 +1412,12 @@ fn condition_fact_queries_ignore_unrelated_facts() {
                 facts.pointer_in_range_with_width(
                     &symbolic,
                     &argument,
-                    crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-                    crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(1)),
+                    crate::kernel::assumptions::RangeBound::View(
+                        (&OldMachineTerm::constant(0)).into(),
+                    ),
+                    crate::kernel::assumptions::RangeBound::View(
+                        (&OldMachineTerm::constant(1)).into(),
+                    ),
                     4,
                 )
             },

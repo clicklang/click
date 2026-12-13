@@ -375,7 +375,7 @@ impl PureFactContext {
                 bytes,
                 wide: true,
                 ..
-            } => self.proves_native_memory_loadable(memory, point, base, bytes.old_form()),
+            } => self.proves_native_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryLoadable {
                 memory,
                 point,
@@ -383,7 +383,7 @@ impl PureFactContext {
                 bytes,
                 wide: false,
                 ..
-            } => self.proves_memory_loadable(memory, point, base, bytes.old_form()),
+            } => self.proves_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryCanStore {
                 memory,
                 point,
@@ -641,7 +641,7 @@ impl PureFactContext {
                 bytes,
                 wide: true,
                 ..
-            } => self.proves_native_memory_loadable(memory, point, base, bytes.old_form()),
+            } => self.proves_native_memory_loadable(memory, point, base, bytes),
             Proposition::MemoryLoadable {
                 memory,
                 point,
@@ -650,7 +650,7 @@ impl PureFactContext {
                 wide: false,
                 ..
             } => {
-                self.proves_memory_loadable(memory, point, base, bytes.old_form())
+                self.proves_memory_loadable(memory, point, base, bytes)
                     // Loadability survives writes: an assumed loadable fact
                     // for the same range transports along the memory history
                     // from its point to this one, unless a step between them
@@ -700,7 +700,7 @@ impl PureFactContext {
                     || {
                         let simplified = self.simplify_bitvector_under_assumptions(bytes.old_form());
                         simplified != *bytes.old_form()
-                            && self.proves_memory_loadable(memory, point, base, &simplified)
+                            && self.proves_memory_loadable(memory, point, base, &simplified.into())
                     }
             }
             Proposition::MemoryCanStore {

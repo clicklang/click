@@ -506,7 +506,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &OldMachineTerm::constant(4 * width),
+                    &(4 * width).into(),
                 )
             });
             assert!(proved);
@@ -518,20 +518,20 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             &memory,
             &Default::default(),
             &base,
-            &OldMachineTerm::constant(4 * width + 1),
+            &(4 * width + 1).into(),
         ));
         assert!(!context.proves_memory_loadable(
             &memory,
             &Default::default(),
             &Address::symbolic(Variable(9_319_002)),
-            &OldMachineTerm::constant(4 * width),
+            &(4 * width).into(),
         ));
     }
     assert!(!PureFactContext::new().proves_memory_loadable(
         &memory,
         &Default::default(),
         &base,
-        &OldMachineTerm::constant(4),
+        &(4).into(),
     ));
     let wrapped = binary_node!(
         Int32,
@@ -542,12 +542,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
     assert!(
         !PureFactContext::new()
             .assume_proposition(source(wrapped))
-            .proves_memory_loadable(
-                &memory,
-                &Default::default(),
-                &base,
-                &OldMachineTerm::constant(4)
-            )
+            .proves_memory_loadable(&memory, &Default::default(), &base, &(4).into())
     );
 }
 

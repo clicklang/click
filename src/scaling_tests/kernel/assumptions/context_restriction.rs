@@ -72,7 +72,7 @@ fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
                     &memory,
                     &Default::default(),
                     &pointer(730_000),
-                    &OldMachineTerm::constant(4)
+                    &4.into()
                 ));
             }
         });
@@ -312,6 +312,14 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                 }
                 let selected = selected.unwrap();
                 let proves = |context: &PureFactContext, bytes: &OldMachineTerm| {
+                    let bytes = &crate::kernel::StoredMachineTerm::new(
+                        if wide {
+                            crate::kernel::MachineIntegerType::UInt64
+                        } else {
+                            crate::kernel::MachineIntegerType::Int32
+                        },
+                        bytes.clone(),
+                    );
                     if wide {
                         context.proves_native_memory_loadable(
                             &memory,
@@ -339,14 +347,14 @@ fn ambiguous_view_buckets_keep_exact_and_selected_evidence() {
                                 memory,
                                 &Default::default(),
                                 &base,
-                                bytes.old_form(),
+                                bytes,
                             )
                         } else {
                             context.proves_memory_loadable(
                                 memory,
                                 &Default::default(),
                                 &base,
-                                bytes.old_form(),
+                                bytes,
                             )
                         });
                     }

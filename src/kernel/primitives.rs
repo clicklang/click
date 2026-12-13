@@ -2525,7 +2525,7 @@ impl SubobjectBounds {
     /// element count and its element width.
     pub(crate) fn covered_range(
         proposition: &Proposition,
-    ) -> Option<(Address, OldMachineTerm, u32)> {
+    ) -> Option<(Address, SharedMachineIntegerTerm, u32)> {
         let Proposition::Predicate { name, arguments } = proposition else {
             return None;
         };
@@ -2539,7 +2539,7 @@ impl SubobjectBounds {
         let (from, to) = (from.pointer()?, to.pointer()?);
         let count = to
             .address()
-            .element_index_from_base_with_width(from.address(), width)?;
+            .shared_element_index_from_base_with_width(from.address(), width)?;
         Some((from.address().clone(), count, width))
     }
 

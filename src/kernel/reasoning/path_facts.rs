@@ -1297,12 +1297,6 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
     ]
 }
 
-pub(in crate::kernel) fn int32_element_count_from_bytes(
-    bytes: &OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    element_count_from_bytes(bytes, 4)
-}
-
 pub(in crate::kernel) fn add_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
