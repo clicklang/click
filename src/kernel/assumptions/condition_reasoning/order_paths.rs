@@ -53,9 +53,9 @@ impl PureFactContext {
                 })
         };
         let canonical = |view: MachineOperandView<'_>| match view {
-            MachineOperandView::Old(term) => {
-                separated(MachineOperandView::Old(&crate::kernel::eval::canonical_term(term)))
-            }
+            MachineOperandView::Old(term) => separated(MachineOperandView::Old(
+                &crate::kernel::eval::canonical_term(term),
+            )),
             MachineOperandView::Shared(_) => false,
         };
         separated(left) || separated(right) || canonical(left) || canonical(right)
@@ -222,9 +222,8 @@ impl PureFactContext {
         upper: MachineOperandView<'_>,
         strict: bool,
     ) -> bool {
-        let constant = |view: MachineOperandView<'_>| {
-            view.written_word32().map(|word| i64::from(word as i32))
-        };
+        let constant =
+            |view: MachineOperandView<'_>| view.written_word32().map(|word| i64::from(word as i32));
         let (term, target, walk_strict) = match (constant(lower), constant(upper)) {
             (Some(bound), None) if (if strict { bound < 0 } else { bound <= 0 }) => {
                 (upper, i32::MAX as u32, false)
@@ -618,7 +617,11 @@ impl PureFactContext {
                 {
                     return self.decide_pointer_alignment(pointer, alignment);
                 }
-                self.decide_uint64_equality_extras_views(MachineOperandView::Old(left), MachineOperandView::Old(right), &mut crate::kernel::eval::pointer_tags::UsedFacts::new())
+                self.decide_uint64_equality_extras_views(
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                    &mut crate::kernel::eval::pointer_tags::UsedFacts::new(),
+                )
             }
             _ if left == right => Some(true),
             _ => {
@@ -3173,8 +3176,7 @@ impl PureFactContext {
             comparison_field_view, condition_for_operand_views,
         };
         use crate::kernel::{
-            KernelTerm, MachineBinaryOp, MachineCastSpelling,
-            SharedMachineIntegerTerm,
+            KernelTerm, MachineBinaryOp, MachineCastSpelling, SharedMachineIntegerTerm,
         };
         let view = comparison_field_view(condition, true)?;
         if view.format != MachineIntegerType::Int32 {
@@ -3238,7 +3240,11 @@ impl PureFactContext {
                     &literal,
                 )
                 .unwrap_or_else(|| {
-                    KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [value, literal])
+                    KernelTerm::machine_binary_shared(
+                        format,
+                        MachineBinaryOp::Add,
+                        [value, literal],
+                    )
                 });
                 return SharedMachineIntegerTerm::from_shared(format, sum);
             }
@@ -3261,10 +3267,7 @@ impl PureFactContext {
                 KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Add,
-                    [
-                        root.with_machine_observation_type(format),
-                        literal,
-                    ],
+                    [root.with_machine_observation_type(format), literal],
                 ),
             )
         }
@@ -4018,7 +4021,11 @@ mod exact_order_path_tests {
                 let (left, right) = (terms.term(), terms.term());
                 let strict = terms.next().is_multiple_of(2);
                 assert_eq!(
-                    context.has_exact_order_path_views(crate::kernel::MachineOperandView::Old(&left), crate::kernel::MachineOperandView::Old(&right), strict),
+                    context.has_exact_order_path_views(
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                        strict
+                    ),
                     scanned_order_path(&context, &left, &right, strict),
                     "seed {seed}: {left:?} to {right:?}, strict {strict}"
                 );
@@ -4163,7 +4170,11 @@ mod exact_order_path_tests {
                 );
             }
             let (found, walk) = crate::instrumentation::measure_deterministic_work(|| {
-                context.has_exact_order_path_views(crate::kernel::MachineOperandView::Old(&3u32.into()), crate::kernel::MachineOperandView::Old(&var(0)), true)
+                context.has_exact_order_path_views(
+                    crate::kernel::MachineOperandView::Old(&3u32.into()),
+                    crate::kernel::MachineOperandView::Old(&var(0)),
+                    true,
+                )
             });
             assert!(found);
             let (evidence, evidence_work) =
@@ -4209,7 +4220,11 @@ mod exact_order_path_tests {
                 );
             }
             let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.has_exact_order_path_views(crate::kernel::MachineOperandView::Old(&var(0)), crate::kernel::MachineOperandView::Old(&var(8)), true)
+                context.has_exact_order_path_views(
+                    crate::kernel::MachineOperandView::Old(&var(0)),
+                    crate::kernel::MachineOperandView::Old(&var(8)),
+                    true,
+                )
             });
             assert!(found);
             work

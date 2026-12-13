@@ -1076,14 +1076,26 @@ fn direct_strict_order_is_an_indexed_lookup() {
             StoredConditionTerm::signed_less_equal(b.clone(), c.clone()),
             true,
         );
-    assert!(context.direct_strict_order_recorded(crate::kernel::MachineOperandView::Old(&a), crate::kernel::MachineOperandView::Old(&b)));
-    assert!(context.direct_strict_order_recorded(crate::kernel::MachineOperandView::Old(&b), crate::kernel::MachineOperandView::Old(&a)));
+    assert!(context.direct_strict_order_recorded(
+        crate::kernel::MachineOperandView::Old(&a),
+        crate::kernel::MachineOperandView::Old(&b)
+    ));
+    assert!(context.direct_strict_order_recorded(
+        crate::kernel::MachineOperandView::Old(&b),
+        crate::kernel::MachineOperandView::Old(&a)
+    ));
     assert!(
-        !context.direct_strict_order_recorded(crate::kernel::MachineOperandView::Old(&b), crate::kernel::MachineOperandView::Old(&c)),
+        !context.direct_strict_order_recorded(
+            crate::kernel::MachineOperandView::Old(&b),
+            crate::kernel::MachineOperandView::Old(&c)
+        ),
         "a non-strict bound does not separate the terms"
     );
     assert!(
-        !context.direct_strict_order_recorded(crate::kernel::MachineOperandView::Old(&a), crate::kernel::MachineOperandView::Old(&c)),
+        !context.direct_strict_order_recorded(
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&c)
+        ),
         "the lookup is direct: no chaining through `b`"
     );
 }

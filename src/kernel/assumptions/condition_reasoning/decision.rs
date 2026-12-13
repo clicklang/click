@@ -4780,7 +4780,11 @@ mod shared_singleton_bound_evidence_tests {
             // This query migration must preserve the native answer either way.
             assert_eq!(
                 facts.proves_condition_from_derived_order_facts(condition.producer_view(), *truth),
-                facts.difference_graph_proves_order_views(crate::kernel::MachineOperandView::Old(native_left), crate::kernel::MachineOperandView::Old(native_right), false)
+                facts.difference_graph_proves_order_views(
+                    crate::kernel::MachineOperandView::Old(native_left),
+                    crate::kernel::MachineOperandView::Old(native_right),
+                    false
+                )
             );
             assert!(
                 !PureFactContext::new()
