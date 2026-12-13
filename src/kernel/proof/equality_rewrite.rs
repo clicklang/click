@@ -236,8 +236,9 @@ fn shared_goal_machine_comparison(
     (from, to): (&KernelTerm, &KernelTerm),
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
     let (format, relation, operands) = condition.producer_view().comparison()?;
-    // A stored old-tree operand enters the shared walker through its
-    // written import. An algebraic match keeps its native rewrite.
+    // A stored old-tree operand enters the shared walker as its structural
+    // root. An algebraic match keeps its native rewrite.
+    // TODO(M5-delete): X — comparison operands are always roots.
     if operands.iter().any(|operand| {
         matches!(
             operand,
@@ -248,8 +249,8 @@ fn shared_goal_machine_comparison(
     }
     let [left, right] = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) => std::borrow::Cow::Borrowed(root),
-        MachineOperandView::Old(_) => {
-            std::borrow::Cow::Owned(KernelTerm::written_machine_operand_view(format, operand))
+        MachineOperandView::Old(word) => {
+            std::borrow::Cow::Owned(KernelTermImport::default().machine(format, word))
         }
     });
     let (left, right) = (left.as_ref(), right.as_ref());

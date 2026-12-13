@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::kernel::VerificationSession;
+use crate::kernel::test_terms::*;
 use crate::kernel::{
     CompareRelation, ExecutionValue, KernelTerm, MachineBinaryOp, MachineIntegerType,
 };
@@ -25,9 +26,10 @@ fn int(value: u32) -> SpecExpression {
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::value(crate::kernel::int32(
-        crate::kernel::StoredMachineTerm::variable(crate::kernel::MachineIntegerType::Int32, ITEM),
-    ))
+    SpecExpression::value(int32_value(crate::kernel::StoredMachineTerm::variable(
+        crate::kernel::MachineIntegerType::Int32,
+        ITEM,
+    )))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {
@@ -400,22 +402,19 @@ fn a_changed_body_under_one_name_poisons_the_registry_until_reset() {
 // Framing
 // ---------------------------------------------------------------------------
 
-fn bv(variable: u32) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(u64::from(variable)))
+fn bv(variable: u32) -> KernelTerm {
+    int32_var(Variable(u64::from(variable)))
 }
 
 /// An `int32` array parameter's base, spelled as the kernel spells one.
 fn parameter_base(variable: u32) -> Address {
-    Address::new(
-        AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(bv(variable), 4),
-    )
+    Address::new(AddressBase::ExternalArgument, scale_int32(bv(variable), 4))
 }
 
-fn element(base: &Address, index: OldMachineTerm) -> Address {
+fn element(base: &Address, index: KernelTerm) -> Address {
     base.with_offset(AddressOffset::add(
         base.offset.clone(),
-        AddressOffset::scale_int32(index, 4),
+        scale_int32(index, 4),
     ))
 }
 
@@ -433,8 +432,8 @@ fn one() -> ProgramValue {
 fn application(
     memory: &SymbolicMemory,
     base: &Address,
-    start: OldMachineTerm,
-    end: OldMachineTerm,
+    start: KernelTerm,
+    end: KernelTerm,
 ) -> SharedPureApplication {
     SharedPureApplication::intern(
         "unmarked".into(),
@@ -447,8 +446,8 @@ fn application(
                 )),
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(crate::kernel::int32(start)),
-            PureFunctionArgument::Value(crate::kernel::int32(end)),
+            PureFunctionArgument::Value(int32_value(start)),
+            PureFunctionArgument::Value(int32_value(end)),
         ],
     )
 }
@@ -457,22 +456,22 @@ fn fact(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition
     Proposition::condition_is(condition, true)
 }
 
-fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+fn le(left: KernelTerm, right: KernelTerm) -> Proposition {
     fact(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [&left, &right],
+            [view(&left), view(&right)],
         ),
     )
 }
 
-fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+fn lt(left: KernelTerm, right: KernelTerm) -> Proposition {
     fact(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&left, &right],
+            [view(&left), view(&right)],
         ),
     )
 }
@@ -517,8 +516,8 @@ fn a_store_at_the_exact_upper_endpoint_misses_the_prefix() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
-    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
+    let old = application(&before, &v, int32_literal(0), bv(HI));
+    let new = application(&after, &v, int32_literal(0), bv(HI));
     assert_eq!(frame(&old, &new, &[]), Ok(1));
     // Symmetric: the rule proves an equality.
     assert_eq!(frame(&new, &old, &[]), Ok(1));
@@ -531,7 +530,7 @@ fn a_store_inside_the_range_is_refused() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     // `v[hi - 1]`, the last cell of `[lo, hi)`.
-    let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
+    let last = int32_difference(bv(HI), int32_literal(1));
     let after = before.clone().store(element(&v, last.clone()), one());
     let old = application(&before, &v, bv(LO), bv(HI));
     let new = application(&after, &v, bv(LO), bv(HI));
@@ -574,7 +573,7 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     let old = application(&before, &v, bv(LO), bv(HI));
-    let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
+    let last = int32_difference(bv(HI), int32_literal(1));
     let wide = ProgramValue::int64_literal(0);
     // An eight-byte store at `v + 4*(hi - 1)` covers the last cell and the
     // endpoint cell. Nothing may separate it, even with `hi - 1 >= lo`.
@@ -604,7 +603,7 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     let new = application(&after, &v, bv(LO), bv(HI));
     assert!(is_store_refusal(&frame(&old, &new, &[lt(bv(J), bv(LO))])));
     // A two-byte store in the top half of the cell below the start misses it.
-    let below = OldMachineTerm::subtract(bv(LO), OldMachineTerm::constant(1));
+    let below = int32_difference(bv(LO), int32_literal(1));
     let after = before.clone().store(
         byte_offset(&element(&v, below.clone()), 2),
         crate::kernel::int16(7),
@@ -621,24 +620,24 @@ fn an_alias_needs_a_stated_separation_with_checked_membership() {
     let b = parameter_base(W);
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&b, bv(J)), one());
-    let old = application(&before, &a, OldMachineTerm::constant(0), bv(N));
-    let new = application(&after, &a, OldMachineTerm::constant(0), bv(N));
+    let old = application(&before, &a, int32_literal(0), bv(N));
+    let new = application(&after, &a, int32_literal(0), bv(N));
     // Distinct parameter names establish nothing: `a` and `b` may be one
     // object.
     assert!(is_store_refusal(&frame(&old, &new, &[])));
     let separate = Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(MemoryRange::new(
+        left: Box::new(Resource::Memory(int32_range(
             a.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&bv(N)),
+            int32_literal(0),
+            bv(N),
         ))),
-        right: Box::new(Resource::Memory(MemoryRange::new(
+        right: Box::new(Resource::Memory(int32_range(
             b.clone(),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&bv(N)),
+            int32_literal(0),
+            bv(N),
         ))),
     };
-    let in_b = [le(OldMachineTerm::constant(0), bv(J)), lt(bv(J), bv(N))];
+    let in_b = [le(int32_literal(0), bv(J)), lt(bv(J), bv(N))];
     let mut facts = vec![separate.clone()];
     facts.extend(in_b.iter().cloned());
     assert_eq!(frame(&old, &new, &facts), Ok(1));
@@ -649,9 +648,9 @@ fn an_alias_needs_a_stated_separation_with_checked_membership() {
         std::slice::from_ref(&separate)
     )));
     // And the interval inside the other: `[0, n + 1)` is not inside `[0, n)`.
-    let longer = OldMachineTerm::add(bv(N), OldMachineTerm::constant(1));
-    let old_longer = application(&before, &a, OldMachineTerm::constant(0), longer.clone());
-    let new_longer = application(&after, &a, OldMachineTerm::constant(0), longer);
+    let longer = int32_sum(bv(N), int32_literal(1));
+    let old_longer = application(&before, &a, int32_literal(0), longer.clone());
+    let new_longer = application(&after, &a, int32_literal(0), longer);
     assert!(is_store_refusal(&frame(&old_longer, &new_longer, &facts)));
 }
 
@@ -662,19 +661,14 @@ fn changed_endpoints_or_base_pointers_are_not_framed() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
-    let longer = OldMachineTerm::add(bv(HI), OldMachineTerm::constant(1));
-    let changed_end = application(&after, &v, OldMachineTerm::constant(0), longer);
+    let old = application(&before, &v, int32_literal(0), bv(HI));
+    let longer = int32_sum(bv(HI), int32_literal(1));
+    let changed_end = application(&after, &v, int32_literal(0), longer);
     assert!(matches!(
         frame(&old, &changed_end, &[]),
         Err(FoldFrameRefusal::ApplicationsDiffer { .. })
     ));
-    let changed_base = application(
-        &after,
-        &parameter_base(W),
-        OldMachineTerm::constant(0),
-        bv(HI),
-    );
+    let changed_base = application(&after, &parameter_base(W), int32_literal(0), bv(HI));
     assert!(matches!(
         frame(&old, &changed_base, &[]),
         Err(FoldFrameRefusal::ApplicationsDiffer { .. })
@@ -705,18 +699,8 @@ fn a_lifetime_end_of_the_array_is_never_crossed() {
     let base = Address::new(block.clone(), AddressOffset::constant(0));
     let declared = SymbolicMemory::new().with_block(block.clone(), 16);
     let ended = declared.without_local_block(&block);
-    let old = application(
-        &declared,
-        &base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(0),
-    );
-    let new = application(
-        &ended,
-        &base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(0),
-    );
+    let old = application(&declared, &base, int32_literal(0), int32_literal(0));
+    let new = application(&ended, &base, int32_literal(0), int32_literal(0));
     // Even an empty fold keeps the conservative lifetime rule.
     assert!(matches!(
         frame(&old, &new, &[]),
@@ -729,18 +713,8 @@ fn a_lifetime_end_of_the_array_is_never_crossed() {
     let other = AddressBase::from("local:f:other");
     let both = declared.clone().with_block(other.clone(), 4);
     let other_ended = both.without_local_block(&other);
-    let old = application(
-        &both,
-        &base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
-    );
-    let new = application(
-        &other_ended,
-        &base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
-    );
+    let old = application(&both, &base, int32_literal(0), int32_literal(2));
+    let new = application(&other_ended, &base, int32_literal(0), int32_literal(2));
     assert_eq!(frame(&old, &new, &[]), Ok(1));
 }
 
@@ -750,22 +724,18 @@ fn a_call_is_framed_only_by_its_checked_write_set() {
     register_unmarked();
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
-    let havoc = |start: OldMachineTerm, end: OldMachineTerm| {
+    let havoc = |start: KernelTerm, end: KernelTerm| {
         before.clone().with_call_memory_havoc(
             Variable(2_000),
-            &[MemoryRange::new(
-                v.clone(),
-                crate::kernel::MachineOperandView::Old(&start),
-                crate::kernel::MachineOperandView::Old(&end),
-            )],
+            &[int32_range(v.clone(), start, end)],
             &PureFactContext::new(),
             None,
         )
     };
-    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
+    let old = application(&before, &v, int32_literal(0), bv(HI));
     // The callee may write `[hi, n)`: outside the prefix, once `hi <= n`.
     let after = havoc(bv(HI), bv(N));
-    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
+    let new = application(&after, &v, int32_literal(0), bv(HI));
     assert_eq!(frame(&old, &new, &[le(bv(HI), bv(N))]), Ok(1));
     // A reversed write set is not read as empty.
     assert!(matches!(
@@ -773,11 +743,8 @@ fn a_call_is_framed_only_by_its_checked_write_set() {
         Err(FoldFrameRefusal::StepNotShownOutside { step: "call", .. })
     ));
     // `[hi - 1, n)` writes the last cell.
-    let after = havoc(
-        OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1)),
-        bv(N),
-    );
-    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
+    let after = havoc(int32_difference(bv(HI), int32_literal(1)), bv(N));
+    let new = application(&after, &v, int32_literal(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[le(bv(HI), bv(N))]),
         Err(FoldFrameRefusal::StepNotShownOutside { step: "call", .. })
@@ -805,8 +772,8 @@ fn sibling_and_unrelated_histories_and_unsummarized_functions() {
         ),
         one(),
     );
-    let old = application(&left, &v, OldMachineTerm::constant(0), bv(HI));
-    let new = application(&right, &v, OldMachineTerm::constant(0), bv(HI));
+    let old = application(&left, &v, int32_literal(0), bv(HI));
+    let new = application(&right, &v, int32_literal(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[]),
         Err(FoldFrameRefusal::NoSummary {
@@ -819,17 +786,15 @@ fn sibling_and_unrelated_histories_and_unsummarized_functions() {
     // to their common state miss it.
     assert_eq!(frame(&old, &new, &[]), Ok(2));
     // A sibling that wrote inside the prefix does not.
-    let inside = base
-        .clone()
-        .store(element(&v, OldMachineTerm::constant(0)), one());
-    let inside = application(&inside, &v, OldMachineTerm::constant(0), bv(HI));
+    let inside = base.clone().store(element(&v, int32_literal(0)), one());
+    let inside = application(&inside, &v, int32_literal(0), bv(HI));
     assert!(is_store_refusal(&frame(
         &old,
         &inside,
-        &[lt(OldMachineTerm::constant(0), bv(HI))]
+        &[lt(int32_literal(0), bv(HI))]
     )));
     // A state with no recorded history reaches no common state.
-    let foreign = application(&foreign, &v, OldMachineTerm::constant(0), bv(HI));
+    let foreign = application(&foreign, &v, int32_literal(0), bv(HI));
     assert!(matches!(
         frame(&old, &foreign, &[]),
         Err(FoldFrameRefusal::UnrelatedStates { .. })
@@ -851,8 +816,8 @@ fn a_declined_definition_frames_nothing_even_across_an_unrelated_store() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
-    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
+    let old = application(&before, &v, int32_literal(0), bv(HI));
+    let new = application(&after, &v, int32_literal(0), bv(HI));
     assert!(matches!(
         frame(&old, &new, &[]),
         Err(FoldFrameRefusal::NoSummary {
@@ -869,18 +834,10 @@ fn a_transport_rewrites_only_fold_application_states() {
     let v = parameter_base(V);
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&v, bv(HI)), one());
-    let old = IntegerTerm::PureFunctionApplication(application(
-        &before,
-        &v,
-        OldMachineTerm::constant(0),
-        bv(HI),
-    ));
-    let new = IntegerTerm::PureFunctionApplication(application(
-        &after,
-        &v,
-        OldMachineTerm::constant(0),
-        bv(HI),
-    ));
+    let old =
+        IntegerTerm::PureFunctionApplication(application(&before, &v, int32_literal(0), bv(HI)));
+    let new =
+        IntegerTerm::PureFunctionApplication(application(&after, &v, int32_literal(0), bv(HI)));
     let equals = |term: &IntegerTerm, value: i64| {
         fact(
             crate::kernel::IntegerComparisonOperator::Equal
@@ -941,11 +898,11 @@ fn an_offset_pointer_is_read_by_its_exact_byte_offset() {
     // `w = v + 1`, so `w[i - 2]` is `v + 4 + 4*(i - 2)`: the last cell of
     // `[0, i)`. The offset is read exactly, constant included.
     let w = byte_offset(&v, 4);
-    let index = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(2));
+    let index = int32_difference(bv(HI), int32_literal(2));
     let before = SymbolicMemory::new();
     let after = before.clone().store(element(&w, index.clone()), one());
-    let old = application(&before, &v, OldMachineTerm::constant(0), bv(HI));
-    let new = application(&after, &v, OldMachineTerm::constant(0), bv(HI));
+    let old = application(&before, &v, int32_literal(0), bv(HI));
+    let new = application(&after, &v, int32_literal(0), bv(HI));
     // With the index at or past the end, the write starts past the range.
     assert_eq!(frame(&old, &new, &[le(bv(HI), index.clone())]), Ok(1));
     // Without a fact the write is not placed at all.
@@ -1022,10 +979,7 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
             SpecIntegerExpression::FromMachine(Box::new(read)),
         ),
     ));
-    let base = Address::new(
-        AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(bv(V), 1),
-    );
+    let base = Address::new(AddressBase::ExternalArgument, scale_int32(bv(V), 1));
     let at = |memory: &SymbolicMemory, element_type| {
         SharedPureApplication::intern(
             "byte_sum".into(),
@@ -1102,12 +1056,7 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
 #[test]
 fn wide_ranges_refuse_signed_fold_framing_rules() {
     let base = Address::symbolic(Variable(984_100));
-    let wide = MemoryRange::new_wide(
-        base.clone(),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
-        4,
-    );
+    let wide = wide_range(base.clone(), uint64_literal(0), uint64_literal(1 << 33), 4);
     let narrow = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let interval = FoldReadInterval {
         memory: SymbolicMemory::new(),
@@ -1150,13 +1099,13 @@ fn fold_transport_crosses_unconditional_cache_forgetting_but_not_an_overlapping_
             .as_deref(),
         Some(MemoryDerivation::CellsForgotten { .. })
     ));
-    let old = application(&before, &v, 0u32.into(), 4u32.into());
-    let new = application(&forgotten, &v, 0u32.into(), 4u32.into());
+    let old = application(&before, &v, int32_literal(0u32), int32_literal(4u32));
+    let new = application(&forgotten, &v, int32_literal(0u32), int32_literal(4u32));
     assert_eq!(frame(&old, &new, &[]), Ok(1));
     let written = forgotten.store(v.clone(), one());
     assert!(is_store_refusal(&frame(
         &old,
-        &application(&written, &v, 0u32.into(), 4u32.into()),
+        &application(&written, &v, int32_literal(0u32), int32_literal(4u32)),
         &[]
     )));
 }
@@ -1165,7 +1114,7 @@ fn fold_transport_crosses_unconditional_cache_forgetting_but_not_an_overlapping_
 fn shared_fold_indices_require_exact_bounds_without_export() {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
     let _session = enter_fold_read_test();
-    let native = OldMachineTerm::add(OldMachineTerm::var(ITEM), OldMachineTerm::var(ITEM));
+    let native = int32_sum(int32_var(ITEM), int32_var(ITEM));
     let x = KernelTerm::variable(KernelType::Program(ProgramType::Int32), ITEM);
     let root = KernelTerm::machine_binary_shared(
         MachineIntegerType::Int32,
@@ -1178,18 +1127,12 @@ fn shared_fold_indices_require_exact_bounds_without_export() {
     let interval = FoldReadInterval {
         memory: SymbolicMemory::new(),
         base,
-        start: SharedMachineIntegerTerm::index(
-            MachineIntegerType::Int32,
-            OldMachineTerm::constant(0),
-        ),
-        end: SharedMachineIntegerTerm::index(
-            MachineIntegerType::Int32,
-            OldMachineTerm::constant(4),
-        ),
+        start: int32_index(int32_literal(0)),
+        end: int32_index(int32_literal(4)),
         element_width: 4,
     };
     let bound = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(4), native),
+        root_condition::signed_less_equal(int32_literal(4), native),
         true,
     );
     let empty = PureFactContext::new();
