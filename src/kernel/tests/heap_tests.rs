@@ -169,7 +169,7 @@ fn heap_allocate_has_null_or_fresh_uninitialized_outcomes() {
     assert!(matches!(
         derivation.as_ref(),
         MemoryDerivation::HeapAllocated { block, bytes, .. }
-            if block == &pointer.base && *bytes == old_word(&int32_literal(16))
+            if block == &pointer.base && *bytes == AllocationSize::int32(16)
     ));
     assert!(
         success
@@ -700,7 +700,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), state.memory());
     assert_eq!(allocation_base, pending_pointer.address());
-    assert_eq!(*bytes, old_word(&int32_literal(16)));
+    assert_eq!(*bytes, AllocationSize::int32(16));
     assert!(checked_memory_load_equality(
         state.memory(),
         &pending_memory,
@@ -749,7 +749,7 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
     };
     assert_eq!(base.as_ref(), &pending_memory);
     assert!(matches!(block, AddressBase::Heap(_)));
-    assert_eq!(*bytes, old_word(&int32_literal(16)));
+    assert_eq!(*bytes, AllocationSize::int32(16));
     assert!(checked_memory_load_equality(
         &pending_memory,
         succeeded.memory(),

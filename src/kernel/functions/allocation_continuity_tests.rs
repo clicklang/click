@@ -75,14 +75,20 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         operator,
         BitvectorComparisonOp::Compare(MachineIntegerType::UInt64, CompareRelation::Equal)
     ));
-    assert_eq!(operands, [wide.bytes(), other_wide.bytes()]);
+    assert_eq!(
+        operands,
+        [
+            wide.stored_bytes().old_form(),
+            other_wide.stored_bytes().old_form()
+        ]
+    );
     let unequal = assumptions.clone().assume_condition_field(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&wide.bytes().clone()),
-                crate::kernel::MachineOperandView::Old(&other_wide.bytes().clone()),
+                wide.byte_operand(),
+                other_wide.byte_operand(),
             ],
         ),
         false,

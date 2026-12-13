@@ -116,7 +116,7 @@ fn destination<'a>(
         .is_some_and(|size| end <= *size);
     let storage_matches = match state.memory().block_size(&selected.pointer.base) {
         Some(size) => {
-            let size = size.as_const()?;
+            let size = size.constant_bytes()?;
             if !constructor && (offset != 0 || size != layout.size_bytes()) {
                 return None;
             }

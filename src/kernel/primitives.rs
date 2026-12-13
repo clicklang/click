@@ -10486,13 +10486,9 @@ impl AllocationSize {
         self.bytes.as_const()
     }
 
-    /// The byte count as its written word.
-    // TODO(M5-delete): the `bytes` fields of `MemoryDerivation::HeapAllocated`
-    // and `HeapAllocationPending`, `MemoryBlock::size` / `block_size` (about
-    // 20 callers across eval, functions, api and borrows) and the diagnostics
-    // legend still take the written word.
-    pub fn bytes(&self) -> &OldMachineTerm {
-        self.bytes.old_form()
+    /// The byte count as its stored word, in the size's format.
+    pub(crate) fn stored_bytes(&self) -> &StoredMachineTerm {
+        &self.bytes
     }
 
     /// Whether the byte count is `sizeof(parameter)`.
@@ -11387,7 +11383,7 @@ pub enum MemoryDerivation {
     HeapAllocated {
         base: SharedMemory,
         block: AddressBase,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with one unresolved allocation result registered. Pending
     /// metadata changes no program-observable memory, so every existing load
@@ -11395,7 +11391,7 @@ pub enum MemoryDerivation {
     HeapAllocationPending {
         base: SharedMemory,
         allocation_base: Address,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with a failed pending allocation removed. No storage was
     /// allocated or written; existing reads retain their validity and value.

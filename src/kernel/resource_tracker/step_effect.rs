@@ -408,7 +408,7 @@ fn cell_effect(
                 && let Some(size) = step
                     .base()
                     .block_size(block)
-                    .and_then(|size| size.as_const())
+                    .and_then(crate::kernel::AllocationSize::constant_bytes)
                 && let Some(MemoryDagHopJustification::StoreSeparatedRanges {
                     authority,
                     left,

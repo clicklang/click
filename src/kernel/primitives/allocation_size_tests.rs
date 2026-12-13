@@ -131,7 +131,7 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
     ));
     assert_eq!(written_count_of(&product, 4), Some(n.clone()));
     assert_eq!(written_count_of(&product, 8), None);
-    assert_eq!(written_count_of(&product, 1), Some(product.bytes().clone()));
+    assert_eq!(written_count_of(&product, 1), Some(product.stored_bytes().old_form().clone()));
     let constant = wide(OldMachineTerm::uint64_constant(1 << 35));
     assert_eq!(
         written_count_of(&constant, 8),
@@ -147,7 +147,7 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
     ));
     assert_eq!(written_count_of(&narrow, 4), Some(n.clone()));
     assert_eq!(
-        written_count_of(&AllocationSize::int32(product.bytes().clone()), 4),
+        written_count_of(&AllocationSize::int32(product.stored_bytes().old_form().clone()), 4),
         None
     );
 }
@@ -200,7 +200,7 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
     });
     // Both argument forms import to one root, so the rewrite keeps the
     // replacement's value; its written payload is not retained.
-    let OldMachineTerm::ClickFunctionApplication { name, .. } = mapped.bytes() else {
+    let OldMachineTerm::ClickFunctionApplication { name, .. } = mapped.stored_bytes().old_form() else {
         panic!("call");
     };
     assert_eq!(name, "size_wrapper");

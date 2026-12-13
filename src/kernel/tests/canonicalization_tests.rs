@@ -948,8 +948,11 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
         &int32_literal(24),
     );
     assert_eq!(
-        substituted.blocks.get(&block).map(MemoryBlock::size),
-        Some(&old_word(&int32_literal(24))),
+        substituted
+            .blocks
+            .get(&block)
+            .map(MemoryBlock::allocation_size),
+        Some(&AllocationSize::int32(24)),
     );
 }
 

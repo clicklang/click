@@ -4327,7 +4327,7 @@ fn address_base_bounds(
     // size (in `0..=INT32_MAX`) zero extends into the 64-bit comparisons
     // and is an `int32` in the 32-bit ones. A 64-bit size (at most
     // `PTRDIFF_MAX`) is compared with a sign-extended 32-bit offset instead.
-    let Some(allocation_size) = state.memory().block_allocation_size(&pointer.base).cloned() else {
+    let Some(allocation_size) = state.memory().block_size(&pointer.base).cloned() else {
         return Some(Vec::new());
     };
 
@@ -7090,7 +7090,7 @@ fn pointer_at_block_end_condition(
     // The end is compared as a 32-bit offset; a 64-bit bounds may be it.
     let Some(size) = state
         .memory()
-        .block_allocation_size(&pointer.base)
+        .block_size(&pointer.base)
         .and_then(AllocationSize::int32_byte_operand)
     else {
         return Some(StoredConditionTerm::constant(true));

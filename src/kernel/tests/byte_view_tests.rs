@@ -47,9 +47,9 @@ fn store_byte(
             ResourceFact::own_memory(int32_width_range(
                 word(0),
                 int32_literal(0),
-                old_root(
+                KernelTerm::retained_machine_operand(
                     MachineIntegerType::Int32,
-                    memory.block_size(&word(0).base).unwrap(),
+                    memory.block_size(&word(0).base).unwrap().byte_operand(),
                 ),
                 1,
             )),

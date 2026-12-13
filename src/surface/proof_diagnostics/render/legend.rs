@@ -502,7 +502,7 @@ impl MemoryStateLabels {
             MemoryDerivation::HeapAllocated { block, bytes, .. } => {
                 let address = self
                     .pointer_value_name(&Address::new(block.clone(), AddressOffset::constant(0)));
-                let bytes = self.legend_bits(bytes);
+                let bytes = self.legend_word(bytes.byte_operand());
                 format!("allocate {bytes} bytes at {address}")
             }
             MemoryDerivation::HeapAllocationPending {
@@ -511,7 +511,7 @@ impl MemoryStateLabels {
                 ..
             } => {
                 let address = self.pointer_value_name(allocation_base);
-                let bytes = self.legend_bits(bytes);
+                let bytes = self.legend_word(bytes.byte_operand());
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
             MemoryDerivation::ContractAllocationRetired {
@@ -525,7 +525,7 @@ impl MemoryStateLabels {
                 ..
             } => {
                 let address = self.pointer_value_name(allocation_base);
-                let bytes = self.legend_bits(bytes.bytes());
+                let bytes = self.legend_word(bytes.byte_operand());
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
             MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. } => {

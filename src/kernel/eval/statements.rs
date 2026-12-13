@@ -1554,7 +1554,7 @@ fn stage_aggregate_step_lifetimes(
         let range = MemoryRange::new_with_element_width(
             pointer.clone(),
             crate::kernel::MachineOperandView::Old(&0.into()),
-            crate::kernel::MachineOperandView::Old(&bytes),
+            bytes.byte_operand(),
             1,
         );
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
@@ -4223,12 +4223,10 @@ fn stage_scope_automatic_lifetimes(
             let range = MemoryRange::new_with_element_width(
                 slot.clone(),
                 crate::kernel::MachineOperandView::Old(&0.into()),
-                crate::kernel::MachineOperandView::Old(
-                    &memory
-                        .block_size(&slot.base)
-                        .expect("live local block")
-                        .clone(),
-                ),
+                memory
+                    .block_size(&slot.base)
+                    .expect("live local block")
+                    .byte_operand(),
                 1,
             );
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
@@ -4755,7 +4753,7 @@ fn execute_execution_statement_leaf_paths(
                             && let Some(bytes) = next
                                 .memory()
                                 .block_size(&slot.base)
-                                .and_then(OldMachineTerm::as_const)
+                                .and_then(AllocationSize::constant_bytes)
                         {
                             next.pending_thread_create = Some(pending.with_delta(
                                 super::super::threads::PendingThreadMemoryDelta::Declare {
@@ -6679,15 +6677,15 @@ fn local_declaration_pointer(
         {
             return Err(error);
         }
-        let end = state
-            .memory()
-            .block_size(&previous.base)
-            .cloned()
-            .unwrap_or(OldMachineTerm::var(Variable(u64::MAX)));
+        let unknown_end = OldMachineTerm::var(Variable(u64::MAX));
+        let end = state.memory().block_size(&previous.base).map_or(
+            crate::kernel::MachineOperandView::Old(&unknown_end),
+            crate::kernel::AllocationSize::byte_operand,
+        );
         let old_range = MemoryRange::new_with_element_width(
             previous.clone(),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            crate::kernel::MachineOperandView::Old(&end),
+            end,
             1,
         );
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
@@ -6817,7 +6815,7 @@ fn zero_fill_declared_array(
     if state
         .memory()
         .block_size(&slot.base)
-        .and_then(OldMachineTerm::as_const)
+        .and_then(AllocationSize::constant_bytes)
         != Some(object_bytes)
     {
         return Err(RuntimeError::TypeMismatch);
