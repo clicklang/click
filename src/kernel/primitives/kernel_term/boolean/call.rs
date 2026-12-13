@@ -327,7 +327,9 @@ mod tests {
         let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
         let seven = OldMachineTerm::uint32_constant(7);
         let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-            &root, variable, &seven,
+            &root,
+            variable,
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&seven),
         )
         .unwrap();
         let KernelTermNode::Call { arguments, .. } = mapped.node() else {

@@ -349,7 +349,7 @@ mod tests {
                     );
                     let actual =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
-                            &root, variable, &one,
+                            &root, variable, &crate::kernel::proof::term_rewrite::written_replacement_root(&one),
                         )
                         .unwrap();
                     assert_eq!(

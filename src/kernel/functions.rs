@@ -12581,12 +12581,14 @@ fn string_literal_fact_value(
                 return None;
             }
             for value in range.lower..=range.upper {
-                let constant = range.constant(value);
                 let instance =
                     crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-                        body, **var, &constant,
+                        body,
+                        **var,
+                        &range.constant_root(value),
                     );
-                bindings.push((**var, constant));
+                // TODO(M5-delete): T — the binding list holds written words.
+                bindings.push((**var, range.constant(value)));
                 let holds = string_literal_fact_value(&instance, bindings);
                 bindings.pop();
                 if holds != Some(true) {
@@ -12646,8 +12648,12 @@ fn string_literal_pointer_with_bindings(
 ) -> Address {
     let mut pointer = pointer.clone();
     for (bound, value) in bindings {
+        // TODO(M5-delete): T — the binding list holds written words.
+        let value = crate::kernel::proof::term_rewrite::machine_replacement_root(
+            MachineOperandView::Old(value),
+        );
         pointer = crate::kernel::reasoning::substitute_bitvector_variable_in_pointer(
-            &pointer, *bound, value,
+            &pointer, *bound, &value,
         );
     }
     pointer
@@ -12677,17 +12683,12 @@ fn string_literal_reads_resolved(
         };
         let offset = pointer.offset.as_const()?;
         let byte = *bytes.get(usize::try_from(offset).ok()?)?;
-        let value = match kind {
-            LoadKind::UInt8 => OldMachineTerm::narrow_constant(
-                crate::kernel::MachineIntegerType::UInt8,
-                u128::from(byte),
-            ),
-            LoadKind::Int8 => OldMachineTerm::narrow_constant(
-                crate::kernel::MachineIntegerType::Int8,
-                u128::from(byte),
-            ),
+        let format = match kind {
+            LoadKind::UInt8 => crate::kernel::MachineIntegerType::UInt8,
+            LoadKind::Int8 => crate::kernel::MachineIntegerType::Int8,
             _ => return None,
         };
+        let value = KernelTerm::written_machine_literal(format, u128::from(byte));
         resolved = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
             &resolved, variable, &value,
         );

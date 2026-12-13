@@ -334,7 +334,6 @@ pub(crate) mod planning_api {
     };
     pub(crate) use super::reasoning::order_reasoning::{
         FiniteForAllRange, collect_forall_chain, collect_or_cases, finite_forall_ranges,
-        signed_i64_bitvector_constant,
     };
     pub(crate) use super::reasoning::path_facts::solve_builtin_prop;
     pub(crate) use super::reasoning::substitute_machine_constant_in_pure_proposition;

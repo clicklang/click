@@ -1088,7 +1088,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
         &outer_root,
         variable,
-        &OldMachineTerm::constant(7),
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(7)),
     )
     .unwrap();
     check(&rewritten, int32(7));

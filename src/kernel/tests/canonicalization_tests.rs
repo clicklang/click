@@ -838,7 +838,7 @@ fn substitution_reaches_through_a_load_variable_with_a_bound_index() {
     let instantiated = crate::kernel::reasoning::substitute_bitvector_variable(
         &indexed_load_variable,
         bound,
-        &OldMachineTerm::constant(0),
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(0)),
     );
     assert_eq!(
         instantiated,
@@ -849,7 +849,9 @@ fn substitution_reaches_through_a_load_variable_with_a_bound_index() {
         crate::kernel::reasoning::substitute_bitvector_variable(
             &indexed_load_variable,
             Variable(3_000_001),
-            &OldMachineTerm::constant(0),
+            &crate::kernel::proof::term_rewrite::written_replacement_root(
+                &OldMachineTerm::constant(0)
+            ),
         ),
         indexed_load_variable
     );
@@ -942,7 +944,9 @@ fn symbolic_memory_block_sizes_are_free_and_substitutable() {
     let substituted = crate::kernel::reasoning::substitute_bitvector_variable_in_memory(
         &memory,
         size_variable,
-        &OldMachineTerm::constant(24),
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&OldMachineTerm::constant(
+            24,
+        )),
     );
     assert_eq!(
         substituted.blocks.get(&block).map(MemoryBlock::size),

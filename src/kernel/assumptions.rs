@@ -10623,8 +10623,13 @@ impl PropositionDerivation {
                 if witness_variables.contains(var) {
                     return false;
                 }
+                // TODO(M5-delete): T — the derivation rule stores its witness
+                // as a written word.
+                let witness = crate::kernel::proof::term_rewrite::machine_replacement_root(
+                    MachineOperandView::Old(witness),
+                );
                 let instantiated =
-                    substitute_bitvector_variable_in_proposition(expected_body, **var, witness);
+                    substitute_bitvector_variable_in_proposition(expected_body, **var, &witness);
                 body.conclusion == instantiated && body.check(available)
             }
             PropositionDerivationRule::ForAllLoadableRange { source } => {

@@ -94,6 +94,18 @@ impl FiniteForAllRange {
             signed_i64_bitvector_constant(value)
         }
     }
+
+    /// [`Self::constant`] as its root literal.
+    pub(crate) fn constant_root(&self, value: i64) -> KernelTerm {
+        if self.unsigned64 {
+            KernelTerm::written_machine_literal(
+                MachineIntegerType::UInt64,
+                u128::from(value as u64),
+            )
+        } else {
+            signed_i64_constant_root(value)
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -602,6 +614,12 @@ pub(in crate::kernel) fn propagate_variable_order_bounds(
         }
     }
     Some(())
+}
+
+/// [`signed_i64_bitvector_constant`] as its root literal.
+pub(crate) fn signed_i64_constant_root(value: i64) -> KernelTerm {
+    debug_assert!((i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&value));
+    KernelTerm::int32_literal(value as i32 as u32)
 }
 
 pub(crate) fn signed_i64_bitvector_constant(value: i64) -> OldMachineTerm {

@@ -187,7 +187,7 @@ impl PureFactContext {
                 instantiated = substitute_bitvector_variable_in_proposition(
                     &instantiated,
                     *variable,
-                    &range.constant(*value),
+                    &range.constant_root(*value),
                 );
             }
             self.collect_derived_order_facts_from_proposition(&instantiated, order_facts);

@@ -1556,7 +1556,7 @@ impl super::ProofSearch<PureFactContext> {
             if reasoning_interrupted() {
                 return None;
             }
-            let witness = OldMachineTerm::var(variable);
+            let witness = crate::kernel::proof::term_rewrite::machine_variable_root(variable);
             let instantiated =
                 try_substitute_bitvector_variable_in_proposition(body, var, &witness)?;
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(
@@ -1566,7 +1566,8 @@ impl super::ProofSearch<PureFactContext> {
             );
             if let Some(derivation) = derivation {
                 return Some(PropositionDerivationRule::ExistsFromWitness {
-                    witness,
+                    // TODO(M5-delete): T — the rule stores a written witness.
+                    witness: OldMachineTerm::var(variable),
                     body: derivation,
                 });
             }
@@ -1789,7 +1790,7 @@ impl super::ProofSearch<PureFactContext> {
                 let Some(next) = try_substitute_bitvector_variable_in_proposition(
                     &instantiated,
                     *variable,
-                    &signed_i64_bitvector_constant(*value),
+                    &crate::kernel::reasoning::order_reasoning::signed_i64_constant_root(*value),
                 ) else {
                     return false;
                 };
