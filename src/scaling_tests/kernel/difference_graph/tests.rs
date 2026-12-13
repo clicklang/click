@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_literal, uint32_literal, uint64_literal, binary, root_condition, legacy_cast, binary_root, scaled_int64_root};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 /// Inserting a fact and answering a question cost the same beside 16 to
@@ -47,7 +48,7 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
     let (i, n) = (variable(0), variable(1));
     let unbounded_divisor = variable(2);
     let unsigned_lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        StoredConditionTerm::unsigned_less_than(a.clone(), b.clone())
+        root_condition::unsigned_less_than(a.clone(), b.clone())
     };
     let mut samples = Vec::new();
     for size in [64, 128, 512] {
@@ -68,39 +69,39 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         // Every extra value also supplies a strict unsigned predecessor of
         // this divisor. Equality uses its maintained bound, not those edges.
         let (answer, nonzero) = graph_work(|| {
-            graph.decide_stored(&StoredConditionTerm::uint32_equal(
+            graph.decide_stored(&root_condition::uint32_equal(
                 unbounded_divisor.clone(),
                 constant(0),
             ))
         });
         assert_eq!(answer, Some(false));
         let (answer, widened) = graph_work(|| {
-            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
-                OldMachineTerm::uint64_from_32(i.clone()),
-                OldMachineTerm::uint64_constant(1000),
+            graph.decide_stored(&root_condition::uint64_less_than(
+                legacy_cast(crate::kernel::MachineCastSpelling::UInt64From32, i.clone()),
+                uint64_literal(1000),
             ))
         });
         assert_eq!(answer, Some(true));
         let (answer, masked) = graph_work(|| {
-            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
-                OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
+            graph.decide_stored(&root_condition::uint64_less_than(
+                legacy_cast(crate::kernel::MachineCastSpelling::UInt64From32, binary(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::MachineBinaryOp::BitwiseAnd,
                     unbounded_divisor.clone(),
-                    OldMachineTerm::uint32_constant(1),
+                    uint32_literal(1),
                 )),
-                OldMachineTerm::uint64_constant(2),
+                uint64_literal(2),
             ))
         });
         assert_eq!(answer, Some(true));
         let (answer, selected_slot) = graph_work(|| {
             let mut selected = graph.clone();
-            let offset = AddressOffset::scaled_int64_node(
-                OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
+            let offset = scaled_int64_root(
+                legacy_cast(crate::kernel::MachineCastSpelling::UInt64From32, binary(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::MachineBinaryOp::BitwiseAnd,
                     unbounded_divisor.clone(),
-                    OldMachineTerm::uint32_constant(1),
+                    uint32_literal(1),
                 )),
                 8,
                 true,
@@ -151,7 +152,7 @@ fn many_names_for_one_value_stay_one_node() {
             let alias = variable(1 + index);
             let ((), work) = graph_work(|| {
                 graph.assume_stored_condition(
-                    &StoredConditionTerm::int32_equal(root.clone(), alias.clone()),
+                    &root_condition::int32_equal(root.clone(), alias.clone()),
                     true,
                 );
             });
@@ -234,7 +235,7 @@ fn a_bound_on_a_shared_value_costs_the_same_beside_any_number_of_dependents() {
 #[ignore = "nightly: 1.4s multi-domain high-degree bound scaling"]
 fn written_order_queries_are_flat_beside_a_high_degree_bound() {
     let order = |domain, strict, left: &OldMachineTerm, right: &OldMachineTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             match domain {
                 Domain::Int32 => MachineIntegerType::Int32,
                 Domain::Int64 => MachineIntegerType::Int64,
@@ -301,7 +302,7 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
     let (i, n) = (variable(0), variable(1));
     let cast = |source, destination| OldMachineTerm::sign_cast32(source, destination, i.clone());
     let order = |format, left: OldMachineTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             format,
             CompareRelation::LessEqual,
             [&left, &n],
@@ -357,7 +358,7 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
 fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
     let i = variable(0);
     let order = |format, right: OldMachineTerm| {
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             format,
             CompareRelation::LessThan,
             [&i, &right],
@@ -376,8 +377,8 @@ fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
         let mut work = Vec::new();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for bits in [8u32, 4_000_000_000] {
-                let word_order = order(format, OldMachineTerm::constant(bits));
-                let formatted_order = order(format, OldMachineTerm::uint32_constant(bits));
+                let word_order = order(format, int32_literal(bits));
+                let formatted_order = order(format, uint32_literal(bits));
                 // Both spellings start with the same retained operand cache.
                 let word_graph = graph.clone();
                 let formatted_graph = graph.clone();
@@ -423,7 +424,7 @@ fn retained_rounding_bounds_follow_the_dividend_chain_linearly() {
             );
         }
         let facts = graph(&[(
-            StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor),
+            root_condition::uint64_less_than(uint64_literal(0), divisor),
             true,
         )]);
         let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -450,23 +451,23 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     let mut costs = Vec::new();
     for size in [16, 32, 64] {
-        let guard = StoredConditionTerm::uint64_less_than(
+        let guard = root_condition::uint64_less_than(
             variable(1_019_001),
-            OldMachineTerm::uint64_constant(10),
+            uint64_literal(10),
         );
         let choice = OldMachineTerm::if_then_else_stored(
             guard.clone(),
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1),
+            uint64_literal(0),
+            uint64_literal(1),
         );
-        let mut sum = OldMachineTerm::uint64_constant(0);
+        let mut sum = uint64_literal(0);
         for _ in 0..size {
-            sum = OldMachineTerm::uint64_add(sum, choice.clone());
+            sum = binary_root!(UInt64, Add, sum, choice.clone());
         }
         let bound = |limit| {
-            StoredConditionTerm::uint64_less_equal(
+            root_condition::uint64_less_equal(
                 sum.clone(),
-                OldMachineTerm::uint64_constant(limit),
+                uint64_literal(limit),
             )
         };
         let native = bound(size);

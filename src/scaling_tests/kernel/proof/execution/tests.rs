@@ -3,19 +3,20 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, int32_literal, uint64_literal, int32_value, folded_add, folded_subtract, retained_uint64, int32_literal_value, root_condition};
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     use crate::kernel::StoredConditionTerm;
-    let a = OldMachineTerm::var(Variable(200));
-    let b = OldMachineTerm::var(Variable(201));
-    let one = OldMachineTerm::constant(1);
+    let a = int32_var(Variable(200));
+    let b = int32_var(Variable(201));
+    let one = int32_literal(1);
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
-            OldMachineTerm::add(a.clone(), one.clone()),
-            OldMachineTerm::subtract(b.clone(), one),
+            folded_add(a.clone(), one.clone()),
+            folded_subtract(b.clone(), one),
         ),
         false,
     );
@@ -27,21 +28,21 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
                 false,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_than(
+                root_condition::signed_less_than(
                     a.clone(),
-                    OldMachineTerm::constant(i32::MAX as u32),
+                    int32_literal(i32::MAX as u32),
                 ),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(b.clone(), OldMachineTerm::constant(1)),
+                root_condition::signed_greater_equal(b.clone(), int32_literal(1)),
                 true,
             );
         for i in 0..n {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::var(Variable(1000 + i)),
-                    OldMachineTerm::constant(100),
+                root_condition::signed_less_equal(
+                    int32_var(Variable(1000 + i)),
+                    int32_literal(100),
                 ),
                 true,
             );
@@ -51,9 +52,9 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
         assert!(valid);
         // Removing the old domain must fail without searching the frame.
         let missing_old = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::signed_less_than(
+            root_condition::signed_less_than(
                 a.clone(),
-                OldMachineTerm::constant(i32::MAX as u32),
+                int32_literal(i32::MAX as u32),
             ),
             true,
         );
@@ -332,9 +333,9 @@ fn return_proposition_context_validation_scales_with_introductions() {
         let premises: Vec<_> = (0..size)
             .map(|i| {
                 Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(i)),
-                        OldMachineTerm::constant(i as u32),
+                    root_condition::int32_equal(
+                        int32_var(Variable(i)),
+                        int32_literal(i as u32),
                     ),
                     true,
                 )
@@ -533,9 +534,9 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
             .collect_return_resource_rewrites(&core, size / 2)
             .unwrap();
         let extra = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(Variable(1000)),
-                OldMachineTerm::constant(9),
+            root_condition::int32_equal(
+                int32_var(Variable(1000)),
+                int32_literal(9),
             ),
             true,
         );
@@ -812,17 +813,17 @@ fn interface_abstraction_work_scales_with_unrelated_locals_and_memory() {
 
 #[test]
 fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
-    let x = OldMachineTerm::var(Variable(910_000));
+    let x = int32_var(Variable(910_000));
     let strong = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
+        root_condition::signed_greater_than(x.clone(), int32_literal(0)),
         true,
     );
     let weak = Proposition::condition_is(
-        StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
+        root_condition::signed_greater_equal(x.clone(), int32_literal(0)),
         true,
     );
     let reflexive = Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        root_condition::written_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [&x, &x],
@@ -834,9 +835,9 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         let mut facts = PureFactStore::default().with_fact(strong.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(920_000 + index)),
-                    OldMachineTerm::constant(100),
+                root_condition::signed_less_than(
+                    int32_var(Variable(920_000 + index)),
+                    int32_literal(100),
                 ),
                 true,
             ));
@@ -874,7 +875,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::symbolic(Variable(951_000));
     let alias = Address::symbolic(Variable(951_001));
-    let value = OldMachineTerm::uint64_constant(0x1234_5678_9abc_def0);
+    let value = uint64_literal(0x1234_5678_9abc_def0);
     let load = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
@@ -888,7 +889,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         left: load.clone(),
         operator: ComparisonOperator::Equal,
         right: SpecExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(value.clone()),
+            retained_uint64(value.clone()),
         )),
     };
     let mut previous = None;
@@ -898,16 +899,16 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         for index in 0..count {
             memory = memory.store(owner.offset_by_bytes((index + 1) * 8), int32(index));
             parent = parent.with_fact(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(952_000 + u64::from(index))),
-                    OldMachineTerm::constant(index),
+                root_condition::int32_equal(
+                    int32_var(Variable(952_000 + u64::from(index))),
+                    int32_literal(index),
                 ),
                 true,
             ));
         }
         memory = memory.store(
             owner.clone(),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone())),
+            ProgramValue::UInt64(retained_uint64(value.clone())),
         );
         let state = ExecutionState::new().with_memory(memory.clone());
         let arm = parent.with_fact(Proposition::condition_is(
@@ -1275,7 +1276,7 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
         value.node = crate::kernel::AlgebraicTermNode::Constructor {
             variant: "C0".into(),
             fields: vec![crate::kernel::AlgebraicValue::Program(
-                crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
+                int32_value(OldMachineTerm::ClickFunctionApplication {
                     name: "opaque_payload".into(),
                     arguments: (0..count)
                         .map(|i| {
@@ -1533,14 +1534,14 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
         let samples = [0u32, 32, 256].map(|unrelated| {
             let _session = crate::kernel::VerificationSession::enter();
             let base = Address::symbolic(Variable(987_000));
-            let mut memory = SymbolicMemory::new().store(base.clone(), crate::kernel::int32(7));
+            let mut memory = SymbolicMemory::new().store(base.clone(), int32_literal_value(7));
             for index in 0..unrelated {
                 let pointer = if stride == 4 {
                     Address::symbolic(Variable(988_000 + u64::from(index)))
                 } else {
                     base.offset_by_bytes((index + 1) * 4)
                 };
-                memory = memory.store(pointer, crate::kernel::int32(3));
+                memory = memory.store(pointer, int32_literal_value(3));
             }
             let before = ExecutionState::new()
                 .with_memory(memory)
@@ -1556,7 +1557,7 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
             });
             assert_eq!(
                 after.memory().known_value(&base),
-                Some(crate::kernel::int32(7))
+                Some(int32_literal_value(7))
             );
             assert!(
                 after
@@ -1598,7 +1599,7 @@ fn a_case_partition_after_many_sequential_matches_does_not_scan_them() {
             for (binder, _) in earlier.iter().flatten() {
                 facts = facts.with_fact(Proposition::Equal(
                     crate::kernel::Term::ProgramValue(
-                        crate::kernel::int32(crate::kernel::StoredMachineTerm::variable(
+                        int32_value(crate::kernel::StoredMachineTerm::variable(
                             crate::kernel::MachineIntegerType::Int32,
                             *binder,
                         ))
