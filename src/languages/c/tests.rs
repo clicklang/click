@@ -6913,7 +6913,7 @@ fn c_syntax_targets_kernel_max_body() {
     let b = crate::kernel::Variable(31);
     let a_bits = crate::kernel::OldMachineTerm::var(a);
     let b_bits = crate::kernel::OldMachineTerm::var(b);
-    let condition = crate::kernel::program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let condition = crate::kernel::program_max_lt_condition(a, b);
     let state = crate::kernel::ExecutionState::new()
         .with_local(
             function.parameters()[0].binding_name(),

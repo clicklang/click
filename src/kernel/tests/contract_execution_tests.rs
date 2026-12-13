@@ -897,7 +897,7 @@ fn symbolic_execution_reports_branch_facts() {
     let b = Variable(25);
     let a_bits = OldMachineTerm::var(a);
     let b_bits = OldMachineTerm::var(b);
-    let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
+    let condition = program_max_lt_condition(a, b);
     let state = program_max_state(int32(a_bits), int32(b_bits));
     let execution = prove_symbolic_program_execution_paths(
         state.clone(),
