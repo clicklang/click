@@ -1651,7 +1651,7 @@ fn resource_instances_are_exclusive_not_counted_or_viewable() {
     assert!(owned.core().is_none());
     assert!(owned.core_with_assumptions(&assumptions).is_none());
     let mut invalid = vec![ResourceFact::View(owned.resource().clone())];
-    invalid.extend([0, 2].map(|q| ResourceFact::own_quantity(owned.resource().clone(), q.into())));
+    invalid.extend([0u32, 2].map(|q| ResourceFact::own_quantity(owned.resource().clone(), q)));
     invalid.push(ResourceFact::own_quantity(
         owned.resource().clone(),
         OldMachineTerm::var(Variable(8)),
@@ -5810,7 +5810,11 @@ mod population_quantity_totals {
             .normalized(assumptions);
         let facts = merged.facts().to_vec();
         match facts.as_slice() {
-            [fact] => Some(fact.owned_quantity_term().cloned().expect("owned quantity")),
+            [fact] => Some(
+                fact.owned_quantity_stored()
+                    .map(|quantity| quantity.old_form().clone())
+                    .expect("owned quantity"),
+            ),
             _ => None,
         }
     }

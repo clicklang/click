@@ -5124,7 +5124,10 @@ fn execute_verified_function_applications_with_suspension(
                     }
                     *output = ResourceFact::own_quantity(
                         input.fact.resource().clone(),
-                        output.owned_quantity_term().expect("owned output").clone(),
+                        output
+                            .owned_quantity_stored()
+                            .expect("owned output")
+                            .clone(),
                     );
                 }
                 let consumed_member = if produce {
@@ -14708,7 +14711,7 @@ fn evaluate_contract_return_resource_context(
             ResourceFact::own_quantity(
                 population.clone(),
                 evaluated
-                    .owned_quantity_term()
+                    .owned_quantity_stored()
                     .expect("owned output")
                     .clone(),
             )
@@ -21758,7 +21761,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                         "declared resource quantity did not lower to owned authority".to_string(),
                     )));
                 };
-                fact = ResourceFact::own_quantity_stored(inner, quantity);
+                fact = ResourceFact::own_quantity(inner, quantity);
             }
             Ok(Ok(fact))
         }
@@ -23670,7 +23673,10 @@ fn matches_member_exchange(
     final_release: bool,
     assumptions: &PureFactContext,
 ) -> bool {
-    let expected_quantity = expected_member.owned_quantity_term().cloned();
+    let expected_quantity = expected_member
+        .owned_quantity_stored()
+        .map(crate::kernel::StoredMachineTerm::old_form)
+        .cloned(); // TODO(M5-delete): A
     let expected_description = match expected_member.resource() {
         Resource::Composite { name, arguments } => Some(ResourceDescription::new(
             name.clone(),

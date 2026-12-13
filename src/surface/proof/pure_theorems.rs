@@ -2646,12 +2646,9 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt64(value)) => value.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint64 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt64(value)) => Ok(crate::kernel::MachineOperandView::Shared(
+                    value.operand_root(),
+                )),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint64",
                     parameter.name()
@@ -2669,12 +2666,7 @@ fn verify_kernel_standard_theorem_axiom(
         let uint32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written uint32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::UInt32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint32",
                     parameter.name()
@@ -2717,12 +2709,7 @@ fn verify_kernel_standard_theorem_axiom(
         let int32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::Int32(term)) => term.export_written_word().ok_or_else(|| {
-                    ClickError::new(format!(
-                        "`{claim_label}` kernel parameter `{}` has no written int32 word",
-                        parameter.name()
-                    ))
-                }),
+                Some(ProgramValue::Int32(term)) => Ok(term.operand_view()),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be int32",
                     parameter.name()

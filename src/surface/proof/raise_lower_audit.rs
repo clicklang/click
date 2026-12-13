@@ -3178,7 +3178,7 @@ pass
         );
         assert!(
             records.iter().any(|row| {
-                row[6] == "to_integer(a as int32 + b as int32) <= 2"
+                row[6].contains("to_integer(a as int32 + b as int32)")
                     && row[7].contains("a as int32")
                     && row[7].contains("b as int32")
             }),

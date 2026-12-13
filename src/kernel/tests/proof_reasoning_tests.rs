@@ -1201,7 +1201,10 @@ fn pure_theorem_rewrite_certificate_rejects_a_completion_of_another_conclusion()
 fn int32_le_antisymmetric_axiom_has_the_exact_implications() {
     let left = OldMachineTerm::var(Variable(90_040));
     let right = OldMachineTerm::var(Variable(90_041));
-    let theorem = prove_int32_le_antisymmetric(left.clone(), right.clone());
+    let theorem = prove_int32_le_antisymmetric(
+        crate::kernel::MachineOperandView::Old(&left),
+        crate::kernel::MachineOperandView::Old(&right),
+    );
     let le_premise = Proposition::condition_is(
         StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
         true,
@@ -6758,7 +6761,10 @@ fn singleton_bound_through_an_exact_constant_equality_retains_its_premises() {
 fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     let left = OldMachineTerm::var(Variable(940));
     let right = OldMachineTerm::var(Variable(941));
-    let theorem = prove_int32_remainder_to_integer(left.clone(), right.clone());
+    let theorem = prove_int32_remainder_to_integer(
+        crate::kernel::MachineOperandView::Old(&left),
+        crate::kernel::MachineOperandView::Old(&right),
+    );
     let Proposition::Implies(native_defined, rest) = theorem.proposition() else {
         panic!("missing native definedness");
     };
@@ -6847,13 +6853,13 @@ fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
             for divisor in [0, 1, 2, 65521, 1 << 31, u32::MAX] {
                 let theorem = if remainder {
                     prove_uint32_remainder_to_integer(
-                        OldMachineTerm::constant(value),
-                        OldMachineTerm::constant(divisor),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(divisor)),
                     )
                 } else {
                     prove_uint32_divide_to_integer(
-                        OldMachineTerm::constant(value),
-                        OldMachineTerm::constant(divisor),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(value)),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(divisor)),
                     )
                 };
                 let Proposition::Implies(native_guard, rest) = theorem.proposition() else {
@@ -6957,8 +6963,8 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
             ] {
                 let theorem = prove_uint64_integer_bridge(
                     name,
-                    OldMachineTerm::uint64_constant(a),
-                    OldMachineTerm::uint64_constant(b),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(a)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(b)),
                 )
                 .unwrap();
                 let Proposition::Implies(guard, conclusion) = theorem.proposition() else {
@@ -6986,8 +6992,8 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
     assert!(
         prove_uint64_integer_bridge(
             "uint64_unknown",
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(0)
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0))
         )
         .is_none()
     );
@@ -7725,9 +7731,18 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
         for low in [0, 1, 255, 256, 65535, 65536, maximum] {
             for high in [0, 1, 255, 256, 65535, 65536, maximum] {
                 for theorem in [
-                    prove_unsigned_pack_u16_to_integer(ty, word(low), word(high)).unwrap(),
-                    prove_unsigned_pack_u16_high_first_to_integer(ty, word(low), word(high))
-                        .unwrap(),
+                    prove_unsigned_pack_u16_to_integer(
+                        ty,
+                        crate::kernel::MachineOperandView::Old(&word(low)),
+                        crate::kernel::MachineOperandView::Old(&word(high)),
+                    )
+                    .unwrap(),
+                    prove_unsigned_pack_u16_high_first_to_integer(
+                        ty,
+                        crate::kernel::MachineOperandView::Old(&word(low)),
+                        crate::kernel::MachineOperandView::Old(&word(high)),
+                    )
+                    .unwrap(),
                 ] {
                     let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
                         panic!("missing low bound");
@@ -7767,8 +7782,8 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
     assert!(
         prove_unsigned_pack_u16_to_integer(
             MachineIntegerType::Int32,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(0)
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0))
         )
         .is_none()
     );
@@ -7871,12 +7886,12 @@ fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
         for &high in &boundaries {
             for theorem in [
                 prove_uint32_unpack_uint16_low(
-                    OldMachineTerm::constant(low),
-                    OldMachineTerm::constant(high),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(low)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(high)),
                 ),
                 prove_uint32_unpack_uint16_high(
-                    OldMachineTerm::constant(low),
-                    OldMachineTerm::constant(high),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(low)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(high)),
                 ),
             ] {
                 let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
@@ -7941,8 +7956,8 @@ fn uint64_unpacking_rules_require_bounded_fields_and_preserve_packed_bits() {
             ] {
                 let theorem = prove_uint64_integer_bridge(
                     name,
-                    OldMachineTerm::uint64_constant(low),
-                    OldMachineTerm::uint64_constant(high),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(low)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(high)),
                 )
                 .unwrap();
                 let Proposition::Implies(low_guard, rest) = theorem.proposition() else {
