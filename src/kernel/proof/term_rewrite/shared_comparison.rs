@@ -819,12 +819,15 @@ fn shared_narrowed_cast_identity(
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use MachineIntegerType as T;
     use MachineOperandView as V;
-    if let Some(literal) = literal(value) {
-        let (bounds, carrier) =
-            crate::kernel::assumptions::narrowed_cast_identity(&literal, source, destination)?;
+    if literal(value).is_some() {
+        let (bounds, carrier) = crate::kernel::assumptions::narrowed_cast_identity(
+            V::Shared(value),
+            source,
+            destination,
+        )?;
         return Some((
             bounds.into_iter().map(|b| b.conditions).collect(),
-            imported(T::Int32, carrier),
+            carrier.with_machine_observation_type(T::Int32),
         ));
     }
     let bits = destination.format().bits();
@@ -1676,9 +1679,11 @@ mod tests {
                 } else {
                     OldMachineTerm::var(Variable(985011))
                 };
-                let Some((bounds, _)) =
-                    crate::kernel::assumptions::narrowed_cast_identity(&value, source, destination)
-                else {
+                let Some((bounds, _)) = crate::kernel::assumptions::narrowed_cast_identity(
+                    MachineOperandView::Old(&value),
+                    source,
+                    destination,
+                ) else {
                     continue;
                 };
                 let native = OldMachineTerm::Cast {

@@ -163,8 +163,10 @@ use super::machine_integer::definedness::{
 };
 pub(in crate::kernel) use condition_reasoning::cancel_common_offset_addends;
 
-pub(in crate::kernel) use condition_reasoning::narrowed_cast_identity;
 pub(in crate::kernel) use condition_reasoning::order_view_at_format;
+pub(in crate::kernel) use condition_reasoning::{
+    narrowed_cast_identity, narrowed_cast_written_carrier,
+};
 
 mod separation_classes;
 pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
