@@ -26,7 +26,10 @@ fn heap_base(identity: u64) -> Address {
 }
 
 fn cell(base: u64, index: u32) -> Address {
-    heap_base(base).offset_by_elements(OldMachineTerm::constant(index), 4)
+    heap_base(base).offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
+        4,
+    )
 }
 
 fn range(base: u64, start: u32, end: u32) -> MemoryRange {

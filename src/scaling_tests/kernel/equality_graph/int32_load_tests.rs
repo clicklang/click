@@ -114,7 +114,7 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
         };
         let backing = owner.with_offset(AddressOffset::scale_int32(load(&execution), 4));
         let after = execution.clone().store(
-            backing.offset_by_int32_elements(var(88)),
+            backing.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&var(88))),
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
         let selected = owner.with_offset(AddressOffset::scale_int32(load(&after), 4));
@@ -239,8 +239,10 @@ fn nested_named_pointer_reads_ignore_unrelated_definitions() {
         let direct = named_read(&arena.offset_by_bytes(8));
         let indirect = named_read(&named_arena.offset_by_bytes(8));
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let direct = direct.offset_by_elements(var(940_063), 4);
-            let indirect = indirect.offset_by_elements(var(940_063), 4);
+            let direct =
+                direct.offset_by_elements(crate::kernel::MachineOperandView::Old(&var(940_063)), 4);
+            let indirect = indirect
+                .offset_by_elements(crate::kernel::MachineOperandView::Old(&var(940_063)), 4);
             graph.are_int32_equal(&load(&direct, 4), &load(&indirect, 4))
         });
         assert!(equal);

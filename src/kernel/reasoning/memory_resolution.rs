@@ -6269,8 +6269,10 @@ mod operand_equality_view_tests {
             StoredConditionTerm::machine_compare(
                 Ty::Int32,
                 CompareRelation::Equal,
-                left.clone(),
-                right.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             )
         };
         let contexts = [

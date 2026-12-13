@@ -19,26 +19,46 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         let full = OldMachineTerm::var(Variable(989_203));
         let batch = Address::symbolic(Variable(989_204));
         let query = Address::symbolic(Variable(989_205));
-        let global = base.offset_by_typed_elements(full.clone(), 1, true, true);
+        let global = base.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&full),
+            1,
+            true,
+            true,
+        );
         let mut aliases = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &batch.clone(),
-                    &base.offset_by_typed_elements(prefix, 1, true, true),
+                    &base.offset_by_typed_elements(
+                        crate::kernel::MachineOperandView::Old(&prefix),
+                        1,
+                        true,
+                        true,
+                    ),
                 ),
                 true,
             )
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_elements(OldMachineTerm::var(Variable(989_206)), 1),
+                    &batch.offset_by_elements(
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            989_206,
+                        ))),
+                        1,
+                    ),
                 ),
                 true,
             )
             .assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_typed_elements(local, 1, true, true),
+                    &batch.offset_by_typed_elements(
+                        crate::kernel::MachineOperandView::Old(&local),
+                        1,
+                        true,
+                        true,
+                    ),
                 ),
                 true,
             )
@@ -50,7 +70,12 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             aliases = aliases.assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &query.clone(),
-                    &batch.offset_by_elements(OldMachineTerm::var(Variable(990_000 + i)), 1),
+                    &batch.offset_by_elements(
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            990_000 + i,
+                        ))),
+                        1,
+                    ),
                 ),
                 true,
             );
@@ -121,8 +146,16 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
         let bytes = Address::symbolic(Variable(986_000));
         let alternate = Address::symbolic(Variable(986_001));
         let native_index = OldMachineTerm::var(Variable(986_002));
-        let narrow = alternate.offset_by_elements(OldMachineTerm::var(Variable(986_003)), 1);
-        let wide = bytes.offset_by_typed_elements(native_index.clone(), 1, true, true);
+        let narrow = alternate.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(986_003))),
+            1,
+        );
+        let wide = bytes.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&native_index),
+            1,
+            true,
+            true,
+        );
         let query = Address::symbolic(Variable(986_004));
         let mut facts = PureFactContext::new()
             .assume_condition_field(
@@ -190,7 +223,7 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         let length = OldMachineTerm::var(Variable(988_410));
         let prefix = OldMachineTerm::var(Variable(988_411));
         let narrow = bytes.offset_by_elements(
-            OldMachineTerm::subtract(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::subtract(
                 OldMachineTerm::legacy_cast(
                     MachineCastSpelling::UInt32From64,
                     Box::new(prefix.clone()),
@@ -199,11 +232,14 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
                     MachineCastSpelling::UInt32From64,
                     Box::new(remaining.clone()),
                 ),
-            ),
+            )),
             1,
         );
         let wide = bytes.offset_by_typed_elements(
-            OldMachineTerm::uint64_subtract(prefix.clone(), remaining.clone()),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_subtract(
+                prefix.clone(),
+                remaining.clone(),
+            )),
             1,
             true,
             true,
@@ -271,7 +307,12 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
                 .with_pointer_carrier(&bytes_value),
         ));
         resources.synchronize_memory_equalities(&facts);
-        let query = cursor.offset_by_typed_elements(advance.clone(), 1, true, true);
+        let query = cursor.offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&advance),
+            1,
+            true,
+            true,
+        );
         let permits = |resources: &ResourceContext,
                        query: &Address,
                        facts: &PureFactContext,
@@ -306,7 +347,9 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         assert!(!permits(
             &resources,
             &cursor.offset_by_typed_elements(
-                OldMachineTerm::uint64_constant(1u64 << 32),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                    1u64 << 32
+                )),
                 1,
                 true,
                 true
@@ -316,7 +359,12 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         ));
         assert!(!permits(
             &resources,
-            &cursor.offset_by_typed_elements(advance, 2, true, true),
+            &cursor.offset_by_typed_elements(
+                crate::kernel::MachineOperandView::Old(&advance),
+                2,
+                true,
+                true
+            ),
             &facts,
             cursor_value.access_provenance()
         ));
@@ -553,8 +601,10 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
     let mut samples = Vec::new();
     for size in [4u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let owner = Address::symbolic(Variable(955_930))
-            .offset_by_elements(OldMachineTerm::var(Variable(955_931)), 4);
+        let owner = Address::symbolic(Variable(955_930)).offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(955_931))),
+            4,
+        );
         let alias = Address::symbolic(Variable(955_932));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),

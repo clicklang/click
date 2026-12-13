@@ -3855,8 +3855,12 @@ pub(super) fn prepare_indexed_read_requirements(
         IndexedStorage::LocalArray(slot) => (slot, false),
         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
     };
-    let address =
-        base.offset_by_typed_elements(plan.index, plan.element_type.byte_width(), wide, wide);
+    let address = base.offset_by_typed_elements(
+        crate::kernel::MachineOperandView::Old(&plan.index),
+        plan.element_type.byte_width(),
+        wide,
+        wide,
+    );
     let mut requirements = Vec::new();
     requirements.extend(super::memory_loads::written_initialization_requirement(
         state.memory(),
@@ -4057,9 +4061,12 @@ pub(super) fn prepare_indexed_scalar_read(
         return Ok(None);
     };
     let value_type = plan.element_type;
-    let address =
-        base.address()
-            .offset_by_typed_elements(plan.index, value_type.byte_width(), wide, wide);
+    let address = base.address().offset_by_typed_elements(
+        crate::kernel::MachineOperandView::Old(&plan.index),
+        value_type.byte_width(),
+        wide,
+        wide,
+    );
     prepare_indexed_entry_value(
         state,
         base,

@@ -214,7 +214,8 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         // Scaling an ordinary integer forms an offset without naming a read.
         let index = OldMachineTerm::var(Variable(211_005));
         assert!(Address::loaded(&index).is_none());
-        let indexed = owner.offset_by_int32_elements(index.clone());
+        let indexed =
+            owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
         let arithmetic_goal = Proposition::condition_is(
             StoredConditionTerm::address_equal(&indexed, &leaf.clone()),
             true,
@@ -222,7 +223,8 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let arithmetic = facts
             .check_equality_rewrite(&arithmetic_goal, &cited)
             .unwrap();
-        let expected_indexed = alias.offset_by_int32_elements(index);
+        let expected_indexed =
+            alias.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
         assert_eq!(
             arithmetic.proposition(),
             &Proposition::condition_is(

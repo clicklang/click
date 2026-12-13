@@ -19,7 +19,9 @@ fn fixture(
             SymbolicMemory::new()
                 .with_block(pointer.base.clone(), 8)
                 .store(
-                    pointer.offset_by_int32_elements(OldMachineTerm::constant(1)),
+                    pointer.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::constant(1),
+                    )),
                     int32(4),
                 ),
         );

@@ -20,9 +20,12 @@ pub(crate) fn prove_separation_elements(
     };
     crate::instrumentation::record_deterministic_work(1);
     let element = |index: OldMachineTerm| {
-        let address = base
-            .address()
-            .offset_by_typed_elements(index, width, unsigned, wide);
+        let address = base.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index),
+            width,
+            unsigned,
+            wide,
+        );
         Resource::Memory(MemoryRange::from_pointer_value(
             &base.clone().with_address(address),
             0u32.into(),
@@ -71,8 +74,12 @@ pub(crate) fn prove_separation_distinct_elements(
     };
     crate::instrumentation::record_deterministic_work(1);
     let address = |index: OldMachineTerm| {
-        base.address()
-            .offset_by_typed_elements(index, width, unsigned, wide)
+        base.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&index),
+            width,
+            unsigned,
+            wide,
+        )
     };
     Theorem::new(Proposition::Implies(
         Box::new(Proposition::condition_is(
@@ -161,8 +168,10 @@ pub(crate) fn prove_separation_subrange(
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessEqual,
-                            left,
-                            right,
+                            [
+                                crate::kernel::MachineOperandView::Old(&left),
+                                crate::kernel::MachineOperandView::Old(&right),
+                            ],
                         ),
                         true,
                     )),
@@ -220,8 +229,10 @@ pub(crate) fn prove_separation_adjacent_ranges(
                         StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessEqual,
-                            left,
-                            right,
+                            [
+                                crate::kernel::MachineOperandView::Old(&left),
+                                crate::kernel::MachineOperandView::Old(&right),
+                            ],
                         ),
                         true,
                     )),
@@ -260,10 +271,12 @@ pub(crate) fn prove_separation_rebase(
     };
     let shifted = base
         .clone()
-        .with_address(
-            base.address()
-                .offset_by_typed_elements(lo.clone(), width, wide, wide),
-        );
+        .with_address(base.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&lo),
+            width,
+            wide,
+            wide,
+        ));
     let range = |pointer: &Pointer, start, end| {
         if wide {
             MemoryRange::from_pointer_value_wide(pointer, start, end, width)
@@ -283,7 +296,14 @@ pub(crate) fn prove_separation_rebase(
             .expect("rebase admits machine integer bounds")
             .into(),
     );
-    let ordered = StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
+    let ordered = StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::LessEqual,
+        [
+            crate::kernel::MachineOperandView::Old(&lo),
+            crate::kernel::MachineOperandView::Old(&hi),
+        ],
+    );
     Theorem::new(
         [nonnegative, ordered]
             .into_iter()
@@ -319,9 +339,12 @@ pub(crate) fn prove_separation_contains_element(
     } else {
         MemoryRange::from_pointer_value(&base, lo.clone(), hi.clone(), width)
     };
-    let address = base
-        .address()
-        .offset_by_typed_elements(index.clone(), width, wide, wide);
+    let address = base.address().offset_by_typed_elements(
+        crate::kernel::MachineOperandView::Old(&index),
+        width,
+        wide,
+        wide,
+    );
     let child = MemoryRange::from_pointer_value(
         &base.with_address(address),
         0u32.into(),
@@ -342,7 +365,14 @@ pub(crate) fn prove_separation_contains_element(
         .fold(conclusion, |body, (relation, left, right)| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    StoredConditionTerm::machine_compare(format, relation, left, right),
+                    StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [
+                            crate::kernel::MachineOperandView::Old(&left),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
+                    ),
                     true,
                 )),
                 Box::new(body),

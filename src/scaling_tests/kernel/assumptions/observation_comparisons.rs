@@ -149,8 +149,10 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
             let written = StoredConditionTerm::machine_compare(
                 format,
                 relation,
-                native.clone(),
-                bound.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&native),
+                    crate::kernel::MachineOperandView::Old(&bound),
+                ],
             );
             let shared = observed_call_condition(format, relation, &root, &bound);
             for (source, query) in [(&written, &shared), (&shared, &written)] {

@@ -1979,13 +1979,15 @@ fn cached_context_graph_tracks_shared_order_addition() {
             let native = StoredConditionTerm::machine_compare(
                 format,
                 relation,
-                OldMachineTerm::written_binary(
-                    format,
-                    MachineBinaryOp::Multiply,
-                    OldMachineTerm::var(Variable(993221)),
-                    OldMachineTerm::var(Variable(993221)),
-                ),
-                OldMachineTerm::var(Variable(993222)),
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
+                        format,
+                        MachineBinaryOp::Multiply,
+                        OldMachineTerm::var(Variable(993221)),
+                        OldMachineTerm::var(Variable(993221)),
+                    )),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(993222))),
+                ],
             );
 
             for truth in [false, true] {
@@ -2189,11 +2191,19 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
         let native_alias = StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            native_root,
-            y.clone(),
+            [
+                crate::kernel::MachineOperandView::Old(&native_root),
+                crate::kernel::MachineOperandView::Old(&y),
+            ],
         );
-        let target =
-            StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, y, five);
+        let target = StoredConditionTerm::machine_compare(
+            format,
+            CompareRelation::LessEqual,
+            [
+                crate::kernel::MachineOperandView::Old(&y),
+                crate::kernel::MachineOperandView::Old(&five),
+            ],
+        );
         let exports = KernelTermExport::machine_export_count();
         let mut facts = DifferenceGraph::new();
         facts.assume_stored_condition(&bound, true);
@@ -2244,8 +2254,10 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
             let constructed = StoredConditionTerm::machine_compare(
                 format,
                 relation,
-                native_root.clone(),
-                seven.clone(),
+                [
+                    crate::kernel::MachineOperandView::Old(&native_root),
+                    crate::kernel::MachineOperandView::Old(&seven),
+                ],
             );
             let native_query = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
@@ -2364,8 +2376,10 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
     let stored = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
-        nested,
-        length.clone(),
+        [
+            crate::kernel::MachineOperandView::Old(&nested),
+            crate::kernel::MachineOperandView::Old(&length),
+        ],
     );
 
     let context = PureFactContext::new().assume_condition_field(positive.0.clone(), true);

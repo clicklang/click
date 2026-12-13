@@ -297,8 +297,12 @@ fn native_coverage_keeps_high_bits_and_interior_bytes() {
     let coverage = p.opaque_coverage_fact(&range).unwrap();
     let context = PureFactContext::new().assume_proposition(coverage.clone());
     let position = |index| {
-        p.address()
-            .offset_by_typed_elements(OldMachineTerm::uint64_constant(index), 4, true, true)
+        p.address().offset_by_typed_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(index)),
+            4,
+            true,
+            true,
+        )
     };
     assert!(context.opaque_pointer_covers(&p, &position(start + 1), 4));
     assert!(context.opaque_pointer_covers(&p, &position(start + 2), 0));
@@ -355,7 +359,9 @@ fn split_formation_fixture() -> (
             StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
-    let position = p.address().offset_by_elements(i, 4);
+    let position = p
+        .address()
+        .offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4);
     let owner = ResourceFact::own_memory(MemoryRange::from_pointer_value(
         &p,
         from.clone(),

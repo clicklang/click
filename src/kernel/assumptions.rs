@@ -2409,8 +2409,13 @@ fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
     let narrow = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt8,
         CompareRelation::LessEqual,
-        OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
-        OldMachineTerm::var(Variable(982899)),
+        [
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                MachineIntegerType::UInt8,
+                48,
+            )),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(982899))),
+        ],
     );
     let key = |field: &StoredConditionTerm| {
         let (format, relation, pair) = field.written_comparison_operands().unwrap();
@@ -9478,8 +9483,10 @@ impl PureFactContext {
                     StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        left,
-                        right,
+                        [
+                            crate::kernel::MachineOperandView::Old(&left),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
                     ),
                     value,
                     None,
@@ -12501,8 +12508,10 @@ impl ProofObligation {
             facts.known_stored_condition_value(&StoredConditionTerm::machine_compare(
                 width,
                 relation,
-                divisor.clone(),
-                endpoint,
+                [
+                    crate::kernel::MachineOperandView::Old(&divisor),
+                    crate::kernel::MachineOperandView::Old(&endpoint),
+                ],
             )) == Some(true)
         })
     }
@@ -14513,8 +14522,13 @@ mod integer_observation_tests {
             StoredConditionTerm::machine_compare(
                 MachineIntegerType::UInt8,
                 CompareRelation::LessThan,
-                byte,
-                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 255)
+                [
+                    crate::kernel::MachineOperandView::Old(&byte),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                        MachineIntegerType::UInt8,
+                        255
+                    ))
+                ]
             )
         );
         assert_eq!(
@@ -15039,8 +15053,10 @@ mod integer_observation_tests {
                     let source = StoredConditionTerm::machine_compare(
                         ty,
                         relation,
-                        word(994301),
-                        word(994302),
+                        [
+                            crate::kernel::MachineOperandView::Old(&word(994301)),
+                            crate::kernel::MachineOperandView::Old(&word(994302)),
+                        ],
                     );
                     let source = Proposition::condition_is(source, truth);
                     let readings = integer_observations_of_native_comparison(&source);

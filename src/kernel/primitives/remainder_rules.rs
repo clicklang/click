@@ -327,8 +327,10 @@ mod tests {
                                 let native = crate::kernel::StoredConditionTerm::machine_compare(
                                     MachineIntegerType::Int32,
                                     relation,
-                                    left.clone(),
-                                    right.clone(),
+                                    [
+                                        crate::kernel::MachineOperandView::Old(&left),
+                                        crate::kernel::MachineOperandView::Old(&right),
+                                    ],
                                 );
                                 let expected =
                                     native.producer_view().nonnegative_division_bound_guards();

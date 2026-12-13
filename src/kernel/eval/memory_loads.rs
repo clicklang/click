@@ -13440,7 +13440,8 @@ mod tests {
             )
             .is_none()
         );
-        let scalar_indexed = address.offset_by_elements(cell_bits, 8);
+        let scalar_indexed =
+            address.offset_by_elements(crate::kernel::MachineOperandView::Old(&cell_bits), 8);
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(&scalar_indexed).is_none()
         );

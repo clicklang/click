@@ -139,7 +139,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
             ));
         }
         let cell = range(
-            base.offset_by_elements(index.clone(), 4),
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
             0u32.into(),
             1u32.into(),
         );

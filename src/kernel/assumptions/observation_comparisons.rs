@@ -702,8 +702,12 @@ mod compound_observation_lookup_tests {
                     let native = StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
-                        sum.clone(),
-                        OldMachineTerm::constant_at32(format, bound),
+                        [
+                            crate::kernel::MachineOperandView::Old(&sum),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant_at32(
+                                format, bound,
+                            )),
+                        ],
                     );
                     Proposition::condition_is(
                         if shared {
@@ -836,8 +840,10 @@ mod compound_observation_lookup_tests {
                 let native = StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
-                    operand.clone(),
-                    bound.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&operand),
+                        crate::kernel::MachineOperandView::Old(&bound),
+                    ],
                 );
                 let root = KernelTermImport::default()
                     .machine_arithmetic(format, &operand)

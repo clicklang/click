@@ -98,8 +98,10 @@ impl Proposition {
                 StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
-                    right.clone(),
-                    zero,
+                    [
+                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Old(&zero),
+                    ],
                 ),
                 false,
             )),

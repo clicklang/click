@@ -803,8 +803,14 @@ impl PureFactContext {
                 return StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    self.simplify_bitvector_under_assumptions(left),
-                    self.simplify_bitvector_under_assumptions(right),
+                    [
+                        crate::kernel::MachineOperandView::Old(
+                            &self.simplify_bitvector_under_assumptions(left),
+                        ),
+                        crate::kernel::MachineOperandView::Old(
+                            &self.simplify_bitvector_under_assumptions(right),
+                        ),
+                    ],
                 );
             }
             // A typed promotion root simplifies through the shared rules,
@@ -3710,8 +3716,12 @@ fn stored_narrow_comparison_reads_distinct_constant_classes() {
         StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
-            word,
-            OldMachineTerm::narrow_constant(format, bits),
+            [
+                crate::kernel::MachineOperandView::Old(&word),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::narrow_constant(
+                    format, bits,
+                )),
+            ],
         )
     };
     let facts = PureFactContext::new()
@@ -4230,8 +4240,10 @@ mod shared_order_pipeline_tests {
                         let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
-                            term.clone(),
-                            bound.clone(),
+                            [
+                                crate::kernel::MachineOperandView::Old(&term),
+                                crate::kernel::MachineOperandView::Old(&bound),
+                            ],
                         );
                         let shared = condition_for_operand_views(
                             format,
@@ -4564,8 +4576,14 @@ mod shared_equality_dispatch_tests {
                 let native = StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
-                    KernelTermExport::machine(&left).unwrap(),
-                    KernelTermExport::machine(&right).unwrap(),
+                    [
+                        crate::kernel::MachineOperandView::Old(
+                            &KernelTermExport::machine(&left).unwrap(),
+                        ),
+                        crate::kernel::MachineOperandView::Old(
+                            &KernelTermExport::machine(&right).unwrap(),
+                        ),
+                    ],
                 );
                 assert_eq!(actual, expected, "shared {ty:?}, case {case}");
                 assert_eq!(
@@ -5086,7 +5104,7 @@ mod recovered_word_cast_tests {
         let cell = Address::symbolic(Variable(994_900));
         let pointee = ProgramType::UInt64Pointer;
         let stored = Pointer::new(
-            Address::from_integer_address(stored_word.clone())
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&stored_word))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )
@@ -5109,13 +5127,14 @@ mod recovered_word_cast_tests {
             LoadKind::of_type(ProgramType::UInt64).unwrap(),
         );
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(bits).expect("test value reconstructs a numeric address"),
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+                .expect("test value reconstructs a numeric address"),
             pointee,
             &point,
             &cell,
         );
         let other = Pointer::new(
-            Address::from_integer_address(other.clone())
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&other))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )

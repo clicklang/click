@@ -1003,20 +1003,26 @@ mod tests {
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    word(0),
-                    x.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(0)),
+                        crate::kernel::MachineOperandView::Old(&x),
+                    ],
                 ),
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessThan,
-                    x.clone(),
-                    n.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&x),
+                        crate::kernel::MachineOperandView::Old(&n),
+                    ],
                 ),
                 StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
-                    n,
-                    word(limit),
+                    [
+                        crate::kernel::MachineOperandView::Old(&n),
+                        crate::kernel::MachineOperandView::Old(&word(limit)),
+                    ],
                 ),
             ] {
                 bounded.assume_stored_condition(&condition, true);
@@ -1227,8 +1233,10 @@ mod tests {
                 &StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessThan,
-                    left.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 ),
                 true,
             );
@@ -1244,8 +1252,14 @@ mod tests {
                 CompareRelation::GreaterThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let native =
-                    StoredConditionTerm::machine_compare(ty, relation, left.clone(), right.clone());
+                let native = StoredConditionTerm::machine_compare(
+                    ty,
+                    relation,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                );
                 let observed = condition_for_operand_views(
                     ty,
                     relation,
@@ -1329,8 +1343,10 @@ mod tests {
                     &StoredConditionTerm::machine_compare(
                         ty,
                         CompareRelation::LessThan,
-                        native_left.clone(),
-                        native_right.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&native_left),
+                            crate::kernel::MachineOperandView::Old(&native_right),
+                        ],
                     ),
                     truth,
                 );
