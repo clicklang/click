@@ -10481,8 +10481,23 @@ impl AllocationSize {
         }
     }
 
+    /// The byte count as an `int32` or `uint32` literal, when it is one.
+    pub(crate) fn constant_bytes(&self) -> Option<u32> {
+        self.bytes.as_const()
+    }
+
+    /// The byte count as its written word.
+    // TODO(M5-delete): the `bytes` fields of `MemoryDerivation::HeapAllocated`
+    // and `HeapAllocationPending`, `MemoryBlock::size` / `block_size` (about
+    // 20 callers across eval, functions, api and borrows) and the diagnostics
+    // legend still take the written word.
     pub fn bytes(&self) -> &OldMachineTerm {
         self.bytes.old_form()
+    }
+
+    /// Whether the byte count is `sizeof(parameter)`.
+    pub(crate) fn is_size_of(&self, parameter: crate::kernel::TypeParameterName) -> bool {
+        parameter.matches_size_operand(self.bytes.operand_view())
     }
 
     pub(crate) fn byte_operand(&self) -> MachineOperandView<'_> {

@@ -1626,7 +1626,9 @@ fn program_function_contract_entry_facts(
                 };
                 if let Some(coverage) = pointer.opaque_coverage_fact(&MemoryRange::new_wide(
                     pointer.address().clone(),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::MachineOperandView::Shared(
+                        &KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 0),
+                    ),
                     crate::kernel::MachineOperandView::Old(&bytes.term()),
                     1,
                 )) {
@@ -3301,7 +3303,7 @@ pub(crate) fn condition_holds_by_memory_resolution(
         if relation == CompareRelation::Equal && value {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                    return names_of_one_cell_framed(left, right, assumptions)
+                    return names_of_one_cell_framed(left.into(), right.into(), assumptions)
                         // TODO(M5-delete): the comparison's operands are read as
                         // written words by the other rules here.
                         || int32_values_proven_equal_for_memory_resolution(
@@ -3321,7 +3323,9 @@ pub(crate) fn condition_holds_by_memory_resolution(
                             true,
                         );
                 }
-                MachineIntegerType::Int64 if names_of_one_cell_framed(left, right, assumptions) => {
+                MachineIntegerType::Int64
+                    if names_of_one_cell_framed(left.into(), right.into(), assumptions) =>
+                {
                     return true;
                 }
                 _ => {}
@@ -3383,20 +3387,16 @@ pub(crate) fn condition_holds_by_memory_resolution(
 /// bounded, memoized unchanged-load check over recorded derivations and
 /// effect facts, consulting no resolution fuel.
 fn names_of_one_cell_framed(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (
-        OldMachineTerm::RetainedVariable(left_variable),
-        OldMachineTerm::RetainedVariable(right_variable),
-    ) = (left, right)
-    else {
+    let (Some(left_variable), Some(right_variable)) = (left.variable(), right.variable()) else {
         return false;
     };
     let (Some(left), Some(right)) = (
-        crate::kernel::eval::registered_load_origin_read_for_variable(left_variable.variable()),
-        crate::kernel::eval::registered_load_origin_read_for_variable(right_variable.variable()),
+        crate::kernel::eval::registered_load_origin_read_for_variable(left_variable),
+        crate::kernel::eval::registered_load_origin_read_for_variable(right_variable),
     ) else {
         return false;
     };
@@ -3614,7 +3614,7 @@ mod shared_contract_operand_tests {
         for bits in [0, 2, (i64::MAX as u64 / 8) + 1, 1u64 << 63] {
             let root =
                 KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u128::from(bits));
-            let bound = StoredMachineTerm::from_root(root).unwrap();
+            let bound = StoredMachineTerm::from_root(root.clone()).unwrap();
             let range = MemoryRange::from_bound_operands(
                 base.clone(),
                 bound.clone(),
@@ -3623,7 +3623,7 @@ mod shared_contract_operand_tests {
                 RangeIndexKind::UInt64,
             );
             let expected = base.offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(bits)),
+                crate::kernel::MachineOperandView::Shared(&root),
                 8,
                 true,
                 true,
@@ -3637,22 +3637,19 @@ mod shared_contract_operand_tests {
 
     #[test]
     fn quantified_index_reads_both_machine_arms_and_skips_the_guard() {
-        use crate::kernel::{KernelTermImport, StoredConditionTerm, VerificationSession};
+        use crate::kernel::test_terms::{int32_var, machine_if};
+        use crate::kernel::{StoredConditionTerm, VerificationSession};
         let _session = VerificationSession::enter();
         let [flag, left, right] = [1017156, 1017157, 1017158].map(Variable);
-        let choice = OldMachineTerm::if_then_else_stored(
-            StoredConditionTerm::variable(flag),
-            OldMachineTerm::var(left),
-            OldMachineTerm::var(right),
+        let root = machine_if(
+            &StoredConditionTerm::variable(flag),
+            int32_var(left),
+            int32_var(right),
         );
-        let root =
-            KernelTermImport::for_exact_field_inputs().machine(MachineIntegerType::Int32, &choice);
         let exports = KernelTermExport::machine_export_count();
-        for operand in [Operand::Old(&choice), Operand::Shared(&root)] {
-            let mut found = BTreeSet::new();
-            collect_shallow_operand_variables(operand, &mut found);
-            assert_eq!(found, BTreeSet::from([left, right]));
-        }
+        let mut found = BTreeSet::new();
+        collect_shallow_operand_variables(Operand::Shared(&root), &mut found);
+        assert_eq!(found, BTreeSet::from([left, right]));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -3663,9 +3660,9 @@ mod shared_contract_operand_tests {
             "contract-expression-cell".into(),
             AddressOffset::constant(0),
         );
-        let written = OldMachineTerm::add(
-            OldMachineTerm::var(Variable(1017151)),
-            OldMachineTerm::constant(7),
+        let written = crate::kernel::test_terms::int32_sum(
+            crate::kernel::test_terms::int32_var(Variable(1017151)),
+            crate::kernel::test_terms::int32_literal(7),
         );
         // A stored value answers only a read of its own width, and an
         // unrecorded width is the widest scalar access: the reads are built
@@ -3690,7 +3687,7 @@ mod shared_contract_operand_tests {
         };
         let before = load(before);
         let after = load(after);
-        let written = SharedMachineIntegerTerm::index(MachineIntegerType::Int32, written);
+        let written = crate::kernel::test_terms::int32_index(written);
         let assumptions = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         assert!(
@@ -3721,7 +3718,7 @@ mod shared_contract_operand_tests {
                     pointer.clone(),
                     crate::kernel::test_terms::int32_variable_value(id),
                 );
-            crate::kernel::OldMachineTerm::read_named(
+            crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                 pointer.clone(),
                 crate::kernel::LoadKind::Int32,
@@ -3729,17 +3726,13 @@ mod shared_contract_operand_tests {
         };
         let a = load(1017152);
         let b = load(1017153);
-        let offset = |term| {
-            AddressOffset::int32_scaled(
-                SharedMachineIntegerTerm::index(MachineIntegerType::Int32, term),
-                4,
-            )
-        };
+        let offset =
+            |term| AddressOffset::int32_scaled(crate::kernel::test_terms::int32_index(term), 4);
         let left = offset(a.clone());
         let right = offset(b.clone());
-        let equation = StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(1017152)),
-            OldMachineTerm::var(Variable(1017153)),
+        let equation = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::int32_variable(1017152),
+            crate::kernel::test_terms::int32_variable(1017153),
         );
         let empty = PureFactContext::new();
         let related = empty.clone().assume_condition_field(equation.clone(), true);
@@ -3765,18 +3758,12 @@ mod shared_contract_operand_tests {
     #[test]
     fn shared_byte_offsets_keep_bounds_and_width_authority() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1017121));
-        let offset = AddressOffset::int32_scaled(
-            SharedMachineIntegerTerm::index(MachineIntegerType::Int32, x.clone()),
-            4,
-        );
+        use crate::kernel::test_terms::{conditions, int32_index, int32_literal, int32_var};
+        let x = int32_var(Variable(1017121));
+        let offset = AddressOffset::int32_scaled(int32_index(x.clone()), 4);
         let empty = PureFactContext::new();
-        let lower =
-            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
-        let upper = StoredConditionTerm::signed_less_equal(
-            x.clone(),
-            OldMachineTerm::constant(i32::MAX as u32 / 4),
-        );
+        let lower = conditions::signed_greater_equal(x.clone(), int32_literal(0));
+        let upper = conditions::signed_less_equal(x.clone(), int32_literal(i32::MAX as u32 / 4));
         let lower_only = empty.clone().assume_condition_field(lower.clone(), true);
         let bounded = lower_only.clone().assume_condition_field(upper, true);
         let exports = KernelTermExport::machine_export_count();
@@ -3787,10 +3774,13 @@ mod shared_contract_operand_tests {
             pointer_offset_bytes(
                 &bounded,
                 &(AddressOffset::int64_scaled(
-                    SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int64,
-                        OldMachineTerm::int64_from_32(x)
-                    ),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::legacy_cast(
+                            crate::kernel::MachineCastSpelling::Int64From32,
+                            x
+                        )
+                    )
+                    .retain(MachineIntegerType::Int64),
                     4,
                     false
                 ))
@@ -3842,7 +3832,8 @@ mod prepared_entry_cases_tests {
         )
         .with_contract(vec![ternary_requirement()], vec![], vec![], vec![], true);
         let state = ExecutionState::new();
-        let flag = OldMachineTerm::var(Variable(100));
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_var};
+        let flag = int32_var(Variable(100));
         let open_entry = |flag, y| {
             program_function_contract_entry(
                 &state,
@@ -3853,19 +3844,18 @@ mod prepared_entry_cases_tests {
                 ],
             )
         };
-        open_entry(OldMachineTerm::constant(0), OldMachineTerm::constant(1))
+        open_entry(int32_literal(0), int32_literal(1))
             .expect("flag = 0, y = 1 satisfies the precondition");
-        let entry = open_entry(flag.clone(), OldMachineTerm::var(Variable(101)))
+        let entry = open_entry(flag.clone(), int32_var(Variable(101)))
             .expect("a symbolic conditional is a single entry requirement");
-        let flag_is_zero =
-            StoredConditionTerm::int32_equal(flag.clone(), OldMachineTerm::constant(0));
+        let flag_is_zero = conditions::int32_equal(flag.clone(), int32_literal(0));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero.clone(), false)));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero, true)));
         assert!(entry.facts().iter().any(|fact| {
             fact.origin() == ContractEntryFactOrigin::Requirement(0)
                 && !PureFactContext::new().proves_exact(fact.proposition())
         }));
-        open_entry(flag, OldMachineTerm::constant(1)).expect("both possible arms return 1");
+        open_entry(flag, int32_literal(1)).expect("both possible arms return 1");
     }
 
     pub(super) fn fixture(

@@ -15,12 +15,7 @@ fn fold_laws_retain_cold_shared_endpoint_dags() {
                     [root.clone(), root],
                 );
             }
-            let zero = if format == MachineIntegerType::Int32 {
-                OldMachineTerm::constant(0)
-            } else {
-                OldMachineTerm::uint64_constant(0)
-            };
-            let start = endpoint(&zero);
+            let start = endpoint(crate::kernel::test_terms::machine_literal(format, 0));
             let end = start
                 .with_shared_operand(root.with_machine_observation_type(MachineIntegerType::Int32))
                 .unwrap();
@@ -32,7 +27,11 @@ fn fold_laws_retain_cold_shared_endpoint_dags() {
             let accumulator = Variable(1005102);
             let body = IntegerTerm::add(
                 IntegerTerm::Variable(accumulator),
-                IntegerTerm::from_machine(format, OldMachineTerm::var(item)).unwrap(),
+                crate::kernel::test_terms::integer_observation(
+                    format,
+                    crate::kernel::test_terms::machine_variable(format, item),
+                )
+                .unwrap(),
             );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {

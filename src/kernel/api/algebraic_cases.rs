@@ -236,7 +236,7 @@ mod tests {
         else {
             panic!("constructor equation")
         };
-        assert_eq!(scrutinee.old_form(), &value);
+        assert!(*scrutinee == StoredAlgebraicTerm::from(value.clone()));
         assert!(
             constructor
                 .old_form()
@@ -355,7 +355,7 @@ mod tests {
             panic!("equation")
         };
         // Exhaustion preserves the expression, including its unknown match.
-        assert_eq!(original.old_form(), &value);
+        assert!(*original == StoredAlgebraicTerm::from(value.clone()));
         let mut incomplete_match = value.clone();
         let AlgebraicTermNode::Match { arms, .. } = &mut incomplete_match.node else {
             unreachable!()

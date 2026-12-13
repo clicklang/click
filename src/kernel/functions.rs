@@ -11339,7 +11339,7 @@ fn apply_verified_heap_allocation_delta(
         }
         // A zero-byte allocation holds no block: giving up its token is the
         // whole free.
-        if bytes.bytes().as_const() == Some(0) {
+        if bytes.constant_bytes() == Some(0) {
             continue;
         }
         let allocation_range = bytes.byte_range(base.clone());
@@ -11551,7 +11551,7 @@ fn periodic_struct_array_blocks(
             memory
                 .blocks
                 .get(block)
-                .and_then(|block| block.size().as_const())
+                .and_then(|block| block.constant_size())
                 == Some(bytes)
         });
         if !strided || !aligned || !fills_block {
@@ -11662,7 +11662,7 @@ fn initial_static_resources(
         if visit() {
             return None;
         }
-        let size = block.size().as_const().expect("static block size");
+        let size = block.constant_size().expect("static block size");
         let mut ranges = Vec::<(u32, u32, u32)>::new();
         let mut cursor = 0;
         for &(offset, span_end, width) in spans_by_block.get(identity).into_iter().flatten() {
