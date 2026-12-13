@@ -699,8 +699,12 @@ impl SelectedFacts<'_> {
                     return Some(true);
                 }
                 match (
-                    self.wide_constant_from_equalities(left),
-                    self.wide_constant_from_equalities(right),
+                    self.wide_constant_from_equalities_view(
+                        crate::kernel::MachineOperandView::Old(left),
+                    ),
+                    self.wide_constant_from_equalities_view(
+                        crate::kernel::MachineOperandView::Old(right),
+                    ),
                 ) {
                     (Some(left), Some(right)) => Some(left == right),
                     _ => self.decide_uint64_equality_extras_views(
@@ -713,7 +717,9 @@ impl SelectedFacts<'_> {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                 let narrowed_constant = |term: &OldMachineTerm| match term {
                     cast_term!(UInt32From64, wide) => self
-                        .wide_constant_from_equalities(wide)
+                        .wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+                            wide,
+                        ))
                         .map(|bits| bits as u32),
                     _ => term.written_word32_bits().map(constant_u32),
                 };

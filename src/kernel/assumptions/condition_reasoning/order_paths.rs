@@ -685,8 +685,14 @@ impl PureFactContext {
                         ),
                         true,
                     )
-                    || self.order_facts_force_equal(&left, &right)
-                    || self.range_facts_force_equal(&left, &right)
+                    || self.order_facts_force_equal_views(
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    )
+                    || self.range_facts_force_equal_views(
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    )
                 {
                     Some(true)
                 } else if self.has_condition_fact(
@@ -4471,7 +4477,10 @@ mod shared_read_equality_rule_tests {
             &pointer,
         );
         assert!(
-            !context.int32_values_known_equal(&left, &right),
+            !context.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right)
+            ),
             "graph alone has no frame authority"
         );
         assert!(!context.memory_loads_proven_equal(&left, &wrong_state));

@@ -313,8 +313,14 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
         }
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(context.int32_values_known_equal(&sum(var(0)), &sum(var(size))));
-            assert!(!context.int32_values_known_equal(&sum(var(0)), &sum(var(size + 1))));
+            assert!(context.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(&sum(var(0))),
+                crate::kernel::MachineOperandView::Old(&sum(var(size)))
+            ));
+            assert!(!context.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(&sum(var(0))),
+                crate::kernel::MachineOperandView::Old(&sum(var(size + 1)))
+            ));
         });
         assert!(work < 128, "size={size}, work={work}");
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -1349,7 +1355,12 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
         ];
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for (term, expected) in cases {
-                assert_eq!(facts.wide_constant_from_equalities(&term), expected);
+                assert_eq!(
+                    facts.wide_constant_from_equalities_view(
+                        crate::kernel::MachineOperandView::Old(&term)
+                    ),
+                    expected
+                );
                 assert_eq!(
                     crate::kernel::assumptions::exact_sixty_four_bit_constant(&term, true, &facts,),
                     expected.and_then(|bits| i64::try_from(bits).ok())
@@ -1383,7 +1394,9 @@ fn wide_constant_arithmetic_work_scales_with_selected_expression() {
             );
         }
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.wide_constant_from_equalities(&expression)
+            facts.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+                &expression,
+            ))
         });
         assert_eq!(value, Some(9));
         if let Some(old) = prior {

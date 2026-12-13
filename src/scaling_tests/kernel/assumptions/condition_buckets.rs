@@ -168,8 +168,16 @@ fn equality_queries_do_not_scan_shared_endpoint_buckets() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     match query {
-                        0 => assert!(!facts.range_facts_force_equal(&var(0), &0u32.into())),
-                        1 => assert_eq!(facts.signed_constant_known_equal(&var(0)), None),
+                        0 => assert!(!facts.range_facts_force_equal_views(
+                            crate::kernel::MachineOperandView::Old(&var(0)),
+                            crate::kernel::MachineOperandView::Old(&0u32.into())
+                        )),
+                        1 => assert_eq!(
+                            facts.signed_constant_known_equal_view(
+                                crate::kernel::MachineOperandView::Old(&var(0))
+                            ),
+                            None
+                        ),
                         _ => assert!(
                             !facts.has_anchored_bitvector_equality_fact_for_memory_resolution(
                                 &var(0),
@@ -244,7 +252,12 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert_eq!(facts.signed_constant_known_equal(&var(0)), Some(7));
+                assert_eq!(
+                    facts.signed_constant_known_equal_view(crate::kernel::MachineOperandView::Old(
+                        &var(0)
+                    )),
+                    Some(7)
+                );
                 assert_eq!(
                     facts.signed_interval_view(crate::kernel::MachineOperandView::Old(&var(0))),
                     Some((7, 7))
@@ -297,7 +310,10 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
         let facts = halves.clone().assume_condition_field(joining, false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(facts.range_facts_force_equal(&x, &size.into()));
+                assert!(facts.range_facts_force_equal_views(
+                    crate::kernel::MachineOperandView::Old(&x),
+                    crate::kernel::MachineOperandView::Old(&size.into())
+                ));
                 assert_eq!(
                     facts.signed_interval_past_exclusions_view(
                         crate::kernel::MachineOperandView::Old(&x)

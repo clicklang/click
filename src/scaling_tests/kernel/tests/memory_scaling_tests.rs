@@ -2483,7 +2483,10 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                         facts.bitvector_constant_from_direct_equalities(&query),
                         expected
                     );
-                    let _ = facts.decide_bitvector_equality_shallow(&query, &9u32.into());
+                    let _ = facts.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&query),
+                        crate::kernel::MachineOperandView::Old(&9u32.into()),
+                    );
                     let _ = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
                         &pointer(query.clone()), &pointer(9u32.into()), &facts);
                 }
@@ -2502,7 +2505,10 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                             Some(7)
                         );
                         assert_eq!(
-                            explicit.decide_bitvector_equality_shallow(&query, &9u32.into()),
+                            explicit.decide_bitvector_equality_shallow_views(
+                                crate::kernel::MachineOperandView::Old(&query),
+                                crate::kernel::MachineOperandView::Old(&9u32.into())
+                            ),
                             Some(false)
                         );
                         assert!(crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
