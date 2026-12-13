@@ -128,7 +128,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         self.written.get_or_init(|| self.root.scalar_storage_key())
     }
 
-    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+    pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                 || root.selected_read_load().is_some())
