@@ -2035,52 +2035,153 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
 }
 
 #[test]
-fn checked_condition_evidence_preserves_the_tail_for_empty_if_arms() {
-    let state = ExecutionState::new();
+fn condition_recording_advances_empty_arms_and_rejects_the_wrong_test() {
     let condition = ProgramExpression::Variable(("x".to_string()).into());
     let branch = ProgramStatement::If {
         condition: condition.clone(),
         then_branch: Box::new(ProgramStatement::Skip),
         else_branch: Box::new(ProgramStatement::Skip),
     };
-    let tail = ProgramStatement::Return(ProgramExpression::Variable(("x".to_string()).into()));
-    let source = prepend_checked_evidence_statement(branch, Some(tail.clone()));
-
+    let tail = ProgramStatement::Return(condition.clone());
+    let function = program_function(
+        ProgramType::Int32,
+        "choose",
+        Vec::new(),
+        crate::kernel::program_seq(branch, tail.clone()),
+    );
+    let state = ExecutionState::new();
+    let mut parent = ExecutionProofCore::at_entry(state.clone(), ExecutionFrontier::default());
+    parent.frontier.position = FrontierPosition::StatementEntry {
+        remaining: Arc::new(function.body().clone()),
+    };
+    let record = |arm: &mut ExecutionProofCore, test: &ProgramExpression, value| {
+        let CheckedExecutionEvent::Condition(theorem) = condition_event(&state, test, value) else {
+            unreachable!()
+        };
+        arm.record_condition_transition(&function, &[], theorem, PureFactContext::new(), &[], &[])
+    };
+    let other = ProgramExpression::Variable(("y".to_string()).into());
+    assert!(record(&mut parent, &other, true).is_err());
+    assert!(parent.execution_evidence[0].is_empty());
     for value in [true, false] {
-        let progress = check_evidence_events(
-            &[condition_event(&state, &condition, value)],
-            state.clone(),
-            Some(source.clone()),
-        )
-        .expect("a checked empty arm should advance directly to the shared tail");
-        assert_eq!(progress.state, state);
-        assert_eq!(progress.remaining, Some(tail.clone()));
-        assert!(progress.completed.is_none());
+        let mut arm = parent.clone();
+        record(&mut arm, &condition, value).expect("the selected empty arm falls through");
+        assert_eq!(arm.reached_state(), &state);
+        assert_eq!(
+            arm.join_position(&function).unwrap().source.as_deref(),
+            Some(&tail)
+        );
     }
 }
 
 #[test]
-fn checked_condition_evidence_rejects_a_different_source_condition() {
-    let state = ExecutionState::new();
-    let source_condition = ProgramExpression::Variable(("x".to_string()).into());
-    let theorem_condition = ProgramExpression::Variable(("y".to_string()).into());
-    let source = ProgramStatement::If {
-        condition: source_condition,
-        then_branch: Box::new(ProgramStatement::Skip),
-        else_branch: Box::new(ProgramStatement::Skip),
-    };
-    assert!(
-        check_evidence_events(
-            &[condition_event(&state, &theorem_condition, true)],
-            state,
-            Some(source),
-        )
-        .is_none()
+fn nested_case_joins_share_inner_arm_histories() {
+    let root = PureFactStore::default();
+    let cases = ["a", "b", "c"].map(|name| Proposition::Predicate {
+        name: name.into(),
+        arguments: Vec::new(),
+    });
+    let partition = CheckedProofCasePartition::from_cases(&root, cases.to_vec());
+    let function = program_function(
+        ProgramType::Int32,
+        "nested",
+        Vec::new(),
+        ProgramStatement::Return(crate::kernel::program_expression::int32_literal(0)),
     );
+    let parent = ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+    let arms = [0, 1, 2].map(|index| {
+        let mut arm = parent.clone();
+        let facts = root.with_fact(cases[index].clone());
+        assert!(arm.record_proof_case_arm(partition.clone(), index, facts.clone()));
+        (arm, facts)
+    });
+    let mut inner = parent.clone();
+    inner
+        .record_proof_case_join(
+            &parent,
+            &[(&arms[0].0, &arms[0].1), (&arms[1].0, &arms[1].1)],
+            &function,
+            &[],
+            &root,
+        )
+        .unwrap();
+    let mut outer = parent.clone();
+    outer
+        .record_proof_case_join(
+            &parent,
+            &[(&inner, &root), (&arms[2].0, &arms[2].1)],
+            &function,
+            &[],
+            &root,
+        )
+        .unwrap();
+    let last_join = |core: &ExecutionProofCore| {
+        let Some(CheckedExecutionEvent::ProofCaseJoin(join)) = core.execution_evidence[0].last()
+        else {
+            panic!("expected join")
+        };
+        join.clone()
+    };
+    let inner_join = last_join(&inner);
+    let outer_join = last_join(&outer);
+    assert_eq!(outer_join.covered_cases(), [0, 1, 2]);
+    let CheckedExecutionEvent::ProofCaseJoin(retained) = &outer_join.arms[0].events[0] else {
+        panic!("expected nested join")
+    };
+    for (original, nested) in inner_join.arms.iter().zip(&retained.arms) {
+        assert!(Arc::ptr_eq(&original.events, &nested.events));
+    }
 }
 
 #[test]
-fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
+fn case_joins_use_the_live_continuation_including_loop_and_try_context() {
+    let tail = Arc::new(ProgramStatement::Return(
+        crate::kernel::program_expression::int32_literal(0),
+    ));
+    let function = program_function(ProgramType::Int32, "resume", Vec::new(), (*tail).clone());
+    let mut left =
+        ExecutionProofCore::at_entry(ExecutionState::new(), ExecutionFrontier::default());
+    left.frontier.position = FrontierPosition::StatementEntry {
+        remaining: tail.clone(),
+    };
+    let mut right = left.clone();
+    let facts = PureFactStore::default();
+    let join = |other: &ExecutionProofCore| {
+        let arms = [(&left, &facts), (other, &facts)];
+        ExecutionProofCore::common_join_position(&arms, &function).map(|position| {
+            let mut joined = left.clone();
+            position.install(&mut joined, left.reached_state().clone());
+            joined
+        })
+    };
+    right.evidence_state = Some(ExecutionState::new());
+    assert!(
+        join(&right).is_err(),
+        "an exhausted arm cannot skip the tail"
+    );
+    right.evidence_try_stack.push(EvidenceTryFrame {
+        entry: ExceptionalEntry::Unwind(tail.clone()),
+        handler: tail.clone(),
+        tail_after_try: Some(tail.clone()),
+    });
+    let joined = join(&right).expect("normal try exit resumes its saved tail");
+    assert_eq!(joined.evidence_source.as_ref(), Some(&tail));
+    assert!(joined.evidence_try_stack.is_empty());
+    right.evidence_source = Some(tail.clone());
+    assert!(join(&right).is_err(), "the handler is still pending");
+    right.evidence_try_stack.clear();
+    right.frontier.loop_control = LoopControlExit::Continue;
+    assert!(
+        join(&right).is_err(),
+        "a pending loop update is distinct from fallthrough"
+    );
+    right.frontier.loop_control = LoopControlExit::BodyEnd;
+    right.evidence_completed = true;
+    assert!(join(&right).is_err(), "a completed arm has no successor");
+}
+
+#[test]
+fn loop_source_identity_preserves_the_test_body_and_phase() {
     fn loop_statement(invariant: Vec<Proposition>, body: ProgramStatement) -> ProgramStatement {
         ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(
@@ -2111,16 +2212,12 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
     let bare = loop_statement(Vec::new(), body.clone());
     let annotated = loop_statement(vec![clause], body.clone());
 
-    // The `loop { ... }` tactic's own clauses may be added to a source
-    // loop that carries none: the C program is the same and the theorem
-    // discharged more.
-    assert!(checked_source_statement_matches(&annotated, &bare));
-    assert!(checked_source_statement_matches(&bare, &bare));
-    assert!(checked_source_statement_matches(&annotated, &annotated));
-    // The reverse would drop an obligation the source asked for.
-    assert!(!checked_source_statement_matches(&bare, &annotated));
+    // Loop clauses belong to the loop rule. Both directions identify
+    // the same C source as the frontier gains proof annotations.
+    assert!(statements_have_same_source(&annotated, &bare));
+    assert!(statements_have_same_source(&bare, &annotated));
     // The C itself is still exact.
-    assert!(!checked_source_statement_matches(
+    assert!(!statements_have_same_source(
         &loop_statement(Vec::new(), ProgramStatement::Break),
         &bare
     ));
@@ -2134,7 +2231,7 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
             loop_test.position,
         );
     }
-    assert!(!checked_source_statement_matches(&other_condition, &bare));
+    assert!(!statements_have_same_source(&other_condition, &bare));
     let mut do_while = bare.clone();
     if let ProgramStatement::Loop {
         test: loop_test, ..
@@ -2142,9 +2239,9 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
     {
         loop_test.position = crate::kernel::LoopTestPosition::AfterBody;
     }
-    assert!(!checked_source_statement_matches(&do_while, &bare));
+    assert!(!statements_have_same_source(&do_while, &bare));
     // Only loops have proof clauses; nothing else relaxes.
-    assert!(!checked_source_statement_matches(
+    assert!(!statements_have_same_source(
         &ProgramStatement::Skip,
         &ProgramStatement::Break
     ));

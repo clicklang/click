@@ -6550,7 +6550,7 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
         | CheckedExecutionEvent::Context(_)
         | CheckedExecutionEvent::CompletedContext(_)
         | CheckedExecutionEvent::Call(_)
-        | CheckedExecutionEvent::LoopEntry { .. } => None,
+        | CheckedExecutionEvent::LoopEntry => None,
         CheckedExecutionEvent::AutomaticLifetimeEnd(end) => Some(end.before_state()),
         CheckedExecutionEvent::ViewRelease(release) => Some(release.before_state()),
         CheckedExecutionEvent::ResourceObservation(observation) => Some(observation.before_state()),
@@ -6622,7 +6622,7 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                 }
                 CheckedExecutionEvent::Statement(_)
                 | CheckedExecutionEvent::RefutedFrontier(_)
-                | CheckedExecutionEvent::LoopEntry { .. }
+                | CheckedExecutionEvent::LoopEntry
                 | CheckedExecutionEvent::Call(_)
                 | CheckedExecutionEvent::Condition(_)
                 | CheckedExecutionEvent::ReturnProposition(_)

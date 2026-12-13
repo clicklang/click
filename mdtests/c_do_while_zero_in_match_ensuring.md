@@ -1,11 +1,9 @@
 # A `do { ... } while (0)` statement inside `match ... ensuring`
 
-Linux's `WRITE_ONCE` and similar kernel macros expand to nested
-`do { ... } while (0)` statements. When a proof splits on a model with
-`match ... ensuring` and steps through a `do { ... } while (0)` in each arm
-before joining, the case-join evidence checker must track the entered loop's
-exit continuation so `LoopTestFalse` exits the `do { ... } while (0)` back to
-the enclosing statement sequence rather than rejecting the arm trace.
+Linux macros such as `WRITE_ONCE` expand to nested `do { ... } while (0)`
+statements. In each arm of `match ... ensuring`, the false test exits the
+inner loop and resumes the enclosing statement sequence. Both arms must
+reach the same continuation before they can rejoin.
 
 ```c filename=do_while_join.c
 struct cell {
