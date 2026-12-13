@@ -139,3 +139,324 @@ pub(crate) fn int32_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
         [left, right],
     )
 }
+
+/// An `int32` variable producer of `variable`.
+pub(crate) fn int32_var(variable: Variable) -> KernelTerm {
+    machine_variable(MachineIntegerType::Int32, variable)
+}
+
+/// The unfolded `int32` operator node `left op right`. Use it only for
+/// operands the old smart constructor would not fold.
+pub(crate) fn int32_binary(
+    op: crate::kernel::MachineBinaryOp,
+    left: KernelTerm,
+    right: KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_shared(MachineIntegerType::Int32, op, [left, right])
+}
+
+/// The `int32` difference `left - right`, retained without folding.
+pub(crate) fn int32_subtract(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    int32_binary(crate::kernel::MachineBinaryOp::Subtract, left, right)
+}
+
+/// The `int32` product `left * right`, retained without folding.
+pub(crate) fn int32_multiply(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    int32_binary(crate::kernel::MachineBinaryOp::Multiply, left, right)
+}
+
+/// The written read of `kind` at `address` named by `point`, carried at
+/// `format`: the producer `read_named` retained.
+pub(crate) fn machine_read(
+    format: MachineIntegerType,
+    point: impl Into<crate::kernel::ProgramPoint>,
+    address: Address,
+    kind: crate::kernel::LoadKind,
+) -> KernelTerm {
+    let read = crate::kernel::WrittenMachineRead::named(point.into(), Box::new(address), kind);
+    StoredMachineTerm::from_written_read(format, read)
+        .producer_root()
+        .expect("a written read producer")
+}
+
+/// The `int32` read of `address` named by `point`.
+pub(crate) fn int32_read(
+    point: impl Into<crate::kernel::ProgramPoint>,
+    address: Address,
+) -> KernelTerm {
+    machine_read(
+        MachineIntegerType::Int32,
+        point,
+        address,
+        crate::kernel::LoadKind::Int32,
+    )
+}
+
+/// Root-form twins of the `StoredConditionTerm` comparison constructors,
+/// formed over the operands' roots by `machine_compare_views`, which applies
+/// the same literal and bound folds as the written constructors.
+pub(crate) mod conditions {
+    use crate::kernel::{
+        CompareRelation, KernelTerm, MachineIntegerType, MachineOperandView, StoredConditionTerm,
+    };
+
+    /// `left relation right` at `format`, through the view constructor the
+    /// written constructor of that width delegates to.
+    pub(crate) fn compare(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        let operands = [left, right].map(MachineOperandView::Shared);
+        match (format, relation) {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _) => {
+                StoredConditionTerm::word32_compare_views(format, relation, operands)
+            }
+            (MachineIntegerType::Int64 | MachineIntegerType::UInt64, CompareRelation::Equal) => {
+                StoredConditionTerm::word64_equal_views(operands)
+            }
+            (MachineIntegerType::UInt64, _) => {
+                let [left, right] = operands;
+                StoredConditionTerm::unsigned_word64_order_views(relation, left, right)
+            }
+            (MachineIntegerType::Int64, _) => {
+                let [left, right] = operands;
+                StoredConditionTerm::signed_word64_order_views(relation, left, right)
+            }
+            _ => StoredConditionTerm::machine_compare_views(format, relation, operands),
+        }
+    }
+
+    macro_rules! comparisons {
+        ($($name:ident: $format:ident $relation:ident;)*) => {$(
+            pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+                compare(
+                    MachineIntegerType::$format,
+                    CompareRelation::$relation,
+                    &left,
+                    &right,
+                )
+            }
+        )*};
+    }
+
+    comparisons! {
+        int32_equal: Int32 Equal;
+        signed_less_than: Int32 LessThan;
+        signed_less_equal: Int32 LessEqual;
+        signed_greater_than: Int32 GreaterThan;
+        signed_greater_equal: Int32 GreaterEqual;
+        uint32_equal: UInt32 Equal;
+        unsigned_less_than: UInt32 LessThan;
+        unsigned_less_equal: UInt32 LessEqual;
+        unsigned_greater_than: UInt32 GreaterThan;
+        unsigned_greater_equal: UInt32 GreaterEqual;
+        uint64_equal: UInt64 Equal;
+        uint64_less_than: UInt64 LessThan;
+        uint64_less_equal: UInt64 LessEqual;
+        uint64_greater_than: UInt64 GreaterThan;
+        uint64_greater_equal: UInt64 GreaterEqual;
+    }
+
+    /// Whether `left op right` overflows at `format`, folding two literals as
+    /// `machine_overflows` does.
+    pub(crate) fn overflows(
+        format: MachineIntegerType,
+        op: crate::kernel::OverflowOperation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        let [left, right] = [left, right].map(MachineOperandView::Shared);
+        if let [Some(a), Some(b)] = [left, right].map(MachineOperandView::written_literal)
+            && let Some(value) = a.overflows(format, op, &b)
+        {
+            return StoredConditionTerm::constant(value);
+        }
+        StoredConditionTerm::machine_overflows_views(format, op, [left, right])
+    }
+
+    macro_rules! overflows {
+        ($($name:ident: $op:ident;)*) => {$(
+            pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+                overflows(
+                    MachineIntegerType::Int32,
+                    crate::kernel::OverflowOperation::$op,
+                    &left,
+                    &right,
+                )
+            }
+        )*};
+    }
+
+    overflows! {
+        signed_add_overflows: Add;
+        signed_subtract_overflows: Subtract;
+        signed_multiply_overflows: Multiply;
+        signed_divide_overflows: Divide;
+        signed_shift_left_overflows: ShiftLeft;
+    }
+}
+
+/// The operand view of a root, for kernel queries over operand views.
+pub(crate) fn view(root: &KernelTerm) -> crate::kernel::MachineOperandView<'_> {
+    crate::kernel::MachineOperandView::Shared(root)
+}
+
+/// `address` advanced by `elements` elements of `byte_width` bytes, with an
+/// `int32` index: the address `offset_by_elements` builds.
+pub(crate) fn offset_by_int32_elements(
+    address: &Address,
+    elements: KernelTerm,
+    byte_width: u32,
+) -> Address {
+    address.offset_by_shared_elements(int32_index(elements), byte_width)
+}
+
+/// The retained `int32` index operand of `root`.
+pub(crate) fn int32_index(root: KernelTerm) -> crate::kernel::SharedMachineIntegerTerm {
+    crate::kernel::SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root)
+        .expect("an int32 index producer")
+}
+
+/// The scaled `int32` index `value * byte_width` as an address offset, with a
+/// literal index folded to its displacement as `scale_int32` folds it.
+pub(crate) fn scale_int32(value: KernelTerm, byte_width: i64) -> crate::kernel::AddressOffset {
+    use crate::kernel::OffsetTree;
+    let index = int32_index(value);
+    match index.operand_view().word32_constant() {
+        Some(value) => crate::kernel::AddressOffset::constant(i64::from(value as i32) * byte_width),
+        None => crate::kernel::AddressOffset::int32_scaled(index, byte_width),
+    }
+}
+
+/// The compatibility word of a root, for the remaining kernel APIs that
+/// accept only `OldMachineTerm`. Each call site marks one such dependency;
+/// delete it when the API takes the root.
+pub(crate) fn old_word(root: &KernelTerm) -> crate::kernel::OldMachineTerm {
+    stored(root.clone()).old_form().clone()
+}
+
+fn int32_literal_bits(root: &KernelTerm) -> Option<u32> {
+    crate::kernel::MachineOperandView::Shared(root).word32_constant()
+}
+
+/// `left + right` at `int32` with the literal folds of the old smart `add`:
+/// two literals add, and a zero operand leaves the other.
+pub(crate) fn int32_sum(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    match (int32_literal_bits(&left), int32_literal_bits(&right)) {
+        (Some(a), Some(b)) => int32_literal(a.wrapping_add(b)),
+        (_, Some(0)) => left,
+        (Some(0), _) => right,
+        _ => int32_add(left, right),
+    }
+}
+
+/// `left - right` at `int32` with the literal folds of the old smart
+/// `subtract`: two literals subtract, `x - 0` is `x`, and `x - x` is zero.
+pub(crate) fn int32_difference(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    match (int32_literal_bits(&left), int32_literal_bits(&right)) {
+        (Some(a), Some(b)) => int32_literal(a.wrapping_sub(b)),
+        (_, Some(0)) => left,
+        _ if left == right => int32_literal(0),
+        _ => int32_subtract(left, right),
+    }
+}
+
+/// `left * right` at `int32` with the literal folds of the old smart
+/// `multiply`: two literals multiply, a one leaves the other, a zero is zero.
+pub(crate) fn int32_product(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    match (int32_literal_bits(&left), int32_literal_bits(&right)) {
+        (Some(a), Some(b)) => int32_literal(a.wrapping_mul(b)),
+        (_, Some(1)) => left,
+        (Some(1), _) => right,
+        (_, Some(0)) | (Some(0), _) => int32_literal(0),
+        _ => int32_multiply(left, right),
+    }
+}
+
+/// Root-form element offsets of an address.
+pub(crate) trait RootElementOffsets {
+    /// This address advanced by `elements` four-byte elements with an
+    /// `int32` index: the address `offset_by_int32_elements` builds.
+    fn offset_by_int32_root(&self, elements: KernelTerm) -> Address;
+
+    /// This address advanced by `elements` elements of `byte_width` bytes
+    /// with an `int32` index: the address `offset_by_elements` builds.
+    fn offset_by_root_elements(&self, elements: KernelTerm, byte_width: u32) -> Address;
+}
+
+impl RootElementOffsets for Address {
+    fn offset_by_int32_root(&self, elements: KernelTerm) -> Address {
+        offset_by_int32_elements(self, elements, 4)
+    }
+
+    fn offset_by_root_elements(&self, elements: KernelTerm, byte_width: u32) -> Address {
+        offset_by_int32_elements(self, elements, byte_width)
+    }
+}
+
+/// The machine cast of `operand` from `source` to `destination`, as written.
+pub(crate) fn machine_cast(
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    operand: KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_cast_shared(
+        crate::kernel::MachineCastSpelling::Generic,
+        source,
+        destination,
+        operand,
+    )
+}
+
+/// The `int32` fold over `start..end` from `initial` with `body`, simplified
+/// as `KernelFold::checked_machine_word` simplifies it.
+pub(crate) fn int32_fold(
+    start: KernelTerm,
+    end: KernelTerm,
+    initial: KernelTerm,
+    accumulator: Variable,
+    item: Variable,
+    body: KernelTerm,
+) -> KernelTerm {
+    let fold = crate::kernel::KernelFold::new(
+        crate::kernel::KernelFoldIndex::Int32,
+        accumulator,
+        item,
+        [start, end, initial, body],
+    )
+    .expect("int32 fold parts");
+    fold.simplify_machine().unwrap_or_else(|| fold.into_term())
+}
+
+/// The unfolded operator node `left op right` at `format`.
+pub(crate) fn machine_binary(
+    format: MachineIntegerType,
+    op: crate::kernel::MachineBinaryOp,
+    left: KernelTerm,
+    right: KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_shared(format, op, [left, right])
+}
+
+/// A `uint64` variable producer of `variable`.
+pub(crate) fn uint64_var(variable: Variable) -> KernelTerm {
+    machine_variable(MachineIntegerType::UInt64, variable)
+}
+
+/// The stored operand of `root` observed at `format`.
+pub(crate) fn stored_at(format: MachineIntegerType, root: KernelTerm) -> StoredMachineTerm {
+    stored(root.with_machine_observation_type(format))
+}
+
+/// The machine cast of `operand` from `source` to `destination` with the
+/// written cast `spelling`.
+pub(crate) fn machine_cast_spelled(
+    spelling: crate::kernel::MachineCastSpelling,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    operand: KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_cast_shared(spelling, source, destination, operand)
+}
