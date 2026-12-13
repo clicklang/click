@@ -3829,9 +3829,10 @@ mod tests {
     fn legacy_adapter_keeps_complete_pointers_and_scoped_integer_nodes() {
         let base = Address::symbolic(Variable(75));
         let root = Pointer::new(base.clone(), ProgramType::Int32Pointer);
-        let member = root
-            .clone()
-            .with_bounds(Some(SubobjectBounds::new(base, 4u32.into())));
+        let member = root.clone().with_bounds(Some(SubobjectBounds::new(
+            base,
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        )));
         let mut import = KernelTermImport::default();
         let root = PureFunctionArgument::Value(ProgramValue::Pointer(root));
         let member = PureFunctionArgument::Value(ProgramValue::Pointer(member));

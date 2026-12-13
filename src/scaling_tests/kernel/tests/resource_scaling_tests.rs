@@ -1339,7 +1339,10 @@ fn refused_parameter_separation_ignores_unrelated_owned_objects() {
             let Some(range) = fact.memory_own_range() else {
                 continue;
             };
-            let bounds = SubobjectBounds::new(range.base().clone(), 8u32.into());
+            let bounds = SubobjectBounds::new(
+                range.base().clone(),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
+            );
             assumptions = assumptions.assume_proposition(bounds.coverage_fact(range));
         }
         let range = |id| {

@@ -203,7 +203,7 @@ mod tests {
             .with_address(parent.address().offset_by_bytes(4))
             .with_bounds(Some(SubobjectBounds::new(
                 parent.address().offset_by_bytes(4),
-                4u32.into(),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
             )))
     }
 

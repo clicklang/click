@@ -2344,7 +2344,7 @@ mod resource_frame_substitution_tests {
                         .with_provenance(Address::symbolic(provenance))
                         .with_bounds(Some(SubobjectBounds::new(
                             Address::symbolic(provenance),
-                            OldMachineTerm::var(end),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
                         )))
                         .with_element_count(OldMachineTerm::var(count))
                 });
@@ -2401,7 +2401,13 @@ mod resource_frame_substitution_tests {
                         assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
                         let bounds = pointer.array_object().bounds().unwrap();
                         assert_eq!(bounds.start(), &Address::symbolic(provenance));
-                        assert_eq!(bounds.width(), &OldMachineTerm::var(end));
+                        assert_eq!(
+                            bounds.width(),
+                            &crate::kernel::test_terms::machine_variable(
+                                crate::kernel::MachineIntegerType::Int32,
+                                end,
+                            )
+                        );
                     }
                 };
                 let expected = scaled(**var, OldMachineTerm::var(end));
