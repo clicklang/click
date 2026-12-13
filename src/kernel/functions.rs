@@ -1262,10 +1262,22 @@ fn recover_candidate_stable_view_resources(
         (recovered_resources, recovered_bindings) =
             install_returned_view_hold(recovered_resources, recovered_bindings, escaped)?;
     }
+    // Planning the first loan creates a temporary caller ledger and participant.
+    // When recovery returns that exact predecessor, keep the checked call
+    // evidence but restore the caller's original (possibly absent) authority.
+    // Escapes and hold changes produce a different ledger identity.
+    let (ledger, participant) = if &recovered_ledger == plan.caller_ledger() {
+        (
+            caller_state.borrow_ledger().cloned(),
+            caller_state.borrow_participant(),
+        )
+    } else {
+        (Some(recovered_ledger), Some(plan.caller_participant()))
+    };
     Ok((
         recovered_resources,
-        Some(recovered_ledger),
-        Some(plan.caller_participant()),
+        ledger,
+        participant,
         recovered_bindings,
         Some(borrow_evidence),
     ))
