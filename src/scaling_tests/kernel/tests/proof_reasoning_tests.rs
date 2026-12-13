@@ -1600,7 +1600,10 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
             &memory,
             &Default::default(),
             &root,
-            &OldMachineTerm::uint64_constant(16)
+            &crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(16)
+            )
         ));
         let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
             (
@@ -1608,13 +1611,19 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                     &memory,
                     &Default::default(),
                     &target,
-                    &OldMachineTerm::uint64_constant(15),
+                    &crate::kernel::StoredMachineTerm::new(
+                        MachineIntegerType::UInt64,
+                        OldMachineTerm::uint64_constant(15),
+                    ),
                 ),
                 context.proves_native_memory_loadable(
                     &memory,
                     &Default::default(),
                     &target,
-                    &OldMachineTerm::uint64_constant(16),
+                    &crate::kernel::StoredMachineTerm::new(
+                        MachineIntegerType::UInt64,
+                        OldMachineTerm::uint64_constant(16),
+                    ),
                 ),
             )
         });
@@ -1671,13 +1680,19 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &requested,
+                    &crate::kernel::StoredMachineTerm::new(
+                        MachineIntegerType::UInt64,
+                        requested.clone(),
+                    ),
                 ),
                 context.proves_native_memory_loadable(
                     &memory,
                     &Default::default(),
                     &base,
-                    &OldMachineTerm::uint64_constant(17),
+                    &crate::kernel::StoredMachineTerm::new(
+                        MachineIntegerType::UInt64,
+                        OldMachineTerm::uint64_constant(17),
+                    ),
                 ),
             )
         });
@@ -1726,14 +1741,20 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
             &memory,
             &Default::default(),
             &base,
-            &OldMachineTerm::uint64_constant(8)
+            &crate::kernel::StoredMachineTerm::new(
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(8)
+            )
         ));
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.proves_native_memory_loadable(
                 &memory,
                 &Default::default(),
                 &base,
-                &OldMachineTerm::uint64_constant(9),
+                &crate::kernel::StoredMachineTerm::new(
+                    MachineIntegerType::UInt64,
+                    OldMachineTerm::uint64_constant(9),
+                ),
             )
         });
         assert!(!proved);

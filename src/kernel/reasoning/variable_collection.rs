@@ -155,7 +155,7 @@ pub(in crate::kernel) enum ConversionLeaf<'a> {
 }
 
 impl ConversionLeaf<'_> {
-    fn arguments(&self) -> Option<&[PureFunctionArgument]> {
+    pub(in crate::kernel) fn arguments(&self) -> Option<&[PureFunctionArgument]> {
         match self {
             Self::Application(arguments) => Some(arguments),
             Self::Call(arguments) => Some(arguments),
@@ -185,6 +185,14 @@ pub(in crate::kernel) fn conversion_leaf(root: &KernelTerm) -> Option<Conversion
         KernelTermNode::IntegerAddress { address, .. } => Some(ConversionLeaf::Address(
             address.written().expect("address observation"),
         )),
+        // A Click call root carries its application: its arguments are the
+        // written ones, read without an export.
+        KernelTermNode::Call { .. }
+            if is_machine_call(root)
+                && let Some(application) = root.captured_machine_application() =>
+        {
+            Some(ConversionLeaf::Application(application.arguments()))
+        }
         KernelTermNode::Call { arguments, .. } if is_machine_call(root) => Some(
             ConversionLeaf::Call(KernelTermExport::default().machine_call_arguments(arguments)),
         ),

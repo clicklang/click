@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -27,9 +28,9 @@ fn loaded_quantifier_matching_ignores_ambient_facts_and_retained_memory_size() {
             let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&native));
             for index in 0..size {
                 facts = facts.with_fact(Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(930_000 + index)),
-                        OldMachineTerm::constant(3),
+                    root_condition::int32_equal(
+                        int32_var(Variable(930_000 + index)),
+                        int32_literal(3),
                     ),
                     true,
                 ));

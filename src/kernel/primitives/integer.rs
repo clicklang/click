@@ -124,6 +124,9 @@ pub type SharedIntegerApplication = SharedPureApplication;
 pub(crate) struct PureApplicationIdentity {
     pub(super) id: u64,
     fingerprint: u64,
+    /// Whether an argument names a quantifier, match, fold or algebraic
+    /// pattern binder, from each argument key's own construction-time flag.
+    mentions_binder: bool,
 }
 
 impl PartialEq for PureApplicationIdentity {
@@ -274,6 +277,21 @@ enum PureApplicationArgumentKey {
 }
 
 impl PureApplicationArgumentKey {
+    /// Whether this key names a binder. A machine root, an algebraic
+    /// variable and a nested Boolean call answer from their own flags.
+    // TODO(M5): a written descriptor, float or array storage key is a native
+    // tree with no construction-time flag; such a binder is not seen here.
+    fn mentions_binder(&self) -> bool {
+        match self {
+            Self::Machine(word) => word
+                .shared_operand()
+                .is_some_and(KernelTerm::mentions_binder),
+            Self::AlgebraicVariable(_, variable) => variable.is_binder(),
+            Self::BooleanCall(identity) => identity.mentions_binder,
+            Self::Float(..) | Self::Descriptor(_) | Self::Array(_) => false,
+        }
+    }
+
     fn from_written_slot(slot: &ApplicationSlot) -> Self {
         slot.scalar_producer()
             .and_then(Self::from_scalar_producer)
@@ -436,6 +454,9 @@ impl PureApplicationInterner {
                 let identity = Arc::new(PureApplicationIdentity {
                     id,
                     fingerprint: key,
+                    mentions_binder: argument_keys
+                        .iter()
+                        .any(PureApplicationArgumentKey::mentions_binder),
                 });
                 self.buckets.entry(key).or_default().push((
                     name.to_owned(),
@@ -717,7 +738,7 @@ impl SharedPureApplication {
         Self::intern_identity(name, keys)
     }
 
-    pub(super) fn identity_for_machine_roots(
+    pub(in crate::kernel::primitives) fn identity_for_machine_roots(
         name: &str,
         arguments: &[KernelTerm],
     ) -> Option<Arc<PureApplicationIdentity>> {
@@ -801,6 +822,12 @@ impl SharedPureApplication {
             .lock()
             .expect("Pure application interner lock poisoned")
             .intern_identity(name, argument_keys, fingerprint)
+    }
+
+    /// Whether an argument of this application names a binder
+    /// ([`PureApplicationIdentity`]).
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.identity.mentions_binder
     }
 
     pub(crate) fn identity(&self) -> Arc<PureApplicationIdentity> {
@@ -1300,10 +1327,6 @@ enum MachineIntegerOperand {
         producer: SharedMachineIntegerTerm,
         _identity: SharedMachineIntegerTerm,
     },
-    Application {
-        producer: SharedPureApplication,
-        _identity: Option<SharedMachineIntegerTerm>,
-    },
     Selected {
         identity: Option<SharedMachineIntegerTerm>,
         producer: WrittenObservation,
@@ -1359,6 +1382,10 @@ enum MachineIntegerNativeSource {
 enum MachineWordSpelling {
     Supplied(Box<WrittenWordSlot>),
     Output(OldMachineTerm),
+    // TODO(M5): a Click call keeps its supplied application beside its call
+    // root; this is a second form of the same value and goes with the
+    // remaining native readers.
+    Application(SharedPureApplication),
 }
 
 impl MachineWordSpelling {
@@ -1370,6 +1397,7 @@ impl MachineWordSpelling {
         match self {
             Self::Supplied(slot) => slot.written(),
             Self::Output(word) => word,
+            Self::Application(producer) => producer.native_call(),
         }
     }
 }
@@ -1486,6 +1514,9 @@ impl SharedMachineIntegerTerm {
     /// directly: a cached native input may still contain a reserved name,
     /// and native state equality is not a cross-arena structural key.
     pub(crate) fn index(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+        if let Some(call) = Self::click_call(ty, &value) {
+            return call;
+        }
         let mut import = KernelTermImport::default();
         if let Some(term) = import.machine_arithmetic(ty, &value) {
             let shared = Self::from_shared(ty, term).expect("admitted index operand");
@@ -1500,7 +1531,80 @@ impl SharedMachineIntegerTerm {
             return shared;
         }
         let identity = Self::intern_native_identity(ty, &value);
+        if matches!(value, OldMachineTerm::ClickFunctionApplication { .. }) {
+            // The call operand retains its supplied word (`click_call_operand`).
+            return identity;
+        }
         Self::with_exact_word(identity, value)
+    }
+
+    /// A Click function call is its shared call root: every entry that
+    /// receives the call's word (`intern`, `index`, the observation identity
+    /// and `machine_arithmetic`) builds that root with
+    /// [`KernelTermImport::click_call_root`], so the call has one identity.
+    /// The supplied application stays beside the root as its spelling.
+    /// `None` exactly when `value` is not a Click function call.
+    pub(in crate::kernel) fn click_call(
+        ty: MachineIntegerType,
+        value: &OldMachineTerm,
+    ) -> Option<Self> {
+        let OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } = value
+        else {
+            return None;
+        };
+        let producer = SharedPureApplication::intern_carried(
+            name.clone(),
+            arguments.clone(),
+            declared.clone(),
+        );
+        let root = KernelTermImport::click_call_root(ty, &producer);
+        let call = Self::from_shared(ty, root).expect("a Click call root is a shared operand");
+        let spelled = match &call.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => producer,
+            _ => &call,
+        };
+        let source = {
+            let MachineIntegerOperand::Shared {
+                root, structural, ..
+            } = &spelled.0.operand
+            else {
+                return Some(call);
+            };
+            let spelling =
+                structural.get_or_init(|| MachineWordSpelling::Application(producer.clone()));
+            if matches!(spelling, MachineWordSpelling::Application(stored)
+                if stored.payload_id() == producer.payload_id())
+            {
+                return Some(call);
+            }
+            root.source.clone()
+        };
+        // Another written spelling of the same call: one identity, and this
+        // producer keeps its own payload.
+        let (id, fingerprint) = (call.id(), call.0.fingerprint);
+        let node = |operand| {
+            Self(Arc::new(SharedMachineIntegerNode {
+                id,
+                fingerprint,
+                ty,
+                operand,
+                reading: OnceLock::new(),
+            }))
+        };
+        let spelled = node(MachineIntegerOperand::Shared {
+            // The identity holds the root's erased key.
+            root: TypedRoot::new(source, None),
+            native_source: OnceLock::new(),
+            structural: OnceLock::from(MachineWordSpelling::Application(producer)),
+        });
+        Some(node(MachineIntegerOperand::ExactShared {
+            producer: spelled,
+            _identity: call,
+        }))
     }
 
     /// Use the same structural index key as a native arithmetic import
@@ -1754,27 +1858,8 @@ impl SharedMachineIntegerTerm {
             let root = KernelTerm::count_for_observation(ty, application, false);
             return Self::observe_shared(ty, root).expect("count observation");
         }
-        if let OldMachineTerm::ClickFunctionApplication {
-            name,
-            arguments,
-            declared,
-        } = value
-        {
-            // `ty` is the format this observation reads the call at, not the
-            // callee's declaration; the call keeps its own.
-            let producer = SharedPureApplication::intern_carried(name, arguments, declared);
-            let observation = Self::application_observation(ty, &producer);
-            let identity = Self::from_shared(ty, observation).expect("opaque call observation");
-            return Self(Arc::new(SharedMachineIntegerNode {
-                id: identity.id(),
-                fingerprint: identity.0.fingerprint,
-                ty,
-                operand: MachineIntegerOperand::Application {
-                    producer,
-                    _identity: Some(identity),
-                },
-                reading: OnceLock::new(),
-            }));
+        if let Some(call) = Self::click_call(ty, &value) {
+            return call;
         }
         let arithmetic = arithmetic_imports::Probe::new(&value);
         let key = arithmetic
@@ -2051,6 +2136,48 @@ impl SharedMachineIntegerTerm {
     }
 
     /// Retain exact operand identity, including producer and read metadata.
+    /// A Click call root has its call's value identity: the application
+    /// identity of its argument roots, built in one pass over the arguments.
+    /// A root that spells the same call differently (another selected read
+    /// of an equal argument) keeps its own root under that identity.
+    fn click_call_root_identity(
+        ty: MachineIntegerType,
+        term: KernelTerm,
+        application: Arc<PureApplicationIdentity>,
+    ) -> Self {
+        let (_, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
+        let mut stored = None;
+        let identity = Self::intern_key(MachineIntegerKey::application(ty, application), || {
+            stored = Some(());
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(term.clone(), erased.clone()),
+                native_source: OnceLock::new(),
+                structural: OnceLock::new(),
+            }
+        });
+        if stored.is_some() || identity.shared_operand() == Some(&term) {
+            return identity;
+        }
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
+        let producer = Self::intern_key(MachineIntegerKey { ty, source }, || {
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(term, erased),
+                native_source: OnceLock::new(),
+                structural: OnceLock::new(),
+            }
+        });
+        Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            fingerprint: identity.0.fingerprint,
+            ty,
+            operand: MachineIntegerOperand::ExactShared {
+                producer,
+                _identity: identity,
+            },
+            reading: OnceLock::new(),
+        }))
+    }
+
     pub(crate) fn from_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         if term.ty() != &KernelType::Program(ty.program_type()) || !term.is_shared_machine_operand()
         {
@@ -2062,6 +2189,15 @@ impl SharedMachineIntegerTerm {
             return Self::from_selected_address_root(ty, &term);
         }
         crate::instrumentation::record_deterministic_work(1);
+        // A Click call root is keyed by its application, as `click_call`
+        // keys it. An application identity does not distinguish binder
+        // scopes, so a root naming a binder is keyed by the root itself.
+        if !term.mentions_binder()
+            && let Some(application) = term.call_application_identity()
+        {
+            let application = application.clone();
+            return Some(Self::click_call_root_identity(ty, term, application));
+        }
         let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
         Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
             MachineIntegerOperand::Shared {
@@ -2075,6 +2211,9 @@ impl SharedMachineIntegerTerm {
     fn intern_native_identity(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
         if let OldMachineTerm::IntegerAddress(address, class) = value {
             return Self::address_identity(ty, address.shared(), class);
+        }
+        if let Some(call) = Self::click_call(ty, value) {
+            return call;
         }
         let key = MachineIntegerKey::indexed_native(ty, value)
             .unwrap_or_else(|| MachineIntegerKey::native(ty, value));
@@ -2136,7 +2275,15 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match &self.0.operand {
-            MachineIntegerOperand::Application { producer, .. } => Some(producer),
+            MachineIntegerOperand::ExactShared { producer, .. } => {
+                producer.captured_machine_application()
+            }
+            MachineIntegerOperand::Shared {
+                root, structural, ..
+            } => match structural.get() {
+                Some(MachineWordSpelling::Application(producer)) => Some(producer),
+                _ => root.get(self.ty()).captured_machine_application(),
+            },
             _ => None,
         }
     }
@@ -2145,12 +2292,8 @@ impl SharedMachineIntegerTerm {
         ty: MachineIntegerType,
         producer: &SharedPureApplication,
     ) -> KernelTerm {
-        let key = MachineIntegerKey::application(ty, producer.identity());
-        let payload = Self::intern_key(key, || MachineIntegerOperand::Application {
-            producer: producer.clone(),
-            _identity: None,
-        });
-        KernelTerm::machine_observation_leaf(ty, payload)
+        // A Click call has one identity, its call root (`click_call`).
+        KernelTermImport::click_call_root(ty, producer)
     }
 
     pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
@@ -2223,6 +2366,16 @@ impl SharedMachineIntegerTerm {
         self.shared_operand()
     }
 
+    /// The root that carries this value's identity; a differently spelled
+    /// producer of the same value (`ExactShared`) answers with the root its
+    /// identity stores.
+    pub(in crate::kernel) fn identity_root(&self) -> Option<&KernelTerm> {
+        match &self.0.operand {
+            MachineIntegerOperand::ExactShared { _identity, .. } => _identity.shared_operand(),
+            _ => self.shared_operand(),
+        }
+    }
+
     pub(crate) fn shared_operand(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Selected { identity, .. } => {
@@ -2230,9 +2383,7 @@ impl SharedMachineIntegerTerm {
             }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { root, .. } => Some(root.get(self.ty())),
-            MachineIntegerOperand::Application { .. }
-            | MachineIntegerOperand::Written(_)
-            | MachineIntegerOperand::ExactWritten { .. } => None,
+            MachineIntegerOperand::Written(_) | MachineIntegerOperand::ExactWritten { .. } => None,
         }
     }
     /// Recover a supplied written operand or a compatibility output that
@@ -2253,7 +2404,6 @@ impl SharedMachineIntegerTerm {
                     structural.get().map(MachineWordSpelling::written)
                 }
             },
-            MachineIntegerOperand::Application { producer, .. } => Some(producer.native_call()),
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => Some(value.written()),
         }
@@ -2333,7 +2483,6 @@ impl SharedMachineIntegerTerm {
                     )
                 })
                 .written(),
-            MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
         }
@@ -2362,7 +2511,6 @@ impl SharedMachineIntegerTerm {
                     MachineIntegerNativeSource::Structural => self.structural_value(),
                 }
             }
-            MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
         }
@@ -4206,6 +4354,113 @@ impl StoredConditionTerm {
 mod tests {
     use super::*;
 
+    /// A Click call root is built from its application and keyed by it, so
+    /// observing it, alone or inside a larger term, keeps its written
+    /// arguments. Re-spelling a pointer argument as an observed pointer gave
+    /// one call two identities, which a condition re-ask alternated between
+    /// without end (`rbtree_refold_to_root`).
+    #[test]
+    fn observing_a_click_call_root_keeps_its_written_pointer_argument() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(995_812)),
+            ProgramType::Int32Pointer,
+        );
+        let call = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "pointer_consistent".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        );
+        let root = call
+            .identity_root()
+            .expect("a Click call is its root")
+            .clone();
+        assert!(matches!(root.node(), KernelTermNode::Call { .. }));
+        assert_eq!(observation_identity::normalize(&root), root);
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [root.clone(), root.clone()],
+        );
+        let observed = observation_identity::normalize(&sum);
+        assert_eq!(observed.children(), [root.clone(), root.clone()].as_slice());
+        assert_eq!(
+            SharedMachineIntegerTerm::observe_shared(format, root)
+                .unwrap()
+                .id(),
+            call.id()
+        );
+    }
+
+    #[test]
+    fn a_click_call_keeps_its_native_identity_and_stores_its_call_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let declared = crate::kernel::DeclaredResultType::int32();
+        let application = SharedPureApplication::intern_declared(
+            "stored_click_call".into(),
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_variable_value(997_731),
+            )],
+            declared.clone(),
+        );
+        let ty = MachineIntegerType::Int32;
+        let expected = SharedMachineIntegerTerm::from_shared(
+            ty,
+            KernelTermImport::default().machine_call(ty, &application),
+        )
+        .expect("call root");
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: application.name().to_owned(),
+            arguments: application.arguments().to_vec(),
+            declared,
+        };
+        let stored_call = SharedMachineIntegerTerm::intern_native_identity(ty, &word);
+        for stored in [
+            stored_call.clone(),
+            SharedMachineIntegerTerm::index(ty, word.clone()),
+            SharedMachineIntegerTerm::intern_native_identity(ty, &word),
+        ] {
+            assert_eq!(stored.id(), stored_call.id());
+            assert_eq!(stored.shared_operand(), expected.shared_operand());
+            assert!(matches!(
+                stored.operand_view(),
+                MachineOperandView::Shared(_)
+            ));
+            assert_eq!(stored.retained_written_operand(), Some(&word));
+        }
+    }
+
+    #[test]
+    fn a_click_call_of_a_fold_binder_is_its_own_shared_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "binder_click_call".into(),
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
+                OldMachineTerm::var(Variable::spec_fold_binder(0)),
+            ))],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
+        let stored =
+            SharedMachineIntegerTerm::intern_native_identity(MachineIntegerType::Int32, &word);
+        // A call naming a binder is a shared call root keyed by the root
+        // itself, not by its application identity, which does not
+        // distinguish binder scopes.
+        assert!(matches!(
+            stored.operand_view(),
+            MachineOperandView::Shared(_)
+        ));
+        assert!(
+            stored
+                .shared_operand()
+                .expect("call root")
+                .mentions_binder()
+        );
+    }
+
     #[test]
     fn rebuild_mixed_application_slots_preserves_order_carriers_and_producers() {
         use ApplicationSlotRewrite as Rewrite;
@@ -4639,10 +4894,11 @@ mod tests {
                 else {
                     panic!("machine call");
                 };
-                let MachineIntegerOperand::Application { producer, .. } = &observation.0.operand
-                else {
-                    panic!("stored call observation");
-                };
+                // A Click call observation is its call root, and keeps its
+                // own producer beside the shared identity.
+                let producer = observation
+                    .captured_machine_application()
+                    .expect("stored call observation");
                 assert!(std::ptr::eq(observation.value(), producer.native_call()));
                 for argument in [
                     producer.argument(0),

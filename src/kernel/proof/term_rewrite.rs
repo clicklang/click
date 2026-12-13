@@ -8,7 +8,7 @@ use crate::kernel::execution_value::storage_keys::{
     AlgebraicStorageKey, OffsetKey, algebraic_for_root,
 };
 use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
-use crate::kernel::reasoning::variable_collection::{ConversionLeaf, conversion_leaf};
+use crate::kernel::reasoning::variable_collection::conversion_leaf;
 
 use crate::kernel::IntegerReadForm;
 use crate::kernel::*;
@@ -194,10 +194,12 @@ fn collect_machine_operand_carriers(
                     } else {
                         // A typed machine call: its arguments, as the exported
                         // call's argument list would carry them.
-                        let Some(ConversionLeaf::Call(arguments)) = conversion_leaf(leaf) else {
-                            panic!("conversion leaf");
-                        };
-                        collect_argument_list_carriers(&arguments, variables);
+                        let leaf = conversion_leaf(leaf)
+                            .expect("a typed machine call is a conversion leaf");
+                        let arguments = leaf
+                            .arguments()
+                            .expect("a typed machine call's conversion leaf carries its arguments");
+                        collect_argument_list_carriers(arguments, variables);
                     }
                 }
             }
@@ -11148,7 +11150,9 @@ mod tests {
             assert!(!rewrite.matches_machine_source(&call(8), operand));
             assert!(!rewrite.matches_machine_source(&reordered, operand));
         }
-        assert!(!typed.has_cached_machine_leaf());
+        // The source imports as this call's root: it may retain its
+        // application, never an exported word.
+        assert!(!typed.has_exported_machine_leaf());
         assert!(!application.has_written_scalar_argument_output(0));
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -16344,7 +16348,8 @@ mod pointer_integer_rewrite_tests {
         let IntegerTerm::Machine(observation) = &input else {
             panic!("expected a machine observation");
         };
-        assert!(observation.shared_operand().is_none());
+        // A Click call observation is its shared call root.
+        assert!(observation.shared_operand().is_some());
         let (source, replacement, other) = (word(1_007_660), word(1_007_661), word(1_007_662));
         let mut absent = TermRewrite::for_bits(
             MachineOperandView::Shared(&other),
@@ -16358,7 +16363,7 @@ mod pointer_integer_rewrite_tests {
             MachineOperandView::Shared(&source),
             MachineOperandView::Shared(&replacement),
         );
-        // Reading the old-only input still converts; walking it must not.
+        // Walking the observation must not convert it.
         let conversions = crate::omt_census::bits_conversion_count();
         let output = rewrite.integer(&input);
         assert_eq!(crate::omt_census::bits_conversion_count(), conversions);

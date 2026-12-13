@@ -28,6 +28,7 @@ pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
         return true;
     }
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal {
+        // TODO(M5-delete): TermRewrite::normalize_algebraic still takes the written algebraic form.
         let reduced_left = super::term_rewrite::TermRewrite::normalize_algebraic(left.old_form());
         let reduced_right = super::term_rewrite::TermRewrite::normalize_algebraic(right.old_form());
         if reduced_left.is_some() || reduced_right.is_some() {
@@ -1543,6 +1544,8 @@ fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTe
             [expanded.operand_view(), MachineOperandView::Shared(&zero)],
         );
     }
+    // TODO(M5-delete): bounds holding written wrappers (`WrittenMachine`, observation
+    // inputs) still expand through their written form until those nodes go.
     StoredConditionTerm::from_written_machine_comparison(
         format,
         CompareRelation::Equal,
@@ -1738,39 +1741,18 @@ fn polarity_equivalent_by(
     }
     if let (SingleCondition::Stored(left), SingleCondition::Stored(right)) =
         (&left_condition, &right_condition)
-        && let (Some((af, ar, a)), Some((bf, br, b))) = (
-            left.written_comparison_operands(),
-            right.written_comparison_operands(),
+        && let (
+            Some((crate::kernel::BitvectorComparisonOp::Compare(af, ar), a)),
+            Some((crate::kernel::BitvectorComparisonOp::Compare(bf, br), b)),
+        ) = (
+            left.root().and_then(KernelTerm::machine_predicate_roots),
+            right.root().and_then(KernelTerm::machine_predicate_roots),
         )
     {
-        if left_value == right_value && left.matches_written_field(right) {
-            return true;
-        }
-        // Independently lowered calls may have different producer handles but
-        // the same application identity. Only compare calls at the written polarity.
+        // Operand roots are interned, so independently lowered calls with the
+        // same application identity share one root.
         if left_value == right_value
-            && (af, ar) == (bf, br)
-            && a.into_iter().zip(b).all(|(a, b)| {
-                a == b
-                    || match (a, b) {
-                        (
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: an,
-                                arguments: aa,
-                                ..
-                            },
-                            OldMachineTerm::ClickFunctionApplication {
-                                name: bn,
-                                arguments: ba,
-                                ..
-                            },
-                        ) if an == bn => {
-                            crate::kernel::SharedPureApplication::identity_for(an, aa)
-                                == crate::kernel::SharedPureApplication::identity_for(bn, ba)
-                        }
-                        _ => false,
-                    }
-            })
+            && ((af, ar) == (bf, br) && a == b || left.matches_written_field(right))
         {
             return true;
         }
@@ -1778,8 +1760,8 @@ fn polarity_equivalent_by(
             && families.includes(af)
             && matches!((OrderOperator::from_relation(ar), OrderOperator::from_relation(br)),
                 (Some(ao), Some(bo)) if
-                    canonical_order(ao, OrderOperands::Machine(af, a[0], a[1]), left_value)
-                    == canonical_order(bo, OrderOperands::Machine(bf, b[0], b[1]), right_value));
+                    canonical_order(ao, OrderOperands::MachineRoots(af, a[0], a[1]), left_value)
+                    == canonical_order(bo, OrderOperands::MachineRoots(bf, b[0], b[1]), right_value));
     }
     match (
         left_condition.algebraic_operands(),
@@ -1943,7 +1925,6 @@ impl OrderOperator {
 /// one claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OrderOperands<'a> {
-    Machine(MachineIntegerType, &'a OldMachineTerm, &'a OldMachineTerm),
     /// A stored machine comparison's own operand roots, reused as they are.
     MachineRoots(MachineIntegerType, &'a KernelTerm, &'a KernelTerm),
     Integer(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
@@ -1953,7 +1934,6 @@ impl OrderOperands<'_> {
     /// The same sides read from the other end: `b ? a` for `a ? b`.
     fn mirrored(self) -> Self {
         match self {
-            Self::Machine(format, left, right) => Self::Machine(format, right, left),
             Self::MachineRoots(format, left, right) => Self::MachineRoots(format, right, left),
             Self::Integer(left, right) => Self::Integer(right, left),
         }
@@ -1969,13 +1949,6 @@ impl OrderOperands<'_> {
             GreaterEqual => CompareRelation::GreaterEqual,
         };
         match self {
-            Self::Machine(format, left, right) => {
-                StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                    format,
-                    relation,
-                    [left, right].map(MachineOperandView::Old),
-                )
-            }
             Self::MachineRoots(format, left, right) => {
                 StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,

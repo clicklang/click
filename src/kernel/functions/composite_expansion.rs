@@ -365,19 +365,17 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
         }
         let body_active = {
             let mut population_state = state.clone();
-            for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-                let argument = argument
-                    .as_program_value()
-                    .ok_or_else(|| internal("an argument is not a program value"))?;
-                if parameter.program_type() != argument.program_type() {
-                    return Err(internal("an argument has the wrong type"));
-                }
-                population_state.locals.set_typed(
-                    parameter.binding_name().clone(),
-                    argument.clone(),
-                    parameter.program_type(),
-                );
-            }
+            population_state
+                .locals
+                .bind_resource_parameters(definition.parameters(), &arguments)
+                .map_err(|refusal| match refusal {
+                    ResourceParameterRefusal::NotProgramValue => {
+                        internal("an argument is not a program value")
+                    }
+                    ResourceParameterRefusal::WrongType(_) => {
+                        internal("an argument has the wrong type")
+                    }
+                })?;
             bind_composite_witnesses(
                 definition,
                 &arguments.native_values(),
@@ -404,19 +402,17 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             }
         };
         let mut population_state = state.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let argument = argument
-                .as_program_value()
-                .ok_or_else(|| internal("an argument is not a program value"))?;
-            if parameter.program_type() != argument.program_type() {
-                return Err(internal("an argument has the wrong type"));
-            }
-            population_state.locals.set_typed(
-                parameter.binding_name().clone(),
-                argument.clone(),
-                parameter.program_type(),
-            );
-        }
+        population_state
+            .locals
+            .bind_resource_parameters(definition.parameters(), &arguments)
+            .map_err(|refusal| match refusal {
+                ResourceParameterRefusal::NotProgramValue => {
+                    internal("an argument is not a program value")
+                }
+                ResourceParameterRefusal::WrongType(_) => {
+                    internal("an argument has the wrong type")
+                }
+            })?;
         bind_composite_witnesses(
             definition,
             &arguments.native_values(),
@@ -619,17 +615,10 @@ fn composite_resource_relation_propositions(
         return None;
     }
     let mut state = ExecutionState::at_point(at);
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_program_value()?;
-        if parameter.program_type() != argument.program_type() {
-            return None;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .ok()?;
     let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
@@ -721,17 +710,10 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         return None;
     }
     let mut state = ExecutionState::at_point(at);
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_program_value()?;
-        if parameter.program_type() != argument.program_type() {
-            return None;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .ok()?;
     bind_composite_witnesses(
         definition,
         &(arguments).native_values(),
@@ -921,22 +903,18 @@ fn bind_composite_resource_parameters<'d>(
         ));
     }
     let mut state = state.clone();
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument
-            .as_program_value()
-            .ok_or_else(|| format!("resource `{name}` argument is not a program value"))?;
-        if parameter.program_type() != argument.program_type() {
-            return Err(format!(
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .map_err(|refusal| match refusal {
+            ResourceParameterRefusal::NotProgramValue => {
+                format!("resource `{name}` argument is not a program value")
+            }
+            ResourceParameterRefusal::WrongType(index) => format!(
                 "resource `{name}` argument for `{}` has the wrong type",
-                parameter.name()
-            ));
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+                definition.parameters()[index].name()
+            ),
+        })?;
     Ok((definition, state))
 }
 
@@ -1254,17 +1232,10 @@ fn instantiate_composite_resource_facts_in_state(
         return None;
     }
     let mut state = state.with_resource_context(resources.clone());
-    for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-        let argument = argument.as_program_value()?;
-        if parameter.program_type() != argument.program_type() {
-            return None;
-        }
-        state.locals.set_typed(
-            parameter.binding_name().clone(),
-            argument.clone(),
-            parameter.program_type(),
-        );
-    }
+    state
+        .locals
+        .bind_resource_parameters(definition.parameters(), arguments)
+        .ok()?;
     bind_composite_witness_values(
         definition,
         &(arguments).native_values(),

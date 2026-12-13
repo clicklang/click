@@ -563,7 +563,9 @@ mod tests {
         ] {
             assert!(!root.has_cached_machine_leaf());
             assert_eq!(matcher.matches(format, root), Some(expected));
-            assert!(!root.has_cached_machine_leaf());
+            // A matched source is this call's root: it may retain its
+            // application, never an exported word.
+            assert!(!root.has_exported_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -641,14 +643,17 @@ mod tests {
             let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&source));
             for typed in &typed {
                 assert_eq!(matcher.matches(format, typed), Some(matches));
-                assert!(!typed.has_cached_machine_leaf());
+                assert!(!typed.has_exported_machine_leaf());
             }
-            let Some(WrittenWordSlot::MixedCall(call)) =
-                matcher.sources[&format].node().written_word_slot()
-            else {
-                panic!("expected a written mixed call");
-            };
-            assert!(!call.has_native_output());
+            // The written call imports as its Click call root.
+            let source = &matcher.sources[&format];
+            assert!(matches!(source.node(), KernelTermNode::Call { .. }));
+            assert!(
+                !source
+                    .captured_machine_application()
+                    .expect("call root application")
+                    .has_native_call_output()
+            );
         }
         assert!(!retained_float.has_cached_native_argument());
         assert!(!source_application.has_written_scalar_argument_output(0));

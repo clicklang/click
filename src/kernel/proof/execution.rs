@@ -1591,19 +1591,17 @@ impl CheckedResourceRewrite {
         let (projected, _) =
             folded.checked_authority_wrapper_projection(selected, definition, assumptions)?;
         let mut evaluation = folded.clone().with_resource_context(projected);
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let value = argument
-                .as_program_value()
-                .ok_or("authority control requires C arguments")?;
-            if value.program_type() != parameter.program_type() {
-                return Err("authority control argument type mismatch".into());
-            }
-            evaluation.locals.set_typed(
-                parameter.binding_name().clone(),
-                value.clone(),
-                parameter.program_type(),
-            );
-        }
+        evaluation
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .map_err(|refusal| match refusal {
+                crate::kernel::ResourceParameterRefusal::NotProgramValue => {
+                    "authority control requires C arguments".to_string()
+                }
+                crate::kernel::ResourceParameterRefusal::WrongType(_) => {
+                    "authority control argument type mismatch".to_string()
+                }
+            })?;
         let mut evaluation_assumptions = assumptions.clone();
         for imported in imported_counts.into_iter().flatten() {
             evaluation_assumptions =

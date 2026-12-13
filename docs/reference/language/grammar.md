@@ -743,9 +743,9 @@ loaded before construction can be captured separately. Capturing a pointer
 grants no memory permission: proving `defined(read(i))` still requires a
 view covering the selected cell.
 
-Specification functions accept function parameters as described below.
-Function-valued declaration results, function equality, function-valued theorem
-parameters, and algebraic lambda parameters/results are not supported yet.
+Specification functions and pure theorems accept function parameters as described below.
+Function-valued declaration results, function equality,
+and algebraic lambda parameters/results are not supported yet.
 A lambda may also return `Prop`, as described below. `.fold`, `.all`,
 and `.any` accept lambda values.
 
@@ -819,10 +819,39 @@ function every(predicate: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop {
 A `Prop` function parses its body as a proposition and elaborates its calls
 directly to that proposition. Ordinary `intro` and `witness` rules therefore
 apply to its returned quantifier. Scalar and `Integer` helpers retain the
-usual `reveal(f(args))` syntax. Arbitrary-function theorem parameters,
-function-valued results, function equality, and recursive callback-taking
-functions remain unsupported. A named specification function is not implicitly
-a callback value; wrap its call in a typed lambda.
+usual `reveal(f(args))` syntax. Function-valued results, function equality,
+and recursive callback-taking functions remain unsupported. To pass a named
+specification function as a callback, wrap its call in a typed lambda.
+
+### Function parameters in pure theorems
+
+A pure theorem can take the same fixed-signature callbacks. Click checks
+the proof once, treating each callback as an arbitrary function of its
+arguments. Even two parameters with identical signatures may give different
+answers. A proof can use a callback's stated properties through `requires`.
+
+<!-- verified-example: mdtests/theorem_function_parameters.md -->
+```click
+theorem fold_empty(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+Supply a typed lambda to `apply`, for example
+`apply(fold_empty(n, n, 0, |a: Integer, i: int32| -> Integer { a + offset }));`.
+The lambda captures the caller's `offset`. Click checks the instantiated
+clauses at the application point under the usual rules for arithmetic and
+memory reads. A proof may also forward a callback to another theorem.
+
+An abstract callback describes a value. Its signature says nothing about
+the operation producing that value, so Click rejects `defined(f(x))` for
+an abstract callback `f`. For example, a caller could supply a lambda that
+reads a cell, and a theorem about arbitrary functions cannot establish
+that the cell is readable. An `executes` theorem cannot declare a
+specification callback.
 
 ## Ranges and binders
 

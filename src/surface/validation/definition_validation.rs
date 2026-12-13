@@ -14,6 +14,66 @@ pub(in crate::surface) fn definition_validations() -> usize {
     DEFINITION_VALIDATIONS.with(std::cell::Cell::get)
 }
 
+fn function_type(definition: &ClickFunctionDefinition) -> ClickFunctionType {
+    ClickFunctionType {
+        value_parameter: false,
+        type_parameters: definition.type_parameters().to_vec(),
+        parameters: definition
+            .parameters()
+            .iter()
+            .map(|parameter| ClickFunctionParameterType {
+                click_type: parameter.click_type().clone(),
+                object_pointer_type: parameter.pointer_object_class().map(|class| {
+                    ClickType::from_object_pointer_class(parameter.interface_type(), &class)
+                }),
+            })
+            .collect(),
+        return_type: definition.return_type_with_object_class(),
+    }
+}
+
+// Proof arguments need the same checks as declaration lambdas even if a
+// theorem never applies its parameter. Select only names in this argument.
+pub(in crate::surface) fn validate_theorem_callback(
+    argument: &SyntaxTerm,
+    values: &ProgramValueBindings,
+    integers: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    definitions: &ClickFunctionEnvironment,
+) -> Result<(), String> {
+    let value = lambdas::reduce_head_fully(argument)?;
+    let mut variables = BinderMap::new();
+    let mut integer_bindings = BinderSet::new();
+    for name in crate::surface::lowering::contract_expression_referenced_names(&value) {
+        if let Some(ty) = values
+            .get_retained(&name)
+            .and_then(|v| generics::click_type_from_stored_value(v).interface_type())
+        {
+            variables.insert(name.clone(), ty);
+        }
+        if integers.get(&name).is_some() {
+            integer_bindings.insert(name);
+        }
+    }
+    let mut calls = BTreeSet::new();
+    collect_click_function_calls(&value, &mut calls);
+    let mut functions = BinderMap::new();
+    for name in calls {
+        if let Some(definition) = definitions.get(&name) {
+            functions.insert(name, function_type(definition));
+        }
+    }
+    infer_scoped_spec_value_type(
+        &value,
+        &variables,
+        &integer_bindings,
+        &functions,
+        "theorem callback",
+        false,
+    )
+    .map(|_| ())
+    .map_err(|error| error.message)
+}
+
 pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result<(), ClickError> {
     #[cfg(test)]
     DEFINITION_VALIDATIONS.with(|count| count.set(count.get() + 1));
@@ -83,24 +143,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             definition.name(),
             definition.parameters().len(),
         )?;
-        click_function_types.insert(
-            definition.name().to_string(),
-            ClickFunctionType {
-                value_parameter: false,
-                type_parameters: definition.type_parameters().to_vec(),
-                parameters: definition
-                    .parameters()
-                    .iter()
-                    .map(|parameter| ClickFunctionParameterType {
-                        click_type: parameter.click_type().clone(),
-                        object_pointer_type: parameter.pointer_object_class().map(|class| {
-                            ClickType::from_object_pointer_class(parameter.interface_type(), &class)
-                        }),
-                    })
-                    .collect(),
-                return_type: definition.return_type_with_object_class(),
-            },
-        );
+        click_function_types.insert(definition.name().to_string(), function_type(definition));
     }
     validate_algebraic_type_uses(file, &mut click_function_types)?;
 
@@ -277,13 +320,15 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
 
     for theorem in &theorem_definitions {
         crate::surface::enter_ambient_declaration(theorem.name());
-        validate_theorem_definition(
-            theorem,
-            &proposition_calls,
-            &contracts,
-            click_functions,
-            &click_function_types,
-        )?;
+        with_function_parameter_types(theorem.parameters(), &mut click_function_types, |types| {
+            validate_theorem_definition(
+                theorem,
+                &proposition_calls,
+                &contracts,
+                click_functions,
+                types,
+            )
+        })?;
     }
 
     let user_click_functions = file

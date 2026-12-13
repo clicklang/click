@@ -33,6 +33,10 @@ struct OffsetData {
     fingerprint: u64,
     node: KernelAddressOffset,
     constant: Option<i64>,
+    /// Whether a quantifier, match, fold or algebraic-pattern binder occurs
+    /// in this offset: from its variable or its children's own flags, so
+    /// computing it reads only this node.
+    mentions_binder: bool,
     /// A scaled node's written index carrier ([`AddressOffset`]): the one it
     /// was built from, else the one explicit output names, held so its
     /// identity never changes while the node is alive.
@@ -49,11 +53,21 @@ impl OffsetData {
     fn new(id: OffsetIdentity, node: KernelAddressOffset, constant: Option<i64>) -> Self {
         let mut hasher = crate::id_hash::FingerprintHasher::default();
         node.hash(&mut hasher);
+        let mentions_binder = match &node {
+            KernelAddressOffset::Constant(_) => false,
+            KernelAddressOffset::Variable(variable) => variable.is_binder(),
+            KernelAddressOffset::Add([left, right]) => {
+                left.mentions_binder() || right.mentions_binder()
+            }
+            KernelAddressOffset::Int32Scaled { value, .. }
+            | KernelAddressOffset::Int64Scaled { value, .. } => value.mentions_binder(),
+        };
         Self {
             id,
             fingerprint: hasher.finish(),
             node,
             constant,
+            mentions_binder,
             index: Default::default(),
             numeric_index: Default::default(),
             syntax_hash: Default::default(),
@@ -295,6 +309,11 @@ struct OffsetInterner {
 }
 
 impl SharedAddressOffset {
+    /// Whether a binder occurs in this offset ([`OffsetData`]).
+    pub(crate) fn mentions_binder(&self) -> bool {
+        self.0.mentions_binder
+    }
+
     pub(crate) fn node(&self) -> &KernelAddressOffset {
         &self.0.node
     }

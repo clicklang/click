@@ -1607,9 +1607,7 @@ fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
 
 /// The written unsigned reading used by the order constructor. A checked
 /// literal reading alone deliberately excludes unsized inputs.
-pub(in crate::kernel::primitives) fn written_uint64_constant(
-    mut word: MachineOperandView<'_>,
-) -> Option<u64> {
+pub(in crate::kernel) fn written_uint64_constant(mut word: MachineOperandView<'_>) -> Option<u64> {
     use MachineCastSpelling as Cast;
     use MachineIntegerType::UInt64;
     use MachineOperandView as V;
@@ -4941,6 +4939,7 @@ impl Address {
             && !self.base.is_possibly_empty_heap()
             && !other.base.is_possibly_empty_heap()
     }
+    #[cfg(test)]
     pub(in crate::kernel) fn offset_by_int32_elements(&self, elements: OldMachineTerm) -> Self {
         self.offset_by_elements(elements, 4)
     }

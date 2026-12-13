@@ -1,12 +1,10 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 use crate::kernel::{OldMachineTerm, Variable};
 
 fn equation(index: u64) -> Proposition {
     Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::var(Variable(index)),
-            OldMachineTerm::constant(0),
-        ),
+        root_condition::int32_equal(int32_var(Variable(index)), int32_literal(0)),
         true,
     )
 }

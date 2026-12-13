@@ -69,16 +69,6 @@ fn other(format: Ty) -> Ty {
     }
 }
 
-/// `left op right` at the 32-bit `format`, by its folding constructor.
-fn division_at(format: Ty, op: Op, left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-    match (format, op) {
-        (Ty::Int32, Op::Divide) => OldMachineTerm::divide(left, right),
-        (Ty::Int32, _) => OldMachineTerm::remainder(left, right),
-        (_, Op::Divide) => OldMachineTerm::unsigned_divide(left, right),
-        (_, _) => OldMachineTerm::unsigned_remainder(left, right),
-    }
-}
-
 fn comparison<'a>(
     condition: impl Into<BooleanOperandView<'a>>,
 ) -> Option<NativeComparisonView<'a>> {
@@ -98,56 +88,42 @@ fn division_operands(term: View<'_>) -> Option<(Ty, Op, [View<'_>; 2])> {
 }
 
 fn cast_operand(source: Ty, destination: Ty, value: View<'_>) -> ComparisonOperand<'static> {
-    match value {
-        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::sign_cast32(
-            source,
-            destination,
-            value.clone(),
-        )),
-        View::Shared(_) => {
-            ComparisonOperand::Observation(value.retain(source).checking_cast_operand(destination))
-        }
-    }
+    ComparisonOperand::Observation(value.retain(source).checking_cast_operand(destination))
 }
 
+/// `left op right` at the 32-bit `format`: folded when both sides are
+/// literals, the dividend itself for a divisor of one, and otherwise the
+/// retained division of the two operands.
 fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonOperand<'static> {
-    use crate::kernel::{KernelTerm, KernelTermImport};
-    if let [View::Old(left), View::Old(right)] = operands {
-        return ComparisonOperand::Owned(division_at(format, op, left.clone(), right.clone()));
-    }
+    use crate::kernel::KernelTerm;
     let literal = |operand: View<'_>| {
         operand
-            .literal()
-            .map(|term| OldMachineTerm::operand32(format, term))
+            .written_word32()
+            .map(|bits| KernelTerm::machine_word(format, u128::from(bits)))
     };
-    if let [Some(left), Some(right)] = operands.map(literal) {
-        return ComparisonOperand::Owned(division_at(format, op, left, right));
+    let observation = |root: KernelTerm| {
+        ComparisonOperand::Observation(
+            SharedMachineIntegerTerm::from_shared(format, root).expect("shared division operands"),
+        )
+    };
+    let literals = operands.map(literal);
+    if let [Some(left), Some(right)] = &literals
+        && let Some(folded) = KernelTerm::literal_machine_binary(format, op, left, right)
+    {
+        return observation(folded);
     }
-    if op == Op::Divide && literal(operands[1]).is_some_and(|term| term.constant32() == Some(1)) {
-        return match literal(operands[0]) {
-            Some(term) => ComparisonOperand::Owned(term),
+    if op == Op::Divide && operands[1].written_word32() == Some(1) {
+        return match &literals[0] {
+            Some(term) => observation(term.clone()),
             None => ComparisonOperand::Observation(operands[0].retain(format)),
         };
     }
-    let roots = operands.map(|operand| {
-        if let Some(literal) = literal(operand) {
-            KernelTermImport::default()
-                .machine_arithmetic(format, &literal)
-                .expect("typed literal")
-        } else {
-            let View::Shared(root) = operand else {
-                unreachable!("shared cast operands")
-            };
-            root.with_machine_observation_type(format)
-        }
+    let roots = [0, 1].map(|index| match (&literals[index], operands[index]) {
+        (Some(literal), _) => literal.clone(),
+        (None, View::Shared(root)) => root.with_machine_observation_type(format),
+        (None, operand) => KernelTerm::retained_machine_operand(format, operand),
     });
-    ComparisonOperand::Observation(
-        SharedMachineIntegerTerm::from_shared(
-            format,
-            KernelTerm::machine_binary_shared(format, op, roots),
-        )
-        .expect("shared division operands"),
-    )
+    observation(KernelTerm::machine_binary_shared(format, op, roots))
 }
 
 impl BooleanOperandView<'_> {
@@ -261,12 +237,12 @@ impl PureFactContext {
         } else {
             casted.each_ref().map(ComparisonOperand::operand_view)
         };
-        let zero = OldMachineTerm::constant(0);
+        let zero = crate::kernel::KernelTerm::machine_word(Ty::Int32, 0);
         if self.decide_boolean_operand(
             condition_for_operand_views(
                 Ty::Int32,
                 CompareRelation::LessEqual,
-                [View::Old(&zero), signed[0]],
+                [View::Shared(&zero), signed[0]],
             )
             .producer_view(),
         ) != Some(true)
@@ -274,7 +250,7 @@ impl PureFactContext {
                 condition_for_operand_views(
                     Ty::Int32,
                     CompareRelation::LessThan,
-                    [View::Old(&zero), signed[1]],
+                    [View::Shared(&zero), signed[1]],
                 )
                 .producer_view(),
             ) != Some(true)
@@ -292,66 +268,87 @@ impl PureFactContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineCastSpelling as Encoding, Variable,
+    };
 
-    fn var(id: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(id))
+    fn var(format: Ty, id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
     }
 
-    fn sigma(source: Ty, value: OldMachineTerm) -> OldMachineTerm {
-        OldMachineTerm::sign_cast32(source, other(source), value)
+    fn word(format: Ty, bits: u32) -> KernelTerm {
+        KernelTerm::machine_word(format, u128::from(bits))
     }
 
-    fn signed_nonnegative(value: OldMachineTerm) -> StoredConditionTerm {
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
+    fn sigma(source: Ty, value: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_cast_shared(Encoding::Generic, source, other(source), value.clone())
     }
 
-    fn signed_positive(value: OldMachineTerm) -> StoredConditionTerm {
-        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
+    fn division(format: Ty, op: Op, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_binary_shared(format, op, [left.clone(), right.clone()])
     }
 
+    fn compare(
+        format: Ty,
+        relation: CompareRelation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            format,
+            relation,
+            [View::Shared(left), View::Shared(right)],
+        )
+    }
+
+    fn signed_nonnegative(value: &KernelTerm) -> StoredConditionTerm {
+        compare(
+            Ty::Int32,
+            CompareRelation::LessEqual,
+            &word(Ty::Int32, 0),
+            value,
+        )
+    }
+
+    fn signed_positive(value: &KernelTerm) -> StoredConditionTerm {
+        compare(
+            Ty::Int32,
+            CompareRelation::LessThan,
+            &word(Ty::Int32, 0),
+            value,
+        )
+    }
+
+    /// The native rule gave an equivalent exactly when the context held both
+    /// operand guards: a comparison at the other signedness of the division
+    /// of the operands' sign casts.
     #[test]
     fn shared_sign_division_readings_preserve_guards_directions_and_sources() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
-        let shape = |condition: StoredConditionTerm| {
-            let view = comparison(condition.producer_view()).expect("machine comparison");
-            (
-                view.format,
-                view.relation,
-                view.operands
-                    .each_ref()
-                    .map(|operand| operand.operand_view().retain(view.format).value().clone()),
-            )
-        };
         for source in [Ty::Int32, Ty::UInt32] {
+            let format = other(source);
             for op in [Op::Divide, Op::Remainder] {
-                let n = OldMachineTerm::add(var(189101), var(189102));
-                let d = var(189103);
-                let signed_n = if source == Ty::Int32 {
-                    n.clone()
+                let n = KernelTerm::machine_binary_shared(
+                    source,
+                    Op::Add,
+                    [var(source, 189101), var(source, 189102)],
+                );
+                let d = var(source, 189103);
+                let (signed_n, signed_d) = if source == Ty::Int32 {
+                    (n.clone(), d.clone())
                 } else {
-                    sigma(source, n.clone())
-                };
-                let signed_d = if source == Ty::Int32 {
-                    d.clone()
-                } else {
-                    sigma(source, d.clone())
+                    (sigma(source, &n), sigma(source, &d))
                 };
                 for (nonnegative, positive) in [(true, true), (false, true), (true, false)] {
                     let sources = [
-                        Proposition::condition_is(
-                            signed_nonnegative(signed_n.clone()),
-                            nonnegative,
-                        ),
-                        Proposition::condition_is(signed_positive(signed_d.clone()), positive),
+                        Proposition::condition_is(signed_nonnegative(&signed_n), nonnegative),
+                        Proposition::condition_is(signed_positive(&signed_d), positive),
                     ];
                     let context = PureFactContext::new()
                         .assume_proposition(sources[0].clone())
                         .assume_proposition(sources[1].clone());
-                    let left = sigma(source, division_at(source, op, n.clone(), d.clone()));
-                    let right = var(189104);
-                    let format = other(source);
+                    let left = sigma(source, &division(source, op, &n, &d));
+                    let right = var(format, 189104);
                     for relation in [
                         CompareRelation::Equal,
                         CompareRelation::LessThan,
@@ -359,24 +356,6 @@ mod tests {
                         CompareRelation::GreaterThan,
                         CompareRelation::GreaterEqual,
                     ] {
-                        let native = StoredConditionTerm::machine_compare(
-                            format,
-                            relation,
-                            left.clone(),
-                            right.clone(),
-                        );
-                        let (expected, native_used) = collect_consulted_premises(|| {
-                            capture_implicit_consulted_premises(|| {
-                                context
-                                    .sign_cast_division_equivalent(native.producer_view())
-                                    .map(&shape)
-                            })
-                        });
-                        let [left, right] = [&left, &right].map(|term| {
-                            KernelTermImport::default()
-                                .machine_arithmetic(format, term)
-                                .unwrap()
-                        });
                         let shared = condition_for_operand_views(
                             format,
                             relation,
@@ -390,16 +369,33 @@ mod tests {
                             })
                         });
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
-                        assert_eq!(actual.map(&shape), expected, "{native:?}");
-                        if nonnegative && positive {
-                            assert!(
-                                native_used.iter().all(|source| used.contains(source))
-                                    && used
-                                        .iter()
-                                        .all(|source| context.contains_assumed_exact(source)),
-                                "native={native_used:?}, shared={used:?}"
-                            );
-                        }
+                        assert_eq!(actual.is_some(), nonnegative && positive, "{relation:?}");
+                        let Some(actual) = actual else {
+                            continue;
+                        };
+                        let view = comparison(actual.producer_view()).expect("comparison");
+                        assert_eq!(view.format, format);
+                        let [left, right_side] = view
+                            .operands
+                            .each_ref()
+                            .map(ComparisonOperand::operand_view);
+                        let divides = |side: View<'_>| {
+                            side.binary().is_some_and(|(side_format, side_op, _)| {
+                                side_format == format && side_op == op
+                            })
+                        };
+                        assert!(
+                            (divides(left)
+                                && right_side.same_predicate_operand(View::Shared(&right)))
+                                || (divides(right_side)
+                                    && left.same_predicate_operand(View::Shared(&right))),
+                            "{actual:?}"
+                        );
+                        assert!(
+                            used.iter()
+                                .all(|source| context.contains_assumed_exact(source)),
+                            "{used:?}"
+                        );
                     }
                 }
             }
@@ -408,34 +404,21 @@ mod tests {
 
     #[test]
     fn fresh_shared_sign_division_uses_structural_mask_bounds_without_export() {
-        use crate::kernel::{
-            KernelTerm, KernelTermExport, KernelTermImport, KernelType,
-            MachineCastSpelling as Encoding, ProgramType,
-        };
         let _session = crate::kernel::VerificationSession::enter();
-        let x = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(189113));
+        let x = var(Ty::UInt32, 189113);
         let prefix = KernelTerm::machine_binary_shared(Ty::UInt32, Op::Add, [x.clone(), x]);
-        let literal = |format, value| {
-            KernelTermImport::default()
-                .machine_arithmetic(format, &OldMachineTerm::constant_at32(format, value))
-                .unwrap()
-        };
         let n = KernelTerm::machine_binary_shared(
             Ty::UInt32,
             Op::BitwiseAnd,
-            [prefix, literal(Ty::UInt32, 255)],
+            [prefix, word(Ty::UInt32, 255)],
         );
-        let q = KernelTerm::machine_binary_shared(
-            Ty::UInt32,
-            Op::Divide,
-            [n.clone(), literal(Ty::UInt32, 2)],
-        );
-        let left = KernelTerm::machine_cast_shared(Encoding::Generic, Ty::UInt32, Ty::Int32, q);
-        let cast_n = KernelTerm::machine_cast_shared(Encoding::Generic, Ty::UInt32, Ty::Int32, n);
-        let right = KernelTerm::machine_binary_shared(
+        let q = division(Ty::UInt32, Op::Divide, &n, &word(Ty::UInt32, 2));
+        let left = sigma(Ty::UInt32, &q);
+        let right = division(
             Ty::Int32,
             Op::Divide,
-            [cast_n, literal(Ty::Int32, 2)],
+            &sigma(Ty::UInt32, &n),
+            &word(Ty::Int32, 2),
         );
         let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
             View::Shared(&left).observe(Ty::Int32).unwrap(),
@@ -451,32 +434,22 @@ mod tests {
 
     #[test]
     fn shared_sign_division_disequality_keeps_its_polarity() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
-        let (n, d) = (var(189115), var(189116));
+        let (n, d) = (var(Ty::UInt32, 189115), var(Ty::UInt32, 189116));
         let context = PureFactContext::new()
-            .assume_condition_field(signed_nonnegative(sigma(Ty::UInt32, n.clone())), true)
-            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
-        let left = sigma(
-            Ty::UInt32,
-            division_at(Ty::UInt32, Op::Divide, n.clone(), d.clone()),
-        );
-        let right = division_at(
+            .assume_condition_field(signed_nonnegative(&sigma(Ty::UInt32, &n)), true)
+            .assume_condition_field(signed_positive(&sigma(Ty::UInt32, &d)), true);
+        let left = sigma(Ty::UInt32, &division(Ty::UInt32, Op::Divide, &n, &d));
+        let right = division(
             Ty::Int32,
             Op::Divide,
-            sigma(Ty::UInt32, n),
-            sigma(Ty::UInt32, d),
+            &sigma(Ty::UInt32, &n),
+            &sigma(Ty::UInt32, &d),
         );
-        let roots = [&left, &right].map(|term| {
-            KernelTermImport::default()
-                .machine_arithmetic(Ty::Int32, term)
-                .unwrap()
-        });
-        let observed = roots
-            .each_ref()
-            .map(|root| View::Shared(root).observe(Ty::Int32).unwrap());
-        let [left, right] = observed;
-        let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right);
+        let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
+            View::Shared(&left).observe(Ty::Int32).unwrap(),
+            View::Shared(&right).observe(Ty::Int32).unwrap(),
+        );
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             context.decide_by_sign_cast_division(query.producer_view()),
@@ -485,49 +458,51 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
+    /// Expected values are the native folding constructor's answers: two
+    /// literals fold, a literal divisor of one leaves the dividend, and every
+    /// other pair, including a zero divisor or a written sum, stays a division.
     #[test]
     fn shared_division_constructors_keep_literal_folding_and_format() {
-        use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
+        #[derive(Clone, Copy)]
+        enum Expected {
+            Division,
+            Dividend,
+            Word(u32),
+        }
+        use Expected::{Dividend, Division, Word};
         for format in [Ty::Int32, Ty::UInt32] {
-            for op in [Op::Divide, Op::Remainder] {
-                for (left, right) in [
-                    (var(189111), OldMachineTerm::constant(1)),
-                    (
-                        OldMachineTerm::constant(7),
-                        OldMachineTerm::uint32_constant(2),
-                    ),
-                    (OldMachineTerm::constant(7), OldMachineTerm::constant(0)),
-                    (var(189111), var(189112)),
-                    (
-                        OldMachineTerm::written_binary(
-                            format,
-                            Op::Add,
-                            OldMachineTerm::constant(1),
-                            OldMachineTerm::constant(1),
-                        ),
-                        OldMachineTerm::constant(2),
-                    ),
-                    (
-                        var(189111),
-                        OldMachineTerm::written_binary(
-                            format,
-                            Op::Add,
-                            OldMachineTerm::constant(0),
-                            OldMachineTerm::constant(1),
-                        ),
-                    ),
-                ] {
-                    let expected = division_at(format, op, left.clone(), right.clone());
-                    let roots = [&left, &right].map(|value| {
-                        KernelTermImport::default()
-                            .machine_arithmetic(format, value)
-                            .unwrap()
-                    });
+            let x = var(format, 189111);
+            let sum = |a, b| {
+                KernelTerm::machine_binary_shared(
+                    format,
+                    Op::Add,
+                    [word(format, a), word(format, b)],
+                )
+            };
+            let cases = [
+                ((x.clone(), word(format, 1)), [Dividend, Division]),
+                ((word(format, 7), word(Ty::UInt32, 2)), [Word(3), Word(1)]),
+                ((word(format, 7), word(format, 0)), [Division, Division]),
+                ((x.clone(), var(format, 189112)), [Division, Division]),
+                ((sum(1, 1), word(format, 2)), [Division, Division]),
+                ((x.clone(), sum(0, 1)), [Division, Division]),
+            ];
+            for (index, op) in [Op::Divide, Op::Remainder].into_iter().enumerate() {
+                for ((left, right), expected) in &cases {
                     let exports = KernelTermExport::machine_export_count();
-                    let actual = division_at_views(format, op, roots.each_ref().map(View::Shared));
+                    let actual =
+                        division_at_views(format, op, [View::Shared(left), View::Shared(right)]);
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    assert_eq!(*actual.operand_view().retain(format).value(), expected);
+                    let view = actual.operand_view();
+                    let matches = match expected[index] {
+                        Division => view.binary().is_some_and(|(actual_format, actual_op, _)| {
+                            actual_format == format && actual_op == op
+                        }),
+                        Dividend => view.same_predicate_operand(View::Shared(left)),
+                        Word(bits) => view.written_word32() == Some(bits),
+                    };
+                    assert!(matches, "{format:?} {op:?} {left:?} {right:?}");
                 }
             }
         }
@@ -537,21 +512,24 @@ mod tests {
     /// `d == 0u32` (the difference graph's σ link, rule K6's identity).
     #[test]
     fn a_bound_on_a_sign_cast_bounds_its_operand() {
-        let d = var(189_001);
+        let _session = crate::kernel::VerificationSession::enter();
+        let d = var(Ty::UInt32, 189_001);
         let context = PureFactContext::new()
-            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
+            .assume_condition_field(signed_positive(&sigma(Ty::UInt32, &d)), true);
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
+                compare(Ty::UInt32, CompareRelation::Equal, &d, &word(Ty::UInt32, 0))
                     .producer_view()
             ),
             Some(false)
         );
         assert_eq!(
             context.decide_boolean_operand(
-                StoredConditionTerm::unsigned_less_equal(
-                    d,
-                    OldMachineTerm::uint32_constant(i32::MAX as u32)
+                compare(
+                    Ty::UInt32,
+                    CompareRelation::LessEqual,
+                    &d,
+                    &word(Ty::UInt32, i32::MAX as u32)
                 )
                 .producer_view()
             ),
@@ -564,29 +542,26 @@ mod tests {
     /// nonnegative dividend and a positive divisor.
     #[test]
     fn a_sign_cast_quotient_is_the_other_quotient_on_nonnegative_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
         for op in [Op::Divide, Op::Remainder] {
             for source in [Ty::UInt32, Ty::Int32] {
-                let (n, d) = (var(189_010), var(189_011));
+                let (n, d) = (var(source, 189_010), var(source, 189_011));
                 let (signed_n, signed_d) = if source == Ty::Int32 {
                     (n.clone(), d.clone())
                 } else {
-                    (sigma(source, n.clone()), sigma(source, d.clone()))
+                    (sigma(source, &n), sigma(source, &d))
                 };
                 let context = PureFactContext::new()
-                    .assume_condition_field(signed_nonnegative(signed_n), true)
-                    .assume_condition_field(signed_positive(signed_d), true);
-                let cast = sigma(source, division_at(source, op, n.clone(), d.clone()));
-                let other_quotient = division_at(
+                    .assume_condition_field(signed_nonnegative(&signed_n), true)
+                    .assume_condition_field(signed_positive(&signed_d), true);
+                let cast = sigma(source, &division(source, op, &n, &d));
+                let other_quotient =
+                    division(other(source), op, &sigma(source, &n), &sigma(source, &d));
+                let equality = compare(
                     other(source),
-                    op,
-                    sigma(source, n.clone()),
-                    sigma(source, d.clone()),
-                );
-                let equality = StoredConditionTerm::machine_compare(
-                    other(source),
-                    crate::kernel::CompareRelation::Equal,
-                    cast,
-                    other_quotient,
+                    CompareRelation::Equal,
+                    &cast,
+                    &other_quotient,
                 );
                 assert_eq!(
                     context.decide_by_sign_cast_division(equality.producer_view()),
@@ -601,15 +576,20 @@ mod tests {
     /// `-1 / 2`.
     #[test]
     fn a_sign_cast_quotient_with_a_dividend_of_unknown_sign_is_not_read() {
-        let (n, d) = (var(189_020), var(189_021));
+        let _session = crate::kernel::VerificationSession::enter();
+        let (n, d) = (var(Ty::UInt32, 189_020), var(Ty::UInt32, 189_021));
         let context = PureFactContext::new()
-            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
-        let equality = StoredConditionTerm::int32_equal(
-            sigma(
-                Ty::UInt32,
-                OldMachineTerm::unsigned_divide(n.clone(), d.clone()),
+            .assume_condition_field(signed_positive(&sigma(Ty::UInt32, &d)), true);
+        let equality = compare(
+            Ty::Int32,
+            CompareRelation::Equal,
+            &sigma(Ty::UInt32, &division(Ty::UInt32, Op::Divide, &n, &d)),
+            &division(
+                Ty::Int32,
+                Op::Divide,
+                &sigma(Ty::UInt32, &n),
+                &sigma(Ty::UInt32, &d),
             ),
-            OldMachineTerm::divide(sigma(Ty::UInt32, n), sigma(Ty::UInt32, d)),
         );
         assert_eq!(
             context.decide_by_sign_cast_division(equality.producer_view()),

@@ -236,7 +236,14 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
     );
     let mixed = add(call(false), read);
     assert!(!selected_call_expression(MachineOperandView::Old(&mixed)));
-    assert!(matches!(key(&mixed), ScalarOperandKey::Written(_)));
+    // A Click call imports as its call root, so the mixed operand is keyed by
+    // its shared import rather than refused as a written word.
+    assert_eq!(
+        key(&mixed),
+        ScalarOperandKey::new(MachineOperandView::Shared(
+            &KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &mixed)
+        ))
+    );
     assert_ne!(
         key(&add(call(false), OldMachineTerm::constant(1))),
         key(&add(call(true), OldMachineTerm::constant(2)))

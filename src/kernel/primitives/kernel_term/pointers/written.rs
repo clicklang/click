@@ -518,6 +518,7 @@ impl Pointer {
             program_type,
             qualifiers: None,
             metadata: None,
+            evidence_derivations: Default::default(),
         })))
     }
 
@@ -560,6 +561,22 @@ impl Pointer {
     }
 
     /// The qualifiers to change, created empty when absent.
+    /// This pointer with `evidence` attached by `attach`, built once per
+    /// distinct evidence and then shared: the table lives on this
+    /// allocation and holds one entry per evidence variant attached to it.
+    pub(in crate::kernel) fn derived_with_evidence(
+        self,
+        evidence: ObjectTypeEvidence,
+        attach: impl FnOnce(Self, ObjectTypeEvidence) -> Self,
+    ) -> Self {
+        let table = self.0.0.evidence_derivations.table();
+        if let Some(derived) = table.get(&evidence) {
+            return Self(derived);
+        }
+        let derived = attach(self.clone(), evidence.clone());
+        Self(table.insert(evidence, derived.0))
+    }
+
     pub(in crate::kernel) fn qualifiers_mut(&mut self) -> &mut KernelPointerQualifiers {
         let value = Arc::make_mut(&mut self.0.0);
         Arc::make_mut(value.qualifiers.get_or_insert_with(Default::default))
@@ -1027,6 +1044,7 @@ impl SharedPointer {
             program_type: value.program_type,
             qualifiers: value.qualifiers.clone(),
             metadata: value.metadata.clone(),
+            evidence_derivations: Default::default(),
         }))))
     }
 }

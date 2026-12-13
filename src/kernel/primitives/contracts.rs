@@ -3544,26 +3544,29 @@ impl MemoryRange {
         start: OldMachineTerm,
         end: OldMachineTerm,
     ) -> Self {
-        let format = self.kind.machine_format();
-        let bound = |term: OldMachineTerm| {
-            // A word equality can supply an unsigned literal for a signed
-            // index. The range still reads those bits as a signed index.
-            let term = if format == MachineIntegerType::Int32
-                && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
-            {
-                OldMachineTerm::constant(bits as u32)
-            } else {
-                term
-            };
-            StoredMachineTerm::new(format, term)
-        };
         Self {
-            start_bound: bound(start),
-            end_bound: bound(end),
+            start_bound: self.stored_bound(start),
+            end_bound: self.stored_bound(end),
             base,
             holes: Default::default(),
             ..self.clone()
         }
+    }
+
+    /// A written word stored as a bound of this range, at
+    /// [`Self::bound_format`].
+    pub(crate) fn stored_bound(&self, term: OldMachineTerm) -> StoredMachineTerm {
+        let format = self.kind.machine_format();
+        // A word equality can supply an unsigned literal for a signed
+        // index. The range still reads those bits as a signed index.
+        let term = if format == MachineIntegerType::Int32
+            && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
+        {
+            OldMachineTerm::constant(bits as u32)
+        } else {
+            term
+        };
+        StoredMachineTerm::new(format, term)
     }
 
     /// The machine format both bounds are stored at.
@@ -4152,25 +4155,16 @@ pub(in crate::kernel) fn memory_range_byte_count_span_views(
 /// read back at element granularity. The inverse of
 /// [`memory_range_byte_count`], on the term only: it neither simplifies nor
 /// consults facts.
-pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    let binary_term!(Int32, Multiply, left, right) = bytes else {
+pub(crate) fn scaled_span_element_width(bytes: MachineOperandView<'_>) -> Option<u32> {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    else {
         return None;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (literal_word, _)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        (_, literal_word)
-            if let Some(width) = &literal_word.written_word32_bits()
-                && constant_u32(*width) > 0 =>
-        {
-            Some(constant_u32(*width))
-        }
-        _ => None,
-    }
+    [left, right].into_iter().find_map(|literal_word| {
+        let width = constant_u32(literal_word.written_word32_bits()?);
+        (width > 0).then_some(width)
+    })
 }
 
 /// The element width a stated range's byte count was lowered with, when the
@@ -4183,7 +4177,7 @@ pub(crate) fn scaled_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
 /// or a constant range's size is already a true count of bytes, and its
 /// validity is decided where it was lowered.
 pub(crate) fn stated_span_element_width(bytes: &OldMachineTerm) -> Option<u32> {
-    scaled_span_element_width(bytes).or_else(|| bytes.as_const().is_none().then_some(1))
+    scaled_span_element_width(bytes.into()).or_else(|| bytes.as_const().is_none().then_some(1))
 }
 
 /// The byte-count guards a stated range-loadable proposition carries.
@@ -4500,19 +4494,18 @@ pub(crate) fn wide_loadable_byte_count(elements: OldMachineTerm, width: u32) -> 
 /// The element count of a wide liveness fact's byte count, for elements of
 /// `width` bytes; nothing when the count was not written for that width.
 pub(crate) fn wide_loadable_element_count(
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     width: u32,
-) -> Option<&OldMachineTerm> {
+) -> Option<MachineOperandView<'_>> {
     if width == 1 {
         return Some(bytes);
     }
-    match bytes {
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Multiply,
-            left: elements,
-            right: by,
-        } if by.uint64_as_const() == Some(u64::from(width)) => Some(elements),
+    match bytes.binary() {
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [elements, by]))
+            if by.uint64_constant() == Some(u64::from(width)) =>
+        {
+            Some(elements)
+        }
         _ => None,
     }
 }

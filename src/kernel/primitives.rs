@@ -368,6 +368,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
+pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
@@ -421,6 +422,7 @@ mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
 pub(super) use resource_algebra::*;
+pub(in crate::kernel) use term_operations::written_uint64_constant;
 pub(crate) use term_operations::{
     PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
     mirrored_equality, proposition_holds_without_facts, single_variable_of_program_value,
@@ -711,6 +713,19 @@ impl Variable {
     /// Whether this is a universal-introduction or choice witness.
     pub(in crate::kernel) fn is_witness(&self) -> bool {
         !self.element_count && self.origin == VariableOrigin::Witness
+    }
+
+    /// Whether a quantifier, match arm, specification fold or algebraic
+    /// pattern binds this variable.
+    pub(in crate::kernel) fn is_binder(&self) -> bool {
+        !self.element_count
+            && matches!(
+                self.origin,
+                VariableOrigin::Bound
+                    | VariableOrigin::MatchBinder
+                    | VariableOrigin::SpecFoldBinder
+                    | VariableOrigin::Produced(Producer::AlgebraicBinder)
+            )
     }
 
     /// Whether this is a match arm's binder.
@@ -2444,6 +2459,8 @@ pub(crate) type ObjectTypeRequirements =
 
 /// Positive object-type evidence, with the entry assumptions its use consumes.
 /// The assumptions are proof metadata; they do not change a numeric address.
+/// Equality is exact over every field (`object_types.rs`); it keys the
+/// derived allocations of [`Pointer::with_object_type_evidence`].
 #[derive(Clone, Debug)]
 pub struct ObjectTypeEvidence {
     pub(super) class: crate::kernel::effective_type::CAccessClass,
@@ -2525,7 +2542,7 @@ impl SubobjectBounds {
     /// element count and its element width.
     pub(crate) fn covered_range(
         proposition: &Proposition,
-    ) -> Option<(Address, OldMachineTerm, u32)> {
+    ) -> Option<(Address, SharedMachineIntegerTerm, u32)> {
         let Proposition::Predicate { name, arguments } = proposition else {
             return None;
         };
@@ -2539,7 +2556,7 @@ impl SubobjectBounds {
         let (from, to) = (from.pointer()?, to.pointer()?);
         let count = to
             .address()
-            .element_index_from_base_with_width(from.address(), width)?;
+            .shared_element_index_from_base_with_width(from.address(), width)?;
         Some((from.address().clone(), count, width))
     }
 
@@ -2818,16 +2835,19 @@ impl Pointer {
         self.with_object_type_evidence(class.map(ObjectTypeEvidence::from))
     }
 
-    pub(crate) fn with_object_type_evidence(
-        mut self,
-        evidence: Option<ObjectTypeEvidence>,
-    ) -> Self {
+    pub(crate) fn with_object_type_evidence(self, evidence: Option<ObjectTypeEvidence>) -> Self {
         if let Some(evidence) = evidence
             && (self.object_origin_evidence().is_none()
                 || (evidence.checked && self.object_type_evidence().is_none()))
         {
-            self = self.with_declared_object_class(Some(evidence.class.clone()));
-            self.qualifiers_mut().object_type_evidence = Some(evidence);
+            // Evidence is proof metadata beside the producer: attaching the
+            // same evidence to the same pointer yields one allocation, so a
+            // value lowered twice in one state is one term.
+            return self.derived_with_evidence(evidence, |mut this, evidence| {
+                this = this.with_declared_object_class(Some(evidence.class.clone()));
+                this.qualifiers_mut().object_type_evidence = Some(evidence);
+                this
+            });
         }
         self
     }
@@ -6049,6 +6069,12 @@ impl PureFunctionArgument {
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {
         match self {
             Self::SharedMachine(value) => Some(match value.shared_operand() {
+                // A Click call root is keyed by its application identity,
+                // kept on the root: no walk over its arguments.
+                Some(root) if root.call_application_identity().is_some() => {
+                    SharedMachineIntegerTerm::from_shared(value.ty(), root.clone())
+                        .expect("typed shared machine argument")
+                }
                 Some(root) => SharedMachineIntegerTerm::observe_shared(value.ty(), root.clone())
                     .expect("typed shared machine argument"),
                 None => value.clone(),

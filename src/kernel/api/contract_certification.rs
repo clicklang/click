@@ -224,21 +224,10 @@ fn contract_resource_guards(
         }
         let mut condition_state = ExecutionState::at_state(&entry_state)
             .with_resource_context(required_resources.clone());
-        for (parameter, value) in definition
-            .parameters()
-            .iter()
-            .zip(resource_arguments.iter())
-        {
-            let value = value.as_program_value().ok_or_else(invalid_guard_binding)?;
-            if parameter.program_type() != value.program_type() {
-                return Err(invalid_guard_binding());
-            }
-            condition_state.locals.set_typed(
-                parameter.binding_name().clone(),
-                value.clone(),
-                parameter.program_type(),
-            );
-        }
+        condition_state
+            .locals
+            .bind_resource_parameters(definition.parameters(), resource_arguments)
+            .map_err(|_| invalid_guard_binding())?;
         let lowering_assumptions = assumptions
             .clone()
             .allow_symbolic_contract_loads()
@@ -513,12 +502,8 @@ pub fn execution_state_justifies_loadability_obligation(
                         assumptions,
                     ),
                 }
-                || assumptions.proves_memory_loadable_for_memory_resolution(
-                    memory,
-                    point,
-                    base,
-                    bytes.old_form(),
-                )
+                || assumptions
+                    .proves_memory_loadable_for_memory_resolution(memory, point, base, bytes)
                 || symbolic_base_aliases_a_held_cell(memory, base, assumptions)
         }
         _ => true,

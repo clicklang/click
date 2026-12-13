@@ -1972,6 +1972,35 @@ impl LocalEnvironment {
         );
     }
 
+    /// Bind a resource definition's parameters to its argument fields as
+    /// they are stored: a retained field by its retained value, a native
+    /// input as written. Each argument must be a program value of its
+    /// parameter's type.
+    pub(in crate::kernel) fn bind_resource_parameters(
+        &mut self,
+        parameters: &[ProgramParameter],
+        arguments: &ResourceArguments,
+    ) -> Result<(), ResourceParameterRefusal> {
+        for (index, parameter) in parameters.iter().enumerate() {
+            let argument = arguments
+                .program_value(index)
+                .ok_or(ResourceParameterRefusal::NotProgramValue)?;
+            if parameter.program_type() != argument.program_type() {
+                return Err(ResourceParameterRefusal::WrongType(index));
+            }
+            self.set_retained_typed_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                argument,
+                parameter.program_type(),
+                false,
+                false,
+                false,
+                false,
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::kernel) fn set_retained_typed_with_all_qualifiers(
         &mut self,
         name: impl Into<BindingName>,
@@ -11213,19 +11242,17 @@ impl ExecutionState {
         let mut evaluation = ExecutionState::new();
         evaluation.keep_memory_of(self);
         evaluation.population_effects = self.population_effects.clone();
-        for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
-            let value = argument
-                .as_program_value()
-                .ok_or("control resource needs concrete arguments")?;
-            if parameter.program_type() != value.program_type() {
-                return Err("control resource argument has the wrong type".into());
-            }
-            evaluation.locals.set_typed(
-                parameter.binding_name().clone(),
-                value.clone(),
-                parameter.program_type(),
-            );
-        }
+        evaluation
+            .locals
+            .bind_resource_parameters(definition.parameters(), arguments)
+            .map_err(|refusal| match refusal {
+                ResourceParameterRefusal::NotProgramValue => {
+                    "control resource needs concrete arguments".to_string()
+                }
+                ResourceParameterRefusal::WrongType(_) => {
+                    "control resource argument has the wrong type".to_string()
+                }
+            })?;
         let mut children = Vec::with_capacity(definition.contains().len());
         let mut authorities = Vec::new();
         let mut seen_authorities = std::collections::BTreeSet::new();
@@ -11628,7 +11655,7 @@ impl ExecutionState {
                     &self.state_at().memory,
                     &self.memory_point(),
                     &base,
-                    &OldMachineTerm::constant(bytes),
+                    &bytes.into(),
                 )
             {
                 return Err("member private memory exceeds live storage".into());
@@ -12999,6 +13026,14 @@ pub(super) fn never_address_taken_generation() -> u64 {
 /// `crate::languages::c::address_taken::summarize_address_taken`.
 pub(crate) fn never_address_taken_locals_key() -> std::sync::Arc<()> {
     NEVER_ADDRESS_TAKEN_LOCALS_KEY.with(|key| key.borrow().clone())
+}
+
+/// Why a resource definition's arguments could not be bound to its
+/// parameters ([`LocalEnvironment::bind_resource_parameters`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::kernel) enum ResourceParameterRefusal {
+    NotProgramValue,
+    WrongType(usize),
 }
 
 pub(crate) fn set_never_address_taken_locals(names: BTreeSet<BindingName>) {

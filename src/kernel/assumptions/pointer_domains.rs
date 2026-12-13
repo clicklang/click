@@ -121,12 +121,13 @@ impl PureFactContext {
         available: &MemoryRange,
     ) -> bool {
         self.access_provenance_matches_span(required, available, |bounds| {
+            let zero = KernelTerm::int32_literal(0);
             self.pointer_access_in_range(
                 pointer,
                 bytes,
                 bounds.start(),
-                super::RangeBound::Old(&0u32.into()),
-                super::RangeBound::Old(bounds.width()),
+                super::RangeBound::View(MachineOperandView::Shared(&zero)),
+                super::RangeBound::View(bounds.width().into()),
                 1,
             )
         }) || required.1.is_some_and(|owner| {
@@ -153,13 +154,14 @@ impl PureFactContext {
         self.access_provenance_matches_span(required, available, |bounds| {
             // Check both ends as positions, allowing one-past, at the range's
             // own width and coordinate system.
+            let zero = KernelTerm::int32_literal(0);
             endpoints().all(|endpoint| {
                 self.pointer_access_in_range(
                     &endpoint,
                     0,
                     bounds.start(),
-                    super::RangeBound::Old(&0u32.into()),
-                    super::RangeBound::Old(bounds.width()),
+                    super::RangeBound::View(MachineOperandView::Shared(&zero)),
+                    super::RangeBound::View(bounds.width().into()),
                     1,
                 )
             })
@@ -382,17 +384,12 @@ mod tests {
         let selected = member(&pointer(997_031));
         let returned = pointer(997_032);
         let facts = equal(PureFactContext::new(), &returned, &selected);
-        let held = MemoryRange::from_pointer_value_wide(
-            &selected,
-            OldMachineTerm::uint64_constant(0),
-            OldMachineTerm::uint64_constant(1),
-            4,
-        );
+        let held = crate::kernel::assumptions::test_terms::wide_range(&selected, 0, 1, 4);
         assert!(facts.access_provenance_match(returned.access_provenance(), &held));
-        let outside = MemoryRange::from_pointer_value_wide(
+        let outside = crate::kernel::assumptions::test_terms::wide_range(
             &selected,
-            OldMachineTerm::uint64_constant(1 << 32),
-            OldMachineTerm::uint64_constant((1 << 32) + 1),
+            1 << 32,
+            (1 << 32) + 1,
             4,
         );
         assert!(!facts.access_provenance_match(returned.access_provenance(), &outside));

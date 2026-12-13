@@ -3,6 +3,7 @@
 // `scaling_tests` module; see "Scaling tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, root_condition, uint64_literal};
 
 /// The work of `with_address(p, w)` evaluated under `size` unrelated facts
 /// about other words.
@@ -11,9 +12,9 @@ fn with_address_under_unrelated_facts(size: u64) -> usize {
     let mut assumptions = PureFactContext::new();
     for index in 0..size {
         assumptions = assumptions.assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::var(Variable(1_008_000 + index)),
-                OldMachineTerm::uint64_constant(index),
+            root_condition::uint64_equal(
+                int32_var(Variable(1_008_000 + index)),
+                uint64_literal(index),
             ),
             true,
         );

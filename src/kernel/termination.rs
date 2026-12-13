@@ -21,8 +21,6 @@ pub(crate) use completion::{
 
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
-use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -797,6 +795,7 @@ fn call_passes_witness_child(
             ProgramValue::typed_pointer(
                 Address::new(
                     AddressBase::ExternalArgument,
+                    // TODO(M5-delete): scaled offsets have no root constructor yet.
                     AddressOffset::scale_int32(OldMachineTerm::var(variable), 1),
                 ),
                 parameter.program_type(),
@@ -2653,17 +2652,20 @@ pub(super) fn ranking_measure_term(
 pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Proposition {
     Proposition::condition_is(
         match value {
-            RankingMeasureValue::Machine(term) => StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                term.old_form().clone(),
+            RankingMeasureValue::Machine(term) => StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                crate::kernel::CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    term.operand_view(),
+                ],
             ),
             // A signed 64-bit reading owes its lower bound as an int32 does.
-            RankingMeasureValue::Signed64(term) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                    OldMachineTerm::int64_constant(0),
-                    term.old_form().clone(),
-                )
-            }
+            RankingMeasureValue::Signed64(term) => StoredConditionTerm::signed_word64_order_views(
+                crate::kernel::CompareRelation::LessEqual,
+                MachineOperandView::Shared(&KernelTerm::machine_word(MachineIntegerType::Int64, 0)),
+                term.operand_view(),
+            ),
             RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
                 crate::kernel::StoredConditionTerm::constant(true)
             }
@@ -2694,9 +2696,10 @@ pub(super) fn ranking_decrease_proposition(
     Ok(Proposition::condition_is(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre)) => {
-                StoredConditionTerm::signed_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::LessThan,
+                    [post.operand_view(), pre.operand_view()],
                 )
             }
             // Unsigned descent compares the two wrapped values C computes.
@@ -2704,9 +2707,10 @@ pub(super) fn ranking_decrease_proposition(
             // so a measure that wraps is still ranked soundly: a back edge
             // whose wrapped value grows simply fails this member.
             (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::unsigned_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::CompareRelation::LessThan,
+                    [post.operand_view(), pre.operand_view()],
                 )
             }
             (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
@@ -2720,9 +2724,10 @@ pub(super) fn ranking_decrease_proposition(
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(
-                    post.old_form().clone(),
-                    pre.old_form().clone(),
+                StoredConditionTerm::signed_word64_order_views(
+                    crate::kernel::CompareRelation::LessThan,
+                    post.operand_view(),
+                    pre.operand_view(),
                 )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
@@ -2745,13 +2750,22 @@ pub(super) fn ranking_tie_proposition(
         match (post, pre) {
             (RankingMeasureValue::Machine(post), RankingMeasureValue::Machine(pre))
             | (RankingMeasureValue::Unsigned32(post), RankingMeasureValue::Unsigned32(pre)) => {
-                StoredConditionTerm::int32_equal(post.old_form().clone(), pre.old_form().clone())
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    crate::kernel::CompareRelation::Equal,
+                    [post.operand_view(), pre.operand_view()],
+                )
             }
-            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre)) => {
-                StoredConditionTerm::uint64_equal(post.old_form().clone(), pre.old_form().clone())
+            // An unchanged 64-bit reading ties without a comparison.
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre))
+            | (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre))
+                if post == pre =>
+            {
+                StoredConditionTerm::constant(true)
             }
-            (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                StoredConditionTerm::int64_equal(post.old_form().clone(), pre.old_form().clone())
+            (RankingMeasureValue::Unsigned64(post), RankingMeasureValue::Unsigned64(pre))
+            | (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
+                StoredConditionTerm::word64_equal_views([post.operand_view(), pre.operand_view()])
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
                 crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
@@ -2870,6 +2884,17 @@ enum RankingMachineType {
     UInt64,
 }
 
+impl RankingMachineType {
+    fn format(self) -> MachineIntegerType {
+        match self {
+            Self::Int32 => MachineIntegerType::Int32,
+            Self::UInt32 => MachineIntegerType::UInt32,
+            Self::Int64 => MachineIntegerType::Int64,
+            Self::UInt64 => MachineIntegerType::UInt64,
+        }
+    }
+}
+
 /// One measure subexpression's value and its promoted C type.
 ///
 /// The fold computes what C computes: operands meet at the type C's usual
@@ -2878,7 +2903,8 @@ enum RankingMachineType {
 /// comparison take the signedness of that common type.
 struct RankingMachineTerm {
     machine_type: RankingMachineType,
-    term: OldMachineTerm,
+    /// The value's root, typed at `machine_type`'s format.
+    term: KernelTerm,
 }
 
 impl RankingMachineTerm {
@@ -2892,7 +2918,7 @@ impl RankingMachineTerm {
                 };
                 return Some(Self {
                     machine_type: RankingMachineType::Int32,
-                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word.old_form()),
+                    term: KernelTerm::boolean_cast(MachineIntegerType::Int32, word.truth()),
                 });
             }
             ProgramType::Int128 | ProgramType::UInt128 => return None,
@@ -2912,41 +2938,77 @@ impl RankingMachineTerm {
                 written.numeric_value().written_integer_operand()?.1
             }
         };
-        // The affine and C arithmetic readers consume written machine syntax.
-        let term = word.written_predicate_operand().into_owned();
-        let (machine_type, term) = match format {
+        let machine_type = match format {
             MachineIntegerType::Int8
             | MachineIntegerType::Int16
             | MachineIntegerType::UInt8
-            | MachineIntegerType::UInt16 => (
-                RankingMachineType::Int32,
-                OldMachineTerm::machine_integer_cast(format, MachineIntegerType::Int32, term),
-            ),
-            MachineIntegerType::Int32 => (RankingMachineType::Int32, term),
-            MachineIntegerType::UInt32 => (RankingMachineType::UInt32, term),
-            MachineIntegerType::Int64 => (RankingMachineType::Int64, term),
-            MachineIntegerType::UInt64 => (RankingMachineType::UInt64, term),
+            | MachineIntegerType::UInt16 => {
+                return Some(Self {
+                    machine_type: RankingMachineType::Int32,
+                    term: KernelTerm::machine_cast_folded(
+                        MachineCastSpelling::Generic,
+                        format,
+                        MachineIntegerType::Int32,
+                        word,
+                    ),
+                });
+            }
+            MachineIntegerType::Int32 => RankingMachineType::Int32,
+            MachineIntegerType::UInt32 => RankingMachineType::UInt32,
+            MachineIntegerType::Int64 => RankingMachineType::Int64,
+            MachineIntegerType::UInt64 => RankingMachineType::UInt64,
             MachineIntegerType::Int128 | MachineIntegerType::UInt128 => return None,
         };
-        Some(Self { machine_type, term })
+        Some(Self {
+            machine_type,
+            term: KernelTerm::written_machine_operand_view(machine_type.format(), word),
+        })
     }
 
     /// This value converted to `target`, as C converts an integer.
-    fn convert(self, target: RankingMachineType) -> OldMachineTerm {
+    fn convert(self, target: RankingMachineType) -> KernelTerm {
+        use MachineCastSpelling as E;
         use RankingMachineType::*;
+        let source = self.machine_type.format();
+        let destination = target.format();
+        let cast = |encoding| {
+            KernelTerm::machine_cast_folded(
+                encoding,
+                source,
+                destination,
+                MachineOperandView::Shared(&self.term),
+            )
+        };
         match (self.machine_type, target) {
-            (Int32 | UInt32, Int32 | UInt32) | (UInt64, UInt64) | (Int64, Int64) => self.term,
-            (Int32, UInt64) => OldMachineTerm::uint64_from_int32(self.term),
-            (UInt32, UInt64) => OldMachineTerm::uint64_from_32(self.term),
+            (UInt64, UInt64) | (Int64, Int64) => self.term,
+            // The two 32-bit types share one wrapping word.
+            (Int32 | UInt32, Int32 | UInt32) => {
+                KernelTerm::written_machine_operand_view(destination, self.term_view())
+            }
+            (Int32, UInt64) => cast(E::UInt64FromInt32),
+            (UInt32, UInt64) => cast(E::UInt64From32),
             // Widening to the signed type keeps the value: a signed word is
             // sign-extended and an unsigned one zero-extended.
-            (Int32, Int64) => OldMachineTerm::int64_from_32(self.term),
-            (UInt32, Int64) => OldMachineTerm::int64_from_uint32(self.term),
+            (Int32, Int64) => cast(E::Int64From32),
+            (UInt32, Int64) => cast(E::Int64FromUInt32),
             // Between the two 64-bit types C keeps the bits.
-            (Int64, UInt64) => OldMachineTerm::uint64_from_int64(self.term),
-            (UInt64, Int64) => OldMachineTerm::int64_from_uint64_bits(self.term),
-            (UInt64 | Int64, Int32 | UInt32) => OldMachineTerm::uint32_from_64(self.term),
+            (Int64, UInt64) => cast(E::UInt64FromInt64),
+            // The signed reading of a `uint64` names the same word: a
+            // conversion from `int64` returns its operand.
+            (UInt64, Int64) => match self.term.node() {
+                KernelTermNode::MachineCast {
+                    encoding: E::UInt64FromInt64,
+                    operand,
+                    ..
+                } => operand.clone(),
+                _ => self.term.with_machine_observation_type(destination),
+            },
+            (UInt64 | Int64, Int32 | UInt32) => cast(E::UInt32From64),
         }
+    }
+
+    fn term_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.term)
     }
 
     /// The common type C's usual arithmetic conversions give two promoted
@@ -2969,24 +3031,40 @@ impl RankingMachineTerm {
     /// modulo 2^32.
     fn folded_measure_value(self) -> RankingMeasureValue {
         match self.machine_type {
-            RankingMachineType::Int32 => RankingMeasureValue::Machine(StoredMachineTerm::new(
-                MachineIntegerType::Int32,
-                canonical_ranking_term(&self.term),
+            RankingMachineType::Int32 => RankingMeasureValue::Machine(stored_measure(
+                canonical_ranking_term(MachineIntegerType::Int32, &self.term),
             )),
-            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(StoredMachineTerm::new(
-                MachineIntegerType::UInt32,
-                canonical_ranking_term(&self.term),
+            RankingMachineType::UInt32 => RankingMeasureValue::Unsigned32(stored_measure(
+                canonical_ranking_term(MachineIntegerType::UInt32, &self.term),
             )),
-            RankingMachineType::Int64 => RankingMeasureValue::Signed64(StoredMachineTerm::new(
-                MachineIntegerType::Int64,
-                self.term,
-            )),
-            RankingMachineType::UInt64 => RankingMeasureValue::Unsigned64(StoredMachineTerm::new(
-                MachineIntegerType::UInt64,
-                self.term,
-            )),
+            RankingMachineType::Int64 => RankingMeasureValue::Signed64(stored_measure(self.term)),
+            RankingMachineType::UInt64 => {
+                RankingMeasureValue::Unsigned64(stored_measure(self.term))
+            }
         }
     }
+}
+
+/// A measure root is typed at a machine format by construction.
+fn stored_measure(root: KernelTerm) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(root).expect("a ranking measure is a machine integer")
+}
+
+/// `left op right` at `format`, folded as C arithmetic over two words.
+fn ranking_binary(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    KernelTerm::machine_binary_folded(
+        format,
+        op,
+        [
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ],
+    )
 }
 
 /// The value of one memory read inside a measure, at `state`.
@@ -3039,27 +3117,26 @@ fn ranking_measure_term_unfolded(
 ) -> Result<RankingMachineTerm, String> {
     use ProgramExpression::*;
     use RankingMachineType::*;
-    type Operation = fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm;
-    /// One arithmetic operator, as C applies it at each common type.
+    /// One arithmetic operator, as C applies it at the common type, whose
+    /// signedness selects division, remainder and right shift.
     fn binary(
         left: &ProgramExpression,
         right: &ProgramExpression,
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
-        operations: (Operation, Operation, Operation, Operation),
+        operation: MachineBinaryOp,
     ) -> Result<RankingMachineTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
-        let operation = match machine_type {
-            Int32 => operations.0,
-            UInt32 => operations.1,
-            UInt64 => operations.2,
-            Int64 => operations.3,
-        };
         Ok(RankingMachineTerm {
             machine_type,
-            term: operation(left.convert(machine_type), right.convert(machine_type)),
+            term: ranking_binary(
+                machine_type.format(),
+                operation,
+                &left.convert(machine_type),
+                &right.convert(machine_type),
+            ),
         })
     }
     /// A shift has its promoted left operand's type; the count is read as a
@@ -3069,21 +3146,22 @@ fn ranking_measure_term_unfolded(
         right: &ProgramExpression,
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
-        operations: (Operation, Operation),
+        operation: MachineBinaryOp,
     ) -> Result<RankingMachineTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
-        let operation = match left.machine_type {
-            Int32 => operations.0,
-            UInt32 => operations.1,
-            UInt64 | Int64 => {
-                return Err("termination measures may not shift a 64-bit value".into());
-            }
-        };
+        if matches!(left.machine_type, UInt64 | Int64) {
+            return Err("termination measures may not shift a 64-bit value".into());
+        }
         let machine_type = left.machine_type;
         Ok(RankingMachineTerm {
             machine_type,
-            term: operation(left.term, right.convert(UInt32)),
+            term: ranking_binary(
+                machine_type.format(),
+                operation,
+                &left.term,
+                &right.convert(UInt32),
+            ),
         })
     }
     match expression {
@@ -3160,147 +3238,38 @@ fn ranking_measure_term_unfolded(
             };
             Ok(RankingMachineTerm {
                 machine_type,
-                term: OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(then_term),
-                    else_term: Box::new(else_term),
-                },
+                term: KernelTerm::machine_if_shared(
+                    machine_type.format(),
+                    [condition.kernel_operand(), then_term, else_term],
+                ),
             })
         }
-        Add(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::add,
-                OldMachineTerm::add,
-                OldMachineTerm::uint64_add,
-                OldMachineTerm::int64_add,
-            ),
-        ),
+        Add(left, right) => binary(left, right, state, reader, MachineBinaryOp::Add),
         Negate(right) => binary(
             &crate::kernel::program_expression::int32_literal(0),
             right,
             state,
             reader,
-            (
-                OldMachineTerm::subtract,
-                OldMachineTerm::subtract,
-                OldMachineTerm::uint64_subtract,
-                OldMachineTerm::int64_subtract,
-            ),
+            MachineBinaryOp::Subtract,
         ),
-        Subtract(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::subtract,
-                OldMachineTerm::subtract,
-                OldMachineTerm::uint64_subtract,
-                OldMachineTerm::int64_subtract,
-            ),
-        ),
-        Multiply(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::multiply,
-                OldMachineTerm::multiply,
-                OldMachineTerm::uint64_multiply,
-                OldMachineTerm::int64_multiply,
-            ),
-        ),
-        Divide(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::divide,
-                OldMachineTerm::unsigned_divide,
-                OldMachineTerm::uint64_divide,
-                OldMachineTerm::int64_divide,
-            ),
-        ),
-        Remainder(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::remainder,
-                OldMachineTerm::unsigned_remainder,
-                OldMachineTerm::uint64_remainder,
-                OldMachineTerm::int64_remainder,
-            ),
-        ),
+        Subtract(left, right) => binary(left, right, state, reader, MachineBinaryOp::Subtract),
+        Multiply(left, right) => binary(left, right, state, reader, MachineBinaryOp::Multiply),
+        Divide(left, right) => binary(left, right, state, reader, MachineBinaryOp::Divide),
+        Remainder(left, right) => binary(left, right, state, reader, MachineBinaryOp::Remainder),
         RustShiftLeft(..) | RustShiftRight(..) => ranking_measure_read(expression, state, reader),
-        ShiftLeft(left, right) => shift(
-            left,
-            right,
-            state,
-            reader,
-            (OldMachineTerm::shift_left, OldMachineTerm::shift_left),
-        ),
-        ShiftRight(left, right) => shift(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::arithmetic_shift_right,
-                OldMachineTerm::logical_shift_right,
-            ),
-        ),
-        BitwiseAnd(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_and,
-                OldMachineTerm::bitwise_and,
-                OldMachineTerm::uint64_bitwise_and,
-                OldMachineTerm::uint64_bitwise_and,
-            ),
-        ),
-        BitwiseOr(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_or,
-                OldMachineTerm::bitwise_or,
-                OldMachineTerm::uint64_bitwise_or,
-                OldMachineTerm::uint64_bitwise_or,
-            ),
-        ),
-        BitwiseXor(left, right) => binary(
-            left,
-            right,
-            state,
-            reader,
-            (
-                OldMachineTerm::bitwise_xor,
-                OldMachineTerm::bitwise_xor,
-                OldMachineTerm::uint64_bitwise_xor,
-                OldMachineTerm::uint64_bitwise_xor,
-            ),
-        ),
+        ShiftLeft(left, right) => shift(left, right, state, reader, MachineBinaryOp::ShiftLeft),
+        ShiftRight(left, right) => shift(left, right, state, reader, MachineBinaryOp::ShiftRight),
+        BitwiseAnd(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseAnd),
+        BitwiseOr(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseOr),
+        BitwiseXor(left, right) => binary(left, right, state, reader, MachineBinaryOp::BitwiseXor),
         BitwiseNot(value) => {
             let value = ranking_measure_term_unfolded(value, state, reader)?;
             let machine_type = value.machine_type;
-            let term = if matches!(machine_type, UInt64 | Int64) {
-                OldMachineTerm::uint64_bitwise_not(value.term)
-            } else {
-                OldMachineTerm::bitwise_not(value.term)
-            };
+            let term = KernelTerm::machine_unary_folded(
+                machine_type.format(),
+                MachineUnaryOp::BitwiseNot,
+                value.term_view(),
+            );
             Ok(RankingMachineTerm { machine_type, term })
         }
         Cast { .. }
@@ -3362,38 +3331,61 @@ fn ranking_measure_condition_term(
         let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
         let (left, right) = (left.convert(machine_type), right.convert(machine_type));
+        let views = [
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+        ];
+        let [left_view, right_view] = views;
+        let mirrored = [right_view, left_view];
+        use crate::kernel::CompareRelation as R;
+        let word32 = StoredConditionTerm::word32_compare_views;
         Ok(match (machine_type, relation) {
-            (Int32, Relation::Less) => StoredConditionTerm::signed_less_than(left, right),
-            (Int32, Relation::LessEqual) => StoredConditionTerm::signed_less_equal(left, right),
-            (Int32, Relation::Greater) => StoredConditionTerm::signed_greater_than(left, right),
+            (Int32, Relation::Less) => word32(MachineIntegerType::Int32, R::LessThan, views),
+            (Int32, Relation::LessEqual) => word32(MachineIntegerType::Int32, R::LessEqual, views),
+            (Int32, Relation::Greater) => word32(MachineIntegerType::Int32, R::GreaterThan, views),
             (Int32, Relation::GreaterEqual) => {
-                StoredConditionTerm::signed_greater_equal(left, right)
+                word32(MachineIntegerType::Int32, R::GreaterEqual, views)
             }
-            (UInt32, Relation::Less) => StoredConditionTerm::unsigned_less_than(left, right),
-            (UInt32, Relation::LessEqual) => StoredConditionTerm::unsigned_less_equal(left, right),
-            (UInt32, Relation::Greater) => StoredConditionTerm::unsigned_less_than(right, left),
+            (UInt32, Relation::Less) => word32(MachineIntegerType::UInt32, R::LessThan, views),
+            (UInt32, Relation::LessEqual) => {
+                word32(MachineIntegerType::UInt32, R::LessEqual, views)
+            }
+            (UInt32, Relation::Greater) => {
+                word32(MachineIntegerType::UInt32, R::LessThan, mirrored)
+            }
             (UInt32, Relation::GreaterEqual) => {
-                StoredConditionTerm::unsigned_less_equal(right, left)
+                word32(MachineIntegerType::UInt32, R::LessEqual, mirrored)
             }
-            (Int32 | UInt32, Relation::Equal) => StoredConditionTerm::int32_equal(left, right),
-            (UInt64, Relation::Less) => StoredConditionTerm::uint64_less_than(left, right),
-            (UInt64, Relation::LessEqual) => StoredConditionTerm::uint64_less_equal(left, right),
-            (UInt64, Relation::Greater) => StoredConditionTerm::uint64_less_than(right, left),
-            (UInt64, Relation::GreaterEqual) => StoredConditionTerm::uint64_less_equal(right, left),
-            (UInt64, Relation::Equal) => StoredConditionTerm::uint64_equal(left, right),
+            (Int32 | UInt32, Relation::Equal) => word32(MachineIntegerType::Int32, R::Equal, views),
+            (UInt64, Relation::Less) => {
+                StoredConditionTerm::unsigned_word64_order_views(R::LessThan, left_view, right_view)
+            }
+            (UInt64, Relation::LessEqual) => StoredConditionTerm::unsigned_word64_order_views(
+                R::LessEqual,
+                left_view,
+                right_view,
+            ),
+            (UInt64, Relation::Greater) => {
+                StoredConditionTerm::unsigned_word64_order_views(R::LessThan, right_view, left_view)
+            }
+            (UInt64, Relation::GreaterEqual) => StoredConditionTerm::unsigned_word64_order_views(
+                R::LessEqual,
+                right_view,
+                left_view,
+            ),
+            (UInt64 | Int64, Relation::Equal) => StoredConditionTerm::word64_equal_views(views),
             (Int64, Relation::Less) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+                StoredConditionTerm::signed_word64_order_views(R::LessThan, left_view, right_view)
             }
             (Int64, Relation::LessEqual) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+                StoredConditionTerm::signed_word64_order_views(R::LessEqual, left_view, right_view)
             }
             (Int64, Relation::Greater) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_than(right, left)
+                StoredConditionTerm::signed_word64_order_views(R::LessThan, right_view, left_view)
             }
             (Int64, Relation::GreaterEqual) => {
-                crate::kernel::StoredConditionTerm::int64_signed_less_equal(right, left)
+                StoredConditionTerm::signed_word64_order_views(R::LessEqual, right_view, left_view)
             }
-            (Int64, Relation::Equal) => StoredConditionTerm::int64_equal(left, right),
         })
     }
     match expression {
@@ -3421,14 +3413,18 @@ fn ranking_measure_condition_term(
         }
         _ => {
             let value = ranking_measure_term_unfolded(expression, state, reader)?;
+            let format = value.machine_type.format();
+            let zero = KernelTerm::machine_word(format, 0);
+            let views = [value.term_view(), MachineOperandView::Shared(&zero)];
             Ok((
                 if matches!(value.machine_type, UInt64 | Int64) {
-                    StoredConditionTerm::uint64_equal(
-                        value.term,
-                        OldMachineTerm::uint64_constant(0),
-                    )
+                    StoredConditionTerm::word64_equal_views(views)
                 } else {
-                    StoredConditionTerm::int32_equal(value.term, OldMachineTerm::constant(0))
+                    StoredConditionTerm::word32_compare_views(
+                        MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        views,
+                    )
                 },
                 false,
             ))
@@ -3896,110 +3892,120 @@ fn verified_loop_ranking_measures(
     (certified, unranked)
 }
 
+/// A 32-bit measure as `sum(coefficient * atom) + constant`. Both 32-bit
+/// formats share wrapping arithmetic modulo 2^32, so either format's sums,
+/// differences and constant products are read.
 fn ranking_affine_form(
-    term: &OldMachineTerm,
+    format: MachineIntegerType,
+    term: MachineOperandView<'_>,
 ) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
-        }
-        binary_term!(Int32, Add, left, right) => {
-            let (mut terms, constant) = ranking_affine_form(left);
-            let (right_terms, right_constant) = ranking_affine_form(right);
-            let constant = constant.saturating_add(right_constant);
-            for (term, coefficient) in right_terms {
-                let updated = terms
-                    .get(&term)
-                    .copied()
-                    .unwrap_or_default()
-                    .saturating_add(coefficient);
-                if updated == 0 {
-                    terms.remove(&term);
-                } else {
-                    terms.insert(term, updated);
-                }
-            }
-            (terms, constant)
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (mut terms, constant) = ranking_affine_form(left);
-            let (right_terms, right_constant) = ranking_affine_form(right);
-            let constant = constant.saturating_sub(right_constant);
-            for (term, coefficient) in right_terms {
-                let updated = terms
-                    .get(&term)
-                    .copied()
-                    .unwrap_or_default()
-                    .saturating_sub(coefficient);
-                if updated == 0 {
-                    terms.remove(&term);
-                } else {
-                    terms.insert(term, updated);
-                }
-            }
-            (terms, constant)
-        }
-        binary_term!(Int32, Multiply, left, right) => {
-            let left_constant = left.as_const().map(|value| i64::from(value as i32));
-            let right_constant = right.as_const().map(|value| i64::from(value as i32));
-            if let Some(constant) = left_constant {
-                let (terms, right_constant) = ranking_affine_form(right);
-                (
-                    terms
-                        .into_iter()
-                        .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
-                        .filter(|(_, coefficient)| *coefficient != 0)
-                        .collect(),
-                    right_constant.saturating_mul(constant),
-                )
-            } else if let Some(constant) = right_constant {
-                let (terms, left_constant) = ranking_affine_form(left);
-                (
-                    terms
-                        .into_iter()
-                        .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
-                        .filter(|(_, coefficient)| *coefficient != 0)
-                        .collect(),
-                    left_constant.saturating_mul(constant),
-                )
+    let atom = |term| {
+        let mut atom = BTreeMap::new();
+        atom.insert(
+            stored_measure(KernelTerm::written_machine_operand_view(format, term)),
+            1,
+        );
+        (atom, 0)
+    };
+    let combine = |left, right, negate: bool| {
+        let (mut terms, constant): (BTreeMap<_, i64>, i64) = ranking_affine_form(format, left);
+        let (right_terms, right_constant) = ranking_affine_form(format, right);
+        let constant = if negate {
+            constant.saturating_sub(right_constant)
+        } else {
+            constant.saturating_add(right_constant)
+        };
+        for (term, coefficient) in right_terms {
+            let current = terms.get(&term).copied().unwrap_or_default();
+            let updated = if negate {
+                current.saturating_sub(coefficient)
             } else {
-                let mut atom = BTreeMap::new();
-                atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
-                (atom, 0)
+                current.saturating_add(coefficient)
+            };
+            if updated == 0 {
+                terms.remove(&term);
+            } else {
+                terms.insert(term, updated);
             }
         }
-        _ => {
-            let mut atom = BTreeMap::new();
-            atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
-            (atom, 0)
-        }
+        (terms, constant)
+    };
+    let scale = |term, constant: i64| {
+        let (terms, term_constant) = ranking_affine_form(format, term);
+        (
+            terms
+                .into_iter()
+                .map(|(term, coefficient)| (term, coefficient.saturating_mul(constant)))
+                .filter(|(_, coefficient)| *coefficient != 0)
+                .collect(),
+            term_constant.saturating_mul(constant),
+        )
+    };
+    if let Some(value) = term.written_word32() {
+        return (BTreeMap::new(), i64::from(value as i32));
+    }
+    let constant =
+        |view: MachineOperandView<'_>| view.word32_constant().map(|value| i64::from(value as i32));
+    match term.binary() {
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+            [left, right],
+        )) => combine(left, right, op == MachineBinaryOp::Subtract),
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            MachineBinaryOp::Multiply,
+            [left, right],
+        )) => match (constant(left), constant(right)) {
+            (Some(constant), _) => scale(right, constant),
+            (None, Some(constant)) => scale(left, constant),
+            (None, None) => atom(term),
+        },
+        _ => atom(term),
     }
 }
 
-fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
-    let (terms, constant) = ranking_affine_form(term);
-    let mut result = OldMachineTerm::constant(0);
+/// The measure's affine form written back at `format` in one order: the
+/// atoms in the order of their stored keys, then the constant.
+fn canonical_ranking_term(format: MachineIntegerType, term: &KernelTerm) -> KernelTerm {
+    let (terms, constant) = ranking_affine_form(format, MachineOperandView::Shared(term));
+    let word = |value: u32| KernelTerm::machine_word(format, u128::from(value));
+    let mut result = word(0);
     for (term, coefficient) in terms {
         let magnitude = coefficient.unsigned_abs();
-        let term = term.old_form().clone();
         let factor = if magnitude == 1 {
-            term
+            KernelTerm::written_machine_operand_view(format, term.operand_view())
         } else {
-            OldMachineTerm::multiply(OldMachineTerm::constant(magnitude as u32), term)
+            KernelTerm::machine_binary_folded(
+                format,
+                MachineBinaryOp::Multiply,
+                [
+                    MachineOperandView::Shared(&word(magnitude as u32)),
+                    term.operand_view(),
+                ],
+            )
         };
-        result = if coefficient < 0 {
-            OldMachineTerm::subtract(result, factor)
+        let op = if coefficient < 0 {
+            MachineBinaryOp::Subtract
         } else {
-            OldMachineTerm::add(result, factor)
+            MachineBinaryOp::Add
         };
+        result = ranking_binary(format, op, &result, &factor);
     }
     if constant < 0 {
-        OldMachineTerm::subtract(
-            result,
-            OldMachineTerm::constant(constant.unsigned_abs() as u32),
+        ranking_binary(
+            format,
+            MachineBinaryOp::Subtract,
+            &result,
+            &word(constant.unsigned_abs() as u32),
         )
     } else {
-        OldMachineTerm::add(result, OldMachineTerm::constant(constant as u32))
+        ranking_binary(
+            format,
+            MachineBinaryOp::Add,
+            &result,
+            &word(constant as u32),
+        )
     }
 }
 
@@ -5299,21 +5305,104 @@ mod address_escape_tests {
 mod ranking_member_tests {
     use super::*;
 
+    fn var(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id))
+    }
+
+    fn uint32_var(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(id))
+    }
+
+    fn lit(value: u32) -> KernelTerm {
+        KernelTerm::int32_literal(value)
+    }
+
+    fn word(format: MachineIntegerType, value: u32) -> KernelTerm {
+        KernelTerm::machine_word(format, u128::from(value))
+    }
+
+    fn minus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        ranking_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Subtract,
+            &left,
+            &right,
+        )
+    }
+
+    fn plus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        ranking_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            &left,
+            &right,
+        )
+    }
+
+    fn compare(
+        format: MachineIntegerType,
+        relation: crate::kernel::CompareRelation,
+        left: KernelTerm,
+        right: KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            format,
+            relation,
+            [
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(&right),
+            ],
+        )
+    }
+
+    fn le(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::LessEqual,
+            left,
+            right,
+        )
+    }
+
+    fn lt(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::LessThan,
+            left,
+            right,
+        )
+    }
+
+    fn eq(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+        compare(
+            MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            left,
+            right,
+        )
+    }
+
     #[test]
     fn structural_measure_argument_keeps_the_retained_match() {
         use crate::kernel::{KernelMatch, KernelTermExport};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let term = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![],
-                binding_names: Default::default(),
-                body: OldMachineTerm::constant(5),
-            }],
-        };
-        let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&term).into());
+        let scrutinee = crate::kernel::KernelTermImport::default()
+            .algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let root = KernelMatch::new(
+            KernelType::Program(ProgramType::Int32),
+            scrutinee,
+            vec![(
+                crate::kernel::KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                lit(5),
+            )],
+        )
+        .unwrap()
+        .into_term();
         let mut state = ExecutionState::new();
         state.locals.set_retained_typed_with_all_qualifiers(
             "rank",
@@ -5339,13 +5428,17 @@ mod ranking_member_tests {
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
     }
 
-    fn scalar_state(bindings: &[(&str, OldMachineTerm)]) -> ExecutionState {
+    fn scalar_state(bindings: &[(&str, KernelTerm)]) -> ExecutionState {
         let mut state = ExecutionState::new();
         for (name, value) in bindings {
-            state.locals.set_typed(
-                (*name).to_string(),
-                crate::kernel::int32(value.clone()),
+            state.locals.set_retained_typed_with_all_qualifiers(
+                *name,
+                ExecutionValue::Shared(value.clone()),
                 ProgramType::Int32,
+                false,
+                false,
+                false,
+                false,
             );
         }
         state
@@ -5360,7 +5453,7 @@ mod ranking_member_tests {
     /// cannot be read from it, and the refusal says so.
     #[test]
     fn a_measure_may_not_read_a_volatile_object() {
-        let state = scalar_state(&[("i", OldMachineTerm::var(Variable(1)))]);
+        let state = scalar_state(&[("i", var(1))]);
         let volatile_read = ProgramExpression::TypedLoad {
             pointer: Box::new(ProgramExpression::Variable(("device".to_string()).into())),
             value_type: ProgramType::Int32,
@@ -5389,11 +5482,11 @@ mod ranking_member_tests {
 
     #[test]
     fn ranking_members_are_ordered_and_right_nested() {
-        let outer = OldMachineTerm::var(Variable(1));
-        let inner = OldMachineTerm::var(Variable(2));
+        let outer = var(1);
+        let inner = var(2);
         let entry = scalar_state(&[("i", outer.clone()), ("j", inner.clone())]);
-        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
-        let post_inner = OldMachineTerm::add(inner.clone(), OldMachineTerm::constant(1));
+        let post_outer = minus(outer.clone(), lit(1));
+        let post_inner = plus(inner.clone(), lit(1));
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("j", post_inner.clone())]);
         let measures = vec![
             RankingComponent::ProgramExpression(ProgramExpression::Variable(
@@ -5420,10 +5513,7 @@ mod ranking_member_tests {
         {
             assert_eq!(
                 obligation.proposition(),
-                &Proposition::condition_is(
-                    StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post),
-                    true,
-                )
+                &Proposition::condition_is(le(lit(0), post), true,)
             );
             assert!(
                 obligation
@@ -5434,19 +5524,10 @@ mod ranking_member_tests {
             );
         }
 
-        let pivot_first = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
-            true,
-        );
+        let pivot_first = Proposition::condition_is(lt(post_outer.clone(), outer.clone()), true);
         let pivot_second = Proposition::And(
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(post_outer, outer),
-                true,
-            )),
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(post_inner, inner),
-                true,
-            )),
+            Box::new(Proposition::condition_is(eq(post_outer, outer), true)),
+            Box::new(Proposition::condition_is(lt(post_inner, inner), true)),
         );
         assert_eq!(
             obligations[2].proposition(),
@@ -5458,9 +5539,9 @@ mod ranking_member_tests {
     /// and no equality prefix to choose between.
     #[test]
     fn one_component_takes_a_bare_decrease_member() {
-        let value = OldMachineTerm::var(Variable(7));
+        let value = var(7);
         let entry = scalar_state(&[("n", value.clone())]);
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let post = minus(value.clone(), lit(1));
         let back_edge = scalar_state(&[("n", post.clone())]);
         let measures = vec![RankingComponent::ProgramExpression(
             ProgramExpression::Variable(("n".to_string()).into()),
@@ -5477,7 +5558,7 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 2);
         assert_eq!(
             obligations[1].proposition(),
-            &Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true)
+            &Proposition::condition_is(lt(post, value), true)
         );
     }
 
@@ -5509,13 +5590,15 @@ mod ranking_member_tests {
     #[test]
     fn a_pure_component_is_read_at_both_states() {
         let cell = int32_cell("counter");
-        let value = OldMachineTerm::var(Variable(11));
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let value = var(11);
+        let post = minus(value.clone(), lit(1));
         let entry = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(value.clone())),
+            SymbolicMemory::new()
+                .store_retained(cell.clone(), ExecutionValue::Shared(value.clone())),
         );
         let back_edge = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(post.clone())),
+            SymbolicMemory::new()
+                .store_retained(cell.clone(), ExecutionValue::Shared(post.clone())),
         );
         let measures = vec![RankingComponent::Pure {
             source: "count(counter)".to_string(),
@@ -5540,15 +5623,12 @@ mod ranking_member_tests {
         };
         assert_eq!(
             resolved(obligations[0].proposition()),
-            Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), post.clone()),
-                true,
-            ),
+            Proposition::condition_is(le(lit(0), post.clone()), true,),
             "the nonnegativity member reads the back-edge state"
         );
         assert_eq!(
             resolved(obligations[1].proposition()),
-            Proposition::condition_is(StoredConditionTerm::signed_less_than(post, value), true),
+            Proposition::condition_is(lt(post, value), true),
             "the decrease member compares the back edge against the iteration entry"
         );
         // A pure component has no source spelling of its own once lowered, so
@@ -5568,11 +5648,11 @@ mod ranking_member_tests {
         )))
     }
 
-    fn observed_word(value: OldMachineTerm) -> SharedIntegerTerm {
-        IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-            MachineIntegerType::Int32,
-            value,
-        ))
+    fn observed_word(value: KernelTerm) -> SharedIntegerTerm {
+        IntegerTerm::Machine(
+            SharedMachineIntegerTerm::observe_shared(MachineIntegerType::Int32, value)
+                .expect("an int32 root is observable"),
+        )
         .into()
     }
 
@@ -5583,8 +5663,8 @@ mod ranking_member_tests {
     /// carrier in an Integer comparison.
     #[test]
     fn an_integer_component_builds_integer_members() {
-        let value = OldMachineTerm::var(Variable(13));
-        let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
+        let value = var(13);
+        let post = minus(value.clone(), lit(1));
         let entry = scalar_state(&[("n", value.clone())]);
         let back_edge = scalar_state(&[("n", post.clone())]);
         let measures = vec![RankingComponent::PureInteger {
@@ -5606,10 +5686,8 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[0].proposition(),
             &Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                    observed_word(OldMachineTerm::constant(0)),
-                    observed_word(post.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(observed_word(lit(0)), observed_word(post.clone())),
                 true,
             ),
             "the nonnegativity member is the retained comparison at the back edge"
@@ -5638,10 +5716,10 @@ mod ranking_member_tests {
     /// int32 observation retains that carrier in an Integer comparison.
     #[test]
     fn a_mixed_tuple_builds_each_member_in_its_own_carrier() {
-        let outer = OldMachineTerm::var(Variable(17));
-        let inner = OldMachineTerm::var(Variable(19));
-        let post_outer = OldMachineTerm::subtract(outer.clone(), OldMachineTerm::constant(1));
-        let post_inner = OldMachineTerm::subtract(inner.clone(), OldMachineTerm::constant(1));
+        let outer = var(17);
+        let inner = var(19);
+        let post_outer = minus(outer.clone(), lit(1));
+        let post_inner = minus(inner.clone(), lit(1));
         let entry = scalar_state(&[("i", outer.clone()), ("n", inner.clone())]);
         let back_edge = scalar_state(&[("i", post_outer.clone()), ("n", post_inner.clone())]);
         let measures = vec![
@@ -5667,33 +5745,19 @@ mod ranking_member_tests {
         assert_eq!(obligations.len(), 3);
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    post_outer.clone()
-                ),
-                true,
-            )
+            &Proposition::condition_is(le(lit(0), post_outer.clone()), true,)
         );
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::LessEqual.written(
-                    observed_word(OldMachineTerm::constant(0)),
-                    observed_word(post_inner.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(observed_word(lit(0)), observed_word(post_inner.clone())),
                 true,
             )
         );
-        let pivot_first = Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(post_outer.clone(), outer.clone()),
-            true,
-        );
+        let pivot_first = Proposition::condition_is(lt(post_outer.clone(), outer.clone()), true);
         let pivot_second = Proposition::And(
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(post_outer, outer),
-                true,
-            )),
+            Box::new(Proposition::condition_is(eq(post_outer, outer), true)),
             Box::new(Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessThan
                     .written(observed_word(post_inner), observed_word(inner)),
@@ -5771,10 +5835,12 @@ mod ranking_member_tests {
         })
     }
 
-    fn uint32_state(value: OldMachineTerm) -> ExecutionState {
+    fn uint32_state(value: KernelTerm) -> ExecutionState {
         typed_state(
             "x",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value)),
+            ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_exact_root(&value).expect("a uint32 root"),
+            ),
             ProgramType::UInt32,
         )
     }
@@ -5794,12 +5860,21 @@ mod ranking_member_tests {
     /// comparison of the two wrapped differences.
     #[test]
     fn an_unsigned_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::var(Variable(21));
+        let value = uint32_var(21);
+        let uint32 = MachineIntegerType::UInt32;
         let entry = uint32_state(value.clone());
-        let back_edge = uint32_state(OldMachineTerm::add(
-            value.clone(),
-            OldMachineTerm::constant(1),
+        let back_edge = uint32_state(ranking_binary(
+            uint32,
+            MachineBinaryOp::Add,
+            &value,
+            &word(uint32, 1),
         ));
+        let four_minus = |k: u32| {
+            canonical_ranking_term(
+                uint32,
+                &ranking_binary(uint32, MachineBinaryOp::Subtract, &word(uint32, k), &value),
+            )
+        };
         let members = ranking_members(&back_edge, &entry, four_minus_x())
             .expect("a uint32 measure reads at both ends");
         assert_eq!(
@@ -5807,15 +5882,11 @@ mod ranking_member_tests {
             vec![
                 Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 Proposition::condition_is(
-                    StoredConditionTerm::unsigned_less_than(
-                        canonical_ranking_term(&OldMachineTerm::subtract(
-                            OldMachineTerm::constant(3),
-                            value.clone(),
-                        )),
-                        canonical_ranking_term(&OldMachineTerm::subtract(
-                            OldMachineTerm::constant(4),
-                            value,
-                        )),
+                    compare(
+                        uint32,
+                        crate::kernel::CompareRelation::LessThan,
+                        four_minus(3),
+                        four_minus(4),
                     ),
                     true,
                 ),
@@ -5832,8 +5903,8 @@ mod ranking_member_tests {
     fn an_unsigned_component_that_wraps_upward_does_not_descend() {
         let decrease = |before: u32, after: u32| {
             ranking_members(
-                &uint32_state(OldMachineTerm::constant(after)),
-                &uint32_state(OldMachineTerm::constant(before)),
+                &uint32_state(word(MachineIntegerType::UInt32, after)),
+                &uint32_state(word(MachineIntegerType::UInt32, before)),
                 four_minus_x(),
             )
             .expect("a uint32 measure reads at both ends")
@@ -5882,14 +5953,8 @@ mod ranking_member_tests {
     /// widening and owes the signed members.
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
-        let value = OldMachineTerm::var(Variable(22));
-        let state = typed_state(
-            "x",
-            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                value.clone(),
-            )),
-            ProgramType::UInt8,
-        );
+        let value = crate::kernel::RetainedUInt8::variable(Variable(22));
+        let state = typed_state("x", ProgramValue::UInt8(value.clone()), ProgramType::UInt8);
         let members = ranking_members(
             &state,
             &state,
@@ -5899,12 +5964,13 @@ mod ranking_member_tests {
         assert_eq!(
             members[0],
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::machine_integer_cast(
+                le(
+                    lit(0),
+                    KernelTerm::machine_cast_folded(
+                        MachineCastSpelling::Generic,
                         MachineIntegerType::UInt8,
                         MachineIntegerType::Int32,
-                        value
+                        value.operand_view(),
                     ),
                 ),
                 true,
@@ -5917,7 +5983,7 @@ mod ranking_member_tests {
     /// value read from a C expression does.
     #[test]
     fn a_pure_uint32_component_ranks_by_unsigned_order() {
-        let value = OldMachineTerm::var(Variable(23));
+        let value = uint32_var(23);
         let state = ExecutionState::new();
         let obligations = collect_loop_ranking_obligations(
             &state,
@@ -5926,7 +5992,7 @@ mod ranking_member_tests {
             &[RankingComponent::Pure {
                 source: "x".to_string(),
                 expression: SpecExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(value.clone()),
+                    crate::kernel::RetainedUInt32::from_exact_root(&value).expect("a uint32 root"),
                 )),
             }],
             &PureFactContext::default(),
@@ -5940,7 +6006,12 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                StoredConditionTerm::unsigned_less_than(value.clone(), value),
+                compare(
+                    MachineIntegerType::UInt32,
+                    crate::kernel::CompareRelation::LessThan,
+                    value.clone(),
+                    value,
+                ),
                 true
             )
         );
@@ -5975,20 +6046,8 @@ mod ranking_member_tests {
     /// used to accept here by selecting the arm.
     #[test]
     fn structural_path_refuses_an_obligation_no_exact_route_settles() {
-        let left = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(1)),
-            ),
-            true,
-        );
-        let right = Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                OldMachineTerm::var(Variable(2)),
-            ),
-            true,
-        );
+        let left = Proposition::condition_is(le(lit(0), var(1)), true);
+        let right = Proposition::condition_is(le(lit(0), var(2)), true);
         let mut assumptions = PureFactContext::new()
             .assume_proposition(left.clone())
             .assume_proposition(right.clone());
@@ -7305,7 +7364,14 @@ mod local_descent_tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                let term = OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64);
+                let term = KernelTerm::from_owned_machine_read(
+                    MachineIntegerType::UInt64,
+                    WrittenMachineRead::named(
+                        selected,
+                        Box::new(address.clone()),
+                        LoadKind::Bits64,
+                    ),
+                );
                 let mut anchor = anchor_for("selected_measure");
                 anchor.measure = vec![
                     RankingMachineTerm {

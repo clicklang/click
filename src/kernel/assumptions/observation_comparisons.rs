@@ -500,7 +500,12 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Owned(OldMachineTerm::constant(value as u32))
+                            ComparisonOperand::Literal(
+                                crate::kernel::StoredMachineTerm::from_root(
+                                    crate::kernel::KernelTerm::int32_literal(value as u32),
+                                )
+                                .expect("int32 literal"),
+                            )
                         })
                     }
                     _ => None,
@@ -673,6 +678,9 @@ impl ObservationComparisons {
     }
 }
 
+// TODO(M5-delete): these tests compare native (written) conditions built by
+// `StoredConditionTerm::machine_compare` and friends (S) with their shared
+// forms; delete the native halves with those constructors.
 #[cfg(test)]
 mod compound_observation_lookup_tests {
     use super::*;
@@ -765,7 +773,7 @@ mod compound_observation_lookup_tests {
         let ty = MachineIntegerType::Int32;
         let x = KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(991440));
         let root = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [x.clone(), x]);
-        let zero = OldMachineTerm::constant(0);
+        let zero = KernelTerm::int32_literal(0);
         for truth in [false, true] {
             for width in [4, 8] {
                 let source = StoredConditionTerm::written_offset_equal(
@@ -783,7 +791,7 @@ mod compound_observation_lookup_tests {
                             ty,
                             [
                                 MachineOperandView::Shared(&root),
-                                MachineOperandView::Old(&zero),
+                                MachineOperandView::Shared(&zero),
                             ],
                             truth,
                         )

@@ -119,6 +119,26 @@ fn root_call_argument(root: &crate::kernel::KernelTerm) -> Option<RootCallArgume
         .map(RootCallArgument::Pointer)
 }
 
+/// The census kind of a call argument that has no root route, by its root.
+fn unrouted_argument_kind(root: &crate::kernel::KernelTerm) -> &'static str {
+    use crate::kernel::{KernelTermNode as K, KernelType};
+    match (root.ty(), root.node()) {
+        (_, K::ProgramParameter { .. }) => "unrouted_argument_parameter",
+        (KernelType::Bool | KernelType::Program(ProgramType::Bool), _) => "unrouted_argument_bool",
+        (KernelType::Program(ty), _)
+            if crate::kernel::KernelFloatType::from_program_type(*ty).is_some() =>
+        {
+            "unrouted_argument_float"
+        }
+        (KernelType::Program(ty), _) if MachineIntegerType::from_program_type(*ty).is_some() => {
+            "unrouted_argument_machine"
+        }
+        (_, K::ArrayReference { .. }) => "unrouted_argument_array",
+        _ if root.pointer_payload().is_some() => "unrouted_argument_pointer",
+        _ => "unrouted_argument_other",
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
     Value(ProgramType),
@@ -1933,10 +1953,15 @@ impl TermClasses {
                         }
                         None => {
                             // TODO(M5): give the remaining argument kinds root
-                            // routes; this exports the argument alone.
-                            let argument = crate::kernel::KernelTermExport::default()
-                                .argument(root)
-                                .expect("root call argument");
+                            // routes; this exports the argument alone, under a
+                            // census kind naming the root's kind.
+                            let argument = {
+                                let _conversion =
+                                    crate::omt_census::enter(unrouted_argument_kind(root));
+                                crate::kernel::KernelTermExport::default()
+                                    .argument(root)
+                                    .expect("root call argument")
+                            };
                             match argument {
                                 A::Value(value) => values.push(self.intern_expression(
                                     None,
@@ -2017,17 +2042,75 @@ impl TermClasses {
                                 }),
                             );
                         }
-                        // A match, conditional, call or memory read is
-                        // interned from its own export, as before.
-                        // TODO(M5): read these subroots from their roots.
-                        _ => {
-                            let term = crate::kernel::KernelTermExport::default()
-                                .algebraic(root)
-                                .expect("algebraic root");
-                            let class = self.intern_algebraic(&term);
-                            self.remember_algebraic_root(key, class);
-                            values.push(class);
+                        // A match binds payload variables and a conditional
+                        // is an atom by its whole identity, as `Work::Algebraic`
+                        // interns them: one opaque node keyed by the value's
+                        // storage key, which the root and its export share.
+                        K::Match(_) | K::If { .. } => {
+                            let node = self.opaque_argument(&A::Algebraic(
+                                crate::kernel::AlgebraicArgument::from_root(root.clone()),
+                            ));
+                            if matches!(root.node(), K::Match(_)) {
+                                self.queue_constructor_match(
+                                    node,
+                                    root.clone(),
+                                    super::MatchCarrier::Algebraic,
+                                );
+                            }
+                            self.remember_algebraic_root(key, node);
+                            values.push(node);
                         }
+                        K::AlgebraicCall(call) => {
+                            let ty = self.algebraic_type_token(&call.algebraic_type);
+                            let arity = call.arguments.len();
+                            let head = self.intern_node(Node::AlgebraicFunction(
+                                ty,
+                                call.name.clone(),
+                                arity,
+                            ));
+                            pending.push(Work::RememberAlgebraicRoot(key));
+                            pending.push(Work::Call(head, arity));
+                            for (argument, carrier) in call
+                                .arguments
+                                .iter()
+                                .zip(&call.shared_machine_arguments)
+                                .rev()
+                            {
+                                match carrier {
+                                    Some(value) => {
+                                        pending.push(Work::Wrap(ArgumentTag::Value(
+                                            value.ty().program_type(),
+                                        )));
+                                        pending.push(Work::RetainedMachine(
+                                            value,
+                                            W::of_machine_type(value.ty()),
+                                        ));
+                                    }
+                                    None => pending
+                                        .push(Work::RootArgument(argument, RootArgumentMode::Bool)),
+                                }
+                            }
+                        }
+                        // TODO(M5): a numeric address class read from the
+                        // shared address; this exports the address alone.
+                        K::AlgebraicRead(read) => {
+                            let crate::kernel::KernelType::Algebraic(ty) = root.ty() else {
+                                unreachable!("algebraic read")
+                            };
+                            let ty = self.algebraic_type_token(ty);
+                            let (point, address) = read.parts();
+                            let head = self.intern_node(Node::AlgebraicMemoryRead(
+                                ty,
+                                point.congruence_read_key(),
+                            ));
+                            let address = self.numeric_address(
+                                &address.export().expect("algebraic read address"),
+                            );
+                            let node = self.intern_node(Node::Apply(head, address));
+                            self.remember_algebraic_root(key, node);
+                            values.push(node);
+                        }
+                        _ => unreachable!("algebraic root kind"),
                     }
                     continue;
                 }
@@ -3936,7 +4019,88 @@ mod root_bool_call_tests {
         arguments.push(KernelTerm::observed_written_argument_for_test(
             crate::kernel::PureFunctionArgument::algebraic(mix_value(base + 400, 1)),
         ));
+        arguments.extend(
+            mix_subroots(base + 500)
+                .iter()
+                .map(|value| KernelTermImport::default().algebraic(value)),
+        );
         arguments
+    }
+
+    /// A call over a binder and a machine word, a conditional, a match
+    /// binding every field kind, and a memory read, all of type `Mix`.
+    pub(super) fn mix_subroots(base: u64) -> [crate::kernel::AlgebraicTerm; 4] {
+        use crate::kernel::{
+            AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerTerm,
+            PureFunctionArgument, SharedMachineIntegerTerm,
+        };
+        let ty = mix_type();
+        let term = |node| AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node,
+        };
+        let variable = |id: u64| term(AlgebraicTermNode::Variable(Variable(id)));
+        let leaf = term(AlgebraicTermNode::Constructor {
+            variant: "Leaf".into(),
+            fields: vec![],
+        });
+        let call = term(AlgebraicTermNode::PureFunctionApplication {
+            name: "grow".into(),
+            arguments: vec![
+                PureFunctionArgument::algebraic(variable(base)),
+                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(Variable(base + 1)),
+                )),
+            ],
+        });
+        let conditional = term(AlgebraicTermNode::If {
+            condition: crate::kernel::StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                crate::kernel::CompareRelation::Equal,
+                OldMachineTerm::var(Variable(base + 2)),
+                OldMachineTerm::constant(0),
+            ),
+            then_term: Box::new(variable(base + 3)),
+            else_term: Box::new(leaf.clone()),
+        });
+        let matched = term(AlgebraicTermNode::Match {
+            scrutinee: Box::new(variable(base + 4)),
+            arms: vec![
+                AlgebraicResultMatchArm {
+                    variant: "Leaf".into(),
+                    bindings: vec![],
+                    body: leaf,
+                    binding_names: Default::default(),
+                },
+                AlgebraicResultMatchArm {
+                    variant: "Node".into(),
+                    bindings: vec![
+                        AlgebraicValue::Program(ProgramValue::int32_variable(Variable(base + 5))),
+                        AlgebraicValue::Program(ProgramValue::UInt64(
+                            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(
+                                Variable(base + 6),
+                            )),
+                        )),
+                        AlgebraicValue::Integer(IntegerTerm::Variable(Variable(base + 7))),
+                        AlgebraicValue::Algebraic(variable(base + 8)),
+                        AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
+                            Address::symbolic(Variable(base + 9)),
+                            ProgramType::Int32Pointer,
+                        ))),
+                    ],
+                    body: variable(base + 8),
+                    binding_names: Default::default(),
+                },
+            ],
+        });
+        let read = term(AlgebraicTermNode::MemoryLoad {
+            point: crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
+                crate::kernel::SymbolicMemory::new(),
+            )),
+            pointer: Box::new(Address::symbolic(Variable(base + 10))),
+        });
+        [call, conditional, matched, read]
     }
 
     /// Boolean and machine calls whose arguments include algebraic values

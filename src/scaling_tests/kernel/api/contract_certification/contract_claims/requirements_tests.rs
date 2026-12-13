@@ -1,25 +1,20 @@
 // A claim checks its written domains, not every fact accumulated by the proof.
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[test]
 fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
     let mut ambient_samples = Vec::new();
     for size in [32u64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = OldMachineTerm::var(Variable(992_000));
+        let variable = int32_var(Variable(992_000));
         let required = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(variable.clone(), OldMachineTerm::constant(7)),
+            root_condition::int32_equal(variable.clone(), int32_literal(7)),
             true,
         );
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&required));
         for index in 0..size {
-            for left in [
-                variable.clone(),
-                OldMachineTerm::var(Variable(993_000 + index)),
-            ] {
+            for left in [variable.clone(), int32_var(Variable(993_000 + index))] {
                 facts = facts.with_kernel_checked_fact(Proposition::condition_is(
-                    StoredConditionTerm::signed_less_than(
-                        left,
-                        OldMachineTerm::constant(1000 + index as u32),
-                    ),
+                    root_condition::signed_less_than(left, int32_literal(1000 + index as u32)),
                     true,
                 ));
             }
@@ -69,9 +64,9 @@ fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
             obligations: (0..size)
                 .map(|index| {
                     ProofObligation::verification_condition(Proposition::condition_is(
-                        StoredConditionTerm::int32_equal(
-                            OldMachineTerm::var(Variable(994_000 + index)),
-                            OldMachineTerm::constant(7),
+                        root_condition::int32_equal(
+                            int32_var(Variable(994_000 + index)),
+                            int32_literal(7),
                         ),
                         true,
                     ))

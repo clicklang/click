@@ -206,6 +206,26 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
     #[cfg(test)]
     crate::kernel::search::record_discovery("verify_concrete_theorem_definition");
     debug_assert!(theorem.type_parameters().is_empty());
+    let mut functions;
+    let bound;
+    let (theorem, spec_definitions) = if theorem
+        .parameters()
+        .iter()
+        .any(|p| matches!(p.click_type(), ClickType::Function { .. }))
+    {
+        functions = spec_definitions.functions.clone();
+        bound = lambdas::abstract_theorem_callbacks(theorem, &mut functions)
+            .map_err(ClickError::new)?;
+        (
+            &bound,
+            SpecDefinitions {
+                functions: &functions,
+                ..spec_definitions
+            },
+        )
+    } else {
+        (theorem, spec_definitions)
+    };
     let context = pure_theorem_context(theorem, spec_definitions)?;
     theorem
         .ensures()
@@ -995,6 +1015,9 @@ fn theorem_symbolic_value(
     variable: Variable,
     pointer_variable: Variable,
 ) -> ProgramValue {
+    if let Some((program_type, element_width)) = theorem_parameter_pointer_shape(interface_type) {
+        return theorem_parameter_pointer(program_type, element_width, pointer_variable);
+    }
     match interface_type {
         InterfaceType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
         InterfaceType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
@@ -1013,15 +1036,6 @@ fn theorem_symbolic_value(
         // A `Bool` parameter is a binder of the kernel sort (Stage 5),
         // carried as its cast to `uint8` (rule C1).
         InterfaceType::Bool => ProgramValue::bool_variable(variable),
-        InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-                ),
-                interface_type.to_kernel_type(),
-            )
-        }
         InterfaceType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
         InterfaceType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
         InterfaceType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
@@ -1038,126 +1052,112 @@ fn theorem_symbolic_value(
         InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
         InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
         InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
-        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-            ),
-            ProgramType::Int8Pointer,
+        InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
+            Address::symbolic_function(variable),
+            interface_type.to_kernel_type(),
         ),
-        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
-            ),
-            ProgramType::Int16Pointer,
-        ),
-        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
-                ),
-                ProgramType::UInt16Pointer,
-            )
+        InterfaceType::VoidPointer
+        | InterfaceType::VoidPointerPointer
+        | InterfaceType::Pointer
+        | InterfaceType::Int8Pointer
+        | InterfaceType::Int8Array(_)
+        | InterfaceType::Int16Pointer
+        | InterfaceType::Int16Array(_)
+        | InterfaceType::UInt16Pointer
+        | InterfaceType::UInt16Array(_)
+        | InterfaceType::Int32Pointer
+        | InterfaceType::Int32Array(_)
+        | InterfaceType::CharPointer(_)
+        | InterfaceType::CharArray(_, _)
+        | InterfaceType::UInt8Pointer
+        | InterfaceType::UInt8Array(_)
+        | InterfaceType::UInt32Pointer
+        | InterfaceType::UInt32Array(_)
+        | InterfaceType::Int64Pointer(_)
+        | InterfaceType::Int64Array(_, _)
+        | InterfaceType::Int128Pointer
+        | InterfaceType::Int128Array(_)
+        | InterfaceType::UInt64Pointer(_)
+        | InterfaceType::UInt64Array(_, _)
+        | InterfaceType::UInt128Pointer
+        | InterfaceType::UInt128Array(_)
+        | InterfaceType::Float32Pointer
+        | InterfaceType::Float32Array(_)
+        | InterfaceType::Float64Pointer
+        | InterfaceType::Float64Array(_)
+        | InterfaceType::Int8PointerPointer
+        | InterfaceType::Int32PointerPointer
+        | InterfaceType::CharPointerPointer(_)
+        | InterfaceType::UInt8PointerPointer
+        | InterfaceType::Int16PointerPointer
+        | InterfaceType::UInt16PointerPointer
+        | InterfaceType::UInt32PointerPointer
+        | InterfaceType::Int128PointerPointer
+        | InterfaceType::Int64PointerPointer(_)
+        | InterfaceType::UInt128PointerPointer
+        | InterfaceType::UInt64PointerPointer(_)
+        | InterfaceType::Float32PointerPointer
+        | InterfaceType::Float64PointerPointer
+        | InterfaceType::PointerArray(_, _, _) => {
+            unreachable!("an external-argument pointer parameter is built from its shape")
         }
-        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-            ),
-            ProgramType::Int32Pointer,
-        ),
+    }
+}
+
+/// The external-argument pointer a theorem parameter of this type is: its
+/// kernel type and the element width that scales its pointer variable, the
+/// whole input of [`theorem_parameter_pointer`] besides that variable.
+/// `None` for a parameter whose value is not such a pointer.
+fn theorem_parameter_pointer_shape(interface_type: InterfaceType) -> Option<(ProgramType, i64)> {
+    Some(match interface_type {
+        InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
+            (interface_type.to_kernel_type(), 1)
+        }
+        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => (ProgramType::Int8Pointer, 1),
+        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => {
+            (ProgramType::Int16Pointer, 2)
+        }
+        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
+            (ProgramType::UInt16Pointer, 2)
+        }
+        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => {
+            (ProgramType::Int32Pointer, 4)
+        }
         InterfaceType::CharPointer(_)
         | InterfaceType::CharArray(_, _)
         | InterfaceType::UInt8Pointer
-        | InterfaceType::UInt8Array(_) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
-            ),
-            ProgramType::UInt8Pointer,
-        ),
+        | InterfaceType::UInt8Array(_) => (ProgramType::UInt8Pointer, 1),
         InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-                ),
-                ProgramType::UInt32Pointer,
-            )
+            (ProgramType::UInt32Pointer, 4)
         }
         InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::Int64Pointer,
-            )
+            (ProgramType::Int64Pointer, 8)
         }
         InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
-                ),
-                ProgramType::Int128Pointer,
-            )
+            (ProgramType::Int128Pointer, 16)
         }
         InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::UInt64Pointer,
-            )
+            (ProgramType::UInt64Pointer, 8)
         }
         InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
-                ),
-                ProgramType::UInt128Pointer,
-            )
+            (ProgramType::UInt128Pointer, 16)
         }
         InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
-                ),
-                ProgramType::Float32Pointer,
-            )
+            (ProgramType::Float32Pointer, 4)
         }
         InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => {
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
-                ),
-                ProgramType::Float64Pointer,
-            )
+            (ProgramType::Float64Pointer, 8)
         }
-        InterfaceType::Int8PointerPointer => {
-            let element_width = interface_type
-                .pointee_type()
-                .expect("pointer-to-pointer parameter has a pointee")
-                .to_kernel_type()
-                .byte_width();
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(pointer_variable),
-                        i64::from(element_width),
-                    ),
-                ),
-                interface_type.to_kernel_type(),
-            )
-        }
+        InterfaceType::Int8PointerPointer => (
+            interface_type.to_kernel_type(),
+            i64::from(
+                interface_type
+                    .pointee_type()
+                    .expect("pointer-to-pointer parameter has a pointee")
+                    .to_kernel_type()
+                    .byte_width(),
+            ),
+        ),
         InterfaceType::Int32PointerPointer
         | InterfaceType::CharPointerPointer(_)
         | InterfaceType::UInt8PointerPointer
@@ -1169,35 +1169,33 @@ fn theorem_symbolic_value(
         | InterfaceType::UInt128PointerPointer
         | InterfaceType::UInt64PointerPointer(_)
         | InterfaceType::Float32PointerPointer
-        | InterfaceType::Float64PointerPointer => {
-            let element_width = interface_type
-                .pointee_type()
-                .expect("pointer-to-pointer parameter has a pointee")
-                .to_kernel_type()
-                .byte_width();
-            ProgramValue::typed_pointer(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    scale_int32_offset(
-                        OldMachineTerm::var(pointer_variable),
-                        i64::from(element_width),
-                    ),
-                ),
-                interface_type.to_kernel_type(),
-            )
-        }
-        InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
-            Address::symbolic_function(variable),
+        | InterfaceType::Float64PointerPointer => (
             interface_type.to_kernel_type(),
-        ),
-        InterfaceType::PointerArray(_, _, _) => ProgramValue::typed_pointer(
-            Address::new(
-                AddressBase::ExternalArgument,
-                scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
+            i64::from(
+                interface_type
+                    .pointee_type()
+                    .expect("pointer-to-pointer parameter has a pointee")
+                    .to_kernel_type()
+                    .byte_width(),
             ),
-            interface_type.to_kernel_type(),
         ),
-    }
+        InterfaceType::PointerArray(_, _, _) => (interface_type.to_kernel_type(), 8),
+        _ => return None,
+    })
+}
+
+fn theorem_parameter_pointer(
+    program_type: ProgramType,
+    element_width: i64,
+    pointer_variable: Variable,
+) -> ProgramValue {
+    ProgramValue::typed_pointer(
+        Address::new(
+            AddressBase::ExternalArgument,
+            scale_int32_offset(OldMachineTerm::var(pointer_variable), element_width),
+        ),
+        program_type,
+    )
 }
 
 fn pure_theorem_parameter_values_with_generic_pointers(
@@ -1209,20 +1207,45 @@ fn pure_theorem_parameter_values_with_generic_pointers(
         .enumerate()
         .filter_map(|(index, parameter)| {
             let interface_type = parameter.click_type().interface_type()?;
-            let value = theorem_symbolic_value(
-                interface_type,
-                Variable(index as u64),
-                Variable::produced(crate::kernel::Producer::PointerArgument, index as u64),
-            );
-            let value = if generic_pointers.contains(parameter.name()) {
-                match value {
-                    ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
-                        pointer.with_declared_object_class(parameter.pointer_object_class()),
-                    ),
-                    value => value,
+            let pointer_variable =
+                Variable::produced(crate::kernel::Producer::PointerArgument, index as u64);
+            let class = parameter.pointer_object_class();
+            let generic = generic_pointers.contains(parameter.name());
+            let build = || {
+                let value = theorem_symbolic_value(
+                    interface_type,
+                    Variable(index as u64),
+                    pointer_variable,
+                );
+                if generic {
+                    match value {
+                        ProgramValue::Pointer(pointer) => {
+                            ProgramValue::Pointer(pointer.with_declared_object_class(class.clone()))
+                        }
+                        value => value,
+                    }
+                } else {
+                    value.with_pointer_object_class(class.clone())
                 }
-            } else {
-                value.with_pointer_object_class(parameter.pointer_object_class())
+            };
+            // A pointer parameter's value reads only its shape, its pointer
+            // variable, its object class and whether it is generic: theorems
+            // over the same parameters share one allocation of it.
+            let value = match theorem_parameter_pointer_shape(interface_type) {
+                Some((program_type, element_width)) => {
+                    ProgramValue::Pointer(crate::kernel::Pointer::session_theorem_parameter(
+                        program_type,
+                        element_width,
+                        pointer_variable,
+                        class.clone(),
+                        generic,
+                        || match build() {
+                            ProgramValue::Pointer(pointer) => pointer,
+                            _ => unreachable!("a pointer parameter's value is a pointer"),
+                        },
+                    ))
+                }
+                None => build(),
             };
             Some((parameter.name().to_string(), value))
         })
@@ -3422,6 +3445,40 @@ mod tests {
         assert_eq!(array.point.id(), context.point.id());
     }
 
+    /// Theorems over the same pointer parameters hold one allocation of each
+    /// parameter's pointer within a session, so a term one theorem interned
+    /// is the term the other lowers. A new session builds its own.
+    #[test]
+    fn theorems_over_the_same_pointer_parameters_share_one_pointer() {
+        let file = crate::surface::parse(
+            "theorem first(node: int32*, bytes: uint8*) { ensures true; }\n\
+             theorem second(node: int32*, bytes: uint8*) { ensures true; }",
+        )
+        .unwrap();
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let pointer = |theorem: &TheoremDefinition, name: &str| {
+            let context =
+                pure_theorem_context(theorem, SpecDefinitions::new(&predicates, &functions))
+                    .unwrap();
+            match context.values.get(name) {
+                Some(ProgramValue::Pointer(pointer)) => pointer.clone(),
+                other => panic!("pointer parameter `{name}`, found {other:?}"),
+            }
+        };
+        let [first, second] = [0, 1].map(|index| &file.theorem_definitions()[index]);
+        let earlier = {
+            let _session = crate::kernel::VerificationSession::enter();
+            for name in ["node", "bytes"] {
+                assert!(pointer(first, name).shared() == pointer(second, name).shared());
+            }
+            assert!(pointer(first, "node").shared() != pointer(first, "bytes").shared());
+            pointer(first, "node")
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        assert!(pointer(first, "node").shared() != earlier.shared());
+    }
+
     #[test]
     fn theorem_array_binding_uses_selected_pointer_address_without_native_output() {
         use crate::kernel::{ExecutionValue, KernelTerm, Pointer};
@@ -3834,14 +3891,12 @@ mod tests {
         let verified = verify_instantiation_theorem(source).unwrap();
         assert!(matches!(verified.proof_certificate().unwrap().steps(),
             [ProofStep::Induct { .. }, ProofStep::Match { arms, .. }] if arms.len() == 2));
+        let joining = source.replace("match xs {", "match xs ensuring { fact xs == xs; } {");
+        verify_instantiation_theorem(&joining).expect("structural match can export facts");
         for (bad, diagnostic) in [
             (
                 source.replace("match xs", "match ys"),
                 "immediate recursive field",
-            ),
-            (
-                source.replace("match xs {", "match xs ensuring { fact xs == xs; } {"),
-                "does not take `ensuring`",
             ),
             (
                 source.replace("apply(ih(tail));", "let inner = induct(tail);"),

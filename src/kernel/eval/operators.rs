@@ -7246,8 +7246,10 @@ fn subobject_bounds_proven(
         pointer,
         bytes,
         bounds.start(),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(bounds.width()),
+        crate::kernel::assumptions::RangeBound::View(crate::kernel::MachineOperandView::Shared(
+            &crate::kernel::KernelTerm::int32_literal(0),
+        )),
+        crate::kernel::assumptions::RangeBound::View(bounds.width().into()),
         1,
     )
 }

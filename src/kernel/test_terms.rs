@@ -8,6 +8,12 @@ use crate::kernel::{
     RangeIndexKind, RetainedInt32, RetainedUInt64, StoredMachineTerm, Variable,
 };
 
+mod offsets;
+pub(crate) mod root_condition;
+mod words;
+pub(crate) use offsets::*;
+pub(crate) use words::*;
+
 /// A declared machine integer variable at `format`.
 pub(crate) fn machine_variable(format: MachineIntegerType, variable: Variable) -> KernelTerm {
     KernelTerm::variable(KernelType::Program(format.program_type()), variable)
@@ -103,8 +109,8 @@ pub(crate) fn uint64_stored_range(
     MemoryRange::from_bound_operands(base, start, end, element_width, RangeIndexKind::UInt64)
 }
 
-/// One `uint64` read of `address` in the entry memory, stored both as the
-/// written read and rooted at its typed read descriptor.
+/// One `uint64` read of `address` in the entry memory, stored both as its
+/// rootless old word and rooted at its typed read descriptor.
 pub(crate) fn uint64_entry_read_bound_forms(
     address: &Address,
 ) -> (StoredMachineTerm, StoredMachineTerm) {
@@ -116,7 +122,7 @@ pub(crate) fn uint64_entry_read_bound_forms(
     crate::kernel::eval::record_read_access_width(&point, address, kind, 8);
     let read =
         crate::kernel::WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
-    let written = StoredMachineTerm::from_written_read(MachineIntegerType::UInt64, read);
+    let written = StoredMachineTerm::new(MachineIntegerType::UInt64, read.into_word());
     let descriptor =
         KernelTerm::scalar_read_descriptor(MachineIntegerType::UInt64, &point, address, kind)
             .expect("uint64 read descriptor");

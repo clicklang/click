@@ -219,11 +219,23 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }
                 | KernelTermNode::IntegerAddress { .. }
-                    if machine_payload(&term).is_some() =>
+                    // A Click call root is observed as its root below,
+                    // never through an exported written word: a root a
+                    // substitution rebuilt retains no application, and its
+                    // arguments need not export.
+                    if !(matches!(term.node(), KernelTermNode::Call { .. })
+                        && term.ty() != &KernelType::Bool)
+                        && machine_payload(&term).is_some() =>
                 {
                     let value = machine_payload(&term).expect("retained machine leaf");
                     match value {
                         OldMachineTerm::PureApplicationCount(application) => KernelTerm::count_for_observation(format, application, true),
+                        // A Click call is observed as its call root.
+                        call @ OldMachineTerm::ClickFunctionApplication { .. }
+                            if let Some(call) = SharedMachineIntegerTerm::click_call(format, call) =>
+                        {
+                            call.identity_root().expect("a Click call is its root").clone()
+                        }
                         _ => {
                             let identity = SharedMachineIntegerTerm::intern_native_identity(format, value);
                             KernelTerm::machine_observation_leaf(format, identity)
@@ -386,6 +398,26 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     },
                 ),
                 KernelTermNode::MachineWordCall { name, arguments } => KernelTerm::machine_word_call(format, name.clone(), arguments.iter().map(&get).collect()),
+                // A Click call root is keyed by its application identity:
+                // every spelling of the call (another selected read of an
+                // equal argument) observes as the root that identity holds.
+                // That root is its own observation, so a re-import of the
+                // observed term spells the same call again.
+                KernelTermNode::Call { .. }
+                    if term.ty() != &KernelType::Bool
+                        && term.call_application_identity().is_some()
+                        && !term.mentions_binder() =>
+                {
+                    let KernelType::Program(ty) = term.ty() else {
+                        unreachable!("a Click call root has a program type")
+                    };
+                    let ty = MachineIntegerType::from_program_type(*ty)
+                        .expect("a Click call root has a machine integer type");
+                    SharedMachineIntegerTerm::from_shared(ty, term.clone())
+                        .and_then(|call| call.identity_root().cloned())
+                        .expect("a Click call root is its identity's root")
+                        .with_machine_observation_type(format)
+                }
                 KernelTermNode::Call { name, arguments } if term.ty() == &KernelType::Bool => {
                     KernelTerm::intern(
                         KernelType::Bool,

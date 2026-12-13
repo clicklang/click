@@ -2217,10 +2217,12 @@ not assume the control's facts on return: closing the block proves them from
 what the caller knows
 (`mdtests/call_inside_open_population_does_not_assume_its_body.md`).
 
-Establish or retire authority before function exit. An owned authority
-can still govern member creation or destruction on a normal return path,
-including an exchange at `result` (see
-`mdtests/authority_member_exchange_after_return.md`).
+Establish authority before function exit. On a normal return path, an
+owned authority can still govern member creation or destruction, including
+an exchange at `result`. The path may also retire the authority once the
+population is empty and no member custody remains outstanding. See
+`mdtests/authority_member_exchange_after_return.md` and
+`mdtests/authority_retirement_after_return.md`.
 
 `unfold` exposes a composite body and `fold` restores it. For an authorized
 member these operations preserve membership, require no population

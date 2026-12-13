@@ -33,7 +33,7 @@ fn materialized_run_adjacency_preserves_holes_and_scales() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &OldMachineTerm::constant(size + 1),
+                    &(size + 1).into(),
                 )
             });
             assert_eq!(facts.is_some(), missing.is_none());

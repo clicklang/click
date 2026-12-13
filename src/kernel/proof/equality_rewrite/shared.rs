@@ -39,8 +39,7 @@ fn rewrite_retained_leaf(
     Some(term.rewritten_machine_leaf(format(term), &original, &rewritten))
 }
 /// How the walker rewrites a leaf it did not match whole. The route is
-/// fixed by the leaf's kind and by whether its own roots mention the
-/// source by identity; no native rewrite is tried and then discarded.
+/// fixed by the leaf's kind and whether its roots may match the source.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LeafRoute {
     /// No root of the leaf is the source: the leaf is unchanged.
@@ -50,8 +49,34 @@ enum LeafRoute {
     Native(Option<&'static str>),
 }
 
-/// [`LeafRoute`] for `term`. `is_source` answers, by interned identity,
-/// whether a machine root is the source at that root's own format.
+/// A quantified index can retain a numeric read while the tactic names
+/// its written point. Their interned roots differ, but the machine source
+/// matcher compares reads by version, address and kind. Only route the
+/// candidate here. The rewrite still checks the actual occurrence.
+fn index_matches_source(index: &KernelTerm, source: &KernelTerm) -> bool {
+    if index == source {
+        return true;
+    }
+    match (index.node(), source.node()) {
+        (
+            KernelTermNode::MemoryLoad {
+                point: a,
+                address: p,
+                kind: k,
+                ..
+            },
+            KernelTermNode::MemoryLoad {
+                point: b,
+                address: q,
+                kind: l,
+                ..
+            },
+        ) => k == l && p == q && a.read_key() == b.read_key(),
+        _ => false,
+    }
+}
+
+/// [`LeafRoute`] for `term`. `is_source` tests an index at its own format.
 fn leaf_route(
     term: &KernelTerm,
     from: MachineOperandView<'_>,
@@ -95,7 +120,7 @@ fn leaf_route(
 
 /// Whether a root inside `offset`'s scaled indices, or inside the address
 /// offsets of reads among them, may be the source, as the census kind of
-/// the native route it takes: it is the source by identity; it is a call of
+/// the native route it takes: it matches the source; it is a call of
 /// the source's name (a written call does not import at another observation
 /// type, so it has no root to compare; task #69); or it is an opaque leaf
 /// whose content no root exposes. The native rewrite decides the last two.
@@ -1330,7 +1355,7 @@ pub(super) fn rewrite<'a>(
                         .entry(ty)
                         .or_insert_with(|| source_root(ty, from))
                         .as_ref()
-                        == Some(root)
+                        .is_some_and(|source| index_matches_source(root, source))
                 };
                 match leaf_route(term, from, &mut is_source) {
                     LeafRoute::Unchanged => term.clone(),
@@ -1476,8 +1501,8 @@ mod tests {
     }
 
     /// A call in a read's index observed at another type than the written
-    /// call declares has no import to compare by identity. Its name routes
-    /// the read through the native rewrite, which matches it
+    /// call declares imports as its shared call root, and the read is
+    /// rewritten as the native rewrite rewrites it
     /// (`string_get_size.click`'s `rewrite(tmp_len(j), 2u64)`).
     #[test]
     fn a_read_indexed_by_the_source_call_is_rewritten() {
@@ -1506,7 +1531,7 @@ mod tests {
                 ProgramType::UInt64,
             )),
         };
-        assert!(imported_source(T::Int64, &call).is_none());
+        assert!(imported_source(T::Int64, &call).is_some());
         let native = KernelTermExport::machine(&root).unwrap();
         let replacement = OldMachineTerm::uint64_constant(2);
         let expected = super::super::rewrite_term(&native, &call, &replacement);

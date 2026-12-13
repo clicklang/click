@@ -3881,8 +3881,8 @@ fn additive_upper_bound_covers_incremented_pointer_access() {
         &pointer,
         4,
         &base,
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(0)),
-        crate::kernel::assumptions::RangeBound::Old(&OldMachineTerm::constant(3)),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
+        crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(3)).into()),
         4,
     ));
 }

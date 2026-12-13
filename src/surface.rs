@@ -10533,12 +10533,14 @@ impl PredicateEnvironment {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClickFunctionEnvironment {
-    definitions: BTreeMap<String, ClickFunctionDefinition>,
-    algebraic_type_definitions: BTreeMap<String, AlgebraicTypeDefinition>,
+    definitions: std::sync::Arc<BTreeMap<String, ClickFunctionDefinition>>,
+    algebraic_type_definitions: std::sync::Arc<BTreeMap<String, AlgebraicTypeDefinition>>,
     /// Functions whose value provably cannot depend on C memory contents.
     /// See [`memory_independent_click_functions`].
-    memory_independent: BTreeSet<String>,
-    pointer_results: BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>,
+    memory_independent: std::sync::Arc<BTreeSet<String>>,
+    pointer_results:
+        std::sync::Arc<BTreeMap<String, Option<std::sync::Arc<crate::kernel::PurePointerResult>>>>,
+    theorem_callbacks: BTreeMap<String, ClickFunctionDefinition>,
     pointer_type_error: Option<(String, String)>,
 }
 
@@ -10557,22 +10559,28 @@ impl ClickFunctionEnvironment {
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             algebraic_type_definitions: algebraic_type_definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
-                .collect(),
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             memory_independent: memory_independent_click_functions(
                 definitions,
                 MemoryScan::Conservative,
-            ),
-            pointer_results,
+            )
+            .into(),
+            theorem_callbacks: BTreeMap::new(),
+            pointer_results: pointer_results.into(),
             pointer_type_error,
         }
     }
 
     fn get(&self, name: &str) -> Option<&ClickFunctionDefinition> {
-        self.definitions.get(name)
+        self.theorem_callbacks
+            .get(name)
+            .or_else(|| self.definitions.get(name))
     }
 
     /// Whether this function's result is a function of its argument *values*
@@ -10582,8 +10590,10 @@ impl ClickFunctionEnvironment {
     /// what stops a body fact such as `rb_parent_is(left_model, p) == 1` from
     /// being discharged at a `fold` that follows one (gap 42).
     fn is_memory_independent(&self, name: &str) -> bool {
-        self.memory_independent
-            .contains(generic_instance_source_name(name))
+        self.theorem_callbacks.contains_key(name)
+            || self
+                .memory_independent
+                .contains(generic_instance_source_name(name))
     }
 }
 

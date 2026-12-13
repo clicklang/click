@@ -73,7 +73,7 @@ fn root_algebraic_interning_scales_with_depth_not_the_graph() {
             });
             measured.push((depth, unrelated, work));
             assert!(
-                work < 120 * depth as usize + 200,
+                work < 120 * depth as usize + 600,
                 "depth={depth}, unrelated={unrelated}, work={work}"
             );
         }

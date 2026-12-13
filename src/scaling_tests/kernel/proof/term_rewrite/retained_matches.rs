@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_value, int32_var};
 
 #[test]
 fn integer_comparison_match_shape_scales_with_explicit_fields() {
@@ -70,8 +71,8 @@ fn common_match_rewrite_shares_arm_bodies_without_machine_exports() {
             .collect();
         let matched =
             KernelMatch::new(KernelType::Program(ProgramType::Int32), scrutinee, arms).unwrap();
-        let from = OldMachineTerm::var(Variable(991922));
-        let to = OldMachineTerm::var(Variable(991923));
+        let from = int32_var(Variable(991922));
+        let to = int32_var(Variable(991923));
         let mut rewrite = TermRewrite::for_bits(&from, &to);
         let exports = KernelTermExport::machine_export_count();
         let (result, work) =
@@ -90,9 +91,9 @@ fn common_match_reduction_retains_shared_machine_body() {
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
         scrutinee.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::var(Variable(991924)),
-            ))],
+            fields: vec![AlgebraicValue::Program(int32_value(int32_var(Variable(
+                991924,
+            ))))],
         };
         let mut body =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991921));
@@ -187,8 +188,8 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
         let KernelTermNode::Match(matched) = root.node() else {
             unreachable!()
         };
-        let from = OldMachineTerm::var(Variable(991995));
-        let to = OldMachineTerm::constant(7);
+        let from = int32_var(Variable(991995));
+        let to = int32_literal(7);
         let mut rewrite = TermRewrite::for_bits(&from, &to);
         let exports = KernelTermExport::algebraic_export_count();
         let (result, work) =
