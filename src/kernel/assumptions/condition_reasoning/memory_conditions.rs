@@ -19,9 +19,14 @@ impl ResolvedMemoryLoad {
         }
     }
 
+    /// The resolved value as a written word, for written-word callers.
+    // TODO(M5-delete): X; written-word load normalization in memory_history.
     pub(in crate::kernel) fn into_compatibility_word(self) -> Option<OldMachineTerm> {
         match self {
-            Self::Retained(root) => root.written_machine_atom(),
+            Self::Retained(root) => MachineOperandView::Shared(&root)
+                .try_written_predicate_operand()
+                .ok()
+                .map(std::borrow::Cow::into_owned),
             Self::Native(word) => Some(word),
         }
     }
@@ -347,6 +352,9 @@ impl PureFactContext {
                 _ => return None,
             },
             ProgramValue::Bool(value) => value.old_form().clone(),
+            // An integer cell resolves to its root, canonical when the
+            // operand names a load, so a resolution to an earlier state's load
+            // compares by canonical form without exporting the cell.
             value @ (ProgramValue::Int32(_)
             | ProgramValue::UInt32(_)
             | ProgramValue::Int8(_)
@@ -356,11 +364,12 @@ impl PureFactContext {
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
             | ProgramValue::Int128(_)
-            | ProgramValue::UInt128(_)) => value
-                .written_integer_operand()?
-                .1
-                .written_predicate_operand()
-                .into_owned(),
+            | ProgramValue::UInt128(_)) => {
+                let (_, MachineOperandView::Shared(root)) = value.written_integer_operand()? else {
+                    return None;
+                };
+                return resolved_root(root, named.as_ref(), operand);
+            }
             ProgramValue::Void
             | ProgramValue::Pointer(_)
             | ProgramValue::Float32(_)
@@ -774,4 +783,30 @@ mod tests {
             );
         }
     }
+}
+
+/// A resolved integer cell's root: canonical when the operand names a load,
+/// and none when it is that load itself or the operand already.
+fn resolved_root(
+    root: &KernelTerm,
+    named: Option<&crate::kernel::WrittenMachineRead>,
+    operand: MachineOperandView<'_>,
+) -> Option<ResolvedMemoryLoad> {
+    let root = match named {
+        Some(read) => {
+            let canonical = crate::kernel::eval::canonical_root(root);
+            if MachineOperandView::Shared(&canonical)
+                .held_read_identity()
+                .as_ref()
+                .map(|(load, kind)| (load, *kind))
+                == Some(read.borrowed_identity())
+            {
+                return None;
+            }
+            canonical
+        }
+        None => root.clone(),
+    };
+    (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
+        .then_some(ResolvedMemoryLoad::Retained(root))
 }
