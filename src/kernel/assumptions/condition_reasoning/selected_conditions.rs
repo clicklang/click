@@ -136,8 +136,10 @@ impl PureFactContext {
             crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1)
         });
         if !atomic {
-            let key = crate::kernel::assumptions::word_comparison_match_key(
-                format, relation, left, right,
+            let key = crate::kernel::assumptions::word_comparison_match_key_views(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::Old),
             );
             let target = MemoryMatchOperands::Words(format, relation, left, right);
             if self.singleton_memory_match(&key, target, value) {
@@ -187,8 +189,11 @@ impl PureFactContext {
         if !atomic {
             return false;
         }
-        let key =
-            crate::kernel::assumptions::word_comparison_match_key(format, relation, left, right);
+        let key = crate::kernel::assumptions::word_comparison_match_key_views(
+            format,
+            relation,
+            [left, right].map(MachineOperandView::Old),
+        );
         self.singleton_memory_match(
             &key,
             MemoryMatchOperands::Words(format, relation, left, right),

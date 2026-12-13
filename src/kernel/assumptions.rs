@@ -934,15 +934,6 @@ fn overflow_condition_match_key(
     Some(ConditionMatchKey::OverflowAdd(sides))
 }
 
-fn word_comparison_match_key(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> crate::kernel::primitives::ConditionMatchKey {
-    word_comparison_match_key_views(format, relation, [left, right].map(MachineOperandView::Old))
-}
-
 fn word_comparison_match_key_views(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -17431,7 +17422,11 @@ mod promotion_key_tests {
                         }
                         assert_eq!(
                             typed,
-                            word_comparison_match_key(format, relation, left_word, right_word),
+                            word_comparison_match_key_views(
+                                format,
+                                relation,
+                                [left_word, right_word].map(MachineOperandView::Old)
+                            ),
                             "{format:?} {relation:?} {left_word:?} {right_word:?}"
                         );
                     }
