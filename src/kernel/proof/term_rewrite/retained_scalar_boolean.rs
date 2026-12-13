@@ -182,13 +182,9 @@ mod tests {
     fn scalar_machine_predicates_preserve_native_raw_formats_scopes_and_warm_queries() {
         let _session = VerificationSession::enter();
         let from = Variable(998100);
-        let source = OldMachineTerm::var(from);
         for format in crate::kernel::machine_integer::FORMATS {
-            let literal = |n| {
-                OldMachineTerm::machine_constant(
-                    MachineIntegerConstant::from_signed(format.format(), n).unwrap(),
-                )
-            };
+            let source = crate::kernel::test_terms::machine_variable(format, from);
+            let literal = |bits| crate::kernel::test_terms::machine_literal(format, bits);
             let mut inputs = Vec::new();
             for relation in [
                 CompareRelation::Equal,
@@ -202,8 +198,8 @@ mod tests {
                         format,
                         relation,
                         [
-                            crate::kernel::MachineOperandView::Old(&source),
-                            crate::kernel::MachineOperandView::Old(&literal(1)),
+                            crate::kernel::MachineOperandView::Shared(&source),
+                            crate::kernel::MachineOperandView::Shared(&literal(1)),
                         ],
                     ),
                 );
@@ -216,7 +212,7 @@ mod tests {
                 inputs.push(StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    [&source, &literal(0)].map(MachineOperandView::Old),
+                    [&source, &literal(0)].map(MachineOperandView::Shared),
                 ));
             }
             for input in inputs {
@@ -224,20 +220,10 @@ mod tests {
                 for replacement in [
                     literal(0),
                     literal(1),
-                    OldMachineTerm::var(Variable(998101)),
+                    crate::kernel::test_terms::machine_variable(format, Variable(998101)),
                 ] {
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let mut baseline =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let mut rewrite =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+                    let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
+                    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
                     for scoped in [false, true, false, false] {
                         let a = scoped.then(|| {
                             baseline.push_program_substitution_scope(from, Variable(998102))
@@ -327,15 +313,14 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(998140);
         for format in crate::kernel::machine_integer::FORMATS {
-            let zero = OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
-            );
+            let zero = crate::kernel::test_terms::machine_literal(format, 0);
+            let source = crate::kernel::test_terms::machine_variable(format, from);
             let predicate = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(from)),
-                    crate::kernel::MachineOperandView::Old(&zero),
+                    crate::kernel::MachineOperandView::Shared(&source),
+                    crate::kernel::MachineOperandView::Shared(&zero),
                 ],
             );
             let conditional = IntegerTerm::If {
@@ -347,16 +332,9 @@ mod tests {
                 KernelTermImport::for_exact_field_inputs().stored_condition(&predicate);
             let conditional_root =
                 KernelTermImport::for_exact_field_inputs().integer(&conditional.clone().into());
-            let source = OldMachineTerm::var(from);
             for raw_first in [false, true] {
-                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-                let zero_replacement =
-                    crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
-                let mut baseline = TermRewrite::for_bits_checked(&source_root, &zero_replacement);
-                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-                let zero_replacement =
-                    crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
-                let mut rewrite = TermRewrite::for_bits_checked(&source_root, &zero_replacement);
+                let mut baseline = TermRewrite::for_bits_checked(&source, &zero);
+                let mut rewrite = TermRewrite::for_bits_checked(&source, &zero);
                 for raw in if raw_first {
                     [true, false, true]
                 } else {
@@ -391,7 +369,9 @@ mod tests {
     fn scalar_guard_selection_preserves_native_literal_work_and_nonfolding() {
         let _session = VerificationSession::enter();
         let from = Variable(998160);
-        let word = OldMachineTerm::var(from);
+        let word = crate::kernel::test_terms::int32_var(from);
+        let wide_word =
+            crate::kernel::test_terms::machine_variable(MachineIntegerType::Int64, from);
         let integer_from = Variable(998161);
         let large = IntegerTerm::Constant(num_bigint::BigInt::from(1) << 1024usize);
         let predicates = [
@@ -400,8 +380,10 @@ mod tests {
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&word),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        crate::kernel::MachineOperandView::Shared(&word),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::test_terms::int32_literal(0),
+                        ),
                     ],
                 ),
                 true,
@@ -411,8 +393,10 @@ mod tests {
                     MachineIntegerType::Int64,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&word),
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::int64_constant(0)),
+                        crate::kernel::MachineOperandView::Shared(&wide_word),
+                        crate::kernel::MachineOperandView::Shared(
+                            &crate::kernel::test_terms::int64_literal(0),
+                        ),
                     ],
                 ),
                 false,
@@ -421,7 +405,8 @@ mod tests {
                 StoredConditionTerm::written_overflow(
                     MachineIntegerType::Int32,
                     OverflowOperation::Add,
-                    [&word, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+                    [&word, &crate::kernel::test_terms::int32_literal(0)]
+                        .map(MachineOperandView::Shared),
                 ),
                 false,
             ),
@@ -495,20 +480,18 @@ mod tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(998180))),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Shared(&crate::kernel::test_terms::int32_var(
+                    Variable(998180),
+                )),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(0),
+                ),
             ],
         );
         let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
-        let (format, relation, [left, right]) = input.written_comparison_operands().unwrap();
-        let reversed = StoredConditionTerm::from_written_machine_comparison(
-            format,
-            relation,
-            [
-                crate::kernel::MachineOperandView::Old(right),
-                crate::kernel::MachineOperandView::Old(left),
-            ],
-        );
+        let (format, relation, [left, right]) = input.producer_view().comparison().unwrap();
+        let reversed =
+            StoredConditionTerm::from_written_machine_comparison(format, relation, [right, left]);
         let facts = ConditionFacts::default()
             .with_inserted(input.clone(), true)
             .with_inserted(reversed, false);

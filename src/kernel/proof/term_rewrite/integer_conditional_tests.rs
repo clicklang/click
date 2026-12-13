@@ -1,5 +1,5 @@
 //! The Integer conditional, `IntegerTerm::If`, mirrors the machine
-//! `OldMachineTerm::If`: built without a decided condition or equal arms,
+//! conditional: built without a decided condition or equal arms,
 //! and reduced to one arm by a rewrite that decides its condition.
 
 use super::*;
@@ -10,13 +10,9 @@ fn integer(id: u64) -> IntegerTerm {
 }
 
 fn is_zero(id: u64) -> crate::kernel::StoredConditionTerm {
-    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::Equal,
-        [
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(id))),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        ],
+    crate::kernel::test_terms::root_condition::int32_equal(
+        crate::kernel::test_terms::int32_var(Variable(id)),
+        crate::kernel::test_terms::int32_literal(0),
     )
 }
 
@@ -31,32 +27,18 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
     let replacement = IntegerTerm::constant_i64(42);
     let renamings = BTreeMap::new();
     for format in crate::kernel::machine_integer::FORMATS {
-        let literal = |value| {
-            Box::new(OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_signed(format.format(), value).unwrap(),
-            ))
+        let literal = |bits| crate::kernel::test_terms::machine_literal(format, bits);
+        let (zero, one) = (literal(0), literal(1));
+        let compare = |relation, left: &KernelTerm, right: &KernelTerm| {
+            crate::kernel::test_terms::root_condition::compare(format, relation, left, right)
         };
         let guards = [
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                format,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
-                ],
-            ),
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                format,
-                CompareRelation::LessThan,
-                [
-                    crate::kernel::MachineOperandView::Old(&literal(1).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&literal(0).as_ref()),
-                ],
-            ),
+            compare(CompareRelation::Equal, &zero, &zero),
+            compare(CompareRelation::LessThan, &one, &zero),
             StoredConditionTerm::written_overflow(
                 format,
                 OverflowOperation::Add,
-                [literal(1).as_ref(), literal(1).as_ref()].map(MachineOperandView::Old),
+                [&one, &one].map(MachineOperandView::Shared),
             ),
         ];
         for guard in guards {
@@ -139,18 +121,17 @@ fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
 #[test]
 fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
     let conditional = IntegerTerm::if_then_else_stored(is_zero(7), successor(1), integer(2));
-    let variable = OldMachineTerm::var(Variable(7));
-    let (zero, one) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
-    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-    let zero_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
+    let variable = crate::kernel::test_terms::int32_var(Variable(7));
+    let (zero, one) = (
+        crate::kernel::test_terms::int32_literal(0),
+        crate::kernel::test_terms::int32_literal(1),
+    );
     assert_eq!(
-        TermRewrite::for_bits(&variable_root, &zero_replacement).integer(&conditional),
+        TermRewrite::for_bits(&variable, &zero).integer(&conditional),
         successor(1)
     );
-    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
-    let one_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&one);
     assert_eq!(
-        TermRewrite::for_bits(&variable_root, &one_replacement).integer(&conditional),
+        TermRewrite::for_bits(&variable, &one).integer(&conditional),
         integer(2)
     );
     // A known condition decides it, as it decides a machine conditional.
