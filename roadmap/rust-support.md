@@ -1,17 +1,13 @@
 # Rust support on the launch hosts and for crates with dependencies
 
-Soundness: incomplete. Click refuses Rust projects it should accept: on macOS
-arm64 the Rust front end cannot be installed, and a crate that uses a
-third-party crate cannot be imported. Both are refusals with a diagnostic; no
-false acceptance is known.
+Soundness: incomplete. Click refuses crates that use third-party dependencies.
+No false acceptance is known.
 
 ## Ruling and scope
 
 Maintainer direction, 2026-11-10: Click's public claim is that it supports C,
-C++, and Rust, with no ranking among them. Two gaps make a Rust user disagree
-within minutes of trying it, so both are launch work: the Rust front end
-installs on one host only, and a crate with third-party dependencies cannot
-be imported.
+C++, and Rust, with no ranking among them. Both host installation and third-party
+dependencies are launch work.
 
 Maintainer direction, 2026-11-24, settles the scope of both:
 
@@ -45,12 +41,10 @@ for constraints on unsafe Rust.
 
 ## Today
 
-- **Hosts.** `click add rust` has a bundle for `x86_64-unknown-linux-gnu`
-  only (`.github/workflows/rust-frontend.yml` builds one Linux job), and
-  `src/languages/rust/runtime.rs` reports every other host as unavailable
-  ([version manager commands](../docs/reference/cli/versions.md)). A
-  committed Rust lock verifies on any release host without the front end;
-  writing or refreshing a lock does not.
+- **Hosts.** The release workflow builds and tests native bundles on
+  Linux x86-64 GNU and macOS arm64. Both use the Linux x86-64 verification
+  target and compare captures to the same committed lock. A tagged release
+  with both assets and clean installs is still required.
 - **Dependencies.** A Rust project unit names one file, or one crate by its
   own module files
   ([locked crates](../docs/reference/rust.md#locked-crates-and-qualified-declarations)).
@@ -149,8 +143,7 @@ dependencies.
   pass.
 - The Rust reference describes the Cargo workflow, how a dependency's
   interface is supplied, and the refusals; trust lists build scripts and
-  procedural macros. The "Rust extraction is not packaged yet" wording leaves
-  [coverage.md](../docs/reference/coverage.md), and the "does not ...
+  procedural macros. The "does not ...
   resolve third-party dependencies" wording leaves the
   [Rust reference](../docs/reference/rust.md).
 - A tagged release carries the Rust front end for both launch hosts.
@@ -176,11 +169,7 @@ format for all three languages.
 
   Both runtimes already follow this order (`src/languages/cpp/runtime.rs`,
   `src/languages/rust/runtime.rs`), and `CLICK_CPP_EXPORTER` is documented
-  as a development override. What remains: the
-  [environment reference](../docs/reference/cli/environment.md#click_charon)
-  presents `CLICK_CHARON` as the way capture finds Charon rather than as a
-  development override that falls back to the installed bundle (the runtime's
-  own error already calls it one), and `runtime::resolve` keeps a legacy
+  as a development override. The Rust `runtime::resolve` keeps a legacy
   `exporter` path parameter that its only caller passes as `None`; remove it,
   since config files carry no front-end paths.
 - **Identity handshake.** Before running a front end, Click asks it for its

@@ -8,10 +8,10 @@ and [Rust import](rust.md). Those pages define the exact forms; this page is
 the single summary, and other pages link here instead of repeating it.
 
 Support is incomplete for all three languages, and each admits a different
-subset, given by the tables below. `click add cpp`
-installs the pinned Clang exporter on Linux x86-64 and macOS arm64, and `click add rust` installs Charon and its compiler
-on Linux x86-64; on other hosts C++ extraction needs an exporter built from a
-repository checkout, and Rust extraction is not packaged yet. Committed C++ and Rust locks verify without the frontend.
+subset, given by the tables below. On Linux x86-64 GNU and macOS arm64,
+`click add cpp` installs the pinned Clang exporter and `click add rust`
+installs Charon and its compiler. Other hosts have no packaged front ends.
+Committed C++ and Rust locks verify without the frontend.
 
 C, C++, and Rust share one specification language, one execution and memory
 model, and one kernel. Coverage differs only in which source constructs each frontend

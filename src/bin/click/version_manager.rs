@@ -260,9 +260,11 @@ struct Frontend {
     check: fn(&Path, &str) -> Result<String, String>,
 }
 
+const FRONTEND_HOSTS: &[&str] = &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"];
+
 const RUST_FRONTEND: Frontend = Frontend {
     language: "Rust",
-    hosts: &["x86_64-unknown-linux-gnu"],
+    hosts: FRONTEND_HOSTS,
     command_name: "rust",
     directory: "rust",
     check: check_rust_bundle,
@@ -270,7 +272,7 @@ const RUST_FRONTEND: Frontend = Frontend {
 
 const CPP_FRONTEND: Frontend = Frontend {
     language: "C++",
-    hosts: &["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"],
+    hosts: FRONTEND_HOSTS,
     command_name: "cpp",
     directory: "cpp",
     check: check_cpp_bundle,
@@ -350,7 +352,7 @@ fn check_rust_bundle(bundle: &Path, version: &str) -> Result<String, String> {
     let manifest = frontend_manifest(bundle, "Rust")?;
     if manifest["schema"] != 1
         || manifest["click_version"] != version
-        || manifest["host"] != "x86_64-unknown-linux-gnu"
+        || manifest["host"] != host_target()?.as_str()
         || manifest["charon"] != "bin/charon"
         || manifest["driver"] != "bin/charon-driver"
         || manifest["rustc"] != "runtime/bin/rustc"

@@ -6,7 +6,21 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HOST: &str = "x86_64-unknown-linux-gnu";
+// The native compiler runs on the bundle host. Its verification target
+// stays fixed across hosts so captures have the same semantics.
+fn bundle_host() -> Option<&'static str> {
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        Some("x86_64-unknown-linux-gnu")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("aarch64-apple-darwin")
+    } else {
+        None
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,13 +70,9 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
             ),
         );
     }
-    if !cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
-    )) {
+    if bundle_host().is_none() {
         return Err(format!(
-            "Rust frontend bundle for Click {VERSION} is unavailable on {}/{}; the packaged host is {HOST}",
+            "Rust frontend bundle for Click {VERSION} is unavailable on {}/{}; packaged hosts are x86_64-unknown-linux-gnu and aarch64-apple-darwin",
             std::env::consts::OS,
             std::env::consts::ARCH
         ));
@@ -194,15 +204,10 @@ impl Runtime {
                 short_identity(&m.compiler_commit)
             ));
         }
-        if m.host != HOST
-            || !cfg!(all(
-                target_os = "linux",
-                target_arch = "x86_64",
-                target_env = "gnu"
-            ))
-        {
+        if bundle_host() != Some(m.host.as_str()) {
             return Err(format!(
-                "this Rust frontend bundle requires host {HOST}; this Click runs on {}/{}",
+                "this Rust frontend bundle requires host {}; this Click runs on {}/{}",
+                short_identity(&m.host),
                 std::env::consts::OS,
                 std::env::consts::ARCH
             ));
@@ -219,7 +224,12 @@ impl Runtime {
         }
         let compiler = bundled_path(root, &m.rustc)?;
         let sysroot = bundled_path(root, &m.sysroot)?;
-        if !sysroot.join("lib/rustlib").join(HOST).join("lib").is_dir() {
+        if !sysroot
+            .join("lib/rustlib")
+            .join(super::schema::TARGET)
+            .join("lib")
+            .is_dir()
+        {
             return Err("Rust frontend bundle lacks the pinned target libraries".into());
         }
         let environment = BTreeMap::from([
@@ -228,7 +238,12 @@ impl Runtime {
                 compiler.parent().unwrap().to_string_lossy().into_owned(),
             ),
             (
-                "LD_LIBRARY_PATH".into(),
+                if cfg!(target_os = "macos") {
+                    "DYLD_LIBRARY_PATH"
+                } else {
+                    "LD_LIBRARY_PATH"
+                }
+                .into(),
                 sysroot.join("lib").to_string_lossy().into_owned(),
             ),
             ("CHARON_TOOLCHAIN_IS_IN_PATH".into(), "1".into()),

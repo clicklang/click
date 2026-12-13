@@ -31,12 +31,15 @@ def main():
     compiler = subprocess.check_output([sysroot / "bin/rustc", "-vV"], text=True)
     if f'commit-hash: {profile["compiler_commit"]}' not in compiler.splitlines():
         parser.error("rustc does not match the pinned compiler commit")
-    host = "x86_64-unknown-linux-gnu"
-    if f"host: {host}" not in compiler.splitlines():
-        parser.error(f"Rust frontend packaging currently supports host {host}")
+    host = next((line.removeprefix("host: ") for line in compiler.splitlines()
+                 if line.startswith("host: ")), None)
+    if host not in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+        parser.error(f"unsupported Rust frontend host: {host}")
+    (target,) = (flag.removeprefix("--target=") for flag in profile["flags"]
+                 if flag.startswith("--target="))
     if args.destination.exists():
         parser.error("destination already exists; choose a new staging directory")
-    if not driver.is_file() or not (sysroot / "lib/rustlib" / host / "lib").is_dir():
+    if not driver.is_file() or not (sysroot / "lib/rustlib" / target / "lib").is_dir():
         parser.error("Charon driver or pinned target libraries are missing")
     args.destination.mkdir(parents=True)
     try:

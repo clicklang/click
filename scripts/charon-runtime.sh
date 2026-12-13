@@ -6,7 +6,7 @@ source scripts/charon-toolchain.sh
 
 mode="${1:?usage: charon-runtime.sh pack|restore ARCHIVE}"
 archive="${2:?usage: charon-runtime.sh pack|restore ARCHIVE}"
-identity="$(printf '%s\n' "$CHARON_TOOLCHAIN" "$CHARON_TARGET" "$CHARON_COMPILER_COMMIT")"
+identity="$(printf '%s\n' "$CHARON_TOOLCHAIN" "$CHARON_HOST" "$CHARON_TARGET" "$CHARON_COMPILER_COMMIT")"
 
 check_runtime() {
     if [[ ! -x "$CHARON_SYSROOT/bin/rustc" ]] || \
@@ -29,7 +29,7 @@ case "$mode" in
     restore)
         actual="$(tar --zstd -xOf "$archive" click-rust-runtime.identity)"
         if [[ "$actual" != "$identity" ]]; then
-            echo "error: Rust runtime archive does not match the pinned compiler, target, and toolchain" >&2
+            echo "error: Rust runtime archive does not match the pinned compiler, host, target, and toolchain" >&2
             exit 1
         fi
         mkdir -p "$CHARON_SYSROOT"

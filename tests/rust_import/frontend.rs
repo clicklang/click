@@ -20,10 +20,13 @@ fn missing_installed_rust_frontend_names_the_version_and_install_location() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
-    if cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
+    if cfg!(any(
+        all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ),
+        all(target_os = "macos", target_arch = "aarch64")
     )) {
         assert!(
             error.contains("Rust frontend is not installed") && error.contains("frontends/rust"),
@@ -36,7 +39,10 @@ fn missing_installed_rust_frontend_names_the_version_and_install_location() {
     assert!(!source.join(".click/captures/manifest.json").exists());
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[test]
 #[ignore = "requires separately built pinned Charon/compiler; copies the runtime bundle"]
 fn installed_rust_frontend_extracts_and_verifies_without_rustup() {
@@ -90,6 +96,7 @@ fn installed_rust_frontend_extracts_and_verifies_without_rustup() {
 
     // Different executable bytes with the same pinned runtime handshake must
     // contribute the same release identity. ELF permits trailing build metadata.
+    #[cfg(target_os = "linux")]
     for name in ["charon", "charon-driver"] {
         use std::io::Write;
         fs::OpenOptions::new()

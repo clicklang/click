@@ -39,9 +39,10 @@ releases, and resolve `latest`, from that GitHub repository instead of
 
 ### `CLICK_CHARON`
 
-`click capture` reads `CLICK_CHARON=PATH` when it prepares a Rust unit of a
-project ([Project units](capture.md#project-units)): the pinned `charon`
-executable, with `charon-driver` beside it. `click verify` also honors this
+`CLICK_CHARON=PATH` is a development override for the installed Rust frontend.
+It selects a bundle directory or the pinned `charon` executable with
+`charon-driver` beside it. Without it, `click capture` uses the bundle installed
+by [`click add rust`](versions.md#languages). `click verify` also honors this
 override when refreshing Rust captures. `click verify --locked` skips extraction.
 
 ### `CLICK_CPP_EXPORTER`
