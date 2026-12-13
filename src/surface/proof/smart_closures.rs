@@ -4918,8 +4918,11 @@ fn source_backed_call_requirement_surface(
                 crate::kernel::MachineOperandView::Shared(root) => {
                     locals.names_holding_kernel_integer(root).find(same_carrier)
                 }
+                // TODO(M5-delete): U — an imported scalar still presents its
+                // written word; it is looked up as its import at this carrier.
                 crate::kernel::MachineOperandView::Old(word) => {
-                    locals.names_holding_integer(word).find(same_carrier)
+                    let root = crate::kernel::KernelTermImport::default().machine(format, word);
+                    locals.names_holding_operand(&root).find(same_carrier)
                 }
             };
             match local {

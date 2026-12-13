@@ -3116,11 +3116,37 @@ impl ReadAddressDependencies {
 /// Replay authority is attached to the exact source, including its written
 /// point, declaration and decoding. A registered name supplies its own read.
 fn comparison_read_coordinate(operand: MachineOperandView<'_>) -> Option<WrittenReadCoordinate> {
-    operand.written_cell().or_else(|| {
-        let read = crate::kernel::eval::registered_load_read_for_variable(operand.variable()?)?;
-        let (point, address, kind) = read.written_read_parts();
-        Some((KernelMemoryRead::at(point.clone(), address), kind))
-    })
+    operand
+        .written_cell()
+        .or_else(|| registered_variable_read_coordinate(operand.variable()?))
+}
+
+/// The read a registered load name stands for, as a replay coordinate.
+fn registered_variable_read_coordinate(variable: &Variable) -> Option<WrittenReadCoordinate> {
+    let read = crate::kernel::eval::registered_load_read_for_variable(variable)?;
+    let (point, address, kind) = read.written_read_parts();
+    Some((KernelMemoryRead::at(point.clone(), address), kind))
+}
+
+/// What a read comparison replaces: a structural read at its exact written
+/// point and kind, or a name. A registered load name replaces the read it
+/// names; any other name is replaced as a variable.
+#[derive(Clone)]
+pub(crate) enum ComparisonReadSource {
+    Read(KernelMemoryRead, LoadKind),
+    Variable(Variable),
+}
+
+impl ComparisonReadSource {
+    /// The read of `address` at `point` with `kind`.
+    #[cfg(test)]
+    pub(crate) fn read_at(
+        point: impl Into<ProgramPoint>,
+        address: &Address,
+        kind: LoadKind,
+    ) -> Self {
+        Self::Read(KernelMemoryRead::at(point, address), kind)
+    }
 }
 
 struct OffsetReplacement<'a> {
@@ -3205,7 +3231,7 @@ pub(crate) struct TermRewrite<'a> {
     enforce_integer_work_limit: bool,
     typed_variables: Option<TypedVariableReplacements<'a>>,
     comparison_reads:
-        Option<&'a HashMap<WrittenReadCoordinate, (WrittenWordSlot, ReadAddressDependencies)>>,
+        Option<&'a HashMap<WrittenReadCoordinate, (StoredMachineTerm, ReadAddressDependencies)>>,
     /// Reads of a library or enum value at a fixed address, each with the
     /// value its state stores there: the read-over-write authority for
     /// values a scalar cell cannot hold.
@@ -3465,22 +3491,16 @@ impl<'a> TermRewrite<'a> {
     #[cfg(test)]
     pub(crate) fn comparison_read_batch(
         proposition: &Proposition,
-        replacements: impl IntoIterator<Item = (OldMachineTerm, OldMachineTerm)>,
+        replacements: impl IntoIterator<Item = (ComparisonReadSource, StoredMachineTerm)>,
     ) -> Option<Proposition> {
-        Self::comparison_read_batch_with_algebraic(
-            proposition,
-            replacements
-                .into_iter()
-                .map(|(source, value)| (source, value.into())),
-            &HashMap::new(),
-        )
+        Self::comparison_read_batch_with_algebraic(proposition, replacements, &HashMap::new())
     }
 
     /// [`Self::comparison_read_batch`], also replacing each read of a
     /// library or enum value in `algebraic_reads` by the value stored there.
     pub(crate) fn comparison_read_batch_with_algebraic(
         proposition: &Proposition,
-        replacements: impl IntoIterator<Item = (OldMachineTerm, WrittenWordSlot)>,
+        replacements: impl IntoIterator<Item = (ComparisonReadSource, StoredMachineTerm)>,
         algebraic_reads: &HashMap<WrittenReadCoordinate, AlgebraicTerm>,
     ) -> Option<Proposition> {
         let mut named = BTreeMap::new();
@@ -3489,7 +3509,13 @@ impl<'a> TermRewrite<'a> {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
-            if let Some(coordinate) = comparison_read_coordinate(MachineOperandView::Old(&source)) {
+            let coordinate = match &source {
+                ComparisonReadSource::Read(read, kind) => Some((read.clone(), *kind)),
+                ComparisonReadSource::Variable(variable) => {
+                    registered_variable_read_coordinate(variable)
+                }
+            };
+            if let Some(coordinate) = coordinate {
                 let mut carriers = CarrierVariables::for_rewrite(true);
                 // Collect the explicit address, never its state contents.
                 let pointer = coordinate
@@ -3508,13 +3534,10 @@ impl<'a> TermRewrite<'a> {
                     algebraic: carriers.algebraic,
                 };
                 reads.insert(coordinate, (value, dependencies));
-            } else if let Some(variable) = source.written_variable() {
+            } else if let ComparisonReadSource::Variable(variable) = source {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
-                named.insert(
-                    *variable,
-                    TypedProgramValueReplacement::Bitvector(value.written().clone()),
-                );
+                named.insert(variable, TypedProgramValueReplacement::Machine(value));
             }
         }
         if named.is_empty() && reads.is_empty() && algebraic_reads.is_empty() {
@@ -3536,7 +3559,7 @@ impl<'a> TermRewrite<'a> {
     fn comparison_read_replacement(
         &self,
         operand: MachineOperandView<'_>,
-    ) -> Option<&'a WrittenWordSlot> {
+    ) -> Option<&'a StoredMachineTerm> {
         let reads = self.comparison_reads?;
         let (replacement, dependencies) = reads.get(&comparison_read_coordinate(operand)?)?;
         (!dependencies.is_bound_in(&self.scope)).then_some(replacement)
@@ -7689,7 +7712,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(reads) = self.comparison_reads {
             for (value, _) in reads.values() {
-                collect_written_word_carriers(value, &mut variables);
+                collect_machine_operand_carriers(value.operand_view(), &mut variables);
                 if variables.exhausted() {
                     break;
                 }
@@ -10486,7 +10509,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
-            return Some(replacement.written().clone());
+            return Some(replacement.old_form().clone());
         }
         if let Some((from, to)) = self.bitvector
             && !self.source_disabled
@@ -16570,6 +16593,18 @@ pub(crate) fn without_match_reduction<R>(operation: impl FnOnce() -> R) -> R {
 #[cfg(test)]
 mod comparison_read_batch_tests {
     use super::*;
+    use crate::kernel::test_terms::{int32_literal, machine_literal, stored, uint64_literal};
+
+    /// The source a written read or name stands for.
+    fn source(word: &OldMachineTerm) -> ComparisonReadSource {
+        match word.written_variable() {
+            Some(variable) => ComparisonReadSource::Variable(*variable),
+            None => {
+                let (read, kind) = MachineOperandView::Old(word).written_cell().unwrap();
+                ComparisonReadSource::Read(read, kind)
+            }
+        }
+    }
 
     #[test]
     fn batch_read_comparison_refuses_unadmitted_sibling_at_equal_memory() {
@@ -16655,8 +16690,8 @@ mod comparison_read_batch_tests {
                     [coordinates[selected].clone(), coordinates[sibling].clone()]
                 );
 
-                for source in [&reads[selected], &named[selected]] {
-                    let replacement = [(source.clone(), value.clone())];
+                for written in [&reads[selected], &named[selected]] {
+                    let replacement = [(source(written), stored(uint64_literal(7)))];
                     assert_eq!(
                         TermRewrite::comparison_read_batch(goal, replacement.clone()),
                         Some(proved.clone()),
@@ -16668,8 +16703,8 @@ mod comparison_read_batch_tests {
                     );
                 }
                 let replacements = [
-                    (reads[selected].clone(), OldMachineTerm::uint64_constant(9)),
-                    (reads[sibling].clone(), value.clone()),
+                    (source(&reads[selected]), stored(uint64_literal(9))),
+                    (source(&reads[sibling]), stored(uint64_literal(7))),
                 ];
                 assert_eq!(
                     TermRewrite::comparison_read_batch(goal, replacements),
@@ -16710,8 +16745,8 @@ mod comparison_read_batch_tests {
         let goals = points.each_ref().map(goal);
         for selected in [0, 1] {
             let replacement = [(
-                OldMachineTerm::read_named(points[selected].clone(), cell.clone(), LoadKind::Int32),
-                OldMachineTerm::constant(7),
+                ComparisonReadSource::read_at(points[selected].clone(), &cell, LoadKind::Int32),
+                stored(int32_literal(7)),
             )];
             assert_eq!(
                 TermRewrite::comparison_read_batch(&goals[selected], replacement.clone())
@@ -16775,7 +16810,10 @@ mod comparison_read_batch_tests {
                     true,
                 );
                 assert_eq!(
-                    TermRewrite::comparison_read_batch(&input, [(read.clone(), three.clone())]),
+                    TermRewrite::comparison_read_batch(
+                        &input,
+                        [(source(&read), stored(machine_literal(format, 3)))]
+                    ),
                     Some(Proposition::condition_is(
                         crate::kernel::StoredConditionTerm::constant(expected),
                         true
@@ -16819,15 +16857,12 @@ mod comparison_read_batch_tests {
 
         for selected in [0, 1] {
             let word = 1 << 63;
-            let source = OldMachineTerm::read_named(
-                points[selected].clone(),
-                addresses[selected].clone(),
-                kind,
-            );
+            let source =
+                ComparisonReadSource::read_at(points[selected].clone(), &addresses[selected], kind);
             let sibling = 1 - selected;
             let result = TermRewrite::comparison_read_batch(
                 &input,
-                [(source, OldMachineTerm::uint64_constant(word))],
+                [(source, stored(uint64_literal(word)))],
             )
             .unwrap();
             let Proposition::ConditionIs(result, true) = result else {
@@ -16925,11 +16960,11 @@ mod comparison_read_batch_tests {
                 );
                 let input = Proposition::condition_is(field, true);
                 let selected =
-                    OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32);
+                    ComparisonReadSource::read_at(point.clone(), &address, LoadKind::Int32);
                 let exports = KernelTermExport::machine_export_count();
                 let result = TermRewrite::comparison_read_batch(
                     &input,
-                    [(selected, OldMachineTerm::constant(7))],
+                    [(selected, stored(int32_literal(7)))],
                 )
                 .expect("retained choice read replacement");
                 let Proposition::ConditionIs(result, true) = result else {
@@ -16990,9 +17025,11 @@ mod comparison_read_batch_tests {
         let input = Proposition::condition_is(condition, true);
         let exports = KernelTermExport::machine_export_count();
         let arm_outputs = KernelMatch::scalar_output_count();
-        let result =
-            TermRewrite::comparison_read_batch(&input, [(selected, OldMachineTerm::constant(7))])
-                .expect("selected read rewrite");
+        let result = TermRewrite::comparison_read_batch(
+            &input,
+            [(source(&selected), stored(int32_literal(7)))],
+        )
+        .expect("selected read rewrite");
         let Proposition::ConditionIs(result, true) = result else {
             panic!("expected a symbolic typed comparison");
         };
@@ -17038,8 +17075,11 @@ mod comparison_read_batch_tests {
         let actual = TermRewrite::comparison_read_batch(
             &input,
             [
-                (first, second.clone()),
-                (second.clone(), OldMachineTerm::constant(7)),
+                (
+                    source(&first),
+                    StoredMachineTerm::new(MachineIntegerType::Int32, second.clone()),
+                ),
+                (source(&second), stored(int32_literal(7))),
             ],
         )
         .expect("selected carriers");
@@ -17067,7 +17107,10 @@ mod comparison_read_batch_tests {
         );
         let actual = TermRewrite::comparison_read_batch(
             &input,
-            [(OldMachineTerm::var(source), OldMachineTerm::var(binder))],
+            [(
+                ComparisonReadSource::Variable(source),
+                stored(crate::kernel::test_terms::int32_var(binder)),
+            )],
         )
         .expect("quantified carrier");
         let Proposition::ForAll { var, body, .. } = actual else {
@@ -17096,7 +17139,7 @@ mod comparison_read_batch_tests {
         assert_eq!(
             TermRewrite::comparison_read_batch(
                 &scoped,
-                [(scoped_read, OldMachineTerm::constant(9)),]
+                [(self::source(&scoped_read), stored(int32_literal(9))),]
             ),
             Some(scoped)
         );
@@ -17114,11 +17157,11 @@ mod comparison_read_batch_tests {
             Sort::ProgramInt32,
             atom(scoped_name.clone()),
         );
-        for source in [scoped_name, read(binder.0)] {
+        for written in [scoped_name, read(binder.0)] {
             assert_eq!(
                 TermRewrite::comparison_read_batch(
                     &scoped_named,
-                    [(source, OldMachineTerm::constant(9)),]
+                    [(self::source(&written), stored(int32_literal(9))),]
                 ),
                 Some(scoped_named.clone())
             );
@@ -17149,11 +17192,11 @@ mod comparison_read_batch_tests {
                 Sort::Integer,
                 atom(OldMachineTerm::constant(9)),
             );
-            for source in [&written_address_read, &named_address_read] {
+            for written in [&written_address_read, &named_address_read] {
                 assert_eq!(
                     TermRewrite::comparison_read_batch(
                         &input,
-                        [(source.clone(), OldMachineTerm::constant(9)),]
+                        [(self::source(written), stored(int32_literal(9))),]
                     ),
                     Some(expected.clone())
                 );
@@ -17169,7 +17212,10 @@ mod comparison_read_batch_tests {
         assert_eq!(
             TermRewrite::comparison_read_batch(
                 &shadowed,
-                [(OldMachineTerm::var(source), OldMachineTerm::constant(9)),]
+                [(
+                    ComparisonReadSource::Variable(source),
+                    stored(int32_literal(9))
+                ),]
             ),
             Some(shadowed)
         );
@@ -17256,10 +17302,10 @@ mod comparison_read_batch_tests {
                     name: "scoped_read".into(),
                     arguments: vec![argument],
                 };
-                for source in [&raw, &named] {
+                for written in [&raw, &named] {
                     let result = TermRewrite::comparison_read_batch(
                         &input,
-                        [(source.clone(), OldMachineTerm::constant(9))],
+                        [(source(written), stored(int32_literal(9)))],
                     )
                     .expect("internal bound read remains scoped");
                     assert_eq!(result, input);
@@ -17298,7 +17344,10 @@ mod comparison_read_batch_tests {
         assert_eq!(
             TermRewrite::comparison_read_batch(
                 &input,
-                [(OldMachineTerm::var(source), OldMachineTerm::constant(9)),]
+                [(
+                    ComparisonReadSource::Variable(source),
+                    stored(int32_literal(9))
+                ),]
             ),
             Some(input)
         );

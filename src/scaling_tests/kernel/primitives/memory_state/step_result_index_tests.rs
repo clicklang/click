@@ -34,11 +34,10 @@ fn step_result_naming_work_does_not_grow_with_unrelated_results() {
         state.set_step_result(2 * size, int32_variable_value(target));
         state.set_step_result(2 * size + 1, ProgramValue::Pointer(target_pointer.clone()));
         let results = state.step_results.clone().expect("results were set");
-        let written = OldMachineTerm::var(Variable(target));
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             (
                 results
-                    .keyed_by_written_integer(&written)
+                    .keyed_by_variable(Variable(target))
                     .map(|(step, _)| step)
                     .collect::<Vec<_>>(),
                 results
@@ -69,13 +68,13 @@ fn an_ended_step_result_leaves_its_bucket() {
     let results = state.step_results.clone().expect("results were set");
     assert_eq!(
         results
-            .keyed_by_written_integer(&OldMachineTerm::var(Variable(7_300_001)))
+            .keyed_by_variable(Variable(7_300_001))
             .count(),
         0
     );
     assert_eq!(
         results
-            .keyed_by_written_integer(&OldMachineTerm::var(Variable(7_300_002)))
+            .keyed_by_variable(Variable(7_300_002))
             .map(|(step, _)| step)
             .collect::<Vec<_>>(),
         vec![4]

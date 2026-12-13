@@ -2405,7 +2405,19 @@ fn one_proposition_read_comparison_batch_scales_with_selected_reads() {
                 reads
                     .iter()
                     .enumerate()
-                    .map(|(index, read)| (read.clone(), OldMachineTerm::constant(index as u32))),
+                    .map(|(index, read)| {
+                        let (read, kind) = crate::kernel::MachineOperandView::Old(read)
+                            .written_cell()
+                            .expect("written read");
+                        (
+                            crate::kernel::proof::term_rewrite::ComparisonReadSource::Read(
+                                read, kind,
+                            ),
+                            crate::kernel::test_terms::stored(
+                                crate::kernel::test_terms::int32_literal(index as u32),
+                            ),
+                        )
+                    }),
             )
             .expect("selected comparison")
         });
