@@ -328,12 +328,18 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             [view(&a), view(&b)],
         ),
         crate::kernel::IntegerComparisonOperator::Equal.written(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&a))
-                .unwrap()
-                .into(),
-            IntegerTerm::from_machine(MachineIntegerType::Int32, old_word(&b))
-                .unwrap()
-                .into(),
+            IntegerTerm::from_machine(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Old(&old_word(&a)),
+            )
+            .unwrap()
+            .into(),
+            IntegerTerm::from_machine(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineOperandView::Old(&old_word(&b)),
+            )
+            .unwrap()
+            .into(),
         ),
     ] {
         let proposition = Proposition::condition_is(condition, true);
