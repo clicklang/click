@@ -638,7 +638,7 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
             ) {
                 return i32::try_from(index)
                     .ok()
-                    .map(|index| V::Old(&OldMachineTerm::constant(index as u32)).retain(T::Int32));
+                    .map(|index| int32_constant_index(index as u32));
             }
             if !unsigned {
                 // A signed index in `0..=INT_MAX` is its own low word.
@@ -724,8 +724,7 @@ impl ExactElementDelta {
     /// The delta of a wholly constant number of elements.
     fn constant(constant: i64) -> Self {
         Self {
-            index: MachineOperandView::Old(&OldMachineTerm::constant(0))
-                .retain(MachineIntegerType::Int32),
+            index: int32_constant_index(0),
             constant,
         }
     }
@@ -746,10 +745,9 @@ impl ExactElementDelta {
         if !self.is_constant() {
             return None;
         }
-        i32::try_from(self.constant).ok().map(|constant| {
-            MachineOperandView::Old(&OldMachineTerm::constant(constant as u32))
-                .retain(MachineIntegerType::Int32)
-        })
+        i32::try_from(self.constant)
+            .ok()
+            .map(|constant| int32_constant_index(constant as u32))
     }
 
     /// Whether this delta names no symbolic index, so its `i64` value is the
@@ -891,9 +889,7 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
         return None;
     }
     if pointer.offset == base.offset {
-        return Some(
-            MachineOperandView::Old(&OldMachineTerm::constant(0)).retain(MachineIntegerType::Int32),
-        );
+        return Some(int32_constant_index(0));
     }
     if matches!(base.offset.view(), OffsetView::Constant(0)) {
         return shared_byte_offset_from_pointer_offset(&pointer.offset);
@@ -911,10 +907,7 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
         base: &AddressOffset,
     ) -> Option<SharedMachineIntegerTerm> {
         if offset == base {
-            return Some(
-                MachineOperandView::Old(&OldMachineTerm::constant(0))
-                    .retain(MachineIntegerType::Int32),
-            );
+            return Some(int32_constant_index(0));
         }
         let OffsetView::Add(left, right) = offset.view() else {
             return None;
@@ -949,6 +942,12 @@ pub(in crate::kernel) fn shared_pointer_byte_offset_from_base(
             base_offset.operand_view(),
         ))
     })
+}
+
+/// The retained `int32` index of the literal `bits`.
+fn int32_constant_index(bits: u32) -> SharedMachineIntegerTerm {
+    MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(bits))
+        .retain(MachineIntegerType::Int32)
 }
 
 // Native output boundaries need no arena round trip for a literal. Share its
@@ -989,7 +988,7 @@ pub(in crate::kernel) fn shared_byte_offset_from_pointer_offset(
     offset: &AddressOffset,
 ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
     use crate::kernel::{KernelTerm, MachineIntegerType as T, MachineOperandView as V};
-    let constant = |n| V::Old(&OldMachineTerm::constant(n)).retain(T::Int32);
+    let constant = int32_constant_index;
     match offset.view() {
         OffsetView::Constant(offset) => (i32::MIN as i64..=i32::MAX as i64)
             .contains(&offset)
@@ -1277,21 +1276,26 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
         use crate::kernel::MachineCastSpelling as Cast;
         match count.cast() {
             Some((Cast::UInt64FromInt64, _, _, input)) => input,
-            Some((Cast::UInt64From32 | Cast::UInt64FromInt32, _, _, _)) => {
-                signed_extension = OldMachineTerm::int64_from_uint64_bits(
-                    count.written_predicate_operand().into_owned(),
-                );
-                View::Old(&signed_extension)
+            // The signed reading of a widened word widens it to `int64`.
+            Some((spelling @ (Cast::UInt64From32 | Cast::UInt64FromInt32), from, _, input)) => {
+                let spelling = if spelling == Cast::UInt64From32 {
+                    Cast::Int64FromUInt32
+                } else {
+                    Cast::Int64From32
+                };
+                signed_extension =
+                    KernelTerm::machine_cast_folded(spelling, from, Ty::Int64, input);
+                View::Shared(&signed_extension)
             }
             _ => count,
         }
     };
-    let zero = OldMachineTerm::int64_constant(0);
+    let zero = KernelTerm::machine_word(Ty::Int64, 0);
     vec![
         compare(
             Ty::Int64,
             CompareRelation::GreaterEqual,
-            [index.operand_view(), View::Old(&zero)],
+            [index.operand_view(), View::Shared(&zero)],
         ),
         compare(Ty::Int64, relation, [index.operand_view(), count]),
     ]
@@ -1530,12 +1534,15 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
         let (format, constant) = if unsigned {
             (
                 MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(u64::try_from(element).ok()?),
+                KernelTerm::machine_word(
+                    MachineIntegerType::UInt64,
+                    u128::from(u64::try_from(element).ok()?),
+                ),
             )
         } else {
             (
                 MachineIntegerType::Int64,
-                OldMachineTerm::int64_constant(element),
+                KernelTerm::machine_word(MachineIntegerType::Int64, u128::from(element as u64)),
             )
         };
         Some(
@@ -1544,7 +1551,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
                 crate::kernel::CompareRelation::Equal,
                 [
                     index.operand_view(),
-                    crate::kernel::MachineOperandView::Old(&constant),
+                    crate::kernel::MachineOperandView::Shared(&constant),
                 ],
             ),
         )
@@ -1601,7 +1608,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
                 CompareRelation::Equal,
                 [
                     index.operand_view(),
-                    MachineOperandView::Old(&OldMachineTerm::constant(element as u32)),
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(element as u32)),
                 ],
             ),
             value,
