@@ -1503,10 +1503,17 @@ impl KernelTermImport {
             Old::PureFunctionApplication { name, arguments } => {
                 // TODO(M5-delete): substitution to roots (T). Old substitution
                 // builds unsized call arguments, which have no machine format;
-                // C evaluation builds call arguments from typed values.
+                // C evaluation builds call arguments from typed values. Such a
+                // call is its written call root, the root storage holds for it.
                 return self
                     .machine_word_call(result, name, arguments)
-                    .unwrap_or_else(|| KernelTerm::imported_scalar(result.program_type(), term));
+                    .unwrap_or_else(|| {
+                        KernelTerm::written_word_call(
+                            result,
+                            name.clone(),
+                            arguments.iter().cloned().map(WrittenWordSlot::from),
+                        )
+                    });
             }
             Old::PureApplicationCount(application) => {
                 return KernelTerm::application_count(application)
@@ -1698,10 +1705,12 @@ mod word_call_tests {
             name: "sample".into(),
             arguments: vec![source.clone()],
         };
-        assert!(matches!(
-            import.machine(format, &ambiguous).node(),
-            KernelTermNode::ImportedScalar(_)
-        ));
+        // An unsized argument has no machine format: the call imports to its
+        // written call root, the root storage holds for it.
+        assert_eq!(
+            import.machine(format, &ambiguous),
+            KernelTerm::owned_written_machine_operand(format, ambiguous.clone())
+        );
     }
 }
 

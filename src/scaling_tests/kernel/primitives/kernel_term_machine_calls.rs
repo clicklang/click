@@ -279,11 +279,13 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
                 .map(|i| OldMachineTerm::var(variable(i)))
                 .collect(),
         };
-        for stored in [
-            StoredMachineTerm::from_written_word(format, call.clone()),
-            StoredMachineTerm::from_root(KernelTermImport::default().machine(format, &call))
-                .unwrap(),
-        ] {
+        // The import of an unsized call is the root storage holds for it.
+        let stored = StoredMachineTerm::from_written_word(format, call.clone());
+        assert_eq!(
+            KernelTermImport::default().machine(format, &call),
+            *stored.root().unwrap()
+        );
+        {
             let root = stored.root().unwrap();
             // Indexing can inspect every producer, while their written outputs stay cold.
             let _key = root.scalar_storage_key();

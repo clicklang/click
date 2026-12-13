@@ -1017,3 +1017,35 @@ fn calls_differing_only_in_declared_object_class_share_one_identity_and_keep_eac
         "each producer keeps its own declared class"
     );
 }
+
+/// A word call whose argument has no machine format imports to one root,
+/// the written call root storage holds for it, and a fact over the written
+/// call names that root.
+#[test]
+fn an_unsized_argument_call_imports_to_its_one_written_call_root() {
+    use crate::kernel::equality_graph::EqualityGraph;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let call = OldMachineTerm::PureFunctionApplication {
+        name: "opaque_word".into(),
+        arguments: vec![OldMachineTerm::var(Variable(997_812))],
+    };
+    let first = KernelTermImport::default().machine(format, &call);
+    let second = KernelTermImport::default().machine(format, &call);
+    assert_eq!(first, second);
+    assert_eq!(
+        first,
+        KernelTerm::owned_written_machine_operand(format, call.clone())
+    );
+    let seven = KernelTerm::machine_word(format, 7);
+    let mut graph = EqualityGraph::default();
+    graph.add_uint64_equality(
+        MachineOperandView::Old(&call),
+        MachineOperandView::Shared(&seven),
+    );
+    assert!(graph.are_uint64_equal(
+        MachineOperandView::Shared(&first),
+        MachineOperandView::Shared(&seven)
+    ));
+}
