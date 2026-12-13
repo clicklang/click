@@ -821,7 +821,9 @@ mod conditional_tests {
                 ] {
                     let program = BTreeMap::from([(
                         guard,
-                        TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::bool_cast_root(&truth)),
+                        TypedProgramValueReplacement::Root(
+                            crate::kernel::proof::term_rewrite::bool_cast_root(&truth),
+                        ),
                     )]);
                     let integers = BTreeMap::from([(from, IntegerTerm::Variable(other))]);
                     let algebraic = BTreeMap::new();
@@ -966,7 +968,12 @@ mod conditional_tests {
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 let program = BTreeMap::from([(
                     guard,
-                    TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, u128::from(truth))),
+                    TypedProgramValueReplacement::Root(
+                        crate::kernel::proof::term_rewrite::machine_literal_root(
+                            MachineIntegerType::UInt8,
+                            u128::from(truth),
+                        ),
+                    ),
                 )]);
                 let integer = BTreeMap::new();
                 let algebraic = BTreeMap::new();

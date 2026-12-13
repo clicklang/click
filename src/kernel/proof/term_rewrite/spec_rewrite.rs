@@ -2261,10 +2261,8 @@ mod tests {
                 right: SpecExpression::value(ProgramValue::int32_variable(free_source)),
             }),
         };
-        let program_replacements = BTreeMap::from([(
-            source,
-            TypedProgramValueReplacement::Variable(binder),
-        )]);
+        let program_replacements =
+            BTreeMap::from([(source, TypedProgramValueReplacement::Variable(binder))]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(
@@ -2326,10 +2324,8 @@ mod tests {
                 right: SpecExpression::value(ProgramValue::int32_variable(load)),
             }),
         };
-        let program_replacements = BTreeMap::from([(
-            source,
-            TypedProgramValueReplacement::Variable(binder),
-        )]);
+        let program_replacements =
+            BTreeMap::from([(source, TypedProgramValueReplacement::Variable(binder))]);
         let integer_replacements = BTreeMap::new();
         let algebraic_replacements = BTreeMap::new();
         let mut rewrite = TermRewrite::for_checked_typed_variables(

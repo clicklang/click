@@ -716,12 +716,11 @@ mod tests {
         for replacement in [
             crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 0),
             crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, 1),
-            crate::kernel::proof::term_rewrite::bool_cast_root(&crate::kernel::StoredConditionTerm::variable(Variable(
-                992102,
-            ))),
+            crate::kernel::proof::term_rewrite::bool_cast_root(
+                &crate::kernel::StoredConditionTerm::variable(Variable(992102)),
+            ),
         ] {
-            let program =
-                BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
+            let program = BTreeMap::from([(from, TypedProgramValueReplacement::Root(replacement))]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();
             for a in [
@@ -895,8 +894,18 @@ mod tests {
         let integer = BTreeMap::new();
         let algebraic = BTreeMap::new();
         for replacement in [
-            TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, 0)),
-            TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, 1)),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    0,
+                ),
+            ),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    1,
+                ),
+            ),
             TypedProgramValueReplacement::Variable(Variable(992121)),
         ] {
             let program = BTreeMap::from([(Variable(992120), replacement)]);

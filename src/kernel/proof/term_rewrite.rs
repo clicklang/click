@@ -504,8 +504,12 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
         ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Root(bool_root(term))),
-        ProgramValue::Float32(term) => Some(TypedProgramValueReplacement::Root(term.root().clone())),
-        ProgramValue::Float64(term) => Some(TypedProgramValueReplacement::Root(term.root().clone())),
+        ProgramValue::Float32(term) => {
+            Some(TypedProgramValueReplacement::Root(term.root().clone()))
+        }
+        ProgramValue::Float64(term) => {
+            Some(TypedProgramValueReplacement::Root(term.root().clone()))
+        }
         ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -597,7 +601,10 @@ fn bool_operand(
 
 /// A machine literal root, for tests.
 #[cfg(test)]
-pub(in crate::kernel) fn machine_literal_root(format: MachineIntegerType, bits: u128) -> KernelTerm {
+pub(in crate::kernel) fn machine_literal_root(
+    format: MachineIntegerType,
+    bits: u128,
+) -> KernelTerm {
     KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
         format.format(),
         bits,
@@ -12448,10 +12455,8 @@ mod tests {
             memory
         };
         let run = |condition: StoredConditionTerm, tactic: crate::instrumentation::TacticEvent| {
-            let program_replacements = BTreeMap::from([(
-                source,
-                TypedProgramValueReplacement::Variable(replacement),
-            )]);
+            let program_replacements =
+                BTreeMap::from([(source, TypedProgramValueReplacement::Variable(replacement))]);
             let integer_replacements = BTreeMap::new();
             let algebraic_replacements = BTreeMap::new();
             crate::instrumentation::with_tactic_work_limits(limits, || {
@@ -15839,12 +15844,14 @@ mod tests {
         let program_replacements = BTreeMap::from([
             (
                 c_x,
-                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, (0) as u128)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (0) as u128,
+                    ),
+                ),
             ),
-            (
-                c_y,
-                TypedProgramValueReplacement::Variable(c_x),
-            ),
+            (c_y, TypedProgramValueReplacement::Variable(c_x)),
         ]);
         let integer_replacements = BTreeMap::from([
             (integer_x, IntegerTerm::constant_i64(0)),

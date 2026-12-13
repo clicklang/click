@@ -1949,7 +1949,12 @@ mod tests {
         }
         let c = BTreeMap::from([(
             variable,
-            TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, 9)),
+            TypedProgramValueReplacement::Root(
+                crate::kernel::proof::term_rewrite::machine_literal_root(
+                    MachineIntegerType::Int32,
+                    9,
+                ),
+            ),
         )]);
         let integer = BTreeMap::from([(variable, replacement)]);
         let algebraic = BTreeMap::new();

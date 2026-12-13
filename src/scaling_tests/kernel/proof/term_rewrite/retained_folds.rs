@@ -328,7 +328,12 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
         ] {
             let program = BTreeMap::from([(
                 variable,
-                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::UInt8, u128::from(truth))),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::UInt8,
+                        u128::from(truth),
+                    ),
+                ),
             )]);
             let integers = BTreeMap::new();
             let algebraic = BTreeMap::new();

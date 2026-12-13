@@ -458,7 +458,9 @@ pub(crate) fn close_foralls(
         .map(|(var, height)| {
             (
                 *var,
-                proof::term_rewrite::TypedProgramValueReplacement::Variable(Variable::bound(*height)),
+                proof::term_rewrite::TypedProgramValueReplacement::Variable(Variable::bound(
+                    *height,
+                )),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();

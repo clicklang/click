@@ -2706,7 +2706,12 @@ fn shared_variable_leaf_work_is_independent_of_unrelated_typed_replacements() {
         for index in 0..unrelated {
             program_values.insert(
                 Variable(971_000 + index as u64),
-                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, (index as u32) as u128)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();
@@ -2749,7 +2754,12 @@ fn word_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         for index in 0..unrelated {
             program_values.insert(
                 Variable(973_000 + index as u64),
-                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, (index as u32) as u128)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();
@@ -2795,7 +2805,12 @@ fn load_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
             .map(|index| {
                 (
                     Variable(975_000 + index as u64),
-                    TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, (index as u32) as u128)),
+                    TypedProgramValueReplacement::Root(
+                        crate::kernel::proof::term_rewrite::machine_literal_root(
+                            MachineIntegerType::Int32,
+                            (index as u32) as u128,
+                        ),
+                    ),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -2846,7 +2861,12 @@ fn cast_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         for index in 0..unrelated {
             program_values.insert(
                 Variable(977_000 + index as u64),
-                TypedProgramValueReplacement::Root(crate::kernel::proof::term_rewrite::machine_literal_root(MachineIntegerType::Int32, (index as u32) as u128)),
+                TypedProgramValueReplacement::Root(
+                    crate::kernel::proof::term_rewrite::machine_literal_root(
+                        MachineIntegerType::Int32,
+                        (index as u32) as u128,
+                    ),
+                ),
             );
         }
         let integer = BTreeMap::new();
