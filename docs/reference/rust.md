@@ -7,8 +7,11 @@ flow path into Click's shared execution, memory, and certificate rules.
 Verification uses the same sidecars, tactics, and bounded engine as C and C++.
 [Language coverage](coverage.md) compares the Rust subset with C and C++.
 
-On Linux x86-64 GNU, `click add rust` installs the pinned frontend and
-compiler runtime. With current captures, `click verify --locked` needs
+On Linux x86-64 GNU and macOS arm64, `click add rust` installs the pinned
+frontend and compiler runtime. Both hosts capture for
+`x86_64-unknown-linux-gnu`. On macOS this selects the Linux branches of
+target-dependent `cfg` declarations. The bundle includes that target's
+standard library. With current captures, `click verify --locked` needs
 neither Charon nor rustc.
 
 The working example is

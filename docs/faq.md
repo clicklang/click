@@ -36,7 +36,7 @@ states the boundary and its tradeoffs.
 C is the primary target language; C++ and Rust support is experimental. Each
 frontend admits a documented subset. The modeled target is x86-64 Linux with
 the documented ABI; a proof does not establish portability to other targets.
-The packaged Rust extraction frontend also requires a Linux x86-64 GNU host.
+The packaged C++ and Rust frontends run on Linux x86-64 GNU and macOS arm64.
 Use the [coverage matrix](reference/coverage.md) to check individual features
 and distinguish a verification target from the host running Click.
 

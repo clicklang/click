@@ -34,6 +34,7 @@ pub fn cli(binary: &Path, home: &Path, project: &Path, args: &[&str]) -> std::pr
         .env_remove("RUSTUP_HOME")
         .env_remove("CARGO_HOME")
         .env_remove("LD_LIBRARY_PATH")
+        .env_remove("DYLD_LIBRARY_PATH")
         .output()
         .unwrap()
 }

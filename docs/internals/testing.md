@@ -2334,7 +2334,8 @@ Mdtests are the main executable documentation for Click's proof surface.
 
 ## Rust release archive installation
 
-The Rust frontend release workflow builds pinned Charon in release mode,
+On Linux x86-64 GNU and macOS arm64, the Rust frontend release workflow
+builds pinned Charon in release mode,
 assembles one archive and checksum with the production packaging script, and
 runs `tests/rust_release_install.rs` against those same files before upload.
 Relevant packaging pull requests run the same check without publishing.
@@ -2347,7 +2348,7 @@ binaries. Run it locally with the pinned compiler installed:
 scripts/build-charon.sh --release
 source scripts/charon-toolchain.sh
 scripts/package-rust-frontend-archive.sh target/rust-release target/charon/release "$CHARON_SYSROOT"
-CLICK_RUST_FRONTEND_ARCHIVE="$PWD/target/rust-release/click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz" \
+CLICK_RUST_FRONTEND_ARCHIVE="$PWD/target/rust-release/click-rust-frontend-$CHARON_HOST.tar.gz" \
   cargo test --test rust_release_install rust_release_archive_installs_and_verifies -- --ignored
 ```
 

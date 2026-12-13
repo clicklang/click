@@ -93,8 +93,18 @@ if "$repository/scripts/setup-environment.sh" --docs-only > "$directory/output" 
     exit 1
 fi
 
+# Use the manually provisioned platform path so this regression is independent
+# of real compilers and package-manager permissions on the machine running it.
+cat > "$directory/bin/uname" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
+EOF
+chmod +x "$directory/bin/uname"
+
 # Generic archive consumers need no compiler or documentation-tool installation.
 source "$repository/scripts/charon-toolchain.sh"
+[[ "$CHARON_SYSROOT" == "$RUSTUP_HOME/toolchains/$CHARON_TOOLCHAIN-aarch64-apple-darwin" ]]
+[[ "$CHARON_TARGET" == x86_64-unknown-linux-gnu ]]
 mkdir -p "$CHARON_SYSROOT/lib/rustlib/$CHARON_TARGET/lib"
 touch "$CHARON_SYSROOT/lib/librustc_driver-mock.so"
 mkdir -p "$CHARON_SYSROOT/bin"
@@ -110,13 +120,7 @@ cat > "$directory/bin/llvm-config-19" <<'EOF'
 #!/usr/bin/env bash
 echo '19.1.7'
 EOF
-# Use the manually provisioned platform path so this regression is independent
-# of real compilers and package-manager permissions on the machine running it.
-cat > "$directory/bin/uname" <<'EOF'
-#!/usr/bin/env bash
-echo Darwin
-EOF
-chmod +x "$directory/bin/llvm-config-19" "$directory/bin/uname"
+chmod +x "$directory/bin/llvm-config-19"
 "$repository/scripts/setup-environment.sh" --test-runner >/dev/null
 
 # Unit archives compile visibility probes. Provision the pinned compiler during

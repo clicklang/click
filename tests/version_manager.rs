@@ -43,7 +43,10 @@ fn version_manager_help_succeeds_without_installation_or_project_changes() {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[test]
 fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_version() {
     use flate2::{Compression, write::GzEncoder};
@@ -51,6 +54,11 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     use std::{io::Write, os::unix::fs::PermissionsExt};
     let t = tempfile::tempdir().unwrap();
     let version = env!("CARGO_PKG_VERSION");
+    let (host, wrong_host) = if cfg!(target_os = "macos") {
+        ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+    } else {
+        ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+    };
     let staged = t.path().join("staged");
     for name in ["bin/charon", "bin/charon-driver", "runtime/bin/rustc"] {
         fs::create_dir_all(staged.join(name).parent().unwrap()).unwrap();
@@ -60,7 +68,7 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     fs::write(
         staged.join("frontend.json"),
         serde_json::json!({
-            "schema": 1, "click_version": version, "host": "x86_64-unknown-linux-gnu",
+            "schema": 1, "click_version": version, "host": host,
         "extractor_version": "fixture-version", "extractor_revision": "fixture-revision", "compiler_commit": "fixture-compiler",
             "charon": "bin/charon", "driver": "bin/charon-driver",
             "rustc": "runtime/bin/rustc", "sysroot": "runtime"
@@ -74,7 +82,7 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     let archive = tar.into_inner().unwrap().finish().unwrap();
     let assets = t.path().join("assets");
     fs::create_dir(&assets).unwrap();
-    let name = "click-rust-frontend-x86_64-unknown-linux-gnu.tar.gz";
+    let name = &format!("click-rust-frontend-{host}.tar.gz");
     fs::write(assets.join(name), &archive).unwrap();
     let checksum = format!("{:x}  {name}\n", Sha256::digest(&archive));
     fs::write(assets.join(format!("{name}.sha256")), &checksum).unwrap();
@@ -110,6 +118,14 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     // Repeated installs use the existing bundle without downloading it again.
     fs::remove_file(assets.join(name)).unwrap();
     assert!(run(&["add", "rust"]).status.success());
+    let manifest = installed.join("frontends/rust/frontend.json");
+    let mut fields: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    fields["host"] = wrong_host.into();
+    fs::write(&manifest, fields.to_string()).unwrap();
+    let wrong = run(&["add", "rust"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("does not match Click"));
     fs::remove_dir_all(installed.join("frontends")).unwrap();
     fs::write(assets.join(name), archive).unwrap();
     fs::write(assets.join(format!("{name}.sha256")), "0".repeat(64)).unwrap();
