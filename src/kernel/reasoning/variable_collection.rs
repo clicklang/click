@@ -9029,9 +9029,10 @@ fn collect_float_operand_scope_summary(
 mod float_scope_summary_tests {
     use super::retained_folds::{FoldVariableRead, collect_argument};
     use super::*;
+    use crate::kernel::test_terms as terms;
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelFloatType, KernelMatch,
-        KernelTermImport, PureFunctionArgument, SymbolicMemory, intern_memory,
+        AlgebraicValueType, KernelFloatType, KernelMatch, KernelMatchArm, KernelTermImport,
+        PureFunctionArgument, SymbolicMemory, intern_memory,
     };
 
     const MODES: [FoldVariableRead; 5] = [
@@ -9046,36 +9047,54 @@ mod float_scope_summary_tests {
         ids.iter().copied().map(Variable).collect()
     }
 
-    /// One float value of each root kind, with the scope maximum and the
-    /// free variables (`IntegerFree`, `ExpressionFree`, `MachineCapture`)
-    /// each reader must report.
-    fn cases(format: KernelFloatType) -> Vec<(&'static str, OldMachineTerm, u64, [Vec<u64>; 3])> {
-        let float = |id| OldMachineTerm::var(Variable(id));
+    /// One float root of each kind, with the scope maximum and the free
+    /// variables (`IntegerFree`, `ExpressionFree`, `MachineCapture`) each
+    /// reader must report. No case has a binder.
+    fn cases(format: KernelFloatType) -> Vec<(&'static str, KernelTerm, u64, [Vec<u64>; 3])> {
+        let ty = KernelType::Program(format.program_type());
+        let float = |id| KernelTerm::variable(ty.clone(), Variable(id));
         let memory = intern_memory(SymbolicMemory::new().with_block("float-scope", 4).store(
             SymbolicMemory::global_pointer("float-scope"),
             crate::kernel::test_terms::int32_variable_value(997_301),
         ));
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(997_302)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(997_303)), 4),
+            terms::scaled_int32_node(terms::int32_var(Variable(997_303)), 4),
         );
-        let read = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(pointer),
-            format.load_kind(),
+        let read =
+            KernelTerm::float_read(format, ProgramPoint::at(&memory), pointer.shared().clone());
+        let other = match format {
+            KernelFloatType::Float32 => KernelFloatType::Float64,
+            KernelFloatType::Float64 => KernelFloatType::Float32,
+        };
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        let arm = KernelMatchArm::import(
+            &mut KernelTermImport::default(),
+            "Arm",
+            &[AlgebraicValue::Program(terms::int32_variable_value(
+                997_320,
+            ))],
+            KernelTerm::float_binary(
+                format,
+                crate::kernel::FloatBinaryOperator::Multiply,
+                [float(997_321), float(997_321)],
+            )
+            .unwrap(),
+            &Default::default(),
         );
-        let (name, other) = match format {
-            KernelFloatType::Float32 => ("c_int32_to_float32", "c_float64_to_float32"),
-            KernelFloatType::Float64 => ("c_int32_to_float64", "c_float32_to_float64"),
-        };
-        let literal = match format {
-            KernelFloatType::Float32 => OldMachineTerm::literal_word(MachineIntegerType::UInt32, 1),
-            KernelFloatType::Float64 => OldMachineTerm::literal_word(MachineIntegerType::UInt64, 1),
-        };
-        let scrutinee =
-            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let scale = terms::shared_machine(
+            MachineIntegerType::Int32,
+            terms::int32_var(Variable(997_316)),
+        );
         vec![
-            ("literal", literal, 0, [vec![], vec![], vec![]]),
+            (
+                "literal",
+                format.literal_from_bits(1),
+                0,
+                [vec![], vec![], vec![]],
+            ),
             (
                 "variable",
                 float(997_310),
@@ -9090,16 +9109,18 @@ mod float_scope_summary_tests {
             ),
             (
                 "negate",
-                format.written_negate(&float(997_311)),
+                KernelTerm::float_negate(format, float(997_311)).unwrap(),
                 997_311,
                 [vec![], vec![997_311], vec![997_311]],
             ),
             (
                 "binary",
-                format.written_binary(
+                KernelTerm::float_binary(
+                    format,
                     crate::kernel::FloatBinaryOperator::Add,
-                    [&float(997_312), &read],
-                ),
+                    [float(997_312), read],
+                )
+                .unwrap(),
                 997_312,
                 [
                     vec![],
@@ -9109,51 +9130,54 @@ mod float_scope_summary_tests {
             ),
             (
                 "integer conversion",
-                OldMachineTerm::PureFunctionApplication {
-                    name: name.into(),
-                    arguments: vec![OldMachineTerm::var(Variable(997_313))],
-                },
+                KernelTerm::float_convert(
+                    format,
+                    ProgramType::Int32,
+                    terms::int32_var(Variable(997_313)),
+                )
+                .unwrap(),
                 997_313,
                 [vec![], vec![997_313], vec![997_313]],
             ),
             (
                 "float conversion",
-                OldMachineTerm::PureFunctionApplication {
-                    name: other.into(),
-                    arguments: vec![float(997_314)],
-                },
+                KernelTerm::float_convert(
+                    format,
+                    other.program_type(),
+                    KernelTerm::variable(
+                        KernelType::Program(other.program_type()),
+                        Variable(997_314),
+                    ),
+                )
+                .unwrap(),
                 997_314,
                 [vec![], vec![997_314], vec![997_314]],
             ),
             (
                 "call",
-                OldMachineTerm::ClickFunctionApplication {
-                    name: "scale".into(),
-                    arguments: vec![
-                        PureFunctionArgument::Value(format.value(float(997_315))),
-                        PureFunctionArgument::SharedMachine(
-                            SharedMachineIntegerTerm::from_shared(
-                                MachineIntegerType::Int32,
-                                KernelTerm::variable(
-                                    KernelType::Program(ProgramType::Int32),
-                                    Variable(997_316),
-                                ),
-                            )
-                            .unwrap(),
-                        ),
+                KernelTerm::float_call(
+                    format,
+                    "scale".into(),
+                    vec![
+                        (float(997_315), None),
+                        (scale.shared_operand().unwrap().clone(), Some(scale)),
                     ],
-                    declared: crate::kernel::DeclaredResultType::int32(),
-                },
+                ),
                 997_316,
                 [vec![], vec![], vec![997_315, 997_316]],
             ),
             (
                 "selection",
-                OldMachineTerm::If {
-                    condition: StoredConditionTerm::variable(Variable(997_317)),
-                    then_term: Box::new(float(997_318)),
-                    else_term: Box::new(float(997_319)),
-                },
+                // TODO(M5-delete): a float selection still imports as its
+                // written word; build its root once the importer types it.
+                KernelTermImport::default().float(
+                    format,
+                    &OldMachineTerm::If {
+                        condition: StoredConditionTerm::variable(Variable(997_317)),
+                        then_term: Box::new(OldMachineTerm::var(Variable(997_318))),
+                        else_term: Box::new(OldMachineTerm::var(Variable(997_319))),
+                    },
+                ),
                 997_319,
                 [
                     vec![],
@@ -9163,23 +9187,9 @@ mod float_scope_summary_tests {
             ),
             (
                 "match",
-                OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee),
-                    arms: vec![AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            crate::kernel::StoredMachineTerm::variable(
-                                crate::kernel::MachineIntegerType::Int32,
-                                Variable(997_320),
-                            ),
-                        ))],
-                        binding_names: Default::default(),
-                        body: format.written_binary(
-                            crate::kernel::FloatBinaryOperator::Multiply,
-                            [&float(997_321), &float(997_321)],
-                        ),
-                    }],
-                },
+                KernelMatch::new(ty, scrutinee, vec![arm])
+                    .unwrap()
+                    .into_term(),
                 997_321,
                 [vec![], vec![997_321], vec![997_320, 997_321]],
             ),
@@ -9190,37 +9200,37 @@ mod float_scope_summary_tests {
     fn float_roots_keep_the_scope_and_variables_of_their_written_words() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            for (kind, native, max, [integer, expression, capture]) in cases(format) {
-                let value = format.value(native.clone());
-                let root = KernelTermImport::default().float(format, &native);
+            for (kind, root, max, [integer, expression, capture]) in cases(format) {
+                let value = format.retain(root.clone());
                 let summary = collect_program_value_scope_summary(&value, &mut HashMap::new());
-                assert_eq!(
-                    collect_bitvector_scope_summary(&native, &mut HashMap::new()).max,
-                    summary.max,
-                    "{format:?} {kind}: parity with the written word"
-                );
                 assert_eq!(summary.max, max, "{format:?} {kind}: scope maximum");
                 assert_eq!(
                     collect_float_scope_summary(&root, &mut HashMap::new()).max,
                     max,
-                    "{format:?} {kind}: imported root"
+                    "{format:?} {kind}: root"
                 );
                 let argument = PureFunctionArgument::Value(value);
                 for mode in MODES {
-                    let mut expected = BTreeSet::new();
-                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
+                    let expected = variables(match mode {
+                        FoldVariableRead::IntegerFree => &integer,
+                        FoldVariableRead::ExpressionFree => &expression,
+                        FoldVariableRead::MachineCapture => &capture,
+                        FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => &[],
+                    });
                     let mut actual = BTreeSet::new();
                     collect_float_variables(&root, mode, &mut actual);
-                    assert_eq!(actual, expected, "{format:?} {kind} {mode:?}: variables");
-                    let pinned = match mode {
-                        FoldVariableRead::IntegerFree => Some(&integer),
-                        FoldVariableRead::ExpressionFree => Some(&expression),
-                        FoldVariableRead::MachineCapture => Some(&capture),
-                        _ => None,
-                    };
-                    if let Some(pinned) = pinned {
-                        assert_eq!(actual, variables(pinned), "{format:?} {kind} {mode:?}");
-                    }
+                    assert_eq!(actual, expected, "{format:?} {kind} {mode:?}: root");
+                    let mut through_argument = BTreeSet::new();
+                    collect_argument(
+                        &argument,
+                        mode,
+                        &mut through_argument,
+                        &mut SeenTerms::default(),
+                    );
+                    assert_eq!(
+                        through_argument, expected,
+                        "{format:?} {kind} {mode:?}: argument"
+                    );
                 }
             }
         }
