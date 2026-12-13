@@ -240,14 +240,21 @@ impl PureFactContext {
                 })
         };
         if let Some(span) = upper_span {
-            let first = OldMachineTerm::var(*span.members.front()?);
-            if upper.variable() != V::Old(&first).variable() && direct(lower, V::Old(&first)) {
+            let first = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                *span.members.front()?,
+            );
+            if upper.variable() != V::Shared(&first).variable() && direct(lower, V::Shared(&first))
+            {
                 return Some(true);
             }
         }
         if let Some(span) = lower_span {
-            let last = OldMachineTerm::var(*span.members.back()?);
-            if lower.variable() != V::Old(&last).variable() && direct(V::Old(&last), upper) {
+            let last = crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                *span.members.back()?,
+            );
+            if lower.variable() != V::Shared(&last).variable() && direct(V::Shared(&last), upper) {
                 return Some(true);
             }
         }
@@ -280,6 +287,7 @@ pub(in crate::kernel) fn array_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::assumptions::test_terms::*;
 
     #[test]
     fn strict_paths_follow_values_not_variable_identifiers_or_insertion_order() {
@@ -298,10 +306,7 @@ mod tests {
                 edges.reverse();
             }
             for pair in edges {
-                let edge = StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(pair[0]),
-                    OldMachineTerm::var(pair[1]),
-                );
+                let edge = signed_less_than(int32_var(pair[0]), int32_var(pair[1]));
                 context = context.assume_condition_field(edge.clone(), true);
                 if pair[0] != variables[1] {
                     broken = broken.assume_condition_field(edge, true);
@@ -314,10 +319,7 @@ mod tests {
                 assert_eq!(span.root, first.root);
                 assert_eq!(span.rank, position);
             }
-            let query = StoredConditionTerm::signed_less_than(
-                OldMachineTerm::var(variables[0]),
-                OldMachineTerm::var(variables[4]),
-            );
+            let query = signed_less_than(int32_var(variables[0]), int32_var(variables[4]));
             assert_eq!(
                 context.decide_from_variable_chain(query.producer_view()),
                 Some(true)
@@ -331,25 +333,19 @@ mod tests {
 
     #[test]
     fn branching_orders_do_not_order_siblings() {
-        let variable = |id| OldMachineTerm::var(Variable(id));
+        let variable = |id| int32_var(Variable(id));
         let context = PureFactContext::new()
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_than(variable(1), variable(3)),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::signed_less_than(variable(2), variable(3)),
-                true,
-            );
+            .assume_condition_field(signed_less_than(variable(1), variable(3)), true)
+            .assume_condition_field(signed_less_than(variable(2), variable(3)), true);
         assert_eq!(
             context.decide_from_variable_chain(
-                StoredConditionTerm::signed_less_than(variable(1), variable(2)).producer_view()
+                signed_less_than(variable(1), variable(2)).producer_view()
             ),
             None
         );
         assert_eq!(
             context.decide_from_variable_chain(
-                StoredConditionTerm::signed_less_than(variable(2), variable(1)).producer_view()
+                signed_less_than(variable(2), variable(1)).producer_view()
             ),
             None
         );
@@ -359,6 +355,7 @@ mod tests {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+    use crate::kernel::assumptions::test_terms::*;
 
     #[test]
     fn ordered_store_filter_keeps_only_disjoint_ranks_and_checks_wide_neighbors() {
@@ -376,27 +373,23 @@ mod memory_tests {
         let mut context = PureFactContext::new();
         for pair in variables.windows(2) {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(pair[0]),
-                    OldMachineTerm::var(pair[1]),
-                ),
+                signed_less_than(int32_var(pair[0]), int32_var(pair[1])),
                 true,
             );
         }
         for (index, variable) in variables.iter().enumerate() {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(*variable),
-                    OldMachineTerm::constant(index as u32 + 1),
-                ),
+                int32_equal(int32_var(*variable), lit32(index as u32 + 1)),
                 true,
             );
         }
         let pointer = |variable, stride| {
-            Address::new(
-                AddressBase::from("ordered"),
-                AddressOffset::scale_int32(OldMachineTerm::var(variable), stride),
-            )
+            Address::new(AddressBase::from("ordered"), AddressOffset::constant(0))
+                .offset_by_shared_elements(
+                    crate::kernel::MachineOperandView::Shared(&int32_var(variable))
+                        .retain(MachineIntegerType::Int32),
+                    stride,
+                )
         };
         let mut memory = SymbolicMemory::new().with_block("ordered", 4096);
         for (index, variable) in variables.iter().enumerate() {

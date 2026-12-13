@@ -237,6 +237,9 @@ impl OrderEdgeIndex {
 }
 
 #[cfg(test)]
+// TODO(M5-delete): exercises written comparison operands
+// (`ComparisonOperand::Written`); a typed read root has no exact/indexed
+// spelling to keep apart. Delete with that operand form.
 #[test]
 fn equal_order_bound_keys_keep_each_branch_admitted_read() {
     for exact_first in [false, true] {
