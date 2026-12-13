@@ -445,6 +445,7 @@ impl VerificationSession {
             proof::clear_selected_atom_cache();
             proof::equality_rewrite::clear_shared_exact_rewrite_cache();
             primitives::clear_shared_machine_variable_cache();
+            Pointer::clear_session_theorem_parameters();
             reasoning::order_reasoning::clear_fold_affine_bases();
             quantifiers::reset_opening_witnesses(0);
             quantifiers::reset_witness_floor(0);
@@ -571,6 +572,7 @@ fn install_session_tables(state: &VerificationSessionState) {
     api::clear_borrowed_input_root_memo();
     reasoning::variable_collection::clear_shared_memory_variables();
     functions::clear_automatic_lifetime_retirement();
+    Pointer::clear_session_theorem_parameters();
 }
 
 /// Drops every memoized answer that may depend on which locals the session

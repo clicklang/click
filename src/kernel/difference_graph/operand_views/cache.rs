@@ -118,35 +118,49 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::kernel::StoredConditionTerm;
-    use crate::kernel::{KernelTermImport, VerificationSession};
+    use crate::kernel::{CompareRelation, KernelTerm, StoredConditionTerm, VerificationSession};
 
-    fn variable(n: u64) -> OldMachineTerm {
-        OldMachineTerm::var(crate::kernel::Variable(998100 + n))
+    fn variable(n: u64) -> KernelTerm {
+        KernelTerm::variable(
+            crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+            crate::kernel::Variable(998100 + n),
+        )
     }
-    fn range(graph: &mut DifferenceGraph, value: &OldMachineTerm, lo: u32, hi: u32) {
+    fn literal(n: u32) -> KernelTerm {
+        KernelTerm::int32_literal(n)
+    }
+    fn binary(op: MachineBinaryOp, a: &KernelTerm, b: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_binary_folded(
+            MachineIntegerType::Int32,
+            op,
+            [V::Shared(a), V::Shared(b)],
+        )
+    }
+    fn compare(relation: CompareRelation, a: &KernelTerm, b: &KernelTerm) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            relation,
+            [V::Shared(a), V::Shared(b)],
+        )
+    }
+    fn range(graph: &mut DifferenceGraph, value: &KernelTerm, lo: u32, hi: u32) {
         graph.assume_stored_condition(
-            &StoredConditionTerm::signed_less_equal(lo.into(), value.clone()),
+            &compare(CompareRelation::LessEqual, &literal(lo), value),
             true,
         );
         graph.assume_stored_condition(
-            &StoredConditionTerm::signed_less_equal(value.clone(), hi.into()),
+            &compare(CompareRelation::LessEqual, value, &literal(hi)),
             true,
         );
     }
-    fn interval(graph: &DifferenceGraph, term: &OldMachineTerm) -> (i128, i128) {
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, term)
-            .unwrap();
-        let actual = Query::new(graph).interval(Domain::Int32, V::Shared(&root));
-        assert_eq!(actual, graph.term_interval(Domain::Int32, term));
-        actual
+    fn interval(graph: &DifferenceGraph, term: &KernelTerm) -> (i128, i128) {
+        Query::new(graph).interval(Domain::Int32, V::Shared(term))
     }
     #[test]
     fn cached_missing_nodes_and_tightened_bounds_follow_only_the_changed_branch() {
         let _session = VerificationSession::enter();
         let x = variable(0);
-        let sum = OldMachineTerm::add(x.clone(), 1u32.into());
+        let sum = binary(MachineBinaryOp::Add, &x, &literal(1));
         let empty = DifferenceGraph::new();
         assert_eq!(interval(&empty, &sum), Domain::Int32.range());
         let mut parent = empty.clone();
@@ -157,25 +171,22 @@ mod tests {
         range(&mut child, &x, 0, 4);
         assert_eq!(interval(&child, &sum), (1, 5));
         assert_eq!(interval(&parent, &sum), (1, 11));
-        child.assume_stored_condition(&StoredConditionTerm::int32_equal(x, 2u32.into()), true);
+        child.assume_stored_condition(&compare(CompareRelation::Equal, &x, &literal(2)), true);
         assert_eq!(interval(&child, &sum), (3, 3));
     }
     #[test]
     fn cached_subtraction_tracks_new_and_tightened_edges() {
         let _session = VerificationSession::enter();
         let (x, y) = (variable(1), variable(2));
-        let difference = OldMachineTerm::subtract(x.clone(), y.clone());
+        let difference = binary(MachineBinaryOp::Subtract, &x, &y);
         let mut parent = DifferenceGraph::new();
         range(&mut parent, &x, 0, 100);
         range(&mut parent, &y, 0, 100);
         assert_eq!(interval(&parent, &difference), (-100, 100));
         let mut child = parent.clone();
-        child.assume_stored_condition(
-            &StoredConditionTerm::signed_less_equal(x.clone(), y.clone()),
-            true,
-        );
+        child.assume_stored_condition(&compare(CompareRelation::LessEqual, &x, &y), true);
         assert_eq!(interval(&child, &difference), (-100, 0));
-        child.assume_stored_condition(&StoredConditionTerm::signed_less_than(x, y), true);
+        child.assume_stored_condition(&compare(CompareRelation::LessThan, &x, &y), true);
         assert_eq!(interval(&child, &difference), (-100, -1));
         assert_eq!(interval(&parent, &difference), (-100, 100));
     }
@@ -183,13 +194,13 @@ mod tests {
     fn cached_structural_range_notices_an_explicit_compound_node() {
         let _session = VerificationSession::enter();
         let (x, y) = (variable(3), variable(4));
-        let product = OldMachineTerm::multiply(x.clone(), y.clone());
+        let product = binary(MachineBinaryOp::Multiply, &x, &y);
         let mut graph = DifferenceGraph::new();
         range(&mut graph, &x, 0, 10);
         range(&mut graph, &y, 0, 10);
         assert_eq!(interval(&graph, &product), (0, 100));
         graph.assume_stored_condition(
-            &StoredConditionTerm::signed_less_equal(product.clone(), 7u32.into()),
+            &compare(CompareRelation::LessEqual, &product, &literal(7)),
             true,
         );
         assert_eq!(interval(&graph, &product), (0, 7));
@@ -205,12 +216,10 @@ mod tests {
         range(&mut parent, &source, 0, 100);
         for leaf in &leaves {
             range(&mut parent, leaf, 0, 100);
-            parent.assume_stored_condition(
-                &StoredConditionTerm::signed_less_equal(leaf.clone(), source.clone()),
-                true,
-            );
+            parent
+                .assume_stored_condition(&compare(CompareRelation::LessEqual, leaf, &source), true);
         }
-        let term = OldMachineTerm::add(leaves.last().unwrap().clone(), 1u32.into());
+        let term = binary(MachineBinaryOp::Add, leaves.last().unwrap(), &literal(1));
         assert_eq!(interval(&parent, &term), (1, 101));
         let mut child = parent.clone();
         range(&mut child, &source, 0, 3);
@@ -223,40 +232,30 @@ mod tests {
     #[test]
     fn cached_wide_word_ranges_follow_the_other_signedness() {
         let _session = VerificationSession::enter();
-        let x = variable(60);
-        let root = KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::UInt64, &x)
-            .unwrap();
+        let int64 = MachineIntegerType::Int64;
+        let x = KernelTerm::variable(
+            crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int64),
+            crate::kernel::Variable(998160),
+        );
+        let unsigned = x.with_machine_observation_type(MachineIntegerType::UInt64);
         let read = |graph: &DifferenceGraph| {
-            let result = Query::new(graph).interval(Domain::UInt64, V::Shared(&root));
-            assert_eq!(result, graph.term_interval(Domain::UInt64, &x));
-            result
+            Query::new(graph).interval(Domain::UInt64, V::Shared(&unsigned))
         };
+        let at_most = |a: &KernelTerm, b: &KernelTerm| {
+            StoredConditionTerm::signed_word64_order_views(
+                CompareRelation::LessEqual,
+                V::Shared(a),
+                V::Shared(b),
+            )
+        };
+        let word = |n: u64| KernelTerm::machine_word(int64, u128::from(n));
         let mut parent = DifferenceGraph::new();
         assert_eq!(read(&parent), Domain::UInt64.range());
-        parent.assume_stored_condition(
-            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                OldMachineTerm::int64_constant(0),
-                x.clone(),
-            ),
-            true,
-        );
-        parent.assume_stored_condition(
-            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                x.clone(),
-                OldMachineTerm::int64_constant(10),
-            ),
-            true,
-        );
+        parent.assume_stored_condition(&at_most(&word(0), &x), true);
+        parent.assume_stored_condition(&at_most(&x, &word(10)), true);
         assert_eq!(read(&parent), (0, 10));
         let mut child = parent.clone();
-        child.assume_stored_condition(
-            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                x.clone(),
-                OldMachineTerm::int64_constant(4),
-            ),
-            true,
-        );
+        child.assume_stored_condition(&at_most(&x, &word(4)), true);
         assert_eq!(read(&child), (0, 4));
         assert_eq!(read(&parent), (0, 10));
     }

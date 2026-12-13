@@ -1,8 +1,6 @@
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 fn equality() -> StoredConditionTerm {
-    StoredConditionTerm::int32_equal(
-        OldMachineTerm::var(Variable(680_000)),
-        OldMachineTerm::var(Variable(680_001)),
-    )
+    root_condition::int32_equal(int32_var(Variable(680_000)), int32_var(Variable(680_001)))
 }
 
 #[test]
@@ -62,9 +60,9 @@ fn contradictory_branch_creation_does_not_rebuild_ambient_indexes() {
         let mut parent = PureFactContext::new().assume_condition_field(equality(), true);
         for index in 0..size {
             parent = parent.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(681_000 + index)),
-                    OldMachineTerm::constant(1000),
+                root_condition::signed_less_than(
+                    int32_var(Variable(681_000 + index)),
+                    int32_literal(1000),
                 ),
                 true,
             );

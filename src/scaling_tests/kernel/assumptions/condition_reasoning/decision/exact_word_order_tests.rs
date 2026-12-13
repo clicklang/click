@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
 
 #[test]
@@ -18,9 +19,9 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
                     [root.clone(), root.clone()],
                 );
                 context = context.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(189330 + n as u64)),
-                        OldMachineTerm::constant(n as u32),
+                    root_condition::int32_equal(
+                        int32_var(Variable(189330 + n as u64)),
+                        int32_literal(n as u32),
                     ),
                     true,
                 );

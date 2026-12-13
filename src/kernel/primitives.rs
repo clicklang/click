@@ -715,6 +715,19 @@ impl Variable {
         !self.element_count && self.origin == VariableOrigin::Witness
     }
 
+    /// Whether a quantifier, match arm, specification fold or algebraic
+    /// pattern binds this variable.
+    pub(in crate::kernel) fn is_binder(&self) -> bool {
+        !self.element_count
+            && matches!(
+                self.origin,
+                VariableOrigin::Bound
+                    | VariableOrigin::MatchBinder
+                    | VariableOrigin::SpecFoldBinder
+                    | VariableOrigin::Produced(Producer::AlgebraicBinder)
+            )
+    }
+
     /// Whether this is a match arm's binder.
     #[cfg(test)]
     pub(in crate::kernel) fn is_match_binder(&self) -> bool {
@@ -2446,6 +2459,8 @@ pub(crate) type ObjectTypeRequirements =
 
 /// Positive object-type evidence, with the entry assumptions its use consumes.
 /// The assumptions are proof metadata; they do not change a numeric address.
+/// Equality is exact over every field (`object_types.rs`); it keys the
+/// derived allocations of [`Pointer::with_object_type_evidence`].
 #[derive(Clone, Debug)]
 pub struct ObjectTypeEvidence {
     pub(super) class: crate::kernel::effective_type::CAccessClass,
@@ -2820,16 +2835,19 @@ impl Pointer {
         self.with_object_type_evidence(class.map(ObjectTypeEvidence::from))
     }
 
-    pub(crate) fn with_object_type_evidence(
-        mut self,
-        evidence: Option<ObjectTypeEvidence>,
-    ) -> Self {
+    pub(crate) fn with_object_type_evidence(self, evidence: Option<ObjectTypeEvidence>) -> Self {
         if let Some(evidence) = evidence
             && (self.object_origin_evidence().is_none()
                 || (evidence.checked && self.object_type_evidence().is_none()))
         {
-            self = self.with_declared_object_class(Some(evidence.class.clone()));
-            self.qualifiers_mut().object_type_evidence = Some(evidence);
+            // Evidence is proof metadata beside the producer: attaching the
+            // same evidence to the same pointer yields one allocation, so a
+            // value lowered twice in one state is one term.
+            return self.derived_with_evidence(evidence, |mut this, evidence| {
+                this = this.with_declared_object_class(Some(evidence.class.clone()));
+                this.qualifiers_mut().object_type_evidence = Some(evidence);
+                this
+            });
         }
         self
     }
@@ -6051,6 +6069,12 @@ impl PureFunctionArgument {
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {
         match self {
             Self::SharedMachine(value) => Some(match value.shared_operand() {
+                // A Click call root is keyed by its application identity,
+                // kept on the root: no walk over its arguments.
+                Some(root) if root.call_application_identity().is_some() => {
+                    SharedMachineIntegerTerm::from_shared(value.ty(), root.clone())
+                        .expect("typed shared machine argument")
+                }
                 Some(root) => SharedMachineIntegerTerm::observe_shared(value.ty(), root.clone())
                     .expect("typed shared machine argument"),
                 None => value.clone(),

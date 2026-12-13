@@ -122,14 +122,19 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
             panic!("retained cast of an observed call");
         };
         assert_eq!((from, to), (source, destination));
-        let KernelTermNode::MachineObservationInput {
-            observation,
-            exact: true,
-            ..
-        } = operand.node()
-        else {
-            panic!("exact call observation");
+        // A Click call operand is its call root, read under its own spelling.
+        assert!(
+            matches!(operand.node(), KernelTermNode::Call { .. }),
+            "call observation root"
+        );
+        let KernelType::Program(operand_type) = operand.ty() else {
+            panic!("call observation type");
         };
+        let observation = SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::from_program_type(*operand_type).unwrap(),
+            operand.clone(),
+        )
+        .expect("call observation");
         let call = observation.captured_machine_application().unwrap();
         assert!(std::ptr::eq(call, application));
         let PureFunctionArgument::SharedMachine(selected) = call.argument(call.arity() - 1) else {

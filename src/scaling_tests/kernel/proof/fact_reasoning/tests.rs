@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{binary, int32_var, integer_observation, uint64_literal};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]

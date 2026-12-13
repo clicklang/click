@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::click_call;
 
 #[test]
 fn call_payload_selection_skips_fold_syntax() {
@@ -65,12 +66,12 @@ fn call_payload_selection_skips_fold_syntax() {
     };
     assert!(written.get().is_none());
 
-    let call = OldMachineTerm::ClickFunctionApplication {
-        name: "written_call".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Void)],
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
-    let call_root = KernelTerm::written_machine_operand(format, &call);
+    let call = click_call(
+        "written_call",
+        vec![PureFunctionArgument::Value(ProgramValue::Void)],
+        crate::kernel::DeclaredResultType::int32(),
+    );
+    let call_root = call.with_machine_observation_type(format);
     let comparison = compare(format, call_root.clone());
     let expected = [call_root, KernelTerm::written_machine_literal(format, 7)]
         .each_ref()

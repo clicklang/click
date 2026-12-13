@@ -17,12 +17,58 @@ pub(super) fn format(domain: Domain) -> MachineIntegerType {
     }
 }
 
-fn atom(term: V<'_>) -> Option<OldMachineTerm> {
-    term.literal()
-        .or_else(|| term.variable().copied().map(OldMachineTerm::var))
+/// The key a graph operand is named by. A registered read's load variable
+/// names that read, so it is keyed as the read it names.
+pub(super) fn operand_key(domain: Domain, term: V<'_>) -> Key {
+    let format = format(domain);
+    if let Some(variable) = term.variable()
+        && crate::kernel::is_load_variable(variable)
+        && let Some(read) = crate::kernel::eval::registered_load_read_for_variable(variable)
+    {
+        let sibling = match format {
+            MachineIntegerType::Int32 => Some(MachineIntegerType::UInt32),
+            MachineIntegerType::UInt32 => Some(MachineIntegerType::Int32),
+            MachineIntegerType::Int64 => Some(MachineIntegerType::UInt64),
+            MachineIntegerType::UInt64 => Some(MachineIntegerType::Int64),
+            _ => None,
+        };
+        if let Some(read_format) = std::iter::once(format)
+            .chain(sibling)
+            .find(|candidate| read.is_registered_at_format(*candidate))
+        {
+            let root = crate::kernel::KernelTerm::from_owned_machine_read(read_format, read)
+                .with_machine_observation_type(format);
+            return Key::for_format(format, V::Shared(&root));
+        }
+    }
+    Key::for_format(format, term)
 }
+
+/// A literal's value in `domain`. A 32-bit literal is its word in either
+/// 32-bit domain (K1); a nonnegative `int64` literal is also a `uint64` value.
 pub(super) fn constant_view(domain: Domain, term: V<'_>) -> Option<i128> {
-    constant(domain, &term.literal()?)
+    use crate::kernel::MachineIntegerType as M;
+    let (format, bits) = term.written_literal_bits()?;
+    match domain {
+        Domain::Int32 => term.written_word32().map(|word| i128::from(word as i32)),
+        Domain::UInt32 => term.written_word32().map(i128::from),
+        Domain::Int64 => (format == M::Int64).then_some(i128::from(bits as u64 as i64)),
+        Domain::UInt64 => match format {
+            M::UInt64 => Some(i128::from(bits as u64)),
+            M::Int64 => Some(i128::from(bits as u64 as i64)).filter(|value| *value >= 0),
+            _ => None,
+        },
+        Domain::Narrow(narrow)
+            if format == narrow
+                && matches!(
+                    format,
+                    M::Int8 | M::UInt8 | M::Int16 | M::UInt16 | M::Int128 | M::UInt128
+                ) =>
+        {
+            crate::kernel::MachineIntegerConstant::from_term_bits(format.format(), bits).to_i128()
+        }
+        Domain::Narrow(_) => None,
+    }
 }
 fn binary_domain(domain: Domain, ty: MachineIntegerType) -> bool {
     match domain {
@@ -128,62 +174,9 @@ struct Query<'a> {
 }
 
 impl DifferenceGraph {
-    pub(super) fn index_operand_node(
-        &mut self,
-        domain: Domain,
-        term: &OldMachineTerm,
-        node: NodeId,
-    ) -> Option<crate::kernel::KernelTerm> {
-        let variable = term.written_variable();
-        let named_read = variable.is_some_and(crate::kernel::is_load_variable);
-        if !named_read && variable.is_some() || V::Old(term).written_literal_bits().is_some() {
-            self.shared_queries.invalidate(Read::Operand(
-                domain,
-                Key::for_format(format(domain), V::Old(term)),
-            ));
-            return None;
-        }
-        // Index only arithmetic admitted by a written fact. Opaque legacy
-        // payloads stay in the original table and are never imported here.
-        let interpretation = format(domain);
-        let alternate = match domain {
-            Domain::Int32 => Some(MachineIntegerType::UInt32),
-            Domain::UInt32 => Some(MachineIntegerType::Int32),
-            Domain::Int64 => Some(MachineIntegerType::UInt64),
-            Domain::UInt64 => Some(MachineIntegerType::Int64),
-            Domain::Narrow(_) => None,
-        };
-        let retained = crate::kernel::SharedMachineIntegerTerm::retained_import(
-            interpretation,
-            term,
-        )
-        .or_else(|| {
-            alternate
-                .and_then(|ty| crate::kernel::SharedMachineIntegerTerm::retained_import(ty, term))
-        });
-        let root = retained
-            .as_ref()
-            .and_then(|value| value.shared_operand())
-            .map(|root| root.with_machine_observation_type(interpretation))
-            .or_else(|| {
-                crate::kernel::KernelTermImport::default().machine_arithmetic(interpretation, term)
-            });
-        if let Some(root) = &root {
-            // A compatibility name can introduce a read before any shared
-            // comparison does. Index its descriptor at the same coordinate,
-            // so structural address indices use the already-admitted bounds.
-            self.has_shared_admissions |= root.has_machine_reads();
-            let key = Key::for_format(format(domain), V::Shared(root));
-            self.shared_queries
-                .invalidate(Read::Operand(domain, key.clone()));
-            self.operand_affines.insert((domain, key), (Some(node), 0));
-        }
-        root
-    }
-
     pub(super) fn invalidate_operand(&mut self, domain: Domain, term: V<'_>) {
         self.shared_queries
-            .invalidate(Read::Operand(domain, Key::for_format(format(domain), term)));
+            .invalidate(Read::Operand(domain, operand_key(domain, term)));
     }
 
     /// The existing order decision, with retained comparison operands.
@@ -333,14 +326,14 @@ impl DifferenceGraph {
         let mut query = Query::new(self);
         if domain == Domain::UInt64
             && let Some((MachineIntegerType::UInt64, op, [a, b])) = lower.binary()
-            && Key::for_format(format(domain), a) == Key::for_format(format(domain), upper)
+            && operand_key(domain, a) == operand_key(domain, upper)
         {
             // `a - a % k` by a nonzero `k`: the remainder is at most `a`.
             if op == MachineBinaryOp::Subtract
                 && !strict
                 && let Some((MachineIntegerType::UInt64, MachineBinaryOp::Remainder, [x, k])) =
                     b.binary()
-                && Key::for_format(format(domain), x) == Key::for_format(format(domain), a)
+                && operand_key(domain, x) == operand_key(domain, a)
                 && query.nonzero(domain, k)
             {
                 return Some(true);
@@ -538,23 +531,6 @@ impl<'a> Query<'a> {
     fn known_flip(&mut self, domain: Domain, base: Affine) -> Option<Affine> {
         DifferenceGraph::flip_reading(domain, base, |base| self.affine_interval(base))
     }
-    fn resolve_atom(&mut self, domain: Domain, atom: &OldMachineTerm) -> Option<Affine> {
-        if let Some(value) = constant(domain, atom) {
-            return Some((None, value));
-        }
-        self.depend(Read::Operand(
-            domain,
-            Key::for_format(format(domain), V::Old(atom)),
-        ));
-        if let Some(node) = self.graph.lookup_native_node(domain, atom) {
-            return Some((Some(node), 0));
-        }
-        if domain == Domain::UInt32 {
-            let signed = self.resolve_atom(Domain::Int32, atom)?;
-            return self.known_reading(signed);
-        }
-        None
-    }
     /// Whether the facts bound `term` above zero. A remainder by a divisor
     /// that may be zero is an opaque value and bounds nothing.
     fn nonzero(&mut self, domain: Domain, term: V<'_>) -> bool {
@@ -569,27 +545,24 @@ impl<'a> Query<'a> {
     }
 
     fn resolve(&mut self, domain: Domain, term: V<'_>) -> Option<Affine> {
-        if let V::Old(term) = term {
-            self.uncacheable();
-            return self.graph.resolve(domain, term);
-        }
         let V::Shared(root) = term else {
-            unreachable!()
+            // A compatibility operand has no root identity to cache by.
+            self.uncacheable();
+            return self.resolve_uncached(domain, term);
         };
         let key = (Kind::Resolve, domain, root.id());
         if let Some(Answer::Resolve(hit)) = self.begin(key) {
             return hit;
         }
-        let result = if let Some(atom) = atom(term) {
-            self.resolve_atom(domain, &atom)
-        } else {
-            self.resolve_uncached(domain, term)
-        };
+        let result = self.resolve_uncached(domain, term);
         self.finish(key, root, Answer::Resolve(result));
         result
     }
     fn resolve_uncached(&mut self, domain: Domain, term: V<'_>) -> Option<Affine> {
-        let key = Key::for_format(format(domain), term);
+        if let Some(value) = constant_view(domain, term) {
+            return Some((None, value));
+        }
+        let key = operand_key(domain, term);
         self.depend(Read::Operand(domain, key.clone()));
         if let Some(affine) = self.graph.operand_affines.get(&(domain, key)) {
             return Some(*affine);
@@ -608,41 +581,33 @@ impl<'a> Query<'a> {
             .then_some((base.0, base.1 + offset))
     }
     fn modular_resolve(&mut self, domain: Domain, term: V<'_>) -> Option<Affine> {
-        if let V::Old(term) = term {
-            self.uncacheable();
-            return self.graph.modular_resolve(domain, term);
-        }
+        let modular = |query: &mut Self| {
+            if let Some((base, k)) = modular_parts_view(domain, term) {
+                query
+                    .modular_resolve(domain, base)
+                    .map(|(node, offset)| (node, wrap(domain, offset + k)))
+            } else {
+                query
+                    .resolve(domain, term)
+                    .map(|(node, offset)| (node, wrap(domain, offset)))
+            }
+        };
         let V::Shared(root) = term else {
-            unreachable!()
+            self.uncacheable();
+            return modular(self);
         };
         let key = (Kind::ModularResolve, domain, root.id());
         if let Some(Answer::Resolve(hit)) = self.begin(key) {
             return hit;
         }
-        let result = if let Some((base, k)) = modular_parts_view(domain, term) {
-            self.modular_resolve(domain, base)
-                .map(|(node, offset)| (node, wrap(domain, offset + k)))
-        } else {
-            self.resolve(domain, term)
-                .map(|(node, offset)| (node, wrap(domain, offset)))
-        };
+        let result = modular(self);
         self.finish(key, root, Answer::Resolve(result));
         result
     }
     fn interval(&mut self, domain: Domain, term: V<'_>) -> (i128, i128) {
-        // Opaque domain leaves retain the native conditional/fold rules.
-        // The native reader does not report individual cache dependencies, so
-        // invalidate this query's cacheability just as for an explicit leaf.
-        let term = match term {
-            V::Shared(root) => root.machine_conversion_leaf().map(V::Old).unwrap_or(term),
-            term => term,
-        };
-        if let V::Old(term) = term {
-            self.uncacheable();
-            return self.graph.term_interval(domain, term);
-        }
         let V::Shared(root) = term else {
-            unreachable!()
+            self.uncacheable();
+            return self.interval_uncached(domain, term);
         };
         let key = (Kind::Interval, domain, root.id());
         if let Some(Answer::Interval(hit)) = self.begin(key) {
@@ -672,7 +637,7 @@ impl<'a> Query<'a> {
         (n0.max(s0).max(o0), n1.min(s1).min(o1))
     }
     fn difference(&mut self, domain: Domain, a: V<'_>, b: V<'_>) -> (i128, i128) {
-        if Key::for_format(format(domain), a) == Key::for_format(format(domain), b) {
+        if operand_key(domain, a) == operand_key(domain, b) {
             return (0, 0);
         }
         let (a0, a1) = self.interval(domain, a);
@@ -896,9 +861,6 @@ impl<'a> Query<'a> {
     }
 }
 fn word_domain_view(term: V<'_>) -> Domain {
-    if let V::Old(term) = term {
-        return word_domain(term);
-    }
     if matches!(
         term.written_literal_bits(),
         Some((crate::kernel::MachineIntegerType::UInt64, _))
@@ -937,6 +899,7 @@ fn word_domain_view(term: V<'_>) -> Domain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::OldMachineTerm;
     use crate::kernel::machine_integer::{Operation as Op, definedness::OverflowQueryView};
     use crate::kernel::{
         KernelTermExport, KernelTermImport, SharedMachineIntegerTerm, StoredConditionTerm, Variable,
@@ -1183,7 +1146,7 @@ mod tests {
             let mut query = Query::new(&graph);
             assert_eq!(
                 query.interval(domain, V::Shared(&root)),
-                graph.term_interval(domain, &term),
+                Query::new(&graph).interval(domain, V::Old(&term)),
                 "{domain:?} {term:?}"
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);

@@ -3,16 +3,14 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, integer_observation};
 
 #[test]
 fn match_substitution_shared_function_dag_scales_linearly() {
     let mut work = Vec::new();
     for depth in [8usize, 16, 32, 64] {
-        let mut body = IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(9050)),
-        )
-        .unwrap();
+        let mut body =
+            integer_observation(MachineIntegerType::Int32, int32_var(Variable(9050))).unwrap();
         for _ in 0..depth {
             body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "pair".into(),
@@ -26,7 +24,7 @@ fn match_substitution_shared_function_dag_scales_linearly() {
             substitute_bitvector_variable_in_integer(
                 &symbolic_match(body, Variable(9051)),
                 Variable(9050),
-                &OldMachineTerm::var(Variable(9052)),
+                &int32_var(Variable(9052)),
             )
         });
         work.push(measured);
@@ -40,11 +38,8 @@ fn match_substitution_shared_function_dag_scales_linearly() {
 fn match_substitution_shared_bodies_scale_linearly() {
     let mut work = Vec::new();
     for depth in [8usize, 16, 32, 64] {
-        let mut body = IntegerTerm::from_machine(
-            MachineIntegerType::Int32,
-            OldMachineTerm::var(Variable(9020)),
-        )
-        .unwrap();
+        let mut body =
+            integer_observation(MachineIntegerType::Int32, int32_var(Variable(9020))).unwrap();
         for _ in 0..depth {
             body = shared_symbolic_match(body, Variable(9021));
         }
@@ -52,7 +47,7 @@ fn match_substitution_shared_bodies_scale_linearly() {
             substitute_bitvector_variable_in_integer(
                 &symbolic_match(body, Variable(9021)),
                 Variable(9020),
-                &OldMachineTerm::var(Variable(9022)),
+                &int32_var(Variable(9022)),
             )
         });
         work.push(measured);

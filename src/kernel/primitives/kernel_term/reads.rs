@@ -364,6 +364,17 @@ impl KernelTerm {
         self.0.machine_leaf.0.get().is_some()
     }
 
+    /// Whether this root exported a machine leaf: a written word
+    /// (`MachineLeaf::Old`) or comparison operands
+    /// (`MachineLeaf::PredicateOperands`). A retained call application
+    /// (`MachineLeaf::Application`, `MachineLeaf::BooleanApplication`) is the
+    /// root's own producer descriptor, not an export. A new variant must
+    /// choose a side here.
+    #[cfg(test)]
+    pub(crate) fn has_exported_machine_leaf(&self) -> bool {
+        self.0.machine_leaf.has_export()
+    }
+
     pub(crate) fn scalar_read_descriptor(
         format: MachineIntegerType,
         point: &ProgramPoint,

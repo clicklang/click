@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{click_call, int32_literal, int32_var, root_condition};
 
 #[test]
 fn algebraic_closure_nested_constructor_registration_scales_with_selected_model() {
@@ -115,30 +116,29 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
         AlgebraicValueType::Program(ProgramType::Int32),
     );
     let (a, b) = (variable(&ty, 80), variable(&ty, 81));
-    let getter = |model| OldMachineTerm::ClickFunctionApplication {
-        name: "pending".into(),
-        arguments: vec![PureFunctionArgument::algebraic(model)],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let getter = |model| {
+        click_call(
+            "pending",
+            vec![PureFunctionArgument::algebraic(model)],
+            crate::kernel::DeclaredResultType::int32(),
+        )
     };
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(1000 + index)),
-                    OldMachineTerm::constant(7),
-                ),
+                root_condition::int32_equal(int32_var(Variable(1000 + index)), int32_literal(7)),
                 true,
             );
         }
         base = base
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(getter(a.clone()), OldMachineTerm::constant(1)),
+                root_condition::int32_equal(getter(a.clone()), int32_literal(1)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(getter(b.clone()), OldMachineTerm::constant(0)),
+                root_condition::int32_equal(getter(b.clone()), int32_literal(0)),
                 true,
             );
         let (child, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -212,10 +212,10 @@ fn constructor_class_joins_skip_ambient_constructor_classes() {
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 graph.add_algebraic_equality(&variable(&ty, 100), &variable(&ty, 101));
-                assert!(graph.are_int32_equal(
-                    &OldMachineTerm::var(Variable(10000)),
-                    &OldMachineTerm::var(Variable(10001)),
-                ));
+                assert!(
+                    graph
+                        .are_int32_equal(&int32_var(Variable(10000)), &int32_var(Variable(10001)),)
+                );
             })
         });
         (work, maps)
@@ -247,8 +247,8 @@ fn constructor_class_chains_join_fields_in_linear_work() {
             }
         });
         assert!(graph.are_int32_equal(
-            &OldMachineTerm::var(Variable(10000)),
-            &OldMachineTerm::var(Variable(10000 + size - 1)),
+            &int32_var(Variable(10000)),
+            &int32_var(Variable(10000 + size - 1)),
         ));
         work
     });

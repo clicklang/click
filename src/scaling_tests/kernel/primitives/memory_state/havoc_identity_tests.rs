@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scaled_int32_root};
 
 #[test]
 fn the_store_width_check_keeps_selected_count_payloads_cold() {
@@ -177,7 +178,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
     let pointer = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(index)), 1),
+            scaled_int32_root(int32_var(Variable(index)), 1),
         )
     };
     let target = pointer(900_000);

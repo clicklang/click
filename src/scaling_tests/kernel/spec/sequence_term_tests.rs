@@ -1,3 +1,4 @@
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[test]
 fn evaluated_sequence_handoffs_keep_growing_dags_without_exports() {
     let mut baseline = None;
@@ -139,9 +140,9 @@ fn pure_membership_visits_only_the_selected_sequence() {
             let goal = Proposition::Not(Box::new(proposition));
             let ambient = (0..size).fold(PureFactContext::new(), |facts, n| {
                 facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(1000 + n as u64)),
-                        OldMachineTerm::constant(0),
+                    root_condition::int32_equal(
+                        int32_var(Variable(1000 + n as u64)),
+                        int32_literal(0),
                     ),
                     true,
                 )

@@ -370,3 +370,75 @@ fn nested_word_argument_selection_leaves_sibling_calls_cold() {
         ));
     }
 }
+
+fn click_call_word(name: &str, arity: u64, base: u64) -> OldMachineTerm {
+    let format = MachineIntegerType::Int32;
+    let arguments = (0..arity)
+        .map(|index| {
+            let variable = KernelTerm::variable(
+                KernelType::Program(ProgramType::Int32),
+                Variable(base + index),
+            );
+            PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(format, variable).unwrap(),
+            )
+        })
+        .collect();
+    OldMachineTerm::ClickFunctionApplication {
+        name: name.into(),
+        arguments,
+        declared: crate::kernel::DeclaredResultType::int32(),
+    }
+}
+
+#[test]
+fn a_click_call_has_one_identity_through_every_entry_at_any_arity() {
+    let format = MachineIntegerType::Int32;
+    let mut by_arity = Vec::new();
+    for arity in [4, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = click_call_word("one_identity", arity, 996_000);
+        let exports = KernelTermExport::machine_export_count();
+        let (call, work) = crate::instrumentation::measure_deterministic_work(|| {
+            SharedMachineIntegerTerm::intern(format, word.clone())
+        });
+        let root = KernelTermImport::default().machine(format, &word);
+        assert!(matches!(root.node(), KernelTermNode::Call { .. }));
+        assert_eq!(call.identity_root(), Some(&root));
+        for entry in [
+            SharedMachineIntegerTerm::index(format, word.clone()),
+            SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
+            SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+        ] {
+            assert_eq!(entry.id(), call.id(), "arity {arity}");
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        by_arity.push(work);
+    }
+    assert!(
+        by_arity[0] > 0 && by_arity[1] <= 5 * by_arity[0] && by_arity[2] <= 5 * by_arity[1],
+        "linear in arity: {by_arity:?}"
+    );
+    let mut by_unrelated = Vec::new();
+    for unrelated in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let others = (0..unrelated)
+            .map(|index| {
+                SharedMachineIntegerTerm::intern(
+                    format,
+                    click_call_word("unrelated", 4, 997_000 + 4 * index),
+                )
+            })
+            .collect::<Vec<_>>();
+        let word = click_call_word("one_identity", 4, 996_000);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            SharedMachineIntegerTerm::intern(format, word)
+        });
+        assert_eq!(others.len(), unrelated as usize);
+        by_unrelated.push(work);
+    }
+    assert!(
+        by_unrelated.iter().all(|work| *work == by_unrelated[0]),
+        "independent of unrelated calls: {by_unrelated:?}"
+    );
+}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -12,7 +13,7 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
             let node = pointer(9_884_002);
             let program = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_884_003)), 4),
+                scale_int32_root(int32_var(Variable(9_884_003)), 4),
             );
             let separation = |left, right| Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(

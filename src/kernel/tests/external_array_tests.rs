@@ -53,7 +53,7 @@ fn external_array_read_is_not_a_reserved_variable_occurrence() {
         crate::kernel::reasoning::substitute_bitvector_variable_in_memory(
             &memory,
             variable,
-            &23u32.into(),
+            &crate::kernel::test_terms::int32_literal(23),
         )
     });
     assert_eq!(

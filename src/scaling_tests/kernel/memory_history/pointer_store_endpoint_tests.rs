@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{int32_var, scale_int32_root};
 
 /// The version's own store answers only for a full typed pointer at an
 /// address the cited conditions prove the read's; it cannot answer from an
@@ -14,7 +15,7 @@ fn version_pointer_store_preserves_width_history_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            scale_int32_root(int32_var(Variable(id)), 4),
         )
     };
     let written = base(160_001).offset_by_bytes(8);
