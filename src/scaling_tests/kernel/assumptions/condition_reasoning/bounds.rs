@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::{int32_literal, int32_var, integer_observation, root_condition};
 use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
 
 #[test]
@@ -13,20 +14,17 @@ fn shared_bound_consumers_preserve_dag_operands() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(995000 + i)),
-                        OldMachineTerm::constant(7),
-                    ),
+                    root_condition::int32_equal(int32_var(Variable(995000 + i)), int32_literal(7)),
                     true,
                 );
             }
             let mut root =
                 KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(994201));
-            let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
+            let observe = |term| integer_observation(ty, term).unwrap();
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 for level in 0..size {
-                    let x = OldMachineTerm::var(Variable(996000 + level * 2));
-                    let y = OldMachineTerm::var(Variable(996001 + level * 2));
+                    let x = int32_var(Variable(996000 + level * 2));
+                    let y = int32_var(Variable(996001 + level * 2));
                     root = KernelTerm::machine_binary_shared(
                         ty,
                         MachineBinaryOp::Add,
@@ -40,9 +38,9 @@ fn shared_bound_consumers_preserve_dag_operands() {
                     facts = facts
                         .assume_condition_field(first, true)
                         .assume_condition_field(second, true);
-                    assert!(facts.has_upper_bound_at_or_below_views(V::Old(&x), V::Old(&y)));
+                    assert!(facts.has_upper_bound_at_or_below_views(V::Shared(&x), V::Shared(&y)));
                     assert!(shared_signed_const_add(operand.operand_view(), 1).is_none());
-                    assert!(!shared_successor_of(operand.operand_view(), V::Old(&y)));
+                    assert!(!shared_successor_of(operand.operand_view(), V::Shared(&y)));
                     assert!(!operand.has_boxed_operand());
                 }
             });
@@ -76,16 +74,16 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::var(Variable(997000 + i)),
-                        OldMachineTerm::constant(7),
+                    root_condition::signed_less_equal(
+                        int32_var(Variable(997000 + i)),
+                        int32_literal(7),
                     ),
                     true,
                 );
             }
             let mut root =
                 KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(994401));
-            let right = OldMachineTerm::var(Variable(994402));
+            let right = int32_var(Variable(994402));
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 for level in 0..size {
                     root = KernelTerm::machine_binary_shared(
@@ -96,7 +94,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                     let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
                     let query = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(operand.clone()),
-                        IntegerTerm::from_machine(ty, right.clone()).unwrap(),
+                        integer_observation(ty, right.clone()).unwrap(),
                     );
                     let (op, operands) =
                         crate::kernel::machine_integer::comparison::written_integer_comparison(
@@ -114,18 +112,18 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         false
                     ));
                     assert!(!operand.has_boxed_operand());
-                    let alias = OldMachineTerm::var(Variable(998000 + level));
+                    let alias = int32_var(Variable(998000 + level));
                     let child = facts
                         .clone()
                         .assume_condition_field(
                             crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 IntegerTerm::Machine(operand.clone()),
-                                IntegerTerm::from_machine(ty, alias.clone()).unwrap(),
+                                integer_observation(ty, alias.clone()).unwrap(),
                             ),
                             true,
                         )
                         .assume_condition_field(
-                            StoredConditionTerm::signed_less_equal(alias, right.clone()),
+                            root_condition::signed_less_equal(alias, right.clone()),
                             true,
                         );
                     // This is the full dispatcher, through an equality alias
@@ -182,9 +180,9 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(Variable(998000 + i * 2)),
-                        OldMachineTerm::var(Variable(998001 + i * 2)),
+                    root_condition::signed_less_than(
+                        int32_var(Variable(998000 + i * 2)),
+                        int32_var(Variable(998001 + i * 2)),
                     ),
                     true,
                 );
@@ -250,17 +248,14 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
     let mut costs = Vec::new();
     for size in [16, 1024, 1_000_000] {
         let var = Variable(9_200_100);
-        let index = OldMachineTerm::var(var);
+        let index = int32_var(var);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+                root_condition::signed_less_equal(int32_literal(0), index.clone()),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(
-                    index.clone(),
-                    OldMachineTerm::constant(size),
-                ),
+                root_condition::signed_less_than(index.clone(), int32_literal(size)),
                 true,
             )),
         );
@@ -275,7 +270,7 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
                     at: None,
                     memory: SymbolicMemory::new(),
                     pointer: Address::symbolic(Variable(9_200_101))
-                        .offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
+                        .offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4),
                     value_type: ProgramType::Int32,
                 }),
             ),
@@ -285,14 +280,11 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             let mut facts = Vec::new();
             context.collect_finite_forall_order_facts(&source, &mut facts);
             assert!(facts.is_empty());
-            assert!(
-                !context.proposition_proves_condition(
-                    &source,
-                    StoredConditionTerm::signed_less_than(OldMachineTerm::var(var), 7u32.into())
-                        .producer_view(),
-                    true,
-                )
-            );
+            assert!(!context.proposition_proves_condition(
+                &source,
+                root_condition::signed_less_than(int32_var(var), int32_literal(7)).producer_view(),
+                true,
+            ));
         });
         costs.push(cost);
     }
@@ -311,44 +303,41 @@ fn order_decisions_against_a_constant_ignore_its_other_bounds() {
     let mut samples = Vec::new();
     for ambient in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let four = OldMachineTerm::constant(4);
-        let left = OldMachineTerm::var(Variable(993001));
-        let other = OldMachineTerm::var(Variable(993002));
+        let four = int32_literal(4);
+        let left = int32_var(Variable(993001));
+        let other = int32_var(Variable(993002));
         let mut facts = PureFactContext::new();
         for i in 0..ambient {
             facts = facts.assume_condition_field(
-                StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::var(Variable(993100 + i)),
-                    four.clone(),
-                ),
+                root_condition::signed_less_equal(int32_var(Variable(993100 + i)), four.clone()),
                 true,
             );
         }
         facts = facts.assume_condition_field(
-            StoredConditionTerm::signed_less_equal(left.clone(), OldMachineTerm::constant(2)),
+            root_condition::signed_less_equal(left.clone(), int32_literal(2)),
             true,
         );
         let (decisions, work) = crate::instrumentation::measure_deterministic_work(|| {
             [
                 facts.decide_signed_order_views(
                     CompareRelation::LessThan,
-                    V::Old(&left),
-                    V::Old(&four),
+                    V::Shared(&left),
+                    V::Shared(&four),
                 ),
                 facts.decide_signed_order_views(
                     CompareRelation::GreaterThan,
-                    V::Old(&four),
-                    V::Old(&left),
+                    V::Shared(&four),
+                    V::Shared(&left),
                 ),
                 facts.decide_signed_order_views(
                     CompareRelation::LessThan,
-                    V::Old(&other),
-                    V::Old(&four),
+                    V::Shared(&other),
+                    V::Shared(&four),
                 ),
                 facts.decide_signed_order_views(
                     CompareRelation::GreaterThan,
-                    V::Old(&four),
-                    V::Old(&other),
+                    V::Shared(&four),
+                    V::Shared(&other),
                 ),
             ]
         });

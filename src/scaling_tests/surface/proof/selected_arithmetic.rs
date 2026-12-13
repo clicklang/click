@@ -2,6 +2,9 @@
 // work and proof construction measured at several input sizes.
 
 use super::*;
+use crate::kernel::test_terms::{
+    int32_literal, int32_value, int32_var, retained_int32, root_condition,
+};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::proof::pure_theorems::PureTheoremContext;
 use crate::surface::tests::raw_machine_comparison;
@@ -12,17 +15,16 @@ use crate::surface::tests::raw_machine_comparison;
 fn failed_integer_bridge_does_not_construct_unused_facts() {
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
-        let value = OldMachineTerm::var(Variable(910_001));
+        let value = int32_var(Variable(910_001));
         let written = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
         let mut facts = Vec::new();
         let mut surfaces = SurfacePropositionMap::default();
         for index in 0..size {
             let fact = Proposition::condition_is(
-                raw_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &value,
-                    &(100 + index).into(),
+                    [&value, &int32_literal(100 + index)],
                 ),
                 true,
             );
@@ -40,7 +42,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
-            values: ProgramValueBindings::from([("x".into(), crate::kernel::int32(value))]),
+            values: ProgramValueBindings::from([("x".into(), int32_value(value))]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
@@ -133,15 +135,19 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let (k, j, y) = (
-            OldMachineTerm::var(Variable(911_001)),
-            OldMachineTerm::var(Variable(911_002)),
-            OldMachineTerm::var(Variable(911_003)),
+            int32_var(Variable(911_001)),
+            int32_var(Variable(911_002)),
+            int32_var(Variable(911_003)),
         );
         let written =
             |name: &str| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()));
         let mut surfaces = SurfacePropositionMap::default();
         let order = Proposition::condition_is(
-            raw_machine_comparison(MachineIntegerType::Int32, CompareRelation::LessThan, &k, &j),
+            root_condition::written_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [&k, &j],
+            ),
             true,
         );
         surfaces
@@ -152,11 +158,10 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
         // never reads.
         for index in 0..size {
             let fact = Proposition::condition_is(
-                raw_machine_comparison(
+                root_condition::written_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &y,
-                    &(100 + index).into(),
+                    [&y, &int32_literal(100 + index)],
                 ),
                 true,
             );
@@ -175,9 +180,9 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
-                ("k".into(), crate::kernel::int32(k)),
-                ("j".into(), crate::kernel::int32(j)),
-                ("y".into(), crate::kernel::int32(y)),
+                ("k".into(), int32_value(k)),
+                ("j".into(), int32_value(j)),
+                ("y".into(), int32_value(y)),
             ]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -241,8 +246,7 @@ fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
         let mut previous = None;
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut root =
-                KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(995454)));
+            let mut root = int32_var(Variable(995454)).with_machine_observation_type(format);
             let leaf = root.clone();
             for _ in 0..size {
                 root = KernelTerm::machine_binary_shared(
@@ -287,7 +291,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
         let before = SymbolicMemory::new();
         let after = before.clone().store(
             pointer.clone(),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            ProgramValue::Int32(retained_int32(int32_literal(7))),
         );
         let goal = |memory, format| {
             let application = SharedPureApplication::intern_fixture(
