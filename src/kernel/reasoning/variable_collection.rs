@@ -231,7 +231,7 @@ pub(in crate::kernel) fn collect_machine_bitvector_variables(
     collect_machine_term_variables(machine.operand_view_preserving_casts(), false, variables);
 }
 
-fn collect_operand_bitvector_variables(
+pub(in crate::kernel) fn collect_operand_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
@@ -9165,7 +9165,10 @@ mod float_scope_summary_tests {
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Arm".into(),
                         bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            OldMachineTerm::var(Variable(997_320)),
+                            crate::kernel::StoredMachineTerm::variable(
+                                crate::kernel::MachineIntegerType::Int32,
+                                Variable(997_320),
+                            ),
                         ))],
                         binding_names: Default::default(),
                         body: format.written_binary(

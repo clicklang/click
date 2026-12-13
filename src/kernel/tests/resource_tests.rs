@@ -48,7 +48,7 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     };
     assert!(!separated(&holds(PureFactContext::new())));
     let one_order = PureFactContext::new().assume_condition_field(
-        conditions::signed_less_equal(a.clone(), alias.clone()),
+        root_condition::signed_less_equal(a.clone(), alias.clone()),
         true,
     );
     assert!(
@@ -56,17 +56,17 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
         "one bound is not an alias"
     );
     let both_orders = one_order.assume_condition_field(
-        conditions::signed_less_equal(alias.clone(), a.clone()),
+        root_condition::signed_less_equal(alias.clone(), a.clone()),
         true,
     );
     assert!(separated(&holds(both_orders)));
     let pinned = PureFactContext::new()
         .assume_condition_field(
-            conditions::int32_equal(a.clone(), int32_literal(7u32)),
+            root_condition::int32_equal(a.clone(), int32_literal(7u32)),
             true,
         )
         .assume_condition_field(
-            conditions::int32_equal(alias.clone(), int32_literal(7u32)),
+            root_condition::int32_equal(alias.clone(), int32_literal(7u32)),
             true,
         );
     assert!(separated(&holds(pinned)));
@@ -3246,7 +3246,7 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
             true,
         );
         let assumptions = assumptions.assume_condition_field(
-            conditions::signed_add_overflows(quantity.clone(), int32_literal(1)),
+            root_condition::signed_add_overflows(quantity.clone(), int32_literal(1)),
             false,
         );
         let context = ResourceContext::new().unchecked_with_facts([
@@ -3685,7 +3685,10 @@ fn resource_separation_transports_across_equal_memory_ranges() {
             StoredConditionTerm::address_equal(&original_data, &equal_data),
             true,
         )
-        .assume_condition_field(conditions::int32_equal(original_length, equal_length), true);
+        .assume_condition_field(
+            root_condition::int32_equal(original_length, equal_length),
+            true,
+        );
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -4116,14 +4119,14 @@ fn unrelated_order_fact_context(size: usize) -> PureFactContext {
     for index in 0..size {
         assumptions = assumptions
             .assume_condition_field(
-                conditions::signed_less_equal(
+                root_condition::signed_less_equal(
                     int32_var(Variable(960_100 + index as u64)),
                     int32_literal(1_000),
                 ),
                 true,
             )
             .assume_condition_field(
-                conditions::signed_greater_equal(
+                root_condition::signed_greater_equal(
                     int32_var(Variable(960_100 + index as u64)),
                     int32_literal(0),
                 ),
@@ -4564,7 +4567,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         .store(seed, ProgramValue::pointer(intermediate.clone()))
         .store(intermediate, ProgramValue::pointer(target));
     let assumptions = PureFactContext::new().assume_condition_field(
-        conditions::signed_less_equal(int32_literal(1), length),
+        root_condition::signed_less_equal(int32_literal(1), length),
         true,
     );
     let result = crate::kernel::functions::evaluate_function_resource_context(
@@ -5841,7 +5844,7 @@ mod population_quantity_totals {
                 None
             );
             let assumptions = PureFactContext::new().assume_condition_field(
-                conditions::signed_add_overflows(quantity.clone(), right.clone()),
+                root_condition::signed_add_overflows(quantity.clone(), right.clone()),
                 false,
             );
             assert_eq!(
@@ -6115,11 +6118,11 @@ mod residue_bounds {
         assert_eq!(split(&available, &required, &PureFactContext::new()), None);
         let no_carry = PureFactContext::new()
             .assume_condition_field(
-                conditions::signed_add_overflows(index.clone(), constant(1)),
+                root_condition::signed_add_overflows(index.clone(), constant(1)),
                 false,
             )
             .assume_condition_field(
-                conditions::signed_add_overflows(index.clone(), constant(2)),
+                root_condition::signed_add_overflows(index.clone(), constant(2)),
                 false,
             );
         assert!(split(&available, &required, &no_carry).is_some());
@@ -6407,18 +6410,18 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
         4,
     );
     let bounded = PureFactContext::new().assume_condition_field(
-        conditions::uint64_less_equal(whole.clone(), uint64_literal(i64::MAX as u64 / 4)),
+        root_condition::uint64_less_equal(whole.clone(), uint64_literal(i64::MAX as u64 / 4)),
         true,
     );
     let facts = bounded.clone().assume_condition_field(
-        conditions::uint64_less_equal(taken.clone(), whole.clone()),
+        root_condition::uint64_less_equal(taken.clone(), whole.clone()),
         true,
     );
     let covers = |a, b, f| crate::kernel::primitives::wide_memory_range_covers(a, b, f);
     assert!(covers(&available, &required, &facts));
     assert!(!covers(&available, &required, &bounded));
     let only_count = PureFactContext::new().assume_condition_field(
-        conditions::uint64_less_equal(taken.clone(), whole.clone()),
+        root_condition::uint64_less_equal(taken.clone(), whole.clone()),
         true,
     );
     assert!(!covers(&available, &required, &only_count));
@@ -6437,7 +6440,7 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
     assert!(!covers(&available, &offset_suffix, &bounded));
     assert!(!covers(&available, &offset_suffix, &only_count));
     let low_words = bounded.clone().assume_condition_field(
-        conditions::signed_less_equal(
+        root_condition::signed_less_equal(
             convert(
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt32,
@@ -6499,7 +6502,7 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
     );
     let observer = uint64_var(Variable(983_201));
     let facts = PureFactContext::new().assume_condition_field(
-        conditions::uint64_equal(observer.clone(), old.clone()),
+        root_condition::uint64_equal(observer.clone(), old.clone()),
         true,
     );
     assert!(facts.uint64_values_equal_for_range_resolution_views(view(&observer), view(&old)));
@@ -6516,7 +6519,7 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
     assert!(!facts.uint64_values_equal_for_range_resolution_views(view(&observer), view(&changed)));
     let other = uint64_var(Variable(983_202));
     let narrow = PureFactContext::new().assume_condition_field(
-        conditions::int32_equal(int32_var(Variable(983_201)), int32_var(Variable(983_202))),
+        root_condition::int32_equal(int32_var(Variable(983_201)), int32_var(Variable(983_202))),
         true,
     );
     assert!(!narrow.uint64_values_equal_for_range_resolution_views(view(&observer), view(&other)));
@@ -6590,11 +6593,11 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     let assume = |facts: PureFactContext, condition| facts.assume_condition_field(condition, true);
     let bounded = assume(
         PureFactContext::new(),
-        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
+        root_condition::uint64_less_equal(count.clone(), uint64_literal(100)),
     );
     let below = assume(
         bounded.clone(),
-        conditions::uint64_less_than(index.clone(), count.clone()),
+        root_condition::uint64_less_than(index.clone(), count.clone()),
     );
     for scaled in [&unsigned, &signed] {
         assert!(below.pointer_access_in_wide_range(&field(scaled.clone(), 4), 4, &range));
@@ -6605,14 +6608,14 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     // `i <= m` admits `&p[m]`, whose fields lie past the block.
     let at_most = assume(
         bounded.clone(),
-        conditions::uint64_less_equal(index.clone(), count.clone()),
+        root_condition::uint64_less_equal(index.clone(), count.clone()),
     );
     assert!(!at_most.pointer_access_in_wide_range(&field(unsigned.clone(), 4), 4, &range));
     // Without `m <= PTRDIFF_MAX / 8` the product may wrap: `i < m` places
     // nothing in `m * 8u64` bytes.
     let unbounded = assume(
         PureFactContext::new(),
-        conditions::uint64_less_than(index.clone(), count.clone()),
+        root_condition::uint64_less_than(index.clone(), count.clone()),
     );
     assert!(!unbounded.pointer_access_in_wide_range(&field(unsigned.clone(), 4), 4, &range));
     // A constant field of the first element needs one element.
@@ -6620,7 +6623,7 @@ fn a_field_access_in_a_wide_struct_array_byte_range_is_placed_over_elements() {
     assert!(!bounded.pointer_access_in_wide_range(&first, 4, &range));
     let nonempty = assume(
         bounded,
-        conditions::uint64_less_equal(uint64_literal(1), count.clone()),
+        root_condition::uint64_less_equal(uint64_literal(1), count.clone()),
     );
     assert!(nonempty.pointer_access_in_wide_range(&first, 4, &range));
 }
@@ -6643,7 +6646,7 @@ fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
     let block = wide_range(base.clone(), zero.clone(), bytes, 1);
     let structs = wide_range(base.clone(), zero.clone(), count.clone(), 8);
     let bounded = PureFactContext::new().assume_condition_field(
-        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
+        root_condition::uint64_less_equal(count.clone(), uint64_literal(100)),
         true,
     );
     let unbounded = PureFactContext::new();
@@ -6668,7 +6671,7 @@ fn a_wide_struct_range_and_its_byte_range_are_respelled_under_no_wrap() {
     // width: the requirement's bytes `0..8` are not decided inside
     // `n * 8u64`, so the owner is re-spelled as structs instead.
     let nonempty = bounded.clone().assume_condition_field(
-        conditions::uint64_less_equal(uint64_literal(1), count.clone()),
+        root_condition::uint64_less_equal(uint64_literal(1), count.clone()),
         true,
     );
     let first = wide_range(base.clone(), zero.clone(), uint64_literal(1), 8);
@@ -6704,7 +6707,7 @@ fn a_wide_respelling_refusal_names_the_undecided_product() {
     let held = wide_range(base.clone(), zero.clone(), bytes, 1);
     let required = wide_range(base, zero, count.clone(), 8);
     let bounded = PureFactContext::new().assume_condition_field(
-        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
+        root_condition::uint64_less_equal(count.clone(), uint64_literal(100)),
         true,
     );
     let refusal = |facts: &PureFactContext| {
@@ -6790,11 +6793,11 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     let assume = |facts: PureFactContext, condition| facts.assume_condition_field(condition, true);
     let bounded = assume(
         PureFactContext::new(),
-        conditions::uint64_less_equal(count.clone(), uint64_literal(100)),
+        root_condition::uint64_less_equal(count.clone(), uint64_literal(100)),
     );
     let below = assume(
         bounded.clone(),
-        conditions::uint64_less_than(index.clone(), count.clone()),
+        root_condition::uint64_less_than(index.clone(), count.clone()),
     );
     assert!(below.pointer_access_in_wide_range(&field(4), 4, &range));
     assert!(below.position_in_wide_struct_array(&field(4), &range));
@@ -6802,7 +6805,7 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     // `i <= m` forms `&p[m]` but no field of it.
     let at_most = assume(
         bounded,
-        conditions::uint64_less_equal(index.clone(), count.clone()),
+        root_condition::uint64_less_equal(index.clone(), count.clone()),
     );
     assert!(at_most.position_in_wide_struct_array(&field(0), &range));
     assert!(!at_most.position_in_wide_struct_array(&field(4), &range));
@@ -6810,7 +6813,7 @@ fn a_field_access_in_a_wide_struct_range_is_placed_over_its_count() {
     // Without `m <= PTRDIFF_MAX / 8` nothing is placed.
     let unbounded = assume(
         PureFactContext::new(),
-        conditions::uint64_less_than(index, count),
+        root_condition::uint64_less_than(index, count),
     );
     assert!(!unbounded.pointer_access_in_wide_range(&field(4), 4, &range));
     assert!(!unbounded.position_in_wide_struct_array(&field(4), &range));
@@ -6831,7 +6834,7 @@ fn wide_byte_range_covers_a_word_through_a_checked_alias() {
     );
     assert!(!alias.pointer_access_in_wide_range(&word, 4, &range));
     let four = alias.assume_condition_field(
-        conditions::uint64_less_equal(uint64_literal(4), length),
+        root_condition::uint64_less_equal(uint64_literal(4), length),
         true,
     );
     assert!(four.pointer_access_in_wide_range(&word, 4, &range));
@@ -6861,12 +6864,12 @@ fn native_range_coverage_checks_complete_signed_observations() {
         int32_sum(narrow.clone(), int32_literal(1)),
     );
     let bounded = PureFactContext::new().assume_condition_field(
-        conditions::uint64_less_than(index.clone(), uint64_literal(3)),
+        root_condition::uint64_less_than(index.clone(), uint64_literal(3)),
         true,
     );
     let covers = crate::kernel::primitives::wide_memory_range_covers;
     let access_facts = bounded.clone().assume_condition_field(
-        conditions::uint64_less_equal(next.clone(), uint64_literal(i64::MAX as u64 / 4)),
+        root_condition::uint64_less_equal(next.clone(), uint64_literal(i64::MAX as u64 / 4)),
         true,
     );
     assert_eq!(
@@ -6885,17 +6888,17 @@ fn native_range_coverage_checks_complete_signed_observations() {
     assert!(covers(&available, &required, &bounded));
     assert!(!covers(&available, &required, &PureFactContext::new()));
     let low_only = PureFactContext::new().assume_condition_field(
-        conditions::signed_less_than(narrow.clone(), int32_literal(3)),
+        root_condition::signed_less_than(narrow.clone(), int32_literal(3)),
         true,
     );
     assert!(!covers(&available, &required, &low_only));
     let signed_edge = PureFactContext::new().assume_condition_field(
-        conditions::uint64_equal(index.clone(), uint64_literal(i32::MAX as u64)),
+        root_condition::uint64_equal(index.clone(), uint64_literal(i32::MAX as u64)),
         true,
     );
     assert!(!covers(&available, &required, &signed_edge));
     let native_wrap = PureFactContext::new().assume_condition_field(
-        conditions::uint64_equal(index.clone(), uint64_literal(u64::MAX)),
+        root_condition::uint64_equal(index.clone(), uint64_literal(u64::MAX)),
         true,
     );
     assert!(!covers(&available, &required, &native_wrap));
@@ -7456,7 +7459,7 @@ fn owned_root_neighbors_require_complete_coordinate_coverage() {
         let assumptions = assumptions
             .clone()
             .assume_condition_field(
-                conditions::signed_less_than(
+                root_condition::signed_less_than(
                     int32_operand_root(available.start_operand()),
                     int32_sum(
                         delta.clone().into_int32_root(),
@@ -7466,7 +7469,7 @@ fn owned_root_neighbors_require_complete_coordinate_coverage() {
                 true,
             )
             .assume_condition_field(
-                conditions::signed_less_than(
+                root_condition::signed_less_than(
                     int32_sum(
                         delta.into_int32_root(),
                         int32_operand_root(requested.start_operand()),
@@ -7574,11 +7577,11 @@ fn exact_alias_owned_neighbors_retain_symbolic_ranges() {
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(index.clone(), int32_literal(6u32)),
+            root_condition::signed_less_than(index.clone(), int32_literal(6u32)),
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(int32_literal(5u32), end.clone()),
+            root_condition::signed_less_than(int32_literal(5u32), end.clone()),
             true,
         );
     let owned = |base, start, end| ResourceFact::own_memory(int32_width_range(base, start, end, 4));
@@ -7648,11 +7651,11 @@ fn owner_only_base_buckets_follow_persistent_consumption_and_reinsertion() {
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(int32_literal(4u32), end.clone()),
+            root_condition::signed_less_than(int32_literal(4u32), end.clone()),
             true,
         )
         .assume_condition_field(
-            conditions::signed_less_than(index.clone(), int32_literal(5u32)),
+            root_condition::signed_less_than(index.clone(), int32_literal(5u32)),
             true,
         );
     let held_range = crate::kernel::test_terms::int32_literal_range(q, 4, 5);

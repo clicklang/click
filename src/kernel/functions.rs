@@ -4910,12 +4910,14 @@ fn execute_verified_function_applications_with_suspension(
             // Entry field expressions can denote an empty batch even though
             // the resource planner has already omitted its zero member rights.
             let exchange_quantity = if !events.owns_imported_population_member(&description)
-                && crate::kernel::quantity_comparison_holds(
+                && crate::kernel::quantity_comparison_holds_views(
                     &effective_assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
                 OldMachineTerm::constant(0)
             } else {
@@ -12376,7 +12378,7 @@ fn string_literal_instance_constant(
             MachineIntegerType::Int64,
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
-        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        ProgramType::UInt32 => crate::kernel::uint32(value),
         ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,
     })
@@ -12535,14 +12537,14 @@ const STRING_LITERAL_FACT_BYTES: i64 = 4096;
 /// address of a read inside them still names.
 fn string_literal_fact_holds(
     proposition: &Proposition,
-    bindings: &mut Vec<(Variable, OldMachineTerm)>,
+    bindings: &mut Vec<(Variable, KernelTerm)>,
 ) -> bool {
     string_literal_fact_value(proposition, bindings) == Some(true)
 }
 
 fn string_literal_fact_value(
     proposition: &Proposition,
-    bindings: &mut Vec<(Variable, OldMachineTerm)>,
+    bindings: &mut Vec<(Variable, KernelTerm)>,
 ) -> Option<bool> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
@@ -12640,7 +12642,7 @@ fn string_literal_fact_value(
 
 fn string_literal_pointer_with_bindings(
     pointer: &Address,
-    bindings: &[(Variable, OldMachineTerm)],
+    bindings: &[(Variable, KernelTerm)],
 ) -> Address {
     let mut pointer = pointer.clone();
     for (bound, value) in bindings {
@@ -12655,7 +12657,7 @@ fn string_literal_pointer_with_bindings(
 /// replaced by the byte there, or `None` when a read is of anything else.
 fn string_literal_reads_resolved(
     leaf: &Proposition,
-    bindings: &[(Variable, OldMachineTerm)],
+    bindings: &[(Variable, KernelTerm)],
 ) -> Option<Proposition> {
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::variable_collection::collect_proposition_bitvector_variables(
@@ -12676,11 +12678,11 @@ fn string_literal_reads_resolved(
         let offset = pointer.offset.as_const()?;
         let byte = *bytes.get(usize::try_from(offset).ok()?)?;
         let value = match kind {
-            LoadKind::UInt8 => OldMachineTerm::narrow_constant(
+            LoadKind::UInt8 => KernelTerm::written_machine_literal(
                 crate::kernel::MachineIntegerType::UInt8,
                 u128::from(byte),
             ),
-            LoadKind::Int8 => OldMachineTerm::narrow_constant(
+            LoadKind::Int8 => KernelTerm::written_machine_literal(
                 crate::kernel::MachineIntegerType::Int8,
                 u128::from(byte),
             ),
@@ -18699,12 +18701,14 @@ fn consume_returned_resource_unit(
     // definition's body.
     interface.composite_resource_definition(name)?;
 
-    let unit = quantity_comparison_holds(
+    let unit = quantity_comparison_holds_views(
         assumptions,
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        quantity.old_form(),
-        &OldMachineTerm::constant(1),
+        [
+            quantity.operand_view(),
+            MachineOperandView::Shared(&KernelTerm::int32_literal(1)),
+        ],
     );
     if !active.insert(required.clone()) {
         return None;
@@ -21740,12 +21744,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                if !quantity_comparison_holds(
+                if !quantity_comparison_holds_views(
                     assumptions,
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterEqual,
-                    quantity.old_form(),
-                    &OldMachineTerm::constant(0),
+                    [
+                        quantity.operand_view(),
+                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                    ],
                 ) {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "declared resource quantity is not known nonnegative; state that the \

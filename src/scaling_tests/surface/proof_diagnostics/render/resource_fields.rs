@@ -10,9 +10,7 @@ fn resource_renderers_only_observe_displayed_fields() {
         let last = RetainedProgramValue::from(crate::kernel::int32(OldMachineTerm::read_named(
             point, cell, kind,
         )));
-        let visible = StoredResourceField::Input(AlgebraicValue::Program(crate::kernel::int32(
-            OldMachineTerm::constant(7),
-        )));
+        let visible = StoredResourceField::Input(AlgebraicValue::Program(crate::kernel::int32(7)));
         let arguments = ResourceFieldValues::from_stored(
             std::iter::repeat_n(visible, size).chain([StoredResourceField::Program(last.clone())]),
         );

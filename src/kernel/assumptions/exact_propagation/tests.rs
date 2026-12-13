@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::test_terms::conditions::{
+use crate::kernel::test_terms::root_condition::{
     int32_equal, signed_greater_equal, signed_less_equal, signed_less_than,
 };
 use crate::kernel::test_terms::{

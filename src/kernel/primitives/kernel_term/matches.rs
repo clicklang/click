@@ -670,7 +670,10 @@ mod tests {
         valid.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
             fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::var(Variable(999653)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(999653),
+                ),
             ))],
         };
         let mut cases = vec![valid.clone()];
@@ -715,7 +718,10 @@ mod tests {
             LoadKind::Int32,
         );
         let bindings = vec![AlgebraicValue::Program(crate::kernel::int32(
-            OldMachineTerm::var(variable),
+            crate::kernel::StoredMachineTerm::variable(
+                crate::kernel::MachineIntegerType::Int32,
+                variable,
+            ),
         ))];
         let scrutinee =
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);

@@ -77,13 +77,6 @@ impl<'a> PredicateWord<'a> {
         Self::from_view(view)
     }
 
-    pub(in crate::kernel) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
-        let WrittenWordSlot::Produced(producer) = slot else {
-            return None;
-        };
-        Self::from_view(MachineOperandView::Shared(producer.root()?))
-    }
-
     fn exact_written_key(self) -> Option<ExactWrittenKey<'a>> {
         match self {
             Self::Native(word) => ExactWrittenKey::from_native(word),

@@ -114,8 +114,8 @@ mod tests {
                 OldMachineTerm::constant(0xffff),
             )),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999712)),
-            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc01234)),
-            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
+            crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc01234)),
+            crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(1 << 63)),
         ];
         let ty = KernelMatch::test_scrutinee(
             values

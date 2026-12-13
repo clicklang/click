@@ -140,10 +140,7 @@ mod tests {
         ));
         let composite = Resource::Composite {
             name: "rb_child_links".into(),
-            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))])
-            .into(),
+            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(7))]).into(),
         };
         let model = AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("Tree".into()),

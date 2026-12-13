@@ -6,7 +6,6 @@ use super::memory_history::{AddressOffsetEqualityEvidence, AtomicMemoryLoadEqual
 use super::reasoning::{
     collect_or_cases, memory_states_proven_equal_at_pointer,
     pointers_proven_equal_for_memory_resolution, resource_context_has_read,
-    signed_bitvector_constant,
 };
 use super::{ExecutionFacts, ExecutionValue, StoredExecutionValue, StoredMemoryValue};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -17890,7 +17889,8 @@ pub(crate) enum PropositionDerivationRule {
     /// Prove an existential by selecting a free witness term and checking the
     /// substituted body against the current context.
     ExistsFromWitness {
-        witness: OldMachineTerm,
+        /// The `int32` witness, as its typed root.
+        witness: KernelTerm,
         body: Box<PropositionDerivation>,
     },
     /// Prove an in-range one-byte loadability universal from one exact wider

@@ -251,7 +251,10 @@ mod tests {
                 .map(|index| AlgebraicBitvectorMatchArm {
                     variant: format!("Arm{index}"),
                     bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(bound)),
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(bound),
+                        ),
                     ))],
                     body: OldMachineTerm::var(Variable(bound)),
                     binding_names: Default::default(),

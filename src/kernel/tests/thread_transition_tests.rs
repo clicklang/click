@@ -1232,7 +1232,7 @@ fn thread_guarantees_are_withheld_until_join() {
         )
         .unwrap();
     let postcondition = Proposition::condition_is(
-        conditions::int32_equal(
+        root_condition::int32_equal(
             int32_read(
                 ProgramPoint::at(&(intern_memory_ref(spawned.parent().memory()))),
                 pointer(0),

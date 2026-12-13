@@ -837,7 +837,7 @@ fn evaluate_indexed_read_with_output(
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
         let equation = (|| {
-            if stored.written_machine_read().is_some() && stored.exact_written_read().is_none() {
+            if stored.holds_owned_read() && stored.exact_written_read().is_none() {
                 return None;
             }
             let (carrier, operand) = stored.value().machine()?;
@@ -3030,11 +3030,11 @@ fn finish_unresolved_load(
 ) -> Vec<ExecutionValuePath> {
     if memory.is_zeroed_heap_address(pointer, value_type.byte_width(), assumptions) {
         let value = match value_type {
-            ProgramType::Int8 => int8(OldMachineTerm::constant(0)),
-            ProgramType::Int16 => int16(OldMachineTerm::constant(0)),
+            ProgramType::Int8 => int8(0),
+            ProgramType::Int16 => int16(0),
             ProgramType::Int32 => ProgramValue::int32_literal(0),
-            ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
-            ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
+            ProgramType::UInt8 => uint8(0),
+            ProgramType::UInt16 => uint16(0),
             ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
             ProgramType::Int64 => ProgramValue::int64_literal(0),
             ProgramType::UInt64 => ProgramValue::uint64_literal(0),
@@ -3047,8 +3047,10 @@ fn finish_unresolved_load(
                     ))
                     .expect("zero at its wide integer format")
             }
-            ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
-            ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
+            ProgramType::Float32 => crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0)),
+            ProgramType::Float64 => {
+                crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0))
+            }
             _ if value_type.is_pointer() => {
                 ProgramValue::typed_pointer(Address::null(), value_type)
             }
@@ -3997,7 +3999,7 @@ fn complete_registered_loaded_word(
         ProgramValue::UInt64(bits) => bits.clone(),
         ProgramValue::Int64(_) => {
             let (_, read) = word.written_machine_read()?;
-            RetainedUInt64::from_read(read.clone()).ok()?
+            RetainedUInt64::from_read(read.clone().into_owned()).ok()?
         }
         _ => return None,
     };
@@ -6329,7 +6331,7 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         if let Some(slot) = root.written_machine_slot()
             && let Some((_, read)) = slot.written_machine_read()
         {
-            return Some(read.clone());
+            return Some(read.clone().into_owned());
         }
         if let Some(read) = root.owned_integer_read() {
             return Some(read.into_owned());

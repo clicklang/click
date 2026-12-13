@@ -88,3 +88,69 @@ pub(crate) fn written_comparison(
         [View::Shared(left), View::Shared(right)],
     )
 }
+
+/// Whether `left op right` overflows at `format`, folding two literals as
+/// `StoredConditionTerm::machine_overflows` folds them.
+pub(crate) fn overflows(
+    format: MachineIntegerType,
+    op: crate::kernel::OverflowOperation,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> StoredConditionTerm {
+    let [left, right] = [left, right].map(View::Shared);
+    if let [Some(a), Some(b)] = [left, right].map(View::written_literal)
+        && let Some(value) = a.overflows(format, op, &b)
+    {
+        return StoredConditionTerm::constant(value);
+    }
+    StoredConditionTerm::machine_overflows_views(format, op, [left, right])
+}
+
+macro_rules! int32_overflows {
+    ($($name:ident => $op:ident;)*) => {$(
+        pub(crate) fn $name(left: KernelTerm, right: KernelTerm) -> StoredConditionTerm {
+            overflows(
+                MachineIntegerType::Int32,
+                crate::kernel::OverflowOperation::$op,
+                &left,
+                &right,
+            )
+        }
+    )*};
+}
+
+int32_overflows! {
+    signed_add_overflows => Add;
+    signed_subtract_overflows => Subtract;
+    signed_multiply_overflows => Multiply;
+    signed_divide_overflows => Divide;
+    signed_shift_left_overflows => ShiftLeft;
+}
+
+/// `left relation right` at `format`, through the view constructor the old
+/// constructor of that width forwards to.
+pub(crate) fn compare(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> StoredConditionTerm {
+    let operands = [View::Shared(left), View::Shared(right)];
+    match (format, relation) {
+        (MachineIntegerType::Int32 | MachineIntegerType::UInt32, _) => {
+            StoredConditionTerm::word32_compare_views(format, relation, operands)
+        }
+        (MachineIntegerType::Int64 | MachineIntegerType::UInt64, CompareRelation::Equal) => {
+            StoredConditionTerm::word64_equal_views(operands)
+        }
+        (MachineIntegerType::UInt64, _) => {
+            let [left, right] = operands;
+            StoredConditionTerm::unsigned_word64_order_views(relation, left, right)
+        }
+        (MachineIntegerType::Int64, _) => {
+            let [left, right] = operands;
+            StoredConditionTerm::signed_word64_order_views(relation, left, right)
+        }
+        _ => StoredConditionTerm::machine_compare_views(format, relation, operands),
+    }
+}

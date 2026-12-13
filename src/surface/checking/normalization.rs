@@ -476,8 +476,6 @@ mod tests {
                     .value_from_term(word)
                     .expect("written test value")
                     .into();
-                assert!(bits.root().is_none());
-                assert!(value.root().is_none());
                 let normalized_bits = normalize_stored_bitvector(&bits);
                 let Term::ProgramValue(normalized_value) =
                     normalize_term(&Term::ProgramValue(value.clone()))

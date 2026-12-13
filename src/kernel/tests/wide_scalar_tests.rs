@@ -610,10 +610,10 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }
-    let wrong_format = OldMachineTerm::machine_constant(
-        MachineIntegerConstant::from_unsigned(MachineIntegerType::UInt128.format(), u128::MAX)
-            .unwrap(),
-    );
+    let wrong_format = crate::kernel::StoredMachineTerm::from_root(
+        crate::kernel::KernelTerm::written_machine_literal(MachineIntegerType::UInt128, u128::MAX),
+    )
+    .unwrap();
     // The checked Int64 payload rejects this word before it can reach the cast.
     assert_eq!(
         crate::kernel::int64(wrong_format.clone()),
@@ -675,7 +675,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
             )
         };
     let bound = Proposition::condition_is(
-        conditions::uint64_less_equal(bits.clone(), uint64_literal(i64::MAX as u64)),
+        root_condition::uint64_less_equal(bits.clone(), uint64_literal(i64::MAX as u64)),
         true,
     );
     let mut obligations = Vec::new();
@@ -709,7 +709,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     assert!(remaining.is_empty());
     let weaker = Proposition::condition_is(
-        conditions::uint64_less_equal(bits.clone(), uint64_literal((i64::MAX as u64) + 1)),
+        root_condition::uint64_less_equal(bits.clone(), uint64_literal((i64::MAX as u64) + 1)),
         true,
     );
     let mut remaining = Vec::new();

@@ -1033,19 +1033,6 @@ impl SignedConstantEvidence {
 }
 
 impl DirectBitvectorEqualityEvidence {
-    pub(in crate::kernel) fn checks(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        self.checks_views(
-            crate::kernel::MachineOperandView::Old(left),
-            crate::kernel::MachineOperandView::Old(right),
-            assumptions,
-        )
-    }
-
     pub(in crate::kernel) fn checks_views(
         &self,
         left: crate::kernel::MachineOperandView<'_>,
