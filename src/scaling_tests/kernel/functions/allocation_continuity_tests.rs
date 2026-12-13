@@ -50,8 +50,13 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                 ));
             }
             let created = heap(932_000);
-            let output = ResourceContext::new()
-                .unchecked_with_fact(ResourceFact::own_allocation(created.clone(), crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, bytes.clone())));
+            let output = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
+                created.clone(),
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    bytes.clone(),
+                ),
+            ));
             let state = ExecutionState::new().with_memory(memory.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 apply_verified_heap_allocation_delta(
@@ -121,7 +126,10 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
     let bytes = OldMachineTerm::constant(4);
     let input = ResourceContext::new().unchecked_with_fact(ResourceFact::own_allocation(
         consumed.clone(),
-        crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, bytes.clone()),
+        crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            bytes.clone(),
+        ),
     ));
     let output = ResourceContext::new();
     let assumptions = PureFactContext::new();
