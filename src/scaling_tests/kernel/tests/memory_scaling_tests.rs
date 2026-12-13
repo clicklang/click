@@ -2259,7 +2259,7 @@ fn hashing_a_memory_fact_is_constant_in_the_memory_size() {
             point: Default::default(),
             memory: after,
             base: Address::new("hashed".into(), AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let mut hasher = CountingHasher::default();
@@ -2480,10 +2480,15 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
-                        facts.bitvector_constant_from_direct_equalities(&query),
+                        facts.bitvector_constant_from_direct_equalities_view(
+                            crate::kernel::MachineOperandView::Old(&query)
+                        ),
                         expected
                     );
-                    let _ = facts.decide_bitvector_equality_shallow(&query, &9u32.into());
+                    let _ = facts.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&query),
+                        crate::kernel::MachineOperandView::Old(&9u32.into()),
+                    );
                     let _ = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
                         &pointer(query.clone()), &pointer(9u32.into()), &facts);
                 }
@@ -2498,11 +2503,16 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                 let (_, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
                     for _ in 0..4 {
                         assert_eq!(
-                            explicit.bitvector_constant_from_direct_equalities(&query),
+                            explicit.bitvector_constant_from_direct_equalities_view(
+                                crate::kernel::MachineOperandView::Old(&query)
+                            ),
                             Some(7)
                         );
                         assert_eq!(
-                            explicit.decide_bitvector_equality_shallow(&query, &9u32.into()),
+                            explicit.decide_bitvector_equality_shallow_views(
+                                crate::kernel::MachineOperandView::Old(&query),
+                                crate::kernel::MachineOperandView::Old(&9u32.into())
+                            ),
                             Some(false)
                         );
                         assert!(crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(

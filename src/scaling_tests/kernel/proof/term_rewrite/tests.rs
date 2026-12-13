@@ -1002,7 +1002,7 @@ fn checked_substitution_collector_reuses_registered_load_dag() {
                 AddressBase::Concrete("array".into()),
                 AddressOffset::variable(load),
             ),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let mut proposition = atom.clone();
@@ -2518,7 +2518,8 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
     let from = OldMachineTerm::var(Variable(91));
     let to = OldMachineTerm::var(Variable(92));
     let make = |value: &OldMachineTerm, size| {
-        Term::Bitvector32(
+        Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
@@ -2533,9 +2534,8 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
                     size
                 ],
                 declared: crate::kernel::DeclaredResultType::int32(),
-            }
-            .into(),
-        )
+            },
+        ))
     };
     let declared = KernelTerm::variable(
         crate::kernel::KernelType::Program(ProgramType::UInt64),
@@ -2563,7 +2563,8 @@ fn conditional_reduction_work_scales_with_selected_expression() {
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(51));
     let conditions = HashMap::from([(condition.clone(), true)]);
     for size in [16, 64, 256] {
-        let input = Term::Bitvector32(
+        let input = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
@@ -2577,10 +2578,10 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                     size
                 ],
                 declared: crate::kernel::DeclaredResultType::int32(),
-            }
-            .into(),
-        );
-        let expected = Term::Bitvector32(
+            },
+        ));
+        let expected = Term::Bitvector32(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
@@ -2590,9 +2591,8 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                     size
                 ],
                 declared: crate::kernel::DeclaredResultType::int32(),
-            }
-            .into(),
-        );
+            },
+        ));
         let native = HashMap::new();
         let mut rewrite = TermRewrite::for_decided_guards(&native, &conditions);
         assert_eq!(rewrite.term(&input), expected);

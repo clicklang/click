@@ -401,7 +401,10 @@ fn offset_premise_shallow_decision_and_forks_scale() {
                 }
                 for i in 1..=size {
                     assert_eq!(
-                        parent.decide_bitvector_equality_shallow(&add(var(0)), &add(var(i))),
+                        parent.decide_bitvector_equality_shallow_views(
+                            crate::kernel::MachineOperandView::Old(&add(var(0))),
+                            crate::kernel::MachineOperandView::Old(&add(var(i)))
+                        ),
                         Some(true)
                     );
                     assert_eq!(
@@ -413,11 +416,17 @@ fn offset_premise_shallow_decision_and_forks_scale() {
                     .clone()
                     .assume_condition_field(eq(&var(size), &var(size + 1)), true);
                 assert_eq!(
-                    branch.decide_bitvector_equality_shallow(&add(var(0)), &add(var(size + 1))),
+                    branch.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&add(var(0))),
+                        crate::kernel::MachineOperandView::Old(&add(var(size + 1)))
+                    ),
                     Some(true)
                 );
                 assert_ne!(
-                    parent.decide_bitvector_equality_shallow(&add(var(0)), &add(var(size + 1))),
+                    parent.decide_bitvector_equality_shallow_views(
+                        crate::kernel::MachineOperandView::Old(&add(var(0))),
+                        crate::kernel::MachineOperandView::Old(&add(var(size + 1)))
+                    ),
                     Some(true)
                 );
             })
@@ -448,7 +457,9 @@ fn shared_constant_discovery_scales_with_the_admitted_chain() {
                 .clone()
                 .assume_condition_field(eq(&var(size), &OldMachineTerm::constant(37)), true);
             assert_eq!(
-                context.known_signed_constant_after_normalization(&var(0)),
+                context.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&var(0))
+                ),
                 Some(37)
             );
         });
@@ -723,21 +734,27 @@ fn constant_queries_ignore_other_state_candidates() {
                 }
             }
             let (answer, miss_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.known_signed_constant_after_normalization(&query)
+                context.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&query),
+                )
             });
             assert_eq!(answer, None, "havocs separate the states");
             // Distinct queries, not repeated hits in one query's memo.
             let ((), repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for load in &unknown_reads {
                     assert_eq!(
-                        context.known_signed_constant_after_normalization(load),
+                        context.known_signed_constant_after_normalization_view(
+                            crate::kernel::MachineOperandView::Old(load)
+                        ),
                         None
                     );
                 }
             });
             let explicit = context.assume_condition_field(eq(&query, &37u32.into()), true);
             let (answer, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
-                explicit.known_signed_constant_after_normalization(&query)
+                explicit.known_signed_constant_after_normalization_view(
+                    crate::kernel::MachineOperandView::Old(&query),
+                )
             });
             assert_eq!(
                 answer,

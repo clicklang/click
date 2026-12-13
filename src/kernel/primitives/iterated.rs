@@ -108,8 +108,14 @@ impl IteratedMemory {
             stride,
             start_offset,
             end_offset,
-            lower.into(),
-            upper.into(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                lower,
+            ),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                upper,
+            ),
             guard,
         )
     }
@@ -260,7 +266,10 @@ impl IteratedMemory {
     }
 
     pub(crate) fn with_hole(&self, index: OldMachineTerm) -> Self {
-        self.with_stored_hole(index.into())
+        self.with_stored_hole(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::Int32,
+            index,
+        ))
     }
 
     pub(crate) fn with_stored_hole(&self, index: StoredMachineTerm) -> Self {
@@ -337,7 +346,16 @@ impl IteratedGuard {
         holds_when_equal: bool,
         value: OldMachineTerm,
     ) -> Self {
-        Self::new_stored(base, cell_type, cell_width, holds_when_equal, value.into())
+        Self::new_stored(
+            base,
+            cell_type,
+            cell_width,
+            holds_when_equal,
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                value,
+            ),
+        )
     }
     pub(crate) fn new_stored(
         base: Address,

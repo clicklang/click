@@ -5891,7 +5891,7 @@ fn lower_spec_memory_loadable_at_state_in(
         if range.kind() == RangeIndexKind::UInt64 {
             let canonical_bound = |bound: &StoredMachineTerm| match bound.operand_view() {
                 MachineOperandView::Shared(_) => bound.clone(),
-                MachineOperandView::Old(word) => StoredMachineTerm::new(
+                MachineOperandView::Old(word) => StoredMachineTerm::from_written_word(
                     MachineIntegerType::UInt64,
                     crate::kernel::eval::canonical_term(word),
                 ),
@@ -7349,7 +7349,7 @@ fn evaluate_resource_count_paths(
                             obligations,
                         });
                     };
-                    let operands = [symbolic.entry_count.operand_view(), (&quantity).into()];
+                    let operands = [symbolic.entry_count.operand_view(), quantity.operand_view()];
                     let [entry, quantity] = operands;
                     let operator = match produce {
                         true => {
@@ -7424,16 +7424,16 @@ fn evaluate_resource_count_paths(
                 if let Some((base, quantity)) = creation.observed_symbolic_batch(&anchor.base, name)
                 {
                     facts.push(ExecutionPureFact::certified(
-                        Proposition::signed_arithmetic_domain(
+                        Proposition::signed_arithmetic_domain_views(
                             MachineIntegerType::Int32,
                             MachineBinaryOp::Add,
-                            &OldMachineTerm::constant(base),
-                            quantity.old_form(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(base)),
+                            quantity.operand_view(),
                         ),
                     ));
                 }
                 Ok(SpecExpressionPath {
-                    value: crate::kernel::int32(count).into(),
+                    value: count.into_value(),
                     facts,
                     obligations,
                 })
@@ -11881,15 +11881,12 @@ pub(super) fn pointer_comparison_proposition(
         | ComparisonOperator::GreaterEqual
             if left.base == right.base =>
         {
-            let left = byte_offset_from_pointer_offset(&left.offset)?;
-            let right = byte_offset_from_pointer_offset(&right.offset)?;
-            // TODO(M5-delete): byte_offset_from_pointer_offset returns the old word.
+            let left =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&left.offset)?;
+            let right =
+                crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&right.offset)?;
             (
-                pointer_order_condition(
-                    MachineOperandView::Old(&left),
-                    MachineOperandView::Old(&right),
-                    operator,
-                ),
+                pointer_order_condition(left.operand_view(), right.operand_view(), operator),
                 true,
             )
         }

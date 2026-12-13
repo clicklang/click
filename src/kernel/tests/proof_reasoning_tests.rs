@@ -5371,7 +5371,7 @@ fn constant_normalization_follows_equality_chains_of_any_length() {
                 .assume_condition_field(conditions::int32_equal(variable(index), next), true);
         }
         assert_eq!(
-            assumptions.signed_constant_after_equality_normalization(&old_word(&variable(0))),
+            assumptions.signed_constant_after_equality_normalization(view(&variable(0))),
             Some(length as i64),
             "a chain of {length} equalities resolves to its constant"
         );
@@ -5912,38 +5912,38 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
         .assume_condition_field(edge.clone(), true)
         .assume_condition_field(conditions::int32_equal(b.clone(), int32_literal(7)), true);
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        context.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&b)),
+        context.bitvector_constant_from_direct_equalities_view(view(&b)),
         Some(7)
     );
     let pin = conditions::int32_equal(a.clone(), int32_literal(7));
     let explicit = context.clone().assume_condition_field(pin.clone(), true);
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     assert_eq!(
-        context.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        context.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let restricted = explicit.restricted_to_stored_facts(&[(edge, true)], &[]);
     assert_eq!(
-        restricted.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        restricted.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let contradictory = explicit.clone().assume_condition_field(pin, false);
     assert!(contradictory.is_inconsistent());
     // Opposite assumptions do not withdraw the original written premise.
     assert_eq!(
-        contradictory.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        contradictory.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     let compound = int32_sum(a.clone(), int32_literal(1));
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&compound)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&compound)),
         None
     );
     let with_compound = explicit.clone().assume_condition_field(
@@ -5951,24 +5951,24 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
         true,
     );
     assert_eq!(
-        with_compound.bitvector_constant_from_direct_equalities(&old_word(&compound)),
+        with_compound.bitvector_constant_from_direct_equalities_view(view(&compound)),
         Some(8)
     );
     let wide = PureFactContext::new()
         .assume_condition_field(conditions::uint64_equal(a.clone(), uint64_literal(7)), true);
     assert_eq!(
-        wide.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        wide.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     let conflicting = explicit
         .clone()
         .assume_condition_field(conditions::int32_equal(a.clone(), int32_literal(9)), true);
     assert_eq!(
-        conflicting.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        conflicting.bitvector_constant_from_direct_equalities_view(view(&a)),
         None
     );
     assert_eq!(
-        explicit.bitvector_constant_from_direct_equalities(&old_word(&a)),
+        explicit.bitvector_constant_from_direct_equalities_view(view(&a)),
         Some(7)
     );
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
@@ -5983,7 +5983,7 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
             );
             let facts = PureFactContext::new().assume_condition_field(fact, true);
             assert_eq!(
-                facts.bitvector_constant_from_direct_equalities(&old_word(&a)),
+                facts.bitvector_constant_from_direct_equalities_view(view(&a)),
                 Some(u32::MAX)
             );
         }
@@ -6012,13 +6012,13 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
         chain = chain.assume_condition_field(successor(index), true);
     }
     assert_eq!(
-        chain.known_signed_constant_after_normalization(&old_word(&counter(4))),
+        chain.known_signed_constant_after_normalization_view(view(&counter(4))),
         None
     );
     let chain = chain.assume_condition_field(start, true);
     for index in 0..=4 {
         assert_eq!(
-            chain.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            chain.known_signed_constant_after_normalization_view(view(&counter(index))),
             Some(index as i64),
         );
     }
@@ -6027,14 +6027,14 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
     let ambiguous = chain.assume_condition_field(conflict.clone(), true);
     for index in 2..=4 {
         assert_eq!(
-            ambiguous.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            ambiguous.known_signed_constant_after_normalization_view(view(&counter(index))),
             None,
             "counter {index} is 2 through the chain and 7 through the conflict"
         );
     }
     for index in 0..=1 {
         assert_eq!(
-            ambiguous.known_signed_constant_after_normalization(&old_word(&counter(index))),
+            ambiguous.known_signed_constant_after_normalization_view(view(&counter(index))),
             Some(index as i64),
             "the conflict does not reach counter {index}, which only feeds it"
         );
@@ -6045,14 +6045,14 @@ fn constant_normalization_classes_detect_ambiguity_in_any_insertion_order() {
         .clone()
         .assume_condition_field(conditions::int32_equal(alias.clone(), counter(4)), true);
     assert_eq!(
-        joined.known_signed_constant_after_normalization(&old_word(&alias)),
+        joined.known_signed_constant_after_normalization_view(view(&alias)),
         None
     );
 
     let replaced = ambiguous.clone().assume_condition_field(conflict, false);
     assert!(replaced.is_inconsistent());
     assert_eq!(
-        replaced.known_signed_constant_after_normalization(&old_word(&counter(4))),
+        replaced.known_signed_constant_after_normalization_view(view(&counter(4))),
         None,
         "opposite assumptions do not erase the conflicting constant"
     );

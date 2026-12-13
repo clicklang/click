@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -106,6 +107,27 @@ class BenchmarkVerifyTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no Click timing records", result.stderr)
         self.assertNotIn("completed_tactic_work", self.samples()[-1])
+
+
+class StepScalingHuntTests(unittest.TestCase):
+    def test_step_time_excludes_nested_closers_once(self):
+        hunt = runpy.run_path(str(HARNESS.with_name("step-scaling-hunt.py")))
+        step = "hunt.md:3:1 0 step class simple statement 1 source 0"
+        closer = "hunt.md:3:1 0 implicit closer class smart statement 1 source 0"
+        solve = "other.claim 0 solve class smart statement 1 source 0"
+        lines = [
+            f"click timing: tactic {step.replace(':3:', ':1:')} 1.0s work 12",
+            f"click timing: started tactic {step}",
+            f"click timing: started tactic {closer}",
+            f"click timing: started tactic {solve}",
+            f"click timing: tactic {solve} 0.25s work 200",
+            f"click timing: tactic {closer} 0.75s work 400",
+            f"click timing: tactic {step} 1.0s work 42",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hunt.md"
+            path.write_text("int32 helper() {}\nint32 caller() {\n}\n")
+            self.assertEqual(hunt["caller_work"](path, lines), ([(42, 0.25)], []))
 
 
 if __name__ == "__main__":

@@ -1162,8 +1162,8 @@ mod exact_word_address_tests {
         let mut used = UsedFacts::new();
         assert_eq!(
             aligned.decide_pointer_word_equality_citing(
-                &word(p.clone(), 1),
-                &word(q.clone(), 0),
+                crate::kernel::MachineOperandView::Old(&word(p.clone(), 1)),
+                crate::kernel::MachineOperandView::Old(&word(q.clone(), 0)),
                 &mut used,
             ),
             Some(false)
@@ -1173,16 +1173,16 @@ mod exact_word_address_tests {
         // Neither missing alignment nor equal tags establish inequality.
         assert_eq!(
             bare.decide_pointer_word_equality_citing(
-                &word(p.clone(), 1),
-                &word(q.clone(), 0),
+                crate::kernel::MachineOperandView::Old(&word(p.clone(), 1)),
+                crate::kernel::MachineOperandView::Old(&word(q.clone(), 0)),
                 &mut UsedFacts::new(),
             ),
             None
         );
         assert_eq!(
             aligned.decide_pointer_word_equality_citing(
-                &word(p, 1),
-                &word(q, 1),
+                crate::kernel::MachineOperandView::Old(&word(p, 1)),
+                crate::kernel::MachineOperandView::Old(&word(q, 1)),
                 &mut UsedFacts::new(),
             ),
             None

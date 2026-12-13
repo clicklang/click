@@ -150,9 +150,15 @@ mod tests {
         let equality =
             StoredConditionTerm::written_pointer_equal(&pointer(a.clone()), &pointer(b.clone()));
         let context = PureFactContext::new().assume_condition(equality.clone(), true);
-        assert!(context.int32_values_known_equal(&a, &b));
+        assert!(context.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&b)
+        ));
         let unequal = PureFactContext::new().assume_condition(equality, false);
-        assert!(!unequal.int32_values_known_equal(&a, &b));
+        assert!(!unequal.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&b)
+        ));
     }
 
     #[test]

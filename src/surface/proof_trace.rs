@@ -1657,7 +1657,7 @@ mod tests {
             point: Default::default(),
             memory,
             base: Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-            bytes: (OldMachineTerm::constant(1)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(1),
             wide: false,
         }
     }

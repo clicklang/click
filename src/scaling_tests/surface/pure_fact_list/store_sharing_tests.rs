@@ -6,7 +6,10 @@ fn fact(index: u64, related: bool) -> Proposition {
             format!("fact_{index}")
         },
         arguments: vec![crate::kernel::Term::Bitvector32(
-            crate::kernel::OldMachineTerm::constant(index as u32).into(),
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                crate::kernel::OldMachineTerm::constant(index as u32),
+            ),
         )],
     }
 }
@@ -86,7 +89,7 @@ fn restricted_facts_keep_ambient_memory_reservations() {
             point: Default::default(),
             memory,
             base: pointer(0),
-            bytes: (OldMachineTerm::constant(4)).into(),
+            bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
         };
         let discarded = fact(0, false);

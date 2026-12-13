@@ -383,6 +383,42 @@ int32 caller(int32* data, int32 len, {params}) {{
     (c, click)
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks ordered stores and their expanded proofs"]
+fn retained_order_bounds_prepare_one_new_store_transition() {
+    for n in [4, 8, 16] {
+        let (c, proof) = order_chain(n);
+        let sources = [("hunt.c", c.as_str())];
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let stores = events
+            .iter()
+            .filter(|event| {
+                matches!(event,
+            crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                if name == "verification statement: store")
+            })
+            .count();
+        // Bare and written probes at entry, then the written transition
+        // after retaining the bound. Include the initial store at x0.
+        assert!(
+            stores >= n + 1 && stores <= 3 * (n + 1),
+            "n={n}, stores={stores}"
+        );
+        if n == 4 {
+            let expanded = expand_function_proof_source(&proof, &sources, "caller").unwrap();
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&expanded, &sources).unwrap();
+                let missing = expanded.replace("requires 0 <= x0;", "");
+                assert_ne!(missing, expanded);
+                assert!(verify_c_sources(&missing, &sources).is_err());
+            });
+        }
+    }
+}
+
 fn deep_chain(n: usize) -> (String, String) {
     let params = (0..=n)
         .map(|i| format!("struct node* n{i}"))
@@ -1093,6 +1129,40 @@ fn calls_beside_owned_objects_cost_the_same_at_every_position() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies growing chains and replays the expanded proof"]
+fn ordered_index_lower_bounds_extend_the_previous_store() {
+    // The first store establishes bounds along the whole chain. Each
+    // subsequent store can extend the preceding lower bound in one step.
+    let work = [4, 8, 16, 32].map(|n| {
+        let (c, proof) = order_chain(n);
+        let sources = [("hunt.c", c.as_str())];
+        let (result, samples) =
+            crate::instrumentation::collect_tactic_work(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        if n == 4 {
+            let expanded = expand_function_proof_source(&proof, &sources, "caller").unwrap();
+            assert!(expanded.contains("int32_le_trans(0, x3, x4)"), "{expanded}");
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&expanded, &sources).unwrap();
+                let missing = expanded.replace("requires 0 <= x0;", "");
+                assert_ne!(missing, expanded);
+                assert!(verify_c_sources(&missing, &sources).is_err());
+            });
+        }
+        samples
+            .iter()
+            .filter(|sample| {
+                sample.tactic.tactic_name == crate::instrumentation::IMPLICIT_SOLVE_TACTIC
+                    && sample.tactic.statement_index == n + 1
+            })
+            .map(|sample| sample.work)
+            .sum::<usize>()
+    });
+    assert!(work.iter().all(|&w| w > 0 && w <= work[0] + 32), "{work:?}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.9s in the parallel gate"]
 fn ordered_index_stores_cost_the_same_at_every_position() {
     // A store's cost climbs with the stores within about 32 positions of it
@@ -1528,6 +1598,46 @@ fn heap_object_stores_and_releases_cost_the_same_at_every_position() {
     assert_no_drift("heap_objects", heap_objects, 12);
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks sequential loops and both returning arms at four sizes"]
+fn returns_after_loops_reuse_the_checked_path() {
+    for fork in [false, true] {
+        let costs = [2, 4, 8, 16].map(|n| {
+            let (mut c, mut proof) = loops(n);
+            if fork {
+                c = c
+                    .replace("int32* p)", "int32* p, int32 x)")
+                    .replace("return 0;", "if (x == 0) { return 0; } else { return 0; }");
+                proof = proof.replace("int32* p)", "int32* p, int32 x)").replace(
+                    "step();\n    close();",
+                    "branch { true => { step(); close(); } false => { step(); close(); } }",
+                );
+            }
+            let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{}", error.report()));
+            // Skip the declaration and one initialization per loop. Both
+            // returning arms can share a tactic index, so keep each sample.
+            let returns = samples
+                .iter()
+                .filter(|s| s.tactic.tactic_name == "step")
+                .skip(n + 1)
+                .map(|s| s.work)
+                .collect::<Vec<_>>();
+            assert_eq!(returns.len(), if fork { 2 } else { 1 });
+            returns
+        });
+        for (arm, &first) in costs[0].iter().enumerate() {
+            assert!(
+                costs.iter().all(|row| row[arm] <= first + 8),
+                "fork={fork}: {costs:?}"
+            );
+        }
+    }
+}
+
 /// A `loop` clause's work does not depend on the loops before it: it reads
 /// the contexts and indexes the proof keeps rather than rebuilding them from
 /// every earlier loop's facts. Five loops, because the first clause's own
@@ -1592,6 +1702,56 @@ void caller({parameters}) {{
         work.iter().max().unwrap() - work.iter().min().unwrap() <= 32,
         "second loop work with 4/16/48 unrelated parameters: {work:?}"
     );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: complete joins over growing unrelated state"]
+fn complete_joins_ignore_untouched_state() {
+    // The writing-loop scalar case has its own larger sweep below.
+    for (name, cells) in [("branch", false), ("branch", true), ("loop", true)] {
+        let work = [1, 4, 16, 64].map(|n| {
+            let (mut c, mut proof) = if name == "branch" {
+                branches(3)
+            } else {
+                loops(3)
+            };
+            let setup = if cells {
+                c = c.replace("caller(", "caller(int32* stable, ");
+                proof = proof.replace("caller(", "caller(int32* stable, ").replace(
+                    "    ensures result",
+                    &format!("    owns stable[0..{n}];\n    ensures result"),
+                );
+                lines(n, |i| format!("    stable[{i}] = {i};"))
+            } else {
+                lines(n, |i| format!("    int32 spare{i};\n    spare{i} = {i};"))
+            };
+            c = c.replacen("    int32 ", &format!("{setup}\n    int32 "), 1);
+            proof = proof.replacen(
+                "step();",
+                &format!("{}\n    step();", steps(setup.lines().count())),
+                1,
+            );
+            let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+                verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("at {n}: {}", error.report()));
+            // Skip one-time function annotation and measure a fixed, warmed join.
+            let joins: Vec<_> = samples
+                .iter()
+                .filter(|s| s.tactic.tactic_name == name && s.work > 1)
+                .map(|s| s.work)
+                .collect();
+            assert_eq!(joins.len(), 3);
+            joins[2]
+        });
+        eprintln!("{name} work (cells={cells}): {work:?}");
+        // Allow tree depth changes, but not two full scans of 64 entries.
+        assert!(
+            work.iter().max().unwrap() - work.iter().min().unwrap() <= 80,
+            "{name} scales with untouched state (cells={cells}): {work:?}"
+        );
+    }
 }
 
 #[test]
@@ -2581,4 +2741,171 @@ fn observing_saved_memory_ignores_aliases_states_and_unrelated_owners() {
             "owned={owned}: {curves:?}"
         );
     }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: four complete alias sums including the former budget failure"]
+fn summing_exact_alias_reads_tracks_the_number_of_terms() {
+    let work = [8, 16, 32, 64].map(|n| {
+        let sample = run(aliases, n);
+        assert_eq!(sample.steps.len(), 5);
+        sample.steps[3].1
+    });
+    eprintln!("alias sum work: {work:?}");
+    assert!(
+        work.windows(2).all(|pair| pair[1] * 2 <= pair[0] * 5),
+        "doubling the sum revisits earlier reads: {work:?}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: three complete alias proofs including two refusal paths"]
+fn alias_sum_checks_the_result_and_the_final_overflow() {
+    let (c, proof) = aliases(3);
+    let check = |value: i32, expected: i32| {
+        let c = c.replace("b->v = 1;", &format!("b->v = {value};"));
+        let proof = proof
+            .replace(
+                "owns *b;",
+                &format!("owns *b;\n    ensures result == {expected};"),
+            )
+            .replace("    step();\n}", "    step();\n    close();\n}");
+        verify_c_sources(&proof, &[("hunt.c", &c)])
+    };
+    check(7, 21).unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(check(7, 20).is_err());
+    // The first sum fits. A wrapping implementation would return this
+    // negative result instead of refusing the final signed addition.
+    assert!(check(800_000_000, -1_894_967_296).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: release costs across four complete heap proofs"]
+fn releasing_one_box_ignores_private_pointer_slots() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let sample = run(heap_objects, n);
+        assert_eq!(sample.steps.len(), 5 * n + 1);
+        [sample.steps[4 * n].1, sample.steps[5 * n - 1].1]
+    });
+    eprintln!("first and last heap release work: {work:?}");
+    for position in [0, 1] {
+        assert!(
+            work.iter().all(|w| w[position] <= work[0][position] + 16),
+            "one release scans unrelated private slots: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: complete interface branches with growing prefixes"]
+fn sequential_branch_work_ignores_previous_interfaces() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let (c, proof) = branches(n);
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("at {n}: {}", error.report()));
+        samples
+            .iter()
+            .filter(|s| s.tactic.tactic_name == "branch")
+            .map(|s| s.work)
+            .max()
+            .expect("branch work")
+    });
+    eprintln!("branch control work: {work:?}");
+    assert!(
+        work.iter().all(|units| *units <= work[0] + 64),
+        "branch revisits previous interfaces: {work:?}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.1s in the parallel gate"]
+fn initialize_shared_helpers_after_apply_and_invariant_have_run_once_and_expand() {
+    let c = "int32 spin(int32 n) {\n    int32 i = 0;\n    while (i < n) {\n        i = i + 1;\n    }\n    return i;\n}\n";
+    let build = |helper_count: usize| {
+        let invariants = (0..8)
+            .map(|k| format!("        invariant 0 <= n + {k};\n"))
+            .collect::<String>();
+        let helpers = (0..helper_count)
+            .map(|k| format!("            have 0 <= n + {} by deduce(0 <= n);\n", k + 20))
+            .collect::<String>();
+        format!(
+            r#"verifying "spin.c";
+theorem nonneg_shift(x: int32) {{
+    requires 0 <= x;
+    requires x <= 100;
+    ensures 0 <= x + 1 by {{ close(); }}
+}}
+
+int32 spin(int32 n) {{
+    requires 0 <= n and n <= 100;
+    ensures result == n;
+}} by {{
+    step();
+    step();
+    loop {{
+        decreases n - i;
+        invariant 0 <= i and i <= n;
+{invariants}        initialize by {{
+            have 0 <= n + 7 by deduce(0 <= n);
+            apply(nonneg_shift(n));
+{helpers}            close();
+        }}
+        maintain by {{
+            step();
+        }}
+    }}
+    step();
+    close();
+}}
+"#
+        )
+    };
+    let entry_work = [2usize, 12].map(|helper_count| {
+        let proof = build(helper_count);
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&proof, &[("spin.c", c)])
+        });
+        result.unwrap_or_else(|error| panic!("helper_count={helper_count}: {}", error.report()));
+        let per_invariant: Vec<usize> = samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "plan_invariant_entry")
+            .map(|sample| sample.work)
+            .collect();
+        assert_eq!(per_invariant.len(), 9, "{per_invariant:?}");
+        per_invariant.into_iter().sum::<usize>()
+    });
+    assert!(
+        entry_work[1] <= entry_work[0] + 200,
+        "shared initialize helpers after an invariant `have` and `apply` must not re-run per invariant: {entry_work:?}"
+    );
+    let proof = build(4);
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        &proof,
+        &[("spin.c", c)],
+        &crate::surface::claim_labels::claim(
+            &proof,
+            &[("spin.c", c)],
+            "ensures result == n;\n} ‸by {",
+        ),
+    )
+    .unwrap_or_else(|error| {
+        panic!(
+            "initialize with hoisted apply should expand: {}",
+            error.report()
+        )
+    });
+    assert_eq!(
+        expanded.matches("apply(nonneg_shift(n))").count(),
+        1,
+        "hoisted apply should appear once in expanded initialize:\n{expanded}"
+    );
+    crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[("spin.c", c)]))
+        .unwrap_or_else(|error| panic!("expanded initialize must verify cold: {}", error.report()));
 }

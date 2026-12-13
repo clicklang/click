@@ -5030,9 +5030,20 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
     expression: &SyntaxTerm,
     field: &dyn Fn(&ResourceFieldAccess) -> Option<ProgramExpression>,
 ) -> Option<ProgramExpression> {
-    let contract_expression_as_program_expression = |expression: &SyntaxTerm| {
-        contract_expression_as_program_expression_resolving_fields(expression, field)
-    };
+    convert_program_expression(expression, ConversionMode::CFragment(field))
+}
+
+#[derive(Clone, Copy)]
+enum ConversionMode<'a> {
+    CFragment(&'a dyn Fn(&ResourceFieldAccess) -> Option<ProgramExpression>),
+    ResourceArgument,
+}
+
+fn convert_program_expression(
+    expression: &SyntaxTerm,
+    mode: ConversionMode<'_>,
+) -> Option<ProgramExpression> {
+    let convert = |expression: &SyntaxTerm| convert_program_expression(expression, mode);
     match expression {
         SyntaxTerm::IntegerContext(_) => None,
 
@@ -5043,7 +5054,15 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
         | SyntaxTerm::RegionParameter { .. } => None,
         SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => None,
 
-        SyntaxTerm::ResourceField(access) => field(access),
+        SyntaxTerm::ResourceField(access) => match mode {
+            ConversionMode::CFragment(field) => field(access),
+            ConversionMode::ResourceArgument => None,
+        },
+        SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_)
+            if matches!(mode, ConversionMode::ResourceArgument) =>
+        {
+            resource_argument_to_program_expression(expression).ok()
+        }
         SyntaxTerm::IntegerLiteral(value) => {
             let value = value.parse::<u64>().ok()?;
             Some(ProgramExpression::value(if value <= i32::MAX as u64 {
@@ -5065,7 +5084,7 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
             }
             Some(ProgramExpression::Subtract(
                 Box::new(crate::kernel::program_expression::int32_literal(0)),
-                Box::new(contract_expression_as_program_expression(inner)?),
+                Box::new(convert(inner)?),
             ))
         }
         SyntaxTerm::AlgebraicVariable { .. }
@@ -5077,16 +5096,14 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
             ..
         }
         | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
-        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
-            contract_expression_as_program_expression(operand)
-        })?),
+        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || convert(operand))?),
         SyntaxTerm::MemoryLoad {
             pointer,
             value_type,
             volatile,
             pointee_constant,
         } => Some(typed_memory_load_fragment(
-            contract_expression_as_program_expression(pointer)?,
+            convert(pointer)?,
             *value_type,
             *volatile,
             *pointee_constant,
@@ -5108,59 +5125,59 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
         // An exact read names a state; it has no C spelling.
         SyntaxTerm::Exact(_) => None,
         SyntaxTerm::Add(left, right) => Some(ProgramExpression::Add(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::Subtract(left, right) => Some(ProgramExpression::Subtract(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::Multiply(left, right) => Some(ProgramExpression::Multiply(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::Divide(left, right) => Some(ProgramExpression::Divide(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::Remainder(left, right) => Some(ProgramExpression::Remainder(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::ShiftLeft(left, right) => Some(ProgramExpression::ShiftLeft(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::RustShiftLeft(left, right) => Some(ProgramExpression::RustShiftLeft(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::ShiftRight(left, right) => Some(ProgramExpression::ShiftRight(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::RustShiftRight(left, right) => Some(ProgramExpression::RustShiftRight(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::BitwiseAnd(left, right) => Some(ProgramExpression::BitwiseAnd(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::BitwiseOr(left, right) => Some(ProgramExpression::BitwiseOr(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::BitwiseXor(left, right) => Some(ProgramExpression::BitwiseXor(
-            Box::new(contract_expression_as_program_expression(left)?),
-            Box::new(contract_expression_as_program_expression(right)?),
+            Box::new(convert(left)?),
+            Box::new(convert(right)?),
         )),
         SyntaxTerm::BitwiseNot(expression) => Some(ProgramExpression::BitwiseNot(Box::new(
-            contract_expression_as_program_expression(expression)?,
+            convert(expression)?,
         ))),
         SyntaxTerm::Index(base, index) => Some(ProgramExpression::Index(
-            Box::new(contract_expression_as_program_expression(base)?),
-            Box::new(contract_expression_as_program_expression(index)?),
+            Box::new(convert(base)?),
+            Box::new(convert(index)?),
         )),
         SyntaxTerm::If { .. } | SyntaxTerm::RangeFold { .. } | SyntaxTerm::Let { .. } => None,
         SyntaxTerm::MethodCall { .. } => None,
@@ -5207,120 +5224,7 @@ pub(in crate::surface) fn c_comparison_operator(
 pub(in crate::surface) fn contract_expression_to_program_expression(
     expression: &SyntaxTerm,
 ) -> Option<ProgramExpression> {
-    match expression {
-        SyntaxTerm::IntegerContext(_) => None,
-
-        SyntaxTerm::Proposition(_) => None,
-        SyntaxTerm::Resource(_) => None,
-        SyntaxTerm::RegionResult(_)
-        | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => None,
-        SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => None,
-
-        SyntaxTerm::ResourceField(_) => None,
-        SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
-            resource_argument_to_program_expression(expression).ok()
-        }
-        SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::AlgebraicConstructor { .. }
-        | SyntaxTerm::AlgebraicMatch { .. } => None,
-        SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => None,
-        SyntaxTerm::QualifiedC {
-            lowered: expression,
-            ..
-        }
-        | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
-        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
-            contract_expression_to_program_expression(operand)
-        })?),
-        SyntaxTerm::MemoryLoad {
-            pointer,
-            value_type,
-            volatile,
-            pointee_constant,
-        } => Some(typed_memory_load_fragment(
-            contract_expression_to_program_expression(pointer)?,
-            *value_type,
-            *volatile,
-            *pointee_constant,
-        )),
-        // Reads rooted at a copied argument need the recorded parameter
-        // point, which the cached C fragment cannot represent.
-        SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ArrayIndex { lowered, .. } => {
-            super::annotations::region_parameter_read(expression)
-                .is_none()
-                .then(|| lowered.clone())
-        }
-        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-            Some(ProgramExpression::Variable((name.clone()).into()))
-        }
-        SyntaxTerm::ResourceCount(_) => None,
-        SyntaxTerm::ResourceWildcard => None,
-        SyntaxTerm::Old(_) => None,
-        SyntaxTerm::At { .. } => None,
-        // An exact read names a state; it has no C spelling.
-        SyntaxTerm::Exact(_) => None,
-        SyntaxTerm::Add(left, right) => Some(ProgramExpression::Add(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::Subtract(left, right) => Some(ProgramExpression::Subtract(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::Multiply(left, right) => Some(ProgramExpression::Multiply(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::Divide(left, right) => Some(ProgramExpression::Divide(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::Remainder(left, right) => Some(ProgramExpression::Remainder(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::ShiftLeft(left, right) => Some(ProgramExpression::ShiftLeft(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::RustShiftLeft(left, right) => Some(ProgramExpression::RustShiftLeft(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::ShiftRight(left, right) => Some(ProgramExpression::ShiftRight(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::RustShiftRight(left, right) => Some(ProgramExpression::RustShiftRight(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::BitwiseAnd(left, right) => Some(ProgramExpression::BitwiseAnd(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::BitwiseOr(left, right) => Some(ProgramExpression::BitwiseOr(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::BitwiseXor(left, right) => Some(ProgramExpression::BitwiseXor(
-            Box::new(contract_expression_to_program_expression(left)?),
-            Box::new(contract_expression_to_program_expression(right)?),
-        )),
-        SyntaxTerm::BitwiseNot(expression) => Some(ProgramExpression::BitwiseNot(Box::new(
-            contract_expression_to_program_expression(expression)?,
-        ))),
-        SyntaxTerm::Index(base, index) => Some(ProgramExpression::Index(
-            Box::new(contract_expression_to_program_expression(base)?),
-            Box::new(contract_expression_to_program_expression(index)?),
-        )),
-        SyntaxTerm::If { .. } | SyntaxTerm::RangeFold { .. } | SyntaxTerm::Let { .. } => None,
-        SyntaxTerm::MethodCall { .. } => None,
-        SyntaxTerm::Call { name, arguments } => {
-            rust_slice_component_program_expression(name, arguments)
-        }
-    }
+    convert_program_expression(expression, ConversionMode::ResourceArgument)
 }
 
 /// A Rust slice's component read where the program resolves the slice,

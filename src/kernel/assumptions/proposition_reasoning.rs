@@ -704,7 +704,7 @@ impl PureFactContext {
                     || {
                         let simplified = self.simplify_bitvector_under_assumptions(bytes.old_form());
                         simplified != *bytes.old_form()
-                            && self.proves_memory_loadable(memory, point, base, &simplified.into())
+                            && self.proves_memory_loadable(memory, point, base, &crate::kernel::StoredMachineTerm::from_written_word(crate::kernel::MachineIntegerType::Int32, simplified))
                     }
             }
             Proposition::MemoryCanStore {
@@ -1331,7 +1331,10 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) if borrowed_equality.is_none() => self
-                .exact_bitvector_equality_path_evidence(left, right)
+                .exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
                 .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
         };
@@ -1343,9 +1346,12 @@ impl SelectedFacts<'_> {
             )) if self.equality_graph.exact_literal_sources(left).is_some()
                 || self.equality_graph.exact_literal_sources(right).is_some() =>
             {
-                self.direct_bitvector_equality_evidence(left, right)
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
+                self.direct_bitvector_equality_evidence_views(
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                )
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::Int32PinnedConstantEquality)
             }
             _ => None,
         };
@@ -1747,8 +1753,11 @@ impl SelectedFacts<'_> {
                 CompareRelation::Equal,
                 [left, right],
             )) => exact_predecessor_equal_zero_base(left, right).and_then(|value| {
-                self.exact_bitvector_equality_path_evidence(&value, &OldMachineTerm::constant(1))
-                    .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
+                self.exact_bitvector_equality_path_evidence_views(
+                    crate::kernel::MachineOperandView::Old(&value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+                )
+                .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
             }),
             _ => None,
         };
@@ -2816,13 +2825,16 @@ impl PureFactContext {
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {
-        self.exact_bitvector_equality_path_evidence(value, &OldMachineTerm::constant(1))
-            .map(Int32OneLeEvidence::EqualOne)
-            .or_else(|| {
-                self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
-                    .map(Box::new)
-                    .map(Int32OneLeEvidence::Direct)
-            })
+        self.exact_bitvector_equality_path_evidence_views(
+            crate::kernel::MachineOperandView::Old(value),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        )
+        .map(Int32OneLeEvidence::EqualOne)
+        .or_else(|| {
+            self.exact_direct_order_step(&OldMachineTerm::constant(1), value, false)
+                .map(Box::new)
+                .map(Int32OneLeEvidence::Direct)
+        })
     }
 
     pub(in crate::kernel) fn checks_exact_bitvector_equality_path(
@@ -3373,7 +3385,12 @@ impl PureFactContext {
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
             return variables
                 .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var)))
+                .map(|var| {
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(var),
+                    )
+                })
                 .collect();
         }
         fn collect_offset_candidates(
@@ -3507,7 +3524,12 @@ impl PureFactContext {
                             StoredMachineTerm::from_root(root.clone())
                                 .expect("guided machine operand")
                         }
-                        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
+                        MachineOperandView::Old(word) => {
+                            crate::kernel::StoredMachineTerm::from_written_word(
+                                crate::kernel::MachineIntegerType::Int32,
+                                word.clone(),
+                            )
+                        }
                     };
                     candidates.insert(selected);
                     continue;
@@ -3551,7 +3573,10 @@ impl PureFactContext {
             candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
             if pattern.written_variable() == Some(&bound) {
-                candidates.insert(target.clone().into());
+                candidates.insert(crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    target.clone(),
+                ));
                 return;
             }
             // A load variable represents a load. Match it as that load so a
@@ -3676,11 +3701,12 @@ impl PureFactContext {
             for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
-            candidates.extend(
-                variables
-                    .into_iter()
-                    .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-            );
+            candidates.extend(variables.into_iter().map(|var| {
+                crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    OldMachineTerm::var(var),
+                )
+            }));
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
@@ -3712,11 +3738,12 @@ impl PureFactContext {
                 for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
-                candidates.extend(
-                    variables
-                        .into_iter()
-                        .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-                );
+                candidates.extend(variables.into_iter().map(|var| {
+                    crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        OldMachineTerm::var(var),
+                    )
+                }));
             }
             // Compare a narrow condition at the signed int32 widening of its exact
             // operands (K8). Promotion may fold the whole comparison to a literal.
@@ -3774,11 +3801,12 @@ impl PureFactContext {
         let condition = target.stored_field();
         let mut variables = BTreeSet::new();
         collect_boolean_bitvector_variables(condition.operand_view(), &mut variables);
-        candidates.extend(
-            variables
-                .into_iter()
-                .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
-        );
+        candidates.extend(variables.into_iter().map(|var| {
+            crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                OldMachineTerm::var(var),
+            )
+        }));
         if matches!(
             condition.pointer_equality(),
             Some(
@@ -4261,8 +4289,10 @@ impl PureFactContext {
         // Transport compares int32 values, so wrapping equality from the
         // trusted graph is sufficient here. Broader proof reasoning remains
         // separate from this known-value query.
-        if self.int32_values_known_equal(left, right)
-            || self.bitvector_terms_proven_equal(left, right)
+        if self.int32_values_known_equal_views(
+            crate::kernel::MachineOperandView::Old(left),
+            crate::kernel::MachineOperandView::Old(right),
+        ) || self.bitvector_terms_proven_equal(left, right)
         {
             return true;
         }
@@ -4559,7 +4589,10 @@ impl PureFactContext {
         left == right
             || self.bitvector_if_terms_proven_equal(left, right)
             || self.range_fold_terms_alpha_equivalent(left, right)
-            || self.int32_values_known_equal(left, right)
+            || self.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
+            )
             || self.memory_loads_proven_equal(left, right)
     }
 
@@ -5327,7 +5360,10 @@ mod guided_condition_instantiation_tests {
                 &body,
                 target.producer_view()
             ),
-            BTreeSet::from([variable(998_101).into()])
+            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                variable(998_101)
+            )])
         );
         let wrong_kind = StoredConditionTerm::int32_equal(
             array_read(variable(998_101), LoadKind::UInt8),
@@ -5426,11 +5462,17 @@ mod guided_condition_instantiation_tests {
         for (target, expected) in [
             (
                 raw(OverflowOperation::Add, [&eight, &one]),
-                BTreeSet::from([StoredMachineTerm::from(eight.clone())]),
+                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    eight.clone(),
+                )]),
             ),
             (
                 raw(OverflowOperation::Add, [&one, &eight]),
-                BTreeSet::from([StoredMachineTerm::from(one.clone())]),
+                BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::MachineIntegerType::Int32,
+                    one.clone(),
+                )]),
             ),
             (
                 raw(OverflowOperation::Subtract, [&eight, &one]),
@@ -5495,7 +5537,10 @@ mod guided_condition_instantiation_tests {
                 &body(),
                 target.producer_view()
             ),
-            BTreeSet::from([variable(998_103).into()])
+            BTreeSet::from([crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                variable(998_103)
+            )])
         );
     }
 

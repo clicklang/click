@@ -1318,11 +1318,6 @@ impl<const SIGNED: bool> std::hash::Hash for RetainedWord64<SIGNED> {
         self.0.hash(state);
     }
 }
-impl From<OldMachineTerm> for StoredMachineTerm {
-    fn from(value: OldMachineTerm) -> Self {
-        Self::new(MachineIntegerType::Int32, value)
-    }
-}
 impl From<u32> for StoredMachineTerm {
     fn from(value: u32) -> Self {
         Self(ExecutionValue::Shared(KernelTerm::int32_literal(value)).into())
@@ -1374,7 +1369,14 @@ impl StoredMachineTerm {
         self.0.into_value()
     }
 
-    pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
+    /// A machine value of type `ty` held by `root`, observed at `ty`.
+    pub(crate) fn new(ty: MachineIntegerType, root: KernelTerm) -> Self {
+        Self(ExecutionValue::Shared(root.with_machine_observation_type(ty)).into())
+    }
+
+    /// Import a written word into its root at `ty`.
+    // TODO(M5-delete): callers still holding written words.
+    pub(crate) fn from_written_word(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         Self(RetainedProgramValue::from_machine_word(ty, value))
     }
     pub(super) fn from_retained_value(value: &RetainedProgramValue) -> Option<Self> {
@@ -1897,7 +1899,10 @@ mod tests {
                     point.clone().for_indexed_cell_read()
                 };
                 let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::Bits64);
-                let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, native.clone());
+                let stored = StoredMachineTerm::from_written_word(
+                    MachineIntegerType::UInt64,
+                    native.clone(),
+                );
                 let wrapped = StoredMachineTerm::from_value(
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
                         native.clone(),
@@ -1977,7 +1982,7 @@ mod tests {
             ),
             OldMachineTerm::constant(7),
         );
-        let descriptor = StoredMachineTerm::new(format, native.clone());
+        let descriptor = StoredMachineTerm::from_written_word(format, native.clone());
         fn hash(word: &impl Hash) -> u64 {
             let mut state = std::hash::DefaultHasher::new();
             word.hash(&mut state);
@@ -2004,7 +2009,7 @@ mod tests {
         ];
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             for value in &values {
-                let stored = StoredMachineTerm::new(ty, value.clone());
+                let stored = StoredMachineTerm::from_written_word(ty, value.clone());
                 let wrapped = StoredMachineTerm::from_value(
                     crate::kernel::wrap_exact_machine_value(ty, value.clone())
                         .expect("written test value")
@@ -2023,7 +2028,7 @@ mod tests {
                 assert_eq!(stored.old_form(), value);
                 assert_eq!(format!("{stored:?}"), format!("{value:?}"));
                 for other in &values {
-                    let other_stored = StoredMachineTerm::new(ty, other.clone());
+                    let other_stored = StoredMachineTerm::from_written_word(ty, other.clone());
                     assert_eq!(stored == other_stored, value == other);
                     assert_eq!(stored.cmp(&other_stored), value.cmp(other));
                 }
@@ -4776,7 +4781,7 @@ mod loadable_count_tests {
                 OldMachineTerm::uint64_constant(7),
                 OldMachineTerm::var(Variable(10993681)),
             ] {
-                let stored = StoredMachineTerm::new(
+                let stored = StoredMachineTerm::from_written_word(
                     if wide {
                         MachineIntegerType::UInt64
                     } else {
@@ -4937,7 +4942,10 @@ mod term_payload_contract_tests {
                 OldMachineTerm::var(variables[0]),
                 OldMachineTerm::var(variables[1]),
             );
-            let input = StoredMachineTerm::from(native.clone());
+            let input = crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                native.clone(),
+            );
             assert_eq!(stored.old_form(), &native);
             assert_eq!(stored, input);
             assert_eq!(hash(&stored), hash(&native));

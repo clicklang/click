@@ -3104,7 +3104,7 @@ fn finish_unresolved_load(
             memory,
             point,
             pointer.clone(),
-            OldMachineTerm::constant(value_type.byte_width()).into(),
+            crate::kernel::StoredMachineTerm::from(value_type.byte_width()),
             false,
         );
         if purpose == LoadPurpose::Validity {
@@ -6336,6 +6336,18 @@ pub(crate) const LOAD_VARIABLE_RANGE: std::ops::Range<u64> =
 /// [`canonicalize_atomic_loads`]: crate::kernel::memory_history::canonicalize_atomic_loads
 pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
     use crate::kernel::memory_history::{CanonicalWordInput, CanonicalWordMemo};
+    // A versioned integer read is selected on the root path, which alone
+    // writes its read key's slot. Its scalar registration is a no-op: a
+    // versioned read already names its cell.
+    if let OldMachineTerm::MemoryLoad(point, _, kind) = term
+        && point.read_version_id().is_some()
+        && kind.written_integer_format().is_some()
+    {
+        let read = WrittenMachineRead::from_word(term.clone()).expect("matched read");
+        return canonical_selected_read_value(&read)
+            .expect("a versioned integer read has a selected value")
+            .into_word();
+    }
     let key = match crate::kernel::memory_history::canonical_word_key(term) {
         CanonicalWordInput::Unchanged => return term.clone(),
         CanonicalWordInput::Rewrite(key) => key,
@@ -6366,57 +6378,125 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
     )
 }
 
+/// [`canonical_term`] of a retained machine-integer root, without exporting
+/// it: the same structural read-over-write and read selection, walked over the
+/// root once, each node by its identity. Total: a node neither pass rewrites
+/// is kept, and the result exports to `canonical_term` of the root's written
+/// operand. A read root shares its read's memo slot with the written path; a
+/// compound root is memoized by its identity.
+pub(crate) fn canonical_root(root: &KernelTerm) -> KernelTerm {
+    use crate::kernel::memory_history::{CanonicalSource, CanonicalWordKey, CanonicalWordMemo};
+    if root.plain_word_depth().is_some() {
+        return root.clone();
+    }
+    let KernelType::Program(ty) = root.ty() else {
+        panic!("canonical_root takes a machine-integer root");
+    };
+    let carrier =
+        MachineIntegerType::from_program_type(*ty).expect("canonical_root takes a machine integer");
+    // A read is memoized under its read key by its own selection.
+    if root.held_written_machine_read().is_some() {
+        return canonical_root_uncached(root);
+    }
+    memoized_canonical_word(
+        &CanonicalWordKey::Root(CanonicalSource::Root(root.clone())),
+        |slot| match slot {
+            CanonicalWordMemo::Retained(value) => value
+                .root()
+                .cloned()
+                .expect("a canonical root memo holds its root"),
+            CanonicalWordMemo::Word(slot) => {
+                KernelTerm::owned_written_machine_operand(carrier, slot.written().clone())
+            }
+        },
+        || {
+            let result = canonical_root_uncached(root);
+            let slot = CanonicalWordMemo::Retained(
+                StoredMachineTerm::from_root(result.clone()).expect("machine-integer result"),
+            );
+            (result, slot)
+        },
+    )
+}
+
+fn canonical_root_uncached(root: &KernelTerm) -> KernelTerm {
+    crate::kernel::memory_history::canonicalize_root_at_stage(
+        root,
+        crate::kernel::memory_history::RootStage::Fused,
+        canonical_stage_read,
+    )
+}
+
+/// A read's value at a pass of the root walk: its structural value, its
+/// selected identity (an exact read names its comparison cell), or both.
+/// Each pass shares the read's memo slot with the written path.
+pub(in crate::kernel) fn canonical_stage_read(
+    read: &WrittenMachineRead,
+    carrier: MachineIntegerType,
+    stage: crate::kernel::memory_history::RootStage,
+) -> Option<crate::kernel::memory_history::CanonicalReadValue> {
+    use crate::kernel::memory_history::{
+        CanonicalReadValue, RootStage, canonical_written_read_key, canonicalize_atomic_written_read,
+    };
+    match stage {
+        RootStage::Structural => Some(
+            canonicalize_atomic_written_read(read, &canonical_written_read_key(read), carrier)
+                .into_canonical(),
+        ),
+        RootStage::Selection => {
+            let (point, address, kind) = read.written_read_parts();
+            let selected = if point.is_exact_read() {
+                comparison_cell_of_exact_read(point, address, kind).written_read(kind)
+            } else {
+                read.clone()
+            };
+            Some(CanonicalReadValue::RetainedRead(carrier, selected))
+        }
+        RootStage::Fused => canonical_selected_read_value(read),
+    }
+}
+
+/// A versioned integer read's comparison form: its structural value with
+/// its surviving reads selected. Only this root path writes the read key's
+/// slot in the selection memo ([`canonical_term`] delegates a versioned read
+/// here), so the slot is always a root or a read.
 pub(in crate::kernel) fn canonical_selected_read_value(
     read: &WrittenMachineRead,
 ) -> Option<crate::kernel::memory_history::CanonicalReadValue> {
     use crate::kernel::memory_history::{
-        CanonicalReadValue, CanonicalWordMemo, canonical_written_read_key,
+        CanonicalWordMemo, RootReadValue, canonical_written_read_key,
         canonicalize_atomic_written_read, select_stored_integer_expression,
     };
     let (point, _, kind) = read.written_read_parts();
     point.read_version_id()?;
     let carrier = kind.written_integer_format()?;
     let key = canonical_written_read_key(read);
-    Some(memoized_canonical_word(
-        &key,
-        CanonicalWordMemo::value,
-        || {
-            let structural = canonicalize_atomic_written_read(read, &key, carrier);
-            let result = match structural {
-                CanonicalReadValue::RetainedRead(carrier, read) => {
-                    let (point, address, kind) = read.written_read_parts();
-                    if point.is_exact_read() {
-                        let cell = comparison_cell_of_exact_read(point, address, kind);
-                        CanonicalReadValue::RetainedRead(carrier, cell.written_read(kind))
-                    } else if point.read_version_id().is_some() {
-                        CanonicalReadValue::RetainedRead(carrier, read)
-                    } else {
-                        CanonicalReadValue::Written(canonical_scalar_read(&read.into_word()))
-                            .retain_read()
-                    }
+    let value = memoized_canonical_word(&key, CanonicalWordMemo::root_read_value, || {
+        let result = match canonicalize_atomic_written_read(read, &key, carrier) {
+            RootReadValue::Read(carrier, read) | RootReadValue::Produced(carrier, read) => {
+                let (point, address, kind) = read.written_read_parts();
+                if point.is_exact_read() {
+                    let cell = comparison_cell_of_exact_read(point, address, kind);
+                    RootReadValue::Read(carrier, cell.written_read(kind))
+                } else if point.read_version_id().is_some() {
+                    RootReadValue::Read(carrier, read)
+                } else {
+                    // An unversioned read is named at its cell: still a read.
+                    let named = canonical_scalar_read(&read.into_word());
+                    RootReadValue::Read(
+                        carrier,
+                        WrittenMachineRead::from_word(named).expect("a named scalar read"),
+                    )
                 }
-                CanonicalReadValue::Written(word) => {
-                    CanonicalReadValue::Written(select_scalar_reads(&word)).retain_read()
-                }
-                CanonicalReadValue::RetainedOperand(value) => {
-                    match select_stored_integer_expression(&value, |read, carrier| {
-                        let (point, address, kind) = read.written_read_parts();
-                        let selected = if point.is_exact_read() {
-                            comparison_cell_of_exact_read(point, address, kind).written_read(kind)
-                        } else {
-                            read.clone()
-                        };
-                        Some(CanonicalReadValue::RetainedRead(carrier, selected))
-                    }) {
-                        Some(value) => CanonicalReadValue::RetainedOperand(value),
-                        None => CanonicalReadValue::Written(select_scalar_reads(value.old_form())),
-                    }
-                }
-            };
-            let slot = result.selected_memo_slot();
-            (result, slot)
-        },
-    ))
+            }
+            RootReadValue::Operand(root) => RootReadValue::Operand(
+                select_stored_integer_expression(&root, canonical_stage_read),
+            ),
+        };
+        let slot = result.selected_memo_slot();
+        (result, slot)
+    });
+    Some(value.into_canonical())
 }
 
 fn memoized_canonical_word<T>(
@@ -7103,7 +7183,7 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
 
 /// Select unresolved read descriptors with an explicit worklist. Range-fold
 /// bodies remain scoped and are not assigned a global read identity.
-fn select_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
+pub(in crate::kernel) fn select_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
     select_scalar_reads_impl(term, false, &mut true)
 }
 
@@ -10745,7 +10825,7 @@ mod tests {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: cell.clone(),
-                bytes: (OldMachineTerm::constant(8)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(8),
                 wide: false,
             });
         let paths = evaluate_spec_memory_load_paths(
@@ -14860,5 +14940,325 @@ mod float_memory_handoff_tests {
                 assert_eq!(loaded.clone().into_native(), native);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod canonical_root_tests {
+    use super::*;
+    use crate::kernel::{ExecutionState, KernelMemoryRead, VerificationSession};
+
+    /// A block with one stored cell at offset 0 and `unrelated` stores after
+    /// it, and a function-entry state before them.
+    pub(super) fn stored_states(
+        name: &str,
+        unrelated: u32,
+    ) -> (Address, ExecutionState, ExecutionState) {
+        let block = format!("global:{name}");
+        let cell = SymbolicMemory::global_pointer(name);
+        let entry = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(block.as_str(), 8 * (unrelated + 2)))
+            .begin_function_entry_memory();
+        let mut memory = entry
+            .memory()
+            .clone()
+            .store(cell.clone(), ProgramValue::uint64_literal(13));
+        for index in 0..unrelated {
+            memory = memory.store(
+                cell.offset_by_bytes(8 * (index + 2)),
+                ProgramValue::uint64_literal(index.into()),
+            );
+        }
+        let stored = entry.clone().with_memory(memory);
+        (cell, entry, stored)
+    }
+
+    pub(super) fn read(state: &ExecutionState, address: &Address) -> KernelTerm {
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        KernelTerm::from_owned_machine_read(
+            format,
+            KernelMemoryRead::at(state.program_point().for_exact_read(), address)
+                .written_read(kind),
+        )
+    }
+
+    fn written(root: &KernelTerm) -> OldMachineTerm {
+        MachineOperandView::Shared(root)
+            .written_predicate_operand()
+            .into_owned()
+    }
+
+    #[test]
+    fn canonical_root_exports_the_written_comparison_form() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let (cell, entry, stored) = stored_states("canonical-root", 0);
+        let resolved = read(&stored, &cell);
+        let unresolved = read(&entry, &cell.offset_by_bytes(8));
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [resolved.clone(), unresolved.clone()],
+        );
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1_066_101));
+        let conditional = KernelTerm::machine_if_shared(
+            format,
+            [guard, sum.clone(), KernelTerm::machine_word(format, 1)],
+        );
+        // Both passes keep an integer conversion as built.
+        let converted = KernelTerm::integer_to_machine(
+            format,
+            KernelTerm::variable(KernelType::Integer, Variable(1_066_102)),
+        )
+        .unwrap();
+        let with_conversion = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [converted, resolved.clone()],
+        );
+        // Selection rewrites a cast's comparison guard; the compatibility
+        // walk still produces it.
+        let comparison = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessThan,
+            [unresolved.clone(), KernelTerm::machine_word(format, 4)],
+        );
+        let cast = KernelTerm::bool_cast(format, comparison).unwrap();
+        let with_cast = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [cast, resolved.clone()],
+        );
+        for root in [
+            &resolved,
+            &unresolved,
+            &sum,
+            &conditional,
+            &with_conversion,
+            &with_cast,
+        ] {
+            let canonical = canonical_root(root);
+            assert_eq!(written(&canonical), canonical_term(&written(root)));
+            assert_eq!(
+                canonical_root(root),
+                canonical,
+                "a repeated query hits the memo"
+            );
+        }
+        // The resolved read takes the stored literal.
+        assert_eq!(
+            canonical_root(&resolved),
+            KernelTerm::machine_word(format, 13)
+        );
+    }
+
+    fn read_as(
+        format: MachineIntegerType,
+        state: &ExecutionState,
+        address: &Address,
+    ) -> KernelTerm {
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        KernelTerm::from_owned_machine_read(
+            format,
+            KernelMemoryRead::at(state.program_point().for_exact_read(), address)
+                .written_read(kind),
+        )
+    }
+
+    fn assert_parity(roots: &[&KernelTerm]) {
+        for root in roots {
+            let canonical = canonical_root(root);
+            assert_eq!(
+                written(&canonical),
+                canonical_term(&written(root)),
+                "root walk disagrees with the written passes for {root:?}"
+            );
+            assert_eq!(
+                canonical_root(root),
+                canonical,
+                "a repeated query hits the memo"
+            );
+        }
+    }
+
+    /// A 32-bit block: a stored literal at offset 0, an unwritten cell at 4,
+    /// and a function-entry state before the store.
+    fn word32_states(name: &str) -> (Address, ExecutionState, ExecutionState) {
+        let cell = SymbolicMemory::global_pointer(name);
+        let entry = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(format!("global:{name}").as_str(), 16))
+            .begin_function_entry_memory();
+        let memory = entry.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::literal(13)),
+        );
+        let stored = entry.clone().with_memory(memory);
+        (cell, entry, stored)
+    }
+
+    /// Range folds, word calls (a literal conversion folds), Boolean casts
+    /// of predicates, address and offset guards, and plain operators below
+    /// a read all canonicalize as roots, as the written passes rewrite them.
+    #[test]
+    fn canonical_root_covers_every_rewritten_node_kind() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(format.program_type());
+        let (cell, entry, stored) = word32_states("canonical-root-kinds");
+        let resolved = read_as(format, &stored, &cell);
+        let unresolved = read_as(format, &entry, &cell.offset_by_bytes(4));
+        let accumulator = Variable(1_066_201);
+        let item = Variable(1_066_202);
+        let body = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::variable(ty.clone(), accumulator),
+                resolved.clone(),
+            ],
+        );
+        let fold = KernelFold::new(
+            KernelFoldIndex::Int32,
+            accumulator,
+            item,
+            [resolved.clone(), unresolved.clone(), resolved.clone(), body],
+        )
+        .unwrap()
+        .into_term();
+        let fold_sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [fold.clone(), unresolved.clone()],
+        );
+        let call = KernelTerm::machine_word_call(
+            format,
+            "canonical_root_word".into(),
+            vec![resolved.clone(), unresolved.clone()],
+        );
+        let conversion = KernelTerm::machine_word_call(
+            format,
+            "c_int32_to_float32".into(),
+            vec![resolved.clone()],
+        );
+        let comparison = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessThan,
+            [unresolved.clone(), KernelTerm::machine_word(format, 4)],
+        );
+        let cast = KernelTerm::bool_cast(format, comparison).unwrap();
+        // The structural pass keeps a cast: its stored read stays a read.
+        let stored_cast = KernelTerm::bool_cast(
+            format,
+            KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessThan,
+                [resolved.clone(), KernelTerm::machine_word(format, 4)],
+            ),
+        )
+        .unwrap();
+        let address_guard = KernelTerm::machine_if_shared(
+            format,
+            [
+                crate::kernel::StoredConditionTerm::written_address_equal(
+                    &cell,
+                    &cell.offset_by_bytes(4),
+                )
+                .kernel_operand(),
+                resolved.clone(),
+                unresolved.clone(),
+            ],
+        );
+        let offset_guard = KernelTerm::machine_if_shared(
+            format,
+            [
+                crate::kernel::StoredConditionTerm::written_offset_equal(
+                    &AddressOffset::constant(4),
+                    &AddressOffset::constant(8),
+                )
+                .kernel_operand(),
+                unresolved.clone(),
+                resolved.clone(),
+            ],
+        );
+        let plain = KernelTerm::machine_binary_shared(
+            MachineIntegerType::UInt32,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::variable(
+                    KernelType::Program(MachineIntegerType::UInt32.program_type()),
+                    Variable(1_066_203),
+                ),
+                KernelTerm::machine_word(MachineIntegerType::Int32, 1),
+            ],
+        );
+        let below_read = KernelTerm::machine_binary_shared(
+            MachineIntegerType::UInt32,
+            MachineBinaryOp::Add,
+            [
+                plain,
+                read_as(MachineIntegerType::UInt32, &entry, &cell.offset_by_bytes(4)),
+            ],
+        );
+        assert_parity(&[
+            &fold,
+            &fold_sum,
+            &call,
+            &conversion,
+            &cast,
+            &stored_cast,
+            &address_guard,
+            &offset_guard,
+            &below_read,
+        ]);
+        assert!(
+            canonical_root(&conversion).machine_literal().is_some(),
+            "the resolved literal conversion folds"
+        );
+    }
+
+    /// A stored cell whose value is a compound root resolves to that root
+    /// after the structural pass, without exporting it.
+    #[test]
+    fn stored_compound_cells_canonicalize_as_roots() {
+        use crate::kernel::memory_history::{
+            CanonicalReadValue, canonical_written_read_key, canonicalize_atomic_written_read,
+        };
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let name = "canonical-root-cell";
+        let cell = SymbolicMemory::global_pointer(name);
+        let entry = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(format!("global:{name}").as_str(), 16))
+            .begin_function_entry_memory();
+        let earlier = read_as(format, &entry, &cell.offset_by_bytes(4));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1_066_204));
+        let value = KernelTerm::machine_if_shared(
+            format,
+            [guard, earlier, KernelTerm::machine_word(format, 1)],
+        );
+        let memory = entry.memory().clone().store(
+            cell.clone(),
+            ProgramValue::from_word32_root(&value).expect("a 32-bit cell value"),
+        );
+        let stored = entry.clone().with_memory(memory);
+        let resolved = read_as(format, &stored, &cell);
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [resolved.clone(), KernelTerm::machine_word(format, 2)],
+        );
+        assert_parity(&[&resolved, &sum]);
+        let read = resolved.held_written_machine_read().unwrap().into_owned();
+        assert!(matches!(
+            canonicalize_atomic_written_read(&read, &canonical_written_read_key(&read), format)
+                .into_canonical(),
+            CanonicalReadValue::RetainedOperand(_)
+        ));
+    }
+
+    #[cfg(test)]
+    mod scaling_tests {
+        include!("../../scaling_tests/kernel/eval/memory_loads/canonical_root_tests.rs");
     }
 }

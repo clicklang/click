@@ -42,7 +42,7 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
         point: Default::default(),
         memory: memory.clone(),
         base: data.clone(),
-        bytes: (OldMachineTerm::constant(8)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(8),
         wide: false,
     });
     let element_loadable = Proposition::MemoryLoadable {
@@ -51,7 +51,7 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
         base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
             &OldMachineTerm::constant(1),
         )),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: crate::kernel::StoredMachineTerm::from(4),
         wide: false,
     };
     let mut work_by_size = Vec::new();

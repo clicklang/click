@@ -298,7 +298,7 @@ fn stored_read_views_borrow_their_own_selected_point_without_boxing_a_word() {
         });
         let format = MachineIntegerType::Int32;
         let stored = points.each_ref().map(|point| {
-            StoredMachineTerm::new(
+            StoredMachineTerm::from_written_word(
                 format,
                 OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32),
             )
@@ -438,8 +438,9 @@ fn compound_machine_descriptors_keep_each_written_read() {
                 OldMachineTerm::read_named(point, source.clone(), LoadKind::Int32),
             )
         });
-        let terms =
-            operands.map(|operand| StoredMachineTerm::new(MachineIntegerType::Int32, operand));
+        let terms = operands.map(|operand| {
+            StoredMachineTerm::from_written_word(MachineIntegerType::Int32, operand)
+        });
         assert_eq!(terms[0], terms[1]);
         assert!(terms[0].cmp(&terms[1]).is_eq());
         assert_eq!(hash(&terms[0]), hash(&terms[1]));
@@ -843,7 +844,7 @@ fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
         });
         let stored = inputs
             .clone()
-            .map(|word| StoredMachineTerm::new(MachineIntegerType::UInt64, word));
+            .map(|word| StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, word));
         assert_eq!(stored[0].storage_key(), stored[1].storage_key());
         for i in [1, 0] {
             let root = stored[i].root().expect("stored choice");
@@ -975,8 +976,9 @@ fn stored_range_folds_keep_each_bounds_read_point_and_body_declaration() {
                 )),
             }
         };
-        let [first, second] = [first_exact, !first_exact]
-            .map(|exact| StoredMachineTerm::new(MachineIntegerType::UInt64, make(exact)));
+        let [first, second] = [first_exact, !first_exact].map(|exact| {
+            StoredMachineTerm::from_written_word(MachineIntegerType::UInt64, make(exact))
+        });
         assert_eq!(first, second);
         for (stored, exact) in [(&second, !first_exact), (&first, first_exact)] {
             let root = stored.root().expect("retained fold");

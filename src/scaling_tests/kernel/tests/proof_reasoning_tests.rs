@@ -313,8 +313,14 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
         }
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(context.int32_values_known_equal(&sum(var(0)), &sum(var(size))));
-            assert!(!context.int32_values_known_equal(&sum(var(0)), &sum(var(size + 1))));
+            assert!(context.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(&sum(var(0))),
+                crate::kernel::MachineOperandView::Old(&sum(var(size)))
+            ));
+            assert!(!context.int32_values_known_equal_views(
+                crate::kernel::MachineOperandView::Old(&sum(var(0))),
+                crate::kernel::MachineOperandView::Old(&sum(var(size + 1)))
+            ));
         });
         assert!(work < 128, "size={size}, work={work}");
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -677,7 +683,10 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (bytes(var(0))).into(),
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::MachineIntegerType::Int32,
+                (bytes(var(0))),
+            ),
             wide: false,
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
@@ -695,7 +704,10 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
                     point: Default::default(),
                     memory: memory.clone(),
                     base: base.clone(),
-                    bytes: (bytes(var(index))).into(),
+                    bytes: crate::kernel::StoredMachineTerm::from_written_word(
+                        crate::kernel::MachineIntegerType::Int32,
+                        (bytes(var(index))),
+                    ),
                     wide: false,
                 };
                 assert!(context.proves_atomic_without_search(&goal));
@@ -965,7 +977,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                 base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
                     &OldMachineTerm::var(target_index),
                 )),
-                bytes: (OldMachineTerm::constant(4)).into(),
+                bytes: crate::kernel::StoredMachineTerm::from(4),
                 wide: false,
             };
             let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1097,11 +1109,15 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
         PureFactContext::reset_condition_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                context.bitvector_constant_from_direct_equalities(&var(97_000)),
+                context.bitvector_constant_from_direct_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&var(97_000))
+                ),
                 Some(7)
             );
             assert_eq!(
-                context.bitvector_constant_from_direct_equalities(&var(300_000)),
+                context.bitvector_constant_from_direct_equalities_view(
+                    crate::kernel::MachineOperandView::Old(&var(300_000))
+                ),
                 None
             );
         });
@@ -1110,8 +1126,12 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
         assert!(work <= 12, "size={size}, work={work}");
         let start = std::time::Instant::now();
         for _ in 0..2048 {
-            std::hint::black_box(context.bitvector_constant_from_direct_equalities(&var(97_000)));
-            std::hint::black_box(context.bitvector_constant_from_direct_equalities(&var(300_000)));
+            std::hint::black_box(context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(97_000)),
+            ));
+            std::hint::black_box(context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(300_000)),
+            ));
         }
         eprintln!(
             "direct constant lookup: size={size}, visits={visits}, work={work}, 4096 queries={:?}",
@@ -1136,14 +1156,18 @@ fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
             true,
         );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.bitvector_constant_from_direct_equalities(&var(0))
+            context.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(0)),
+            )
         });
         assert_eq!(result, None);
         assert!(work <= 12, "size={size}, refusal work={work}");
         let explicit = context
             .assume_condition_field(StoredConditionTerm::int32_equal(var(0), 7u32.into()), true);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            explicit.bitvector_constant_from_direct_equalities(&var(0))
+            explicit.bitvector_constant_from_direct_equalities_view(
+                crate::kernel::MachineOperandView::Old(&var(0)),
+            )
         });
         assert_eq!(result, Some(7));
         assert!(work <= 12, "size={size}, explicit work={work}");
@@ -1349,7 +1373,12 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
         ];
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for (term, expected) in cases {
-                assert_eq!(facts.wide_constant_from_equalities(&term), expected);
+                assert_eq!(
+                    facts.wide_constant_from_equalities_view(
+                        crate::kernel::MachineOperandView::Old(&term)
+                    ),
+                    expected
+                );
                 assert_eq!(
                     crate::kernel::assumptions::exact_sixty_four_bit_constant(&term, true, &facts,),
                     expected.and_then(|bits| i64::try_from(bits).ok())
@@ -1383,7 +1412,9 @@ fn wide_constant_arithmetic_work_scales_with_selected_expression() {
             );
         }
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.wide_constant_from_equalities(&expression)
+            facts.wide_constant_from_equalities_view(crate::kernel::MachineOperandView::Old(
+                &expression,
+            ))
         });
         assert_eq!(value, Some(9));
         if let Some(old) = prior {
@@ -1584,7 +1615,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: root.offset_by_bytes(4 * (index + 1)),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1595,7 +1626,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
             point: Default::default(),
             memory: memory.clone(),
             base: root.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(16),
             ),
@@ -1606,7 +1637,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
             &memory,
             &Default::default(),
             &root,
-            &crate::kernel::StoredMachineTerm::new(
+            &crate::kernel::StoredMachineTerm::from_written_word(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(16)
             )
@@ -1617,7 +1648,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                     &memory,
                     &Default::default(),
                     &target,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(15),
                     ),
@@ -1626,7 +1657,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
                     &memory,
                     &Default::default(),
                     &target,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(16),
                     ),
@@ -1655,7 +1686,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.offset_by_bytes(4 * (index + 1)),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1667,7 +1698,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.clone(),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(16),
                 ),
@@ -1686,7 +1717,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         requested.clone(),
                     ),
@@ -1695,7 +1726,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                     &memory,
                     &Default::default(),
                     &base,
-                    &crate::kernel::StoredMachineTerm::new(
+                    &crate::kernel::StoredMachineTerm::from_written_word(
                         MachineIntegerType::UInt64,
                         OldMachineTerm::uint64_constant(17),
                     ),
@@ -1724,7 +1755,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
                 point: Default::default(),
                 memory: memory.clone(),
                 base: base.with_offset(AddressOffset::constant(4 * (index + 1))),
-                bytes: crate::kernel::StoredMachineTerm::new(
+                bytes: crate::kernel::StoredMachineTerm::from_written_word(
                     crate::kernel::MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(8),
                 ),
@@ -1735,7 +1766,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: crate::kernel::StoredMachineTerm::new(
+            bytes: crate::kernel::StoredMachineTerm::from_written_word(
                 crate::kernel::MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(8),
             ),
@@ -1747,7 +1778,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
             &memory,
             &Default::default(),
             &base,
-            &crate::kernel::StoredMachineTerm::new(
+            &crate::kernel::StoredMachineTerm::from_written_word(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(8)
             )
@@ -1757,7 +1788,7 @@ fn native_loadability_queries_do_not_visit_unrelated_addresses() {
                 &memory,
                 &Default::default(),
                 &base,
-                &crate::kernel::StoredMachineTerm::new(
+                &crate::kernel::StoredMachineTerm::from_written_word(
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(9),
                 ),
