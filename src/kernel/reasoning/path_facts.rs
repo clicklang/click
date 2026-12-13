@@ -223,7 +223,7 @@ fn builtin_condition_value(condition: &crate::kernel::StoredConditionTerm) -> Op
 pub(crate) fn solve_builtin_prop(proposition: &Proposition) -> bool {
     match proposition {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            algebraic_terms_equal(left.old_form(), right.old_form())
+            algebraic_terms_equal(left, right)
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => left == right,
         Proposition::Equal(Term::Sequence(left), Term::Sequence(right)) => {
@@ -331,7 +331,12 @@ pub(in crate::kernel) fn disprove_builtin_prop(proposition: &Proposition) -> boo
     }
 }
 
-fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
+fn algebraic_terms_equal(
+    left_term: &StoredAlgebraicTerm,
+    right_term: &StoredAlgebraicTerm,
+) -> bool {
+    // TODO(M5-delete): B. Reflexivity and pure calls still read the written form.
+    let (left, right) = (left_term.old_form(), right_term.old_form());
     if !left.is_well_formed()
         || !right.is_well_formed()
         || left.algebraic_type != right.algebraic_type
@@ -341,8 +346,11 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
     // Reflexivity applies to opaque applications and symbolic matches too.
     // This checks exact terms, not injectivity or evaluation of pure calls.
     left.node == right.node
-        || algebraic_match_rebuilds_scrutinee(left, right)
-        || algebraic_match_rebuilds_scrutinee(right, left)
+        || {
+            let (left, right) = (left_term.kernel_operand(), right_term.kernel_operand());
+            algebraic_match_rebuilds_scrutinee(&left, &right)
+                || algebraic_match_rebuilds_scrutinee(&right, &left)
+        }
         || match (&left.node, &right.node) {
             (
                 AlgebraicTermNode::PureFunctionApplication {
@@ -361,30 +369,49 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
         }
 }
 
-/// Check the arm bodies and binders of a reconstruction. Callers validate
-/// the operand types and schemas before using this as equality evidence.
+/// The variable a match arm declares, and whether it binds an algebraic
+/// value. A program-carried parameter declares its algebraic variable.
+pub(in crate::kernel) fn match_binder(binding: &KernelTerm) -> Option<(bool, Variable)> {
+    match binding.node() {
+        KernelTermNode::Variable(variable) => Some((
+            matches!(binding.ty(), crate::kernel::KernelType::Algebraic(_)),
+            *variable,
+        )),
+        KernelTermNode::ProgramParameter { operand } => match operand.node() {
+            KernelTermNode::Variable(variable) => Some((true, *variable)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Check the arm bodies and binders of a reconstruction: every arm rebuilds
+/// its own constructor from distinct binders.
 pub(in crate::kernel) fn algebraic_match_rebuilds_scrutinee(
-    matched: &AlgebraicTerm,
-    other: &AlgebraicTerm,
+    matched: &KernelTerm,
+    other: &KernelTerm,
 ) -> bool {
-    let AlgebraicTermNode::Match { scrutinee, arms } = &matched.node else {
+    let KernelTermNode::Match(matched) = matched.node() else {
         return false;
     };
-    scrutinee.as_ref() == other
-        && arms.iter().all(|arm| {
-            let AlgebraicTermNode::Constructor { variant, fields } = &arm.body.node else {
-                return false;
-            };
-            crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
-            if variant != &arm.variant || fields != &arm.bindings {
-                return false;
-            }
-            let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
-            arm.bindings.iter().all(|binding| {
-                crate::kernel::proof::term_rewrite::typed_declaration_variable(binding)
-                    .is_some_and(|(_, variable)| variables.insert(variable))
+    &matched.arguments[0] == other
+        && matched
+            .arms
+            .iter()
+            .zip(&matched.arguments[1..])
+            .all(|(arm, body)| {
+                let KernelTermNode::Constructor(constructor) = body.node() else {
+                    return false;
+                };
+                crate::instrumentation::record_deterministic_work(arm.bindings.len() + 1);
+                if constructor.variant != arm.variant || constructor.fields != arm.bindings {
+                    return false;
+                }
+                let mut variables = std::collections::HashSet::with_capacity(arm.bindings.len());
+                arm.bindings.iter().all(|binding| {
+                    match_binder(binding).is_some_and(|(_, variable)| variables.insert(variable))
+                })
             })
-        })
 }
 
 #[cfg(test)]
