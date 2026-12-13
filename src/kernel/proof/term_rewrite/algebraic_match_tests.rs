@@ -257,8 +257,8 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::var(Variable(7)),
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(7))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     );
     // The smart constructor never builds a decided or branch-equal conditional.

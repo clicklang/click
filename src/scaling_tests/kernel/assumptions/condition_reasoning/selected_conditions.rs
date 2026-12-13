@@ -73,7 +73,10 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             format,
                             relation,
-                            [&term(left), &term(right)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&term(left)),
+                                crate::kernel::MachineOperandView::Old(&term(right)),
+                            ],
                         )
                     };
                     let mut context = PureFactContext::new();
@@ -135,7 +138,10 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     Equal,
-                    [&word(left), &word(right)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(left)),
+                        crate::kernel::MachineOperandView::Old(&word(right)),
+                    ],
                 )
             };
             let offset = |left, right| {

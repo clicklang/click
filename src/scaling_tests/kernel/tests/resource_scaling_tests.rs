@@ -865,8 +865,8 @@ fn int32_equal(left: u64, right: u64) -> crate::kernel::StoredConditionTerm {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::var(Variable(left)),
-            &OldMachineTerm::var(Variable(right)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(left))),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(right))),
         ],
     )
 }
@@ -1339,7 +1339,10 @@ fn refused_parameter_separation_ignores_unrelated_owned_objects() {
             let Some(range) = fact.memory_own_range() else {
                 continue;
             };
-            let bounds = SubobjectBounds::new(range.base().clone(), 8u32.into());
+            let bounds = SubobjectBounds::new(
+                range.base().clone(),
+                crate::kernel::MachineOperandView::Old(&8u32.into()),
+            );
             assumptions = assumptions.assume_proposition(bounds.coverage_fact(range));
         }
         let range = |id| {

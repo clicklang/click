@@ -1111,7 +1111,10 @@ fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&n, &4u32.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&n),
+                    crate::kernel::MachineOperandView::Old(&4u32.into()),
+                ],
             ),
             true,
         )
@@ -1119,7 +1122,10 @@ fn symbolic_fragment_support_follows_indexed_endpoint_successors() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&i, &middle],
+                [
+                    crate::kernel::MachineOperandView::Old(&i),
+                    crate::kernel::MachineOperandView::Old(&middle),
+                ],
             ),
             true,
         )

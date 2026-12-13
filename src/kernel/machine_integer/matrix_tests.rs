@@ -291,7 +291,10 @@ fn every_order_is_native_at_its_own_format() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     filed,
                     compare,
-                    [&a, &b]
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&b)
+                    ]
                 ),
                 "{ty:?} {relation:?}"
             );

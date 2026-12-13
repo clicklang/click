@@ -254,7 +254,10 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [&x, &y],
+            [
+                crate::kernel::MachineOperandView::Old(&x),
+                crate::kernel::MachineOperandView::Old(&y),
+            ],
         ),
         true,
     );
@@ -280,7 +283,14 @@ fn native_equality_rewrite_preserves_wide_order_and_truth_value() {
     });
     for (format, relation) in comparisons {
         let make = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            StoredConditionTerm::from_written_machine_comparison(format, relation, [left, right])
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                ],
+            )
         };
         let signed_min = OldMachineTerm::int64_constant(i64::MIN);
         let unsigned_max = OldMachineTerm::uint64_constant(u64::MAX);
@@ -790,12 +800,12 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(free),
-                    &OldMachineTerm::read_named(
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(free)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
                         Box::new(Address::symbolic(address)),
                         crate::kernel::LoadKind::Int32,
-                    ),
+                    )),
                 ],
             ),
             true,
@@ -1360,8 +1370,8 @@ fn selected_rewrite_premises_never_rebuild_a_context() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(a)),
-                    &OldMachineTerm::var(Variable(b)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(a))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(b))),
                 ],
             ),
             true,
@@ -1413,7 +1423,10 @@ fn selected_rewrite_does_not_discover_a_load_equality_chain() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&a, &b],
+                [
+                    crate::kernel::MachineOperandView::Old(&a),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
             ),
             true,
         )

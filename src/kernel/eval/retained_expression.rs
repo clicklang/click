@@ -1933,7 +1933,7 @@ fn written_pointer_index_domain(
         }
     };
     let recorded_extent = if let Some(bounds) = subobject {
-        Some(bounds.width().as_const()?)
+        Some(MachineOperandView::Shared(bounds.width()).word32_constant()?)
     } else if address.base.is_local_block() || address.base.is_static_storage_block() {
         Some(state.memory().block_size(&address.base)?.as_const()?)
     } else {
@@ -6404,7 +6404,10 @@ mod tests {
         let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             relation,
-            [&value, &value],
+            [
+                crate::kernel::MachineOperandView::Old(&value),
+                crate::kernel::MachineOperandView::Old(&value),
+            ],
         );
         let word = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,

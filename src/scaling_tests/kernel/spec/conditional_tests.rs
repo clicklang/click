@@ -237,7 +237,10 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                     MachineIntegerType::UInt64
                 },
                 relation,
-                [&guard_value, &OldMachineTerm::uint64_constant(8)],
+                [
+                    crate::kernel::MachineOperandView::Old(&guard_value),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(8)),
+                ],
             );
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
@@ -404,7 +407,12 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             MachineIntegerType::Int64,
                             CompareRelation::Equal,
-                            [&variable, &OldMachineTerm::uint64_constant(3)],
+                            [
+                                crate::kernel::MachineOperandView::Old(&variable),
+                                crate::kernel::MachineOperandView::Old(
+                                    &OldMachineTerm::uint64_constant(3),
+                                ),
+                            ],
                         ),
                         true,
                     );
@@ -569,12 +577,16 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::var(Variable(1_010_000)),
-                                        &crate::kernel::machine_integer::range::constant_word(
-                                            format,
-                                            &0.into(),
-                                        )
-                                        .unwrap(),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &OldMachineTerm::var(Variable(1_010_000)),
+                                        ),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &crate::kernel::machine_integer::range::constant_word(
+                                                format,
+                                                &0.into(),
+                                            )
+                                            .unwrap(),
+                                        ),
                                     ],
                                 ),
                                 true,
@@ -748,12 +760,16 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::var(Variable(1_010_000)),
-                                        &crate::kernel::machine_integer::range::constant_word(
-                                            format,
-                                            &0.into(),
-                                        )
-                                        .unwrap(),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &OldMachineTerm::var(Variable(1_010_000)),
+                                        ),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &crate::kernel::machine_integer::range::constant_word(
+                                                format,
+                                                &0.into(),
+                                            )
+                                            .unwrap(),
+                                        ),
                                     ],
                                 ),
                                 true,

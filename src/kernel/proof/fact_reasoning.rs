@@ -1547,8 +1547,10 @@ fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTe
         format,
         CompareRelation::Equal,
         [
-            &expand_load_variables_shallow(bound.old_form()),
-            &OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Old(&expand_load_variables_shallow(
+                bound.old_form(),
+            )),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     )
 }
@@ -3493,7 +3495,10 @@ impl ScalarReadBridgeSide for OldMachineTerm {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ),
             true,
         )

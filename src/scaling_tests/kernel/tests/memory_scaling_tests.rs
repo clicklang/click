@@ -1687,8 +1687,12 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(START_LOAD)),
-                    &OldMachineTerm::var(Variable(START_FIELD)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        START_LOAD,
+                    ))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                        START_FIELD,
+                    ))),
                 ],
             ),
             true,

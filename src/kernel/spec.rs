@@ -8549,10 +8549,12 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 let ProgramValue::Pointer(value) = path.value.into_native() else {
                     return None;
                 };
-                path.value = ProgramValue::Pointer(value.clone().with_bounds(Some(
-                    SubobjectBounds::new(value.address().clone(), (*width).into()),
-                )))
-                .into();
+                path.value =
+                    ProgramValue::Pointer(value.clone().with_bounds(Some(SubobjectBounds::new(
+                        value.address().clone(),
+                        crate::kernel::MachineOperandView::Old(&(*width).into()),
+                    ))))
+                    .into();
                 Some(path)
             })
             .collect()

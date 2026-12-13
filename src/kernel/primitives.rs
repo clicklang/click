@@ -2595,12 +2595,18 @@ impl SubobjectBounds {
 
     /// The `width` bytes at `start`: a member's bounds.
     pub(crate) fn constant(start: Address, width: u32) -> Self {
-        Self::new(start, OldMachineTerm::constant(width))
+        Self::new(
+            start,
+            MachineOperandView::Shared(&KernelTerm::written_machine_literal(
+                MachineIntegerType::Int32,
+                width.into(),
+            )),
+        )
     }
 
     /// The width in bytes when it is a constant.
     pub(crate) fn constant_width(&self) -> Option<u32> {
-        self.width().as_const()
+        MachineOperandView::Shared(self.width()).word32_constant()
     }
 }
 
@@ -2773,7 +2779,13 @@ impl Pointer {
             return None;
         }
         let origin = self.bounds_owner()?;
-        Some(SubobjectBounds::new(origin.clone(), OldMachineTerm::constant(0)).coverage_fact(range))
+        Some(
+            SubobjectBounds::new(
+                origin.clone(),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            )
+            .coverage_fact(range),
+        )
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -17695,7 +17707,7 @@ pub struct PropositionDerivation {
 /// word's key, or a root. A root is keyed only where an endpoint is matched,
 /// so retaining an edge interns nothing.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum OrderStepEndpoint {
+pub(in crate::kernel) enum OrderStepEndpoint {
     Written(super::assumptions::checked_scalar_facts::ScalarOperandKey),
     Root(KernelTerm),
 }

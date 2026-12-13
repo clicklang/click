@@ -102,7 +102,7 @@ fn native_domain(value: &Proposition) -> Proposition {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&native_term(left), &native_term(right)],
+                    [crate::kernel::MachineOperandView::Old(&native_term(left)), crate::kernel::MachineOperandView::Old(&native_term(right))],
                 ),
                 *truth,
             )

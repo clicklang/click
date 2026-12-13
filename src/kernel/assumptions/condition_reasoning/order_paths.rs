@@ -701,8 +701,10 @@ impl PureFactContext {
                 ) || self.has_condition_fact(
                     StoredConditionTerm::int32_equal(right.clone(), left.clone()),
                     false,
-                ) || bitvector_same_base_nonzero_const_offset(&left, &right)
-                {
+                ) || bitvector_same_base_nonzero_const_offset(
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ) {
                     Some(false)
                 } else if (self.has_condition_fact(
                     StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
@@ -3735,14 +3737,14 @@ mod annotated_alignment_premise_tests {
             MachineIntegerType::Int64,
             CompareRelation::Equal,
             [
-                &OldMachineTerm::uint64_bitwise_and(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
                     OldMachineTerm::object_pointer_address(
                         pointer.clone(),
                         Some(CAccessClass::Scalar(CScalarClass::Int)),
                     ),
                     OldMachineTerm::uint64_constant(7),
-                ),
-                &OldMachineTerm::uint64_constant(0),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
             ],
         );
         assert_eq!(

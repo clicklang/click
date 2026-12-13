@@ -62,13 +62,10 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
             ));
         }
         for index in 0..size {
-            // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
-            let width = crate::kernel::test_terms::stored(
-                crate::kernel::test_terms::int32_literal(u32::try_from(index + 1).unwrap()),
-            );
+            let width = crate::kernel::test_terms::int32_literal(u32::try_from(index + 1).unwrap());
             let selected = pointer(&before).with_bounds(Some(SubobjectBounds::new(
                 cell.clone(),
-                width.old_form().clone(),
+                crate::kernel::MachineOperandView::Shared(&width),
             )));
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::written_pointer_equal(&selected.clone(), &selected),

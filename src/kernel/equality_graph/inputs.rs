@@ -147,7 +147,10 @@ impl MachineEquality {
             ] => StoredConditionTerm::from_written_machine_comparison(
                 self.format,
                 CompareRelation::Equal,
-                [left, right],
+                [
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
+                ],
             ),
             _ => StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 self.format,

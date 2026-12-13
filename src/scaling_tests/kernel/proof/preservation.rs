@@ -156,7 +156,10 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&read(&after), &read(&before)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&read(&after).as_ref()),
+                        crate::kernel::MachineOperandView::Old(&read(&before).as_ref()),
+                    ],
                 ),
                 true,
             );

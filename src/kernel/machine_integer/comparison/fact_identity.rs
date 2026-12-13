@@ -128,7 +128,10 @@ mod tests {
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [&operand, &variable],
+            [
+                crate::kernel::MachineOperandView::Old(&operand),
+                crate::kernel::MachineOperandView::Old(&variable),
+            ],
         );
         let (format, _, left, _) = condition.comparison_fact().unwrap();
         assert_eq!(format, MachineIntegerType::Int32);
