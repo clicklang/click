@@ -5495,8 +5495,8 @@ impl RetainedIntegerScopeSummaries {
                     {
                         collect_machine_scope_summary(&machine, &mut self.native)
                     } else {
-                        collect_bitvector_scope_summary(
-                            &KernelTermExport::machine(operand).ok()?,
+                        collect_machine_operand_scope_summary(
+                            MachineOperandView::Shared(operand),
                             &mut self.native,
                         )
                     }
