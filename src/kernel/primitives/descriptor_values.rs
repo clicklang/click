@@ -4626,11 +4626,14 @@ mod protocol_value_tests {
             ],
         );
         let exports = KernelTermExport::machine_export_count();
-        let (_, relation, [left, right]) = native.written_comparison_operands().unwrap();
+        let (format, relation, [left, right]) = native.producer_view().comparison().unwrap();
+        assert_eq!(format, MachineIntegerType::Int32);
         assert_eq!(relation, CompareRelation::LessEqual);
-        assert_eq!(left, &value);
-        assert_eq!(right, &OldMachineTerm::constant(9));
-
+        let (guard, [yes, no]) = left.conditional_view().unwrap();
+        assert_eq!(guard.variable(), Some(&Variable(10993740)));
+        assert_eq!(yes.variable(), Some(&Variable(10993741)));
+        assert_eq!(no.written_literal_bits(), Some((format, 3)));
+        assert_eq!(right.written_literal_bits(), Some((format, 9)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
