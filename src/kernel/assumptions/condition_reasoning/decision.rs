@@ -566,7 +566,7 @@ impl PureFactContext {
         if !simplified.matches_written_field(field) {
             if let Some(value) = self
                 .condition_facts
-                .written_overflow_value(
+                .retained_overflow_value(
                     format,
                     op,
                     [
@@ -2000,7 +2000,7 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Option<bool> {
-        let direct = self.condition_facts.written_overflow_value(
+        let direct = self.condition_facts.retained_overflow_value(
             format,
             op,
             [

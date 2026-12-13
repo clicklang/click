@@ -2519,18 +2519,6 @@ impl ConditionFacts {
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
     }
-
-    pub(in crate::kernel) fn written_overflow_value(
-        &self,
-        format: MachineIntegerType,
-        op: OverflowOperation,
-        operands: [MachineOperandView<'_>; 2],
-    ) -> Option<bool> {
-        self.get_atomic(ConditionIdentity::retained_machine_predicate(
-            BitvectorComparisonOp::Overflows(format, op),
-            operands,
-        ))
-    }
 }
 
 /// Borrowed operands at interfaces shared with written condition producers.
