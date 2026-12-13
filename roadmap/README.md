@@ -9,7 +9,6 @@ demonstration. Reproduced false acceptances block launch.
 - [Verify the core sequential operations on pinned Linux rbtree source](rbtree-example.md)
 - [Ship Rust on both launch hosts and support crates with dependencies](rust-support.md)
 - [Deliver a Rust language baseline that ordinary small crates meet](rust-language-baseline.md)
-- [Eliminate quadratic work in simple checking](scaling.md)
 
 Use feedback from real projects to prioritize additional work after launch.
 

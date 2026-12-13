@@ -7008,7 +7008,7 @@ fn resource_reference_entry_setup_has_near_linear_work() {
 
 /// Each resource clause of a function's entry reads only the parameters it
 /// names, so entry setup over one clause per parameter grows with the
-/// parameters and not with their square (roadmap/scaling.md, cause 8).
+/// parameters and not with their square.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
@@ -10835,16 +10835,26 @@ fn one_hundred_twenty_eight_early_returns_expand_and_reverify() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verifies early returns between linked pointer stores"]
 fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
-    let measure = |returns: usize, owners: usize| {
+    let measure = |returns: usize, owners: usize, call: bool| {
         let params = (0..owners)
             .map(|i| format!("struct node* n{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let signature = format!("int32 mark(int32 x, {params})");
+        let extra = if call { "int32* p, " } else { "" };
+        let signature = format!("int32 mark(int32 x, {extra}{params})");
         let mut c = format!("struct node {{ struct node* next; int32 v; }};\n{signature} {{\n");
+        let midpoint = returns / 2;
+        if call {
+            c.insert_str(0, "void touch(int32* p) { return; }\n");
+        }
         for i in 0..returns {
+            let touch = if call && i == midpoint {
+                "    touch(p);\n"
+            } else {
+                ""
+            };
             c.push_str(&format!(
-                "    n{i}->next = n{};\n    if (x == {i}) {{ return 1; }}\n",
+                "    n{i}->next = n{};\n{touch}    if (x == {i}) {{ return 1; }}\n",
                 i + 1
             ));
         }
@@ -10852,7 +10862,17 @@ fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
         let owns = (0..owners)
             .map(|i| format!("    owns *n{i};\n"))
             .collect::<String>();
-        let proof = early_return_expanded_closers(returns)
+        let (signature, owns) = if call {
+            (
+                format!(
+                    "void touch(int32* p) {{ owns *p; }} by {{ step(); close(); }}\n{signature}"
+                ),
+                format!("    owns *p;\n{owns}"),
+            )
+        } else {
+            (signature, owns)
+        };
+        let proof = return_closers_with_call(returns, call.then_some(midpoint))
             .replace("int32 mark(int32 *a, int32 x)", &signature)
             .replace(&format!("    owns a[0..{returns}];\n"), &owns);
         let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
@@ -10861,23 +10881,31 @@ fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
             })
         });
         verified.unwrap_or_else(|error| panic!("{}", error.report()));
-        let steps = samples
+        let mut steps = samples
             .iter()
             .filter(|s| s.tactic.tactic_name == "step")
             .map(|s| s.work)
             .collect::<Vec<_>>();
+        if call {
+            // Omit the callee proof and the call immediately before the
+            // middle return. The other statement positions are unchanged.
+            assert_eq!(steps.len(), 3 * returns + 2);
+            steps.remove(0);
+            steps.remove(3 * midpoint);
+        }
         assert_eq!(steps.len(), 3 * returns);
         // First store and return, then (next store, return, skip) with
         // the final fallthrough return in place of a further store.
         let mut costs = vec![steps[1], steps[steps.len() - 1]];
         costs.extend((1..returns).map(|i| steps[3 * i]));
-        eprintln!("returns={returns}, owners={owners}: {costs:?}");
+        eprintln!("returns={returns}, owners={owners}, call={call}: {costs:?}");
         *costs.iter().max().unwrap()
     };
     let sizes = [4, 8, 16, 32];
-    let histories = sizes.map(|n| measure(n, 33));
-    let owners = sizes.map(|n| measure(4, n + 1));
-    for costs in [histories, owners] {
+    let histories = sizes.map(|n| measure(n, 33, false));
+    let owners = sizes.map(|n| measure(4, n + 1, false));
+    let after_call = sizes.map(|n| measure(n, 33, true));
+    for costs in [histories, owners, after_call] {
         assert!(costs.iter().all(|work| *work <= costs[0] + 8), "{costs:?}");
     }
 }
@@ -10887,11 +10915,18 @@ fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
 /// C `if`'s two entry steps and stops at its shared continuation; the next
 /// case's store follows the proof `if`, and the last `else` arm returns.
 fn early_return_expanded_closers(returns: usize) -> String {
+    return_closers_with_call(returns, None)
+}
+
+fn return_closers_with_call(returns: usize, call: Option<usize>) -> String {
     let mut proof = format!(
         "verifying \"mark.c\";\nint32 mark(int32 *a, int32 x) {{\n    owns a[0..{returns}];\n    ensures result >= 0;\n}} by {{\n    step();\n"
     );
     for index in 0..returns {
-        let statement = 1 + 4 * index;
+        if call == Some(index) {
+            proof.push_str("    step();\n");
+        }
+        let statement = 1 + 4 * index + usize::from(call.is_some_and(|at| index >= at));
         let (last, next) = if index + 1 == returns {
             (
                 "        step();\n        close();\n        close();\n        close();\n        close();\n        close();\n",

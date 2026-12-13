@@ -1627,3 +1627,69 @@ fn a_case_partition_after_many_sequential_matches_does_not_scan_them() {
         );
     }
 }
+
+#[test]
+fn evidence_state_comparison_follows_changed_bindings() {
+    let function = program_function(
+        ProgramType::Void,
+        "test",
+        vec![],
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
+    );
+    let context = PureFactContext::new();
+    let mut samples = Vec::new();
+    for n in [4, 16, 64, 256] {
+        let base = ExecutionState::new();
+        let populate = || {
+            let mut state = base.clone();
+            for i in 0..n {
+                state = state.with_local(format!("stable{i}"), int32(i));
+            }
+            state
+        };
+        let prefix = populate();
+        let left = prefix.clone().with_local("focus", int32(1));
+        let right = prefix.clone().with_local("focus", int32(1));
+        let wrong = prefix.with_local("focus", int32(2));
+        let rebuilt = populate().with_local("focus", int32(1));
+        let core = ExecutionProofCore::at_entry(base, ExecutionFrontier::default());
+        let compare = |other| {
+            crate::persistent::measure_persistent_work(|| {
+                core.check_evidence_state(&function, &left, &context, other)
+                    .is_ok()
+            })
+        };
+        let (valid, changed) = compare(&right);
+        let (invalid, refused) = compare(&wrong);
+        let (equal, full) = compare(&rebuilt);
+        assert!(valid && !invalid && equal);
+        samples.push((changed, refused, full));
+    }
+    eprintln!("evidence comparisons (equal delta, refused delta, rebuilt): {samples:?}");
+    // The independently rebuilt state is a positive control for the
+    // counter. Only the two forks share their untouched subtrees.
+    assert!(samples[3].2 >= 256);
+    for (changed, refused, _) in &samples {
+        assert!(*changed > 0 && *changed <= samples[0].0 + 96, "{samples:?}");
+        assert!(
+            *refused > 0 && *refused <= samples[0].1 + 192,
+            "{samples:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_retained_state_does_not_search_the_trace() {
+    for n in [4, 16, 64, 256] {
+        let mut trace = ExecutionEvidence::default();
+        for _ in 0..n {
+            trace.push(CheckedExecutionEvent::Context(Box::new(
+                PureFactContext::new(),
+            )));
+        }
+        let (missing, work) =
+            crate::instrumentation::measure_deterministic_work(|| trace.retained_state().is_err());
+        assert!(missing);
+        assert_eq!(work, 1, "trace length {n}");
+    }
+}

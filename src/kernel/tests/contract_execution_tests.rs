@@ -4607,8 +4607,7 @@ mod scaling_tests {
 /// A proof issues a theorem per path and claim, and each carries the
 /// function and its specification, so cloning them shares the contract and
 /// the specification's argument and requirement lists rather than copying
-/// lists that span every parameter once per claim (roadmap/scaling.md,
-/// cause 8).
+/// lists that span every parameter once per claim.
 #[test]
 fn cloned_functions_and_specifications_share_their_contracts() {
     let parameters = (0..8)

@@ -8,8 +8,7 @@ use crate::kernel::test_terms::{int32_literal, stored};
 /// A function's entry states one loadability fact per object, each over the
 /// one entry memory that holds every object. Building the proof's fact set
 /// reserves that memory's variables once, not once per fact, so its work
-/// grows with the objects and not with their square (roadmap/scaling.md,
-/// cause 8).
+/// grows with the objects and not with their square.
 #[test]
 fn facts_over_one_memory_reserve_its_variables_once() {
     let samples = [16u64, 64, 256].map(|size| {

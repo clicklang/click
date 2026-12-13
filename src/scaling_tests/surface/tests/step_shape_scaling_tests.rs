@@ -420,13 +420,31 @@ fn retained_order_bounds_prepare_one_new_store_transition() {
     }
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: fixed assignment after growing pointer histories"]
+fn first_private_assignment_ignores_prior_pointer_stores() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let sample = run(|n| deep_chain_with_rhs(n, "9"), n);
+        let steps = sample.statement_steps("private assignment");
+        let (statement, work) = &steps[steps.len() - 2];
+        assert_eq!(statement, "out = #;");
+        *work
+    });
+    eprintln!("private assignment after pointer stores: {work:?}");
+    assert!(work.iter().all(|w| *w <= work[0] + 8), "{work:?}");
+}
+
 fn deep_chain(n: usize) -> (String, String) {
+    deep_chain_with_rhs(n, &format!("n0{}->v", "->next".repeat(n)))
+}
+
+fn deep_chain_with_rhs(n: usize, rhs: &str) -> (String, String) {
     let params = (0..=n)
         .map(|i| format!("struct node* n{i}"))
         .collect::<Vec<_>>()
         .join(", ");
     let links = lines(n, |i| format!("    n{i}->next = n{};", i + 1));
-    let path = format!("n0{}", "->next".repeat(n));
     let c = format!(
         "struct node {{
     struct node* next;
@@ -440,7 +458,7 @@ int32 caller(int32* data, {params}) {{
 {links}
     n{n}->v = 9;
     touch(data);
-    out = {path}->v;
+    out = {rhs};
     return out;
 }}"
     );
@@ -1080,8 +1098,7 @@ fn assert_no_drift(name: &str, shape: fn(usize) -> (String, String), n: usize) {
     let drifting = drifting_roles(name, &run(shape, n));
     assert!(
         drifting.is_empty(),
-        "{name} at {n}: a step's work drifts with the statements before it \
-         (roadmap/scaling.md): {drifting:?}"
+        "{name} at {n}: a step's work drifts with the statements before it: {drifting:?}"
     );
 }
 
@@ -1106,7 +1123,7 @@ fn assert_flat_across(
     assert!(
         largest[1] <= largest[0] + band(largest[0]),
         "{name}: `{role}` grows from {} to {} between sizes {} and {}, with state it does \
-         not touch (roadmap/scaling.md)",
+         not touch",
         largest[0],
         largest[1],
         sizes[0],
@@ -1996,7 +2013,7 @@ fn within_indexed_linear_growth(samples: &[(usize, usize); 4]) -> bool {
 }
 
 /// A function's entry lowers each requirement reading only the parameters
-/// it names (roadmap/scaling.md, cause 8), so the work to verify a function
+/// it names, so the work to verify a function
 /// that owns one object per parameter grows with the parameters, not with
 /// their square. Recording each parameter's entry facts probes ordered
 /// indexes, an `O(log n)` indexing factor the efficiency contract allows
@@ -2098,8 +2115,7 @@ fn a_have_ignores_unrelated_parameters() {
     });
     assert!(
         work[1] <= work[0] + band(work[0]),
-        "many_parameters: the `have` grows from {} to {} between 2 and 32 parameters \
-         (roadmap/scaling.md)",
+        "many_parameters: the `have` grows from {} to {} between 2 and 32 parameters",
         work[0],
         work[1]
     );

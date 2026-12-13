@@ -202,8 +202,8 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
 /// A load through an unresolved pointer observes every pointer-reachable
 /// cell, so its canonical memory keeps the cells of every other object; it is
 /// projected from the store's maintained reachable map rather than rebuilt
-/// cell by cell, and the slots of locals no pointer reaches are not visited
-/// (`roadmap/scaling.md` cause 6). Canonicalizing the newest object's load
+/// cell by cell, and the slots of locals no pointer reaches are not visited.
+/// Canonicalizing the newest object's load
 /// along one memory lineage costs the same beside 16, 64 or 256 earlier
 /// objects and hidden slots.
 #[test]
