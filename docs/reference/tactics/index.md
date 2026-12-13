@@ -3070,11 +3070,13 @@ Use it wherever a whole proposition is cited, as in `deduce(name)` or
 For example, suppose `x` is initially 5 and the next C statement assigns 6
 to it.
 
+<!-- verified-example: mdtests/have_name_captures_the_checked_fact.md -->
 ```click
 have five: x == 5;
 step();
 have five by close();
-have x == 6;
+have old(x) == 5 by deduce(five);
+have five and x == 6;
 ```
 
 Here `five` still refers to the equality about the original value.
