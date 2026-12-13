@@ -302,7 +302,7 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     };
     assert_eq!(
         integer_cell_byte(&cell.value, cell.byte),
-        Some(OldMachineTerm::narrow_constant(
+        Some(crate::kernel::KernelTerm::written_machine_literal(
             MachineIntegerType::UInt8,
             0xC3
         ))

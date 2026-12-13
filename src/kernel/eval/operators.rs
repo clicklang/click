@@ -29,17 +29,17 @@ type ValidShiftCountEvaluator = fn(
 ) -> Vec<ExpressionPath>;
 
 /// The `int32` literal `bits`.
-fn int32_literal(bits: u32) -> KernelTerm {
+pub(super) fn int32_literal(bits: u32) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::Int32, bits.into())
 }
 
 /// The `int64` literal `value`.
-fn int64_literal(value: i64) -> KernelTerm {
+pub(super) fn int64_literal(value: i64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::Int64, u128::from(value as u64))
 }
 
 /// The `uint64` literal `value`.
-fn uint64_literal(value: u64) -> KernelTerm {
+pub(super) fn uint64_literal(value: u64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
@@ -49,7 +49,7 @@ fn word32_value(root: KernelTerm) -> ProgramValue {
 }
 
 /// `left op right` at `format`, with the operator's constructor folds.
-fn folded_word(
+pub(super) fn folded_word(
     format: MachineIntegerType,
     op: MachineBinaryOp,
     left: &KernelTerm,
@@ -67,7 +67,7 @@ fn folded_word(
 
 /// Whether `left op right` overflows `format`, decided for two literals as
 /// `StoredConditionTerm::machine_overflows` decides it.
-fn overflow_condition(
+pub(super) fn overflow_condition(
     format: MachineIntegerType,
     op: OverflowOperation,
     operands: [MachineOperandView<'_>; 2],
@@ -4501,13 +4501,17 @@ fn written_accumulated_wide_block_bounds(
         return None;
     };
     let index = written_int32_element_index(offset, byte_width, &mut |[left, right]| {
-        let overflow = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+        let overflow = overflow_condition(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [left, right].map(MachineOperandView::Shared),
+        );
         (assumptions.decide_boolean_operand(overflow.producer_view()) == Some(false)).then_some(())
     })?;
     let count = size.stored_element_count(byte_width)?;
     let (lower, upper) = written_wide_pointer_index_bounds(
         MachineIntegerType::Int32,
-        MachineOperandView::Old(&index),
+        MachineOperandView::Shared(&index),
         MachineOperandView::Shared(&uint64_literal(0)),
         count.operand_view(),
         CompareRelation::LessEqual,

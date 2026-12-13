@@ -7,10 +7,10 @@ fn compound_read_query_ignores_cached_expression_size() {
         for size in [16, 64, 256, 1024] {
             let _session = crate::kernel::VerificationSession::enter();
             let slot = Address::new("cached-expression".into(), AddressOffset::constant(0));
-            let variable = OldMachineTerm::var(Variable(989201));
+            let variable = crate::kernel::test_terms::int32_var(Variable(989201));
             let value = if retained {
                 let one = crate::kernel::KernelTerm::int32_literal(1);
-                let mut root = KernelTermImport::default().machine(M::Int32, &variable);
+                let mut root = variable;
                 for _ in 0..size {
                     root = crate::kernel::KernelTerm::machine_binary_shared(
                         M::Int32,
@@ -24,10 +24,10 @@ fn compound_read_query_ignores_cached_expression_size() {
                 for _ in 0..size {
                     cached = sum(M::Int32, cached, number(M::Int32, 1));
                 }
-                crate::kernel::int32(cached).into()
+                crate::kernel::test_terms::int32_value(cached).into()
             };
             let memory = intern_memory(SymbolicMemory::new().store_retained(slot.clone(), value));
-            let read = OldMachineTerm::read_named(
+            let read = crate::kernel::test_terms::read_word(
                 ProgramPoint::at(&memory),
                 Box::new(slot),
                 LoadKind::Int32,
