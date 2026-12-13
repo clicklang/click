@@ -383,6 +383,42 @@ int32 caller(int32* data, int32 len, {params}) {{
     (c, click)
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks ordered stores and their expanded proofs"]
+fn retained_order_bounds_prepare_one_new_store_transition() {
+    for n in [4, 8, 16] {
+        let (c, proof) = order_chain(n);
+        let sources = [("hunt.c", c.as_str())];
+        let (result, events) =
+            crate::instrumentation::collect(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        let stores = events
+            .iter()
+            .filter(|event| {
+                matches!(event,
+            crate::instrumentation::VerificationEvent::OperationFinished { name, .. }
+                if name == "verification statement: store")
+            })
+            .count();
+        // Bare and written probes at entry, then the written transition
+        // after retaining the bound. Include the initial store at x0.
+        assert!(
+            stores >= n + 1 && stores <= 3 * (n + 1),
+            "n={n}, stores={stores}"
+        );
+        if n == 4 {
+            let expanded = expand_function_proof_source(&proof, &sources, "caller").unwrap();
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&expanded, &sources).unwrap();
+                let missing = expanded.replace("requires 0 <= x0;", "");
+                assert_ne!(missing, expanded);
+                assert!(verify_c_sources(&missing, &sources).is_err());
+            });
+        }
+    }
+}
+
 fn deep_chain(n: usize) -> (String, String) {
     let params = (0..=n)
         .map(|i| format!("struct node* n{i}"))
