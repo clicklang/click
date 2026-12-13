@@ -1006,10 +1006,7 @@ mod tests {
 
         let replacement = KernelTerm::variable(ty, Variable(996_033));
         let mut exact = TermRewrite::new(&from, &to);
-        exact.bitvector = Some((
-            MachineOperandView::Shared(&original),
-            MachineOperandView::Shared(&replacement),
-        ));
+        exact.bitvector = Some((&original, MachineOperandView::Shared(&replacement)));
         let result = exact.rewrite_written_field(&comparison);
         assert_eq!(
             result.producer_view().comparison().unwrap().2[0].variable(),
@@ -1349,10 +1346,12 @@ mod tests {
             for target in [Variable(1), Variable(2)] {
                 let source = OldMachineTerm::var(target);
                 let replacement = OldMachineTerm::var(Variable(2));
-                let mut old = TermRewrite::for_bits(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let mut old = TermRewrite::for_bits(&source_root, &replacement);
                 let expected = old.bits(&native);
                 assert_eq!(old.refusal(), None);
-                let mut new = TermRewrite::for_bits(&source, &replacement);
+                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+                let mut new = TermRewrite::for_bits(&source_root, &replacement);
                 let exports = KernelTermExport::machine_export_count();
                 let actual = new.retained_match(&common).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1521,12 +1520,14 @@ mod tests {
         )
         .unwrap();
         let replacement = OldMachineTerm::constant(7);
-        let mut old = TermRewrite::for_bits(&source, &replacement);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let mut old = TermRewrite::for_bits(&source_root, &replacement);
         let _ = old.bits(&native);
         let expected = old
             .refusal()
             .expect("composite source under a C binder refuses");
-        let mut new = TermRewrite::for_bits(&source, &replacement);
+        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
+        let mut new = TermRewrite::for_bits(&source_root, &replacement);
         assert_eq!(new.retained_match(&common), Err(expected));
         assert!(new.scope.program_values.is_empty());
     }
@@ -1565,7 +1566,6 @@ mod tests {
             };
             let native = build(binder, payload);
             let retained = KernelTermImport::default().machine(format, &native);
-            let operand = MachineOperandView::Shared(&retained);
             let outputs = || {
                 (
                     KernelTermExport::algebraic_export_count(),
@@ -1575,9 +1575,9 @@ mod tests {
             };
             let before = outputs();
             let mut rewrite = TermRewrite::empty();
-            assert!(rewrite.matches_machine_source(&native, operand));
-            assert!(!rewrite.matches_machine_source(&build(Variable(996_028), payload), operand));
-            assert!(!rewrite.matches_machine_source(&build(binder, Variable(996_029)), operand));
+            assert!(rewrite.matches_machine_source(&native, &retained));
+            assert!(!rewrite.matches_machine_source(&build(Variable(996_028), payload), &retained));
+            assert!(!rewrite.matches_machine_source(&build(binder, Variable(996_029)), &retained));
             assert_eq!(outputs(), before);
         }
     }

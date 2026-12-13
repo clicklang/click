@@ -280,9 +280,11 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     // rewrite leaves the selected branch.
     let variable = OldMachineTerm::var(Variable(7));
     let (zero_value, one_value) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
-    let mut zero = TermRewrite::for_bits(&variable, &zero_value);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let mut zero = TermRewrite::for_bits(&variable_root, &zero_value);
     assert_eq!(zero.algebraic(&conditional), empty());
-    let mut one = TermRewrite::for_bits(&variable, &one_value);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let mut one = TermRewrite::for_bits(&variable_root, &one_value);
     assert_eq!(one.algebraic(&conditional), pair(var(1), var(2)));
     assert!(!normalizes(conditional.clone(), empty()));
     assert!(normalizes(conditional.clone(), conditional));

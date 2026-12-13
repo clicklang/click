@@ -7,8 +7,8 @@
 use super::wide_pointer_tests::{complete_equal, count, wide};
 use super::*;
 
-pub(super) fn argument(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+pub(super) fn argument(id: u64) -> KernelTerm {
+    crate::kernel::test_terms::int32_var(Variable(id))
 }
 
 /// `name(x)` for the `int32` variable `x`.
@@ -16,7 +16,7 @@ pub(super) fn application(name: &str, id: u64) -> crate::kernel::SharedPureAppli
     crate::kernel::SharedPureApplication::intern(
         name.into(),
         vec![crate::kernel::PureFunctionArgument::Value(
-            crate::kernel::int32(argument(id)),
+            crate::kernel::test_terms::int32_value(argument(id)),
         )],
     )
 }
@@ -30,8 +30,8 @@ pub(super) fn slice_of(name: &str, id: u64) -> Pointer {
     )
 }
 
-pub(super) fn count_of(name: &str, id: u64) -> OldMachineTerm {
-    OldMachineTerm::PureApplicationCount(application(name, id))
+pub(super) fn count_of(name: &str, id: u64) -> KernelTerm {
+    KernelTerm::application_count(&application(name, id))
 }
 
 #[test]
@@ -66,11 +66,11 @@ fn application_counts_are_congruent_on_their_arguments() {
 fn an_application_count_is_not_an_integer_application() {
     let _session = crate::kernel::VerificationSession::enter();
     let graph = EqualityGraph::default();
-    let integer = OldMachineTerm::ClickFunctionApplication {
-        name: "bytes_of".into(),
-        arguments: application("bytes_of", 956_010).arguments().to_vec(),
-        declared: crate::kernel::DeclaredResultType::int32(),
-    };
+    let integer = crate::kernel::test_terms::click_call(
+        "bytes_of",
+        application("bytes_of", 956_010).arguments().to_vec(),
+        crate::kernel::DeclaredResultType::int32(),
+    );
     assert!(!graph.are_uint64_equal(&count_of("bytes_of", 956_010), &integer));
 }
 

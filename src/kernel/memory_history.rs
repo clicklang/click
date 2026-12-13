@@ -7122,31 +7122,42 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
 
 /// Canonicalizes legacy offset operands while retaining shared index children.
 pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
-    enum OffsetTask<'a> {
+    pointer.with_offset(map_written_offset_indices(
+        &pointer.offset,
+        canonicalize_atomic_loads_deep,
+    ))
+}
+
+/// Rebuild sums iteratively without reopening shared indices or changing their read states.
+pub(super) fn map_written_offset_indices(
+    offset: &AddressOffset,
+    canonicalize: fn(&OldMachineTerm) -> OldMachineTerm,
+) -> AddressOffset {
+    enum Task<'a> {
         Visit(&'a AddressOffset),
         RebuildAdd,
     }
-    let mut tasks = vec![OffsetTask::Visit(&pointer.offset)];
+    let mut tasks = vec![Task::Visit(offset)];
     let mut results = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            OffsetTask::Visit(offset) => match offset.view() {
+            Task::Visit(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => results.push(offset.clone()),
                 OffsetView::Add(left, right) => {
-                    tasks.push(OffsetTask::RebuildAdd);
-                    tasks.push(OffsetTask::Visit(right));
-                    tasks.push(OffsetTask::Visit(left));
+                    tasks.push(Task::RebuildAdd);
+                    tasks.push(Task::Visit(right));
+                    tasks.push(Task::Visit(left));
                 }
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. }
                     if index.shared_operand().is_some() =>
                 {
-                    // A shared index retains its chosen read states. Its
-                    // stored values are comparison evidence, not address syntax.
+                    // This child was constructed already. Reopening its read
+                    // would change its identity and repeatedly walk its prefix.
                     results.push(offset.clone());
                 }
                 OffsetView::Int32Scaled { index, byte_width } => {
                     results.push(AddressOffset::scale_int32(
-                        canonicalize_atomic_loads_deep(
+                        canonicalize(
                             index
                                 .retained_written_operand()
                                 .expect("shared indices handled above"),
@@ -7159,7 +7170,7 @@ pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
                     byte_width,
                     unsigned,
                 } => results.push(AddressOffset::scale_int64(
-                    canonicalize_atomic_loads_deep(
+                    canonicalize(
                         index
                             .retained_written_operand()
                             .expect("shared indices handled above"),
@@ -7168,14 +7179,14 @@ pub(super) fn canonicalize_pointer_loads(pointer: &Address) -> Address {
                     unsigned,
                 )),
             },
-            OffsetTask::RebuildAdd => {
+            Task::RebuildAdd => {
                 let right = results.pop().expect("visited right offset");
                 let left = results.pop().expect("visited left offset");
                 results.push(AddressOffset::add(left, right));
             }
         }
     }
-    pointer.with_offset(results.pop().expect("canonicalization produces one offset"))
+    results.pop().expect("canonicalization produces one offset")
 }
 
 /// Compares two condition facts operandwise under memory-resolution

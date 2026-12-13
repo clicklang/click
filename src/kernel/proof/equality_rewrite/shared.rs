@@ -1006,14 +1006,14 @@ pub(in crate::kernel) fn canonical_index(
 
 fn rewrite_guard(
     root: &KernelTerm,
-    from: MachineOperandView<'_>,
+    from: &KernelTerm,
     to: MachineOperandView<'_>,
     rewrite_leaf: &dyn Fn(&OldMachineTerm, T) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
     // A whole-guard rewrite of its written byte cast selects the replacement
     // guard directly. The native leaf rule would substitute the cast and
     // immediately unpack the same stored guard.
-    if let (MachineOperandView::Shared(from), MachineOperandView::Shared(to)) = (from, to)
+    if let MachineOperandView::Shared(to) = to
         && let KernelTermNode::BoolCast {
             destination: T::UInt8,
             operand: selected,
@@ -1028,7 +1028,10 @@ fn rewrite_guard(
             to: T::UInt8,
             value: StoredConditionTerm::from_root(root.clone())?,
         };
-        if super::matches_rewrite_source(&guard, &from.written_predicate_operand()) {
+        if super::matches_rewrite_source(
+            &guard,
+            &MachineOperandView::Shared(from).written_predicate_operand(),
+        ) {
             let to = to.written_predicate_operand();
             return Some(if to.as_ref() == &guard {
                 root.clone()
@@ -1062,19 +1065,18 @@ fn rewrite_guard(
 /// Opaque native replacements remain exact leaves beneath shared parents.
 pub(super) fn rewrite<'a>(
     root: &KernelTerm,
-    from: impl Into<MachineOperandView<'a>>,
+    from_root: &'a KernelTerm,
     to: impl Into<MachineOperandView<'a>>,
     rewrite_leaf: impl Fn(&OldMachineTerm, T) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
-    let (from, to) = (from.into(), to.into());
+    let to = to.into();
     // A read pattern can match the numeric value stored at its selected
     // point. Use that read descriptor for the same canonical lookup as a
     // written read; the replacement still names its original producer.
-    let from = match from {
-        MachineOperandView::Shared(root) if let Some(read) = root.machine_read_leaf() => {
-            MachineOperandView::Old(read)
-        }
-        other => other,
+    // TODO(M5-delete): the canonical lookup reads the source root.
+    let from = match from_root.machine_read_leaf() {
+        Some(read) => MachineOperandView::Old(read),
+        None => MachineOperandView::Shared(from_root),
     };
     let from_has_load = match from {
         MachineOperandView::Shared(root)
@@ -1235,7 +1237,7 @@ pub(super) fn rewrite<'a>(
                     .collect(),
             ),
             KernelTermNode::Match(matched) => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from_root, to);
                 match rewrite.retained_match(matched) {
                     Ok(matched) => match rewrite.reduce_retained_match(&matched) {
                         Ok(Some(value)) => value,
@@ -1246,7 +1248,7 @@ pub(super) fn rewrite<'a>(
                 }
             }
             KernelTermNode::Fold(fold) => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from_root, to);
                 match rewrite.retained_fold(fold) {
                     Ok(fold) => fold.into_term(),
                     Err(_) => term.clone(),
@@ -1256,7 +1258,7 @@ pub(super) fn rewrite<'a>(
             // as its native leaf was, without exporting it. A refused
             // occurrence stays as it was.
             KernelTermNode::Call { .. } | KernelTermNode::BoolCast { .. } => {
-                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from_root, to);
                 let value = rewrite.shared_machine_operand(term);
                 match value {
                     Some(value) if rewrite.refusal().is_none() => value,
@@ -1268,7 +1270,7 @@ pub(super) fn rewrite<'a>(
                 }
             }
             KernelTermNode::If { arguments } => {
-                let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
+                let guard = rewrite_guard(&arguments[0], from_root, to, &rewrite_leaf)?;
                 // A guard the rewrite changed selects its arm as lowering
                 // does for the written conditional: rewriting `flag(x)` by
                 // `flag(x) == 1` in `if flag(x) == 1 { a } else { 0 }` gives
@@ -1335,7 +1337,7 @@ pub(super) fn rewrite<'a>(
                     ),
                 );
                 let leaf: &dyn Fn(&OldMachineTerm, T) -> OldMachineTerm = &rewrite_leaf;
-                let rewritten = rewrite(&call, from, to, leaf)?;
+                let rewritten = rewrite(&call, from_root, to, leaf)?;
                 if rewritten == call {
                     term.clone()
                 } else {
@@ -1461,18 +1463,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let root = variable_sum(996_100, 4);
         let [from, to] = [int32_variable(996_200), int32_variable(996_201)];
-        let leaf = super::super::written_leaf_rewrite(
-            MachineOperandView::Shared(&from),
-            MachineOperandView::Shared(&to),
-        );
+        let leaf = super::super::written_leaf_rewrite(&from, MachineOperandView::Shared(&to));
         let conversions = crate::omt_census::conversion_count();
-        let result = rewrite(
-            &root,
-            MachineOperandView::Shared(&from),
-            MachineOperandView::Shared(&to),
-            &leaf,
-        )
-        .unwrap();
+        let result = rewrite(&root, &from, MachineOperandView::Shared(&to), &leaf).unwrap();
         assert_eq!(result, root);
         assert_eq!(crate::omt_census::conversion_count(), conversions);
     }
@@ -1489,7 +1482,8 @@ mod tests {
         for (from, changes) in [(&index, true), (&other, false)] {
             let expected = super::super::rewrite_term(&native, from, &replacement);
             assert_eq!(expected != native, changes);
-            let result = rewrite(&root, from, &replacement, |leaf, format| {
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(from);
+            let result = rewrite(&root, &from_root, &replacement, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, from, &replacement)
             })
             .unwrap();
@@ -1536,7 +1530,8 @@ mod tests {
         let replacement = OldMachineTerm::uint64_constant(2);
         let expected = super::super::rewrite_term(&native, &call, &replacement);
         assert_ne!(expected, native);
-        let result = rewrite(&root, &call, &replacement, |leaf, format| {
+        let call_root = crate::kernel::proof::term_rewrite::written_source_root(&call);
+        let result = rewrite(&root, &call_root, &replacement, |leaf, format| {
             super::super::rewrite_term_at(leaf, format, &call, &replacement)
         })
         .unwrap();
@@ -1581,7 +1576,8 @@ mod tests {
         assert_ne!(expected, native);
         for format in crate::kernel::machine_integer::FORMATS {
             let root = imported(format, &native);
-            let result = rewrite(&root, &from, &to, |leaf, format| {
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
+            let result = rewrite(&root, &from_root, &to, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, &from, &to)
             })
             .expect("retained conversion rewrite");
@@ -1612,13 +1608,15 @@ mod tests {
             let root = KernelTermImport::default().machine_call(format, &application);
             let native = KernelTermExport::machine(&root).unwrap();
             let expected = super::super::rewrite_term(&native, &from, &to);
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
             let exports = KernelTermExport::machine_export_count();
-            let result = rewrite(&root, &from, &to, |leaf, format| {
+            let result = rewrite(&root, &from_root, &to, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, &from, &to)
             })
             .unwrap();
             assert!(matches!(result.node(), KernelTermNode::Call { .. }));
-            let noop = rewrite(&root, &missing, &to, |leaf, format| {
+            let missing_root = crate::kernel::proof::term_rewrite::written_source_root(&missing);
+            let noop = rewrite(&root, &missing_root, &to, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, &missing, &to)
             })
             .unwrap();
@@ -1647,8 +1645,9 @@ mod tests {
                     OldMachineTerm::var(Variable(1006403)),
                 ] {
                     let expected = super::super::rewrite_term_at(&native, ty, &from, &opaque);
+                    let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
                     let exports = KernelTermExport::machine_export_count();
-                    let result = rewrite(&root, &from, &opaque, |leaf, format| {
+                    let result = rewrite(&root, &from_root, &opaque, |leaf, format| {
                         super::super::rewrite_term_at(leaf, format, &from, &opaque)
                     })
                     .unwrap();
@@ -1747,18 +1746,14 @@ mod tests {
             IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(T::Int32, root).unwrap());
         let exports = KernelTermExport::machine_export_count();
         let source_root = retained(T::Int32, &source);
-        for from in [
-            MachineOperandView::Old(&source),
-            MachineOperandView::Shared(&source_root),
-        ] {
-            let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                from,
-                MachineOperandView::Old(&replacement),
-            );
-            assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(7));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(rewrite.refusal().is_none());
-        }
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+            &source_root,
+            MachineOperandView::Old(&replacement),
+        );
+        assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(7));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(rewrite.refusal().is_none());
+        drop(rewrite);
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal
                 .condition(input, IntegerTerm::constant_i64(0)),
@@ -1815,10 +1810,8 @@ mod tests {
             assert_eq!(expected, if hit { to.clone() } else { native.clone() });
             let retained_source = retained(T::Int32, &source);
             let retained_to = retained(T::Int32, &to);
-            for from in [
-                MachineOperandView::Old(&source),
-                MachineOperandView::Shared(&retained_source),
-            ] {
+            {
+                let from = &retained_source;
                 for replacement in [
                     MachineOperandView::Old(&to),
                     MachineOperandView::Shared(&retained_to),
@@ -1856,8 +1849,9 @@ mod tests {
         ] {
             assert_eq!(super::super::rewrite_term(&native, &from, &to), to);
             let root = retained(T::UInt64, &native);
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
             let exports = KernelTermExport::machine_export_count();
-            let result = rewrite(&root, &from, &to, |leaf, format| {
+            let result = rewrite(&root, &from_root, &to, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, &from, &to)
             })
             .unwrap();
@@ -1906,8 +1900,9 @@ mod tests {
                 let root = imported(format, &native);
                 for to in [y.clone(), c(0), c(1), c(u64::MAX)] {
                     let expected = super::super::rewrite_term(&native, &x, &to);
+                    let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
                     let exports = KernelTermExport::machine_export_count();
-                    let found = rewrite(&root, &x, &to, |leaf, format| {
+                    let found = rewrite(&root, &x_root, &to, |leaf, format| {
                         super::super::rewrite_term_at(leaf, format, &x, &to)
                     })
                     .expect("shared result");
@@ -2055,18 +2050,10 @@ mod tests {
         );
         let zero = KernelTerm::machine_word(T::Int32, 0);
         let wide_zero = KernelTerm::machine_word(T::UInt64, 0);
-        let leaf = super::super::written_leaf_rewrite_for(
-            MachineOperandView::Shared(&zero),
-            MachineOperandView::Shared(&side),
-            true,
-        );
-        let rewritten = rewrite(
-            &wide_zero,
-            MachineOperandView::Shared(&zero),
-            MachineOperandView::Shared(&side),
-            &leaf,
-        )
-        .expect("rewritten literal");
+        let leaf =
+            super::super::written_leaf_rewrite_for(&zero, MachineOperandView::Shared(&side), true);
+        let rewritten = rewrite(&wide_zero, &zero, MachineOperandView::Shared(&side), &leaf)
+            .expect("rewritten literal");
         let KernelTermNode::MachineCast {
             source, operand, ..
         } = rewritten.node()
@@ -2149,8 +2136,9 @@ mod tests {
             for to in [zero, y.clone()] {
                 let root = imported(ty, &native);
                 let expected = super::super::rewrite_term(&native, &x, &to);
+                let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
                 let exports = KernelTermExport::machine_export_count();
-                let found = rewrite(&root, &x, &to, |leaf, format| {
+                let found = rewrite(&root, &x_root, &to, |leaf, format| {
                     super::super::rewrite_term_at(leaf, format, &x, &to)
                 })
                 .unwrap();
@@ -2173,7 +2161,8 @@ mod tests {
             let from = OldMachineTerm::constant(u32::MAX);
             let root = imported(ty, &native);
             let expected = super::super::rewrite_term(&native, &from, &y);
-            let found = rewrite(&root, &from, &y, |leaf, format| {
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
+            let found = rewrite(&root, &from_root, &y, |leaf, format| {
                 super::super::rewrite_term_at(leaf, format, &from, &y)
             })
             .unwrap();
@@ -2193,7 +2182,8 @@ mod tests {
             T::Int32,
             [guard.clone(), imported(T::Int32, &from), other.clone()],
         );
-        let result = rewrite(&choice, &from, &to, |leaf, format| {
+        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
+        let result = rewrite(&choice, &from_root, &to, |leaf, format| {
             super::super::rewrite_term_at(leaf, format, &from, &to)
         })
         .unwrap();
@@ -2222,18 +2212,15 @@ mod tests {
         };
         let expected = KernelTermImport::default()
             .truth_of_bool_word(&super::super::rewrite_term(&written, &x, &y));
-        let found = rewrite_guard(&guard, (&x).into(), (&y).into(), &|_, _| {
+        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
+        let found = rewrite_guard(&guard, &x_root, (&y).into(), &|_, _| {
             panic!("a guard that is not the whole source needs no written leaf")
         });
         assert_eq!(found, Some(expected));
-        let unrelated = OldMachineTerm::var(Variable(1006262));
+        let unrelated =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(1006262));
         assert_eq!(
-            rewrite_guard(
-                &guard,
-                (&unrelated).into(),
-                (&y).into(),
-                &|_, _| unreachable!()
-            ),
+            rewrite_guard(&guard, &unrelated, (&y).into(), &|_, _| unreachable!()),
             Some(guard.clone())
         );
     }
@@ -2253,14 +2240,16 @@ mod tests {
         let root = KernelTerm::written_machine_operand(T::Int32, &native);
         assert!(matches!(root.node(), KernelTermNode::WrittenMachine(_)));
         let expected = super::super::rewrite_term(&native, &x, &y);
-        let found = rewrite(&root, &x, &y, |_, _| {
+        let x_root = crate::kernel::proof::term_rewrite::written_source_root(&x);
+        let found = rewrite(&root, &x_root, &y, |_, _| {
             panic!("a retained call leaf needs no written leaf")
         })
         .unwrap();
         assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
         let unrelated = OldMachineTerm::var(Variable(1006272));
+        let unrelated_root = crate::kernel::proof::term_rewrite::written_source_root(&unrelated);
         assert_eq!(
-            rewrite(&root, &unrelated, &y, |_, _| unreachable!()),
+            rewrite(&root, &unrelated_root, &y, |_, _| unreachable!()),
             Some(root.clone())
         );
     }
@@ -2275,12 +2264,9 @@ mod tests {
         let yes = KernelTerm::int32_literal(7);
         let no = KernelTerm::int32_literal(9);
         let choice = KernelTerm::machine_if_shared(T::Int32, [from_guard, yes.clone(), no.clone()]);
-        let rewritten = rewrite(
-            &choice,
-            MachineOperandView::Shared(&from),
-            MachineOperandView::Shared(&to),
-            |_, _| panic!("a retained whole-guard rewrite needs no written leaf"),
-        )
+        let rewritten = rewrite(&choice, &from, MachineOperandView::Shared(&to), |_, _| {
+            panic!("a retained whole-guard rewrite needs no written leaf")
+        })
         .unwrap();
         let KernelTermNode::If { arguments } = rewritten.node() else {
             panic!("expected the rewritten choice");
@@ -2305,11 +2291,10 @@ mod tests {
         let no = KernelTerm::int32_literal(9);
         let input =
             KernelTerm::machine_if_shared(T::Int32, [guard.clone(), yes.clone(), no.clone()]);
-        let from_view = MachineOperandView::Shared(&from);
         let to_view = MachineOperandView::Shared(&to);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            rewrite_guard(&guard, from_view, to_view, &|_, _| {
+            rewrite_guard(&guard, &from, to_view, &|_, _| {
                 panic!("exact retained guard requires no written leaf")
             }),
             Some(next.clone())
@@ -2319,7 +2304,7 @@ mod tests {
         assert!(!guard.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let rewritten = rewrite(&input, from_view, to_view, |leaf, _| {
+        let rewritten = rewrite(&input, &from, to_view, |leaf, _| {
             // The ordinary branch walk can still inspect literal leaves.
             assert!(leaf.bool_cast_operand().is_none());
             leaf.clone()
@@ -2357,7 +2342,8 @@ mod tests {
             (&y, &x),
             (&cast, &cast),
         ] {
-            let result = rewrite(&input, from, to, |leaf, _| {
+            let from_root = crate::kernel::proof::term_rewrite::written_source_root(from);
+            let result = rewrite(&input, &from_root, to, |leaf, _| {
                 assert!(
                     leaf.bool_cast_operand().is_none(),
                     "guard reached the written-leaf callback"
@@ -2455,8 +2441,9 @@ mod tests {
         let root = imported(T::Int32, &native);
         let expected = super::super::rewrite_term(&native, &from, &to);
         assert_eq!(expected, to);
+        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
         let exports = KernelTermExport::machine_export_count();
-        let found = rewrite(&root, &from, &to, |leaf, format| {
+        let found = rewrite(&root, &from_root, &to, |leaf, format| {
             super::super::rewrite_term_at(leaf, format, &from, &to)
         })
         .unwrap();
@@ -2476,7 +2463,8 @@ mod tests {
         let one = OldMachineTerm::constant(1);
         let expected = super::super::rewrite_term(&native, &index, &one);
         assert_ne!(expected, native);
-        let found = rewrite(&root, &index, &one, |leaf, format| {
+        let index_root = crate::kernel::proof::term_rewrite::written_source_root(&index);
+        let found = rewrite(&root, &index_root, &one, |leaf, format| {
             super::super::rewrite_term_at(leaf, format, &index, &one)
         })
         .unwrap();
@@ -2485,7 +2473,8 @@ mod tests {
         crate::kernel::eval::clear_load_variable_registry();
         let expected = super::super::rewrite_term(&descriptor, &index, &one);
         assert_ne!(expected, descriptor);
-        let found = rewrite(&root, &index, &one, |leaf, format| {
+        let index_root = crate::kernel::proof::term_rewrite::written_source_root(&index);
+        let found = rewrite(&root, &index_root, &one, |leaf, format| {
             super::super::rewrite_term_at(leaf, format, &index, &one)
         })
         .unwrap();

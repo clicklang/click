@@ -89,10 +89,12 @@ fn rewriting_an_exact_scalar_index_keeps_its_named_point() {
         SharedMachineIntegerTerm::index(MachineIntegerType::Int32, variable.clone()),
         1,
     ));
-    let new_address = TermRewrite::for_bits_checked(&variable, &replacement).pointer(&indexed);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
+    let new_address = TermRewrite::for_bits_checked(&variable_root, &replacement).pointer(&indexed);
     assert_ne!(new_address, indexed);
+    let variable_root = crate::kernel::proof::term_rewrite::written_source_root(&variable);
     assert_eq!(
-        TermRewrite::for_bits_checked(&variable, &replacement).bits(&read(indexed)),
+        TermRewrite::for_bits_checked(&variable_root, &replacement).bits(&read(indexed)),
         read(new_address)
     );
 }
@@ -677,7 +679,8 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
                     .expect("numeric test address");
             input.set_offset(AddressOffset::constant(displacement));
             let replacement = OldMachineTerm::uint64_constant(value);
-            let mut rewrite = TermRewrite::for_bits(&word, &replacement);
+            let word_root = crate::kernel::proof::term_rewrite::written_source_root(&word);
+            let mut rewrite = TermRewrite::for_bits(&word_root, &replacement);
             let output = rewrite.pointer(&input);
             assert_eq!(rewrite.refusal(), None);
             assert_eq!(output.offset, input.offset);

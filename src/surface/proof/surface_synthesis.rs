@@ -1160,6 +1160,38 @@ fn synthesize_read_at_recorded_point(
     })
 }
 
+/// The locals holding `term`, in name order: a root by its own key and a
+/// written variable by its leaf.
+// TODO(M5-delete): U — any other written word is looked up by its recorded
+// key (a written Boolean word), else as its import at its written format;
+// one with neither names no local. This arm goes with
+// `MachineOperandView::Old`.
+fn names_holding_view<'a>(
+    locals: &'a crate::kernel::LocalEnvironment,
+    term: MachineOperandView<'a>,
+) -> Box<dyn Iterator<Item = &'a crate::kernel::BindingName> + 'a> {
+    match term {
+        MachineOperandView::Shared(root) => locals.names_holding_operand(root),
+        MachineOperandView::Old(word) => {
+            if let Some(variable) = word.written_variable() {
+                return Box::new(locals.names_holding_variable(*variable));
+            }
+            let mut recorded = locals
+                .names_holding_recorded(crate::kernel::RecordedInteger::from(word))
+                .peekable();
+            if recorded.peek().is_some() {
+                return Box::new(recorded);
+            }
+            match word.written_format_hint() {
+                Some(format) => locals.names_holding_operand(
+                    &crate::kernel::KernelTermImport::default().machine(format, word),
+                ),
+                None => Box::new(std::iter::empty()),
+            }
+        }
+    }
+}
+
 /// The `at(<selector>, name)` spelling of a term the state state's own
 /// scalar local holds exactly. Only a term the current state cannot name
 /// reaches this, so the state spelling never shadows a current name.
@@ -1172,10 +1204,7 @@ fn synthesize_state_local(term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
                 crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some()
             })
         };
-        let name = state
-            .locals()
-            .names_holding_operand(term)
-            .find(integer_local)?;
+        let name = names_holding_view(state.locals(), term).find(integer_local)?;
         if !has_surface_iterator_binding(name) {
             return None;
         }
@@ -6145,9 +6174,7 @@ fn raise_machine_variable(
         return Some(SyntaxTerm::RegionResult(region));
     }
     if let Some(results) = &state.step_results
-        && let Some(result) = state_call_result(results.keyed_by_written_integer(&old), |value| {
-            value.matches_written_integer(&old)
-        })
+        && let Some(result) = state_call_result(results.keyed_by_variable(variable), |_| true)
     {
         return result;
     }
@@ -8798,8 +8825,8 @@ fn call_result_type(term: MachineOperandView<'_>, state: &ExecutionState) -> Opt
             .and_then(|step| results.get(&step)),
         // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
         MachineOperandView::Old(word) => results
-            .keyed_by_written_integer(word)
-            .find(|(_, value)| value.matches_written_integer(word))
+            .keyed_by_variable(*word.written_variable()?)
+            .next()
             .map(|(_, value)| value),
     });
     if let Some(value) = step {
@@ -9084,9 +9111,7 @@ fn synthesize_unsigned_comparison(
         Some(bits) => Some(SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::uint32_literal(bits),
         )),
-        None => state
-            .locals()
-            .names_holding_operand(term)
+        None => names_holding_view(state.locals(), term)
             .find_map(|name| {
                 if name.is_named("result")
                     || name == &crate::kernel::CONTRACT_RESULT
@@ -11687,7 +11712,7 @@ fn variable_spells_uint64(
     state: &ExecutionState,
 ) -> bool {
     let term = OldMachineTerm::var(variable);
-    if let Some(name) = state.locals().names_holding_integer(&term).next() {
+    if let Some(name) = state.locals().names_holding_variable(variable).next() {
         return state
             .locals()
             .get(name)
@@ -11720,7 +11745,7 @@ fn bitvector_spells_uint32(
     if term.word32_constant().is_some() {
         return false;
     }
-    if let Some(name) = state.locals().names_holding_operand(term).next() {
+    if let Some(name) = names_holding_view(state.locals(), term).next() {
         return state
             .locals()
             .get(name)
@@ -12253,7 +12278,7 @@ fn synthesize_bitvector_holding(
     spell_at_cell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
 ) -> Option<Option<SyntaxTerm>> {
     if let Some(named) =
-        synthesize_named_integer_local(state, state.locals().names_holding_operand(term))
+        synthesize_named_integer_local(state, names_holding_view(state.locals(), term))
     {
         return Some(Some(named));
     }
@@ -12285,8 +12310,10 @@ fn synthesize_bitvector_holding(
     if let Some(results) = &state.step_results {
         let result = match term {
             MachineOperandView::Old(term) => {
-                state_call_result(results.keyed_by_written_integer(term), |value| {
-                    value.matches_written_integer(term)
+                // TODO(M5-delete): U — a written call step is named only by
+                // its result variable.
+                term.written_variable().and_then(|variable| {
+                    state_call_result(results.keyed_by_variable(*variable), |_| true)
                 })
             }
             MachineOperandView::Shared(root) => results

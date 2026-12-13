@@ -76,7 +76,8 @@ impl PureFactContext {
         }
         // Inspect native inputs directly. Retain endpoints only after a
         // cancellation succeeds, rather than importing every failed query.
-        let mut current = shared_bitvector_equality_cancellation(left, right)?;
+        let mut current =
+            shared_bitvector_equality_cancellation(MachineIntegerType::Int32, left, right)?;
         let mut reductions = Vec::new();
         loop {
             reductions.push(current.clone());
@@ -94,6 +95,7 @@ impl PureFactContext {
                 return Some(evidence);
             }
             let reduced = shared_bitvector_equality_cancellation(
+                MachineIntegerType::Int32,
                 current.0.operand_view(),
                 current.1.operand_view(),
             )?;
@@ -1030,20 +1032,27 @@ impl PureFactContext {
     }
 
     fn decide_reflexive_float_comparison(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
-        let (format, operator, [left, right]) = condition.float_comparison()?;
-        let (left, right) = (left.written_operand()?, right.written_operand()?);
-        if left != right
-            // TODO(M5-delete): float comparison operands are read as written words.
-            && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-                self,
-            )
-        {
-            return None;
+        let (_, operator, [left_view, right_view]) = condition.float_comparison()?;
+        if !left_view.syntax_equal(right_view) {
+            // TODO(M5-delete): float bit equality has no MachineOperandView of a
+            // float root yet, so it still reads the written float words.
+            let (left, right) = (left_view.written_operand()?, right_view.written_operand()?);
+            if left != right
+                && !super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                    self,
+                )
+            {
+                return None;
+            }
         }
-        let [finite_left, finite_right] = [left, right]
-            .map(|operand| format.classification(operand.clone(), FloatClassification::Finite));
+        let [finite_left, finite_right] = [left_view, right_view].map(|operand| {
+            StoredConditionTerm::from_root(
+                operand.evaluated_classification(FloatClassification::Finite),
+            )
+            .expect("float classification is Boolean")
+        });
         let left_is_finite = self.decide_boolean_operand(finite_left.producer_view());
         let right_is_finite = self.decide_boolean_operand(finite_right.producer_view());
         if left_is_finite != Some(true) && right_is_finite != Some(true) {
@@ -2828,20 +2837,25 @@ impl PureFactContext {
         }
     }
 
+    /// The unique constant this operand resolves to through established
+    /// equality facts, if any. Does not search other states for a constant.
     pub(in crate::kernel) fn signed_constant_after_equality_normalization(
         &self,
-        term: &OldMachineTerm,
+        term: MachineOperandView<'_>,
     ) -> Option<i64> {
         // The walk re-resolves the same subterms across goals and claims;
         // memoize by fact-set content identity exactly like `decide`.
         let _scope = PureFactContextIdScope::enter(self);
-        let key = (_scope.id, NumericWordKey::written(term));
+        let key = (_scope.id, NumericWordKey::of_view(term));
         if let Some(hit) = CONSTANT_NORMALIZATION_MEMO.with(|memo| memo.borrow().get(&key).copied())
         {
             return hit;
         }
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
-        let result = self.signed_constant_after_equality_normalization_unmemoized(term);
+        let result = match self.constant_class_resolution_view(term, &mut BTreeSet::new()) {
+            SignedConstantResolution::Known(value) => Some(value),
+            SignedConstantResolution::Unknown | SignedConstantResolution::Ambiguous => None,
+        };
         if result.is_some() || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before {
             CONSTANT_NORMALIZATION_MEMO.with(|memo| {
                 let mut memo = memo.borrow_mut();
@@ -2854,39 +2868,11 @@ impl PureFactContext {
         result
     }
 
-    fn signed_constant_after_equality_normalization_unmemoized(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<i64> {
-        match self.constant_class_resolution(term, &mut BTreeSet::new()) {
-            SignedConstantResolution::Known(value) => Some(value),
-            SignedConstantResolution::Unknown | SignedConstantResolution::Ambiguous => None,
-        }
-    }
-
-    /// Read a settled constant from the equality class, or resolve its
-    /// conditional members. Unregistered arithmetic folds from its operands.
-    /// Do not search other states for equal loads here: a missing relation
-    /// must be established before this fast checking query.
-    fn constant_class_resolution(
-        &self,
-        term: &OldMachineTerm,
-        visiting: &mut BTreeSet<u64>,
-    ) -> SignedConstantResolution {
-        self.constant_class_resolution_view(MachineOperandView::Old(term), visiting)
-    }
-
     pub(in crate::kernel) fn known_signed_constant_after_normalization_view(
         &self,
         term: MachineOperandView<'_>,
     ) -> Option<i64> {
-        match term {
-            MachineOperandView::Old(term) => self.known_signed_constant_after_normalization(term),
-            _ => match self.constant_class_resolution_view(term, &mut BTreeSet::new()) {
-                SignedConstantResolution::Known(value) => Some(value),
-                _ => None,
-            },
-        }
+        self.signed_constant_after_equality_normalization(term)
     }
 
     fn constant_class_resolution_view(
@@ -2919,19 +2905,14 @@ impl PureFactContext {
             return SignedConstantResolution::Unknown;
         };
         match term {
-            OldMachineTerm::If { .. } => self.conditional_constant_resolution(term, visiting),
+            OldMachineTerm::If { .. } => {
+                self.conditional_constant_resolution_view(MachineOperandView::Old(term), visiting)
+            }
+            // TODO(M5-delete): equality_graph::fold_arithmetic takes Old (W2).
             _ => crate::kernel::equality_graph::fold_arithmetic(term, |operand| {
-                self.constant_class_resolution(operand, visiting)
+                self.constant_class_resolution_view(MachineOperandView::Old(operand), visiting)
             }),
         }
-    }
-
-    fn conditional_constant_resolution(
-        &self,
-        term: &OldMachineTerm,
-        visiting: &mut BTreeSet<u64>,
-    ) -> SignedConstantResolution {
-        self.conditional_constant_resolution_view(MachineOperandView::Old(term), visiting)
     }
 
     fn conditional_constant_resolution_view(

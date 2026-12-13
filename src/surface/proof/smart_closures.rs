@@ -413,11 +413,11 @@ fn collect_signed_surface_proposition_terms<'a>(
 /// re-lower at its own width, not as the certificate's `int32` arithmetic.
 /// An expression that already is a cast to `int32` is kept.
 fn int32_widening_spelling(
-    term: &crate::kernel::OldMachineTerm,
+    term: crate::kernel::MachineOperandView<'_>,
     candidate: SyntaxTerm,
 ) -> SyntaxTerm {
     let widening = matches!(
-        crate::kernel::MachineOperandView::from(term).cast(),
+        term.cast(),
         Some((MachineCastSpelling::Generic, source, crate::kernel::MachineIntegerType::Int32, _))
             if source.format().bits() < 32
     );
@@ -1857,22 +1857,18 @@ fn script_arm_with_continuation<'a>(
 impl<'a> Proof<'a> {
     fn signed_surface_term(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
         candidates: &[&SyntaxTerm],
     ) -> Option<SyntaxTerm> {
-        if let Some(value) = term.as_const() {
-            // Generated interval nodes can introduce a small machine
-            // constant (for example the `+ 1` in a bump function) that has no
-            // separate source occurrence. Retain its int32 type and bits;
-            // a negative decimal IntegerLiteral is not a native expression.
-            if crate::kernel::MachineOperandView::from(term)
-                .written_word32()
-                .is_some()
-            {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(value),
-                )));
-            }
+        let term = crate::kernel::MachineOperandView::Shared(root);
+        // Generated interval nodes can introduce a small machine constant
+        // (for example the `+ 1` in a bump function) that has no separate
+        // source occurrence. Retain its int32 type and bits; a negative
+        // decimal IntegerLiteral is not a native expression.
+        if let Some(value) = term.written_word32() {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(value),
+            )));
         }
         // Prefer the most local/int32 source occurrence.  A uint32 cast of
         // the same variable may lower to the same raw bitvector term, but is
@@ -1919,14 +1915,12 @@ impl<'a> Proof<'a> {
             let equal = |operand| {
                 use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
                 Atom::from_canonical_operand(operand)
-                    .zip(Atom::from_canonical_operand(
-                        crate::kernel::MachineOperandView::Old(term),
-                    ))
+                    .zip(Atom::from_canonical_operand(term))
                     .is_some_and(|(left, right)| left == right)
             };
             let names_term = (right.word32_constant() == Some(0) && equal(left))
                 || (left.word32_constant() == Some(0) && equal(right));
-            if names_term && self.signed_surface_term_is_int32(candidate, term) {
+            if names_term && self.signed_surface_term_is_int32(candidate, root) {
                 return Some(int32_widening_spelling(term, (*candidate).clone()));
             }
         }
@@ -1942,7 +1936,7 @@ impl<'a> Proof<'a> {
     fn signed_surface_term_is_int32(
         &self,
         candidate: &SyntaxTerm,
-        term: &crate::kernel::OldMachineTerm,
+        term: &crate::kernel::KernelTerm,
     ) -> bool {
         let probe = SyntaxProposition::Comparison {
             left: candidate.clone(),
@@ -1971,7 +1965,7 @@ impl<'a> Proof<'a> {
         view.operands[1].operand_view().word32_constant() == Some(0)
             && Atom::from_canonical_operand(view.operands[0].operand_view())
                 .zip(Atom::from_canonical_operand(
-                    crate::kernel::MachineOperandView::Old(term),
+                    crate::kernel::MachineOperandView::Shared(term),
                 ))
                 .is_some_and(|(left, right)| left == right)
     }
@@ -2065,7 +2059,7 @@ impl<'a> Proof<'a> {
         for surface in &rendered_premises {
             collect_signed_surface_proposition_terms(surface, &mut terms);
         }
-        let term = |term: &crate::kernel::OldMachineTerm| self.signed_surface_term(term, &terms);
+        let term = |term: &crate::kernel::KernelTerm| self.signed_surface_term(term, &terms);
         let generated_goal;
         let surface_goal = if integer_surface_ordered_parts(
             &surface_comparison_with_anchored_operands(surface_goal),
@@ -2095,10 +2089,16 @@ impl<'a> Proof<'a> {
                 .operands
                 .each_ref()
                 .map(|operand| operand.operand_view().retain(view.format));
+            // TODO(M5-delete): a written operand goes with `MachineOperandView::Old`.
+            let roots = operands.each_ref().map(|operand| {
+                operand.written_root().cloned().unwrap_or_else(|| {
+                    crate::kernel::KernelTermImport::default().machine(view.format, operand.value())
+                })
+            });
             generated_goal = Some(SyntaxProposition::Comparison {
-                left: native(term(operands[0].value())?),
+                left: native(term(&roots[0])?),
                 operator: ComparisonOperator::LessEqual,
-                right: native(term(operands[1].value())?),
+                right: native(term(&roots[1])?),
             });
             generated_goal.as_ref()?
         } else {
@@ -2273,7 +2273,10 @@ impl<'a> Proof<'a> {
                 SignedArithmeticNode::Trivial { result } => claim_surface(result),
                 SignedArithmeticNode::Int32Range { result } => {
                     let (atom, coefficient) = result.terms.iter().next()?;
-                    let atom = term(&crate::kernel::OldMachineTerm::var(atom.as_variable()?))?;
+                    let atom = term(&crate::kernel::KernelTerm::variable(
+                        crate::kernel::KernelType::Program(crate::kernel::ProgramType::Int32),
+                        atom.as_variable()?,
+                    ))?;
                     Some(observe_comparison(if coefficient.is_positive() {
                         SyntaxProposition::Comparison {
                             left: atom,
@@ -3706,7 +3709,7 @@ impl<'a> Proof<'a> {
         // Proving it there lets the step decide the assertion and prune the
         // false path; the step's own checking then confirms that it did.
         if let Some(condition) = &requirement.assertion_condition {
-            let surface = self.asserted_condition_given_context(condition);
+            let surface = asserted_condition_proposition(condition);
             return Ok(self
                 .lower_surface_goal(&surface, "asserted condition")
                 .is_ok()
@@ -4066,54 +4069,9 @@ fn quantified_external_range_goal(goal: &Proposition) -> bool {
 /// guards, which no Surface connective spells). Proving that consequent is
 /// enough for the retried step, whose kernel check still sees the guard.
 impl<'a> Proof<'a> {
-    /// An asserted condition as the pre-state proof states it: a disjunct
-    /// whose negation the context states exactly is dropped, so `rhs == 0 or
-    /// x <= MAX / rhs` under `rhs != 0` is `x <= MAX / rhs`. The step's false
-    /// path then carries the negation of what was proved, and is pruned by
-    /// the exact conflict check. Each disjunct is one exact lookup.
-    fn asserted_condition_given_context(&self, condition: &ProgramExpression) -> SyntaxProposition {
-        let surface = asserted_condition_proposition(condition);
-        let mut disjuncts = Vec::new();
-        let mut pending = vec![surface.clone()];
-        while let Some(next) = pending.pop() {
-            match next {
-                SyntaxProposition::Or(left, right) => {
-                    pending.push(*right);
-                    pending.push(*left);
-                }
-                other => disjuncts.push(other),
-            }
-        }
-        if disjuncts.len() < 2 {
-            return surface;
-        }
-        let assumptions = self.facts().assumptions();
-        let refuted = |disjunct: &SyntaxProposition| {
-            self.lower_surface_goal(disjunct, "asserted condition disjunct")
-                .ok()
-                .is_some_and(|lowered| {
-                    let negated = match lowered {
-                        Proposition::ConditionIs(condition, value) => {
-                            Proposition::condition_is(condition, !value)
-                        }
-                        other => Proposition::Not(Box::new(other)),
-                    };
-                    assumptions.states_required_goal(&negated)
-                })
-        };
-        let kept = disjuncts
-            .into_iter()
-            .filter(|disjunct| !refuted(disjunct))
-            .collect::<Vec<_>>();
-        kept.into_iter()
-            .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
-            .unwrap_or(surface)
-    }
-
     /// Whether `lowered`, a written proposition, states `requirement`. An
-    /// `assert`'s truthiness obligation is stated by the asserted condition,
-    /// as written or as [`Self::asserted_condition_given_context`] narrows
-    /// it, which is how `requirement_surface` spells it.
+    /// `assert`'s truthiness obligation is stated by the asserted condition as
+    /// written, which is how `requirement_surface` spells it.
     pub(in crate::surface::proof) fn written_states_requirement(
         &self,
         lowered: &Proposition,
@@ -4122,15 +4080,9 @@ impl<'a> Proof<'a> {
         let Some(condition) = &requirement.assertion_condition else {
             return lowered_states_requirement(lowered, requirement);
         };
-        [
-            asserted_condition_proposition(condition),
-            self.asserted_condition_given_context(condition),
-        ]
-        .iter()
-        .any(|surface| {
-            self.lower_surface_goal(surface, "asserted condition")
-                .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
-        })
+        let surface = asserted_condition_proposition(condition);
+        self.lower_surface_goal(&surface, "asserted condition")
+            .is_ok_and(|spelled| propositions_match_after_canonical_loads(&spelled, lowered))
     }
 }
 
@@ -4918,8 +4870,11 @@ fn source_backed_call_requirement_surface(
                 crate::kernel::MachineOperandView::Shared(root) => {
                     locals.names_holding_kernel_integer(root).find(same_carrier)
                 }
+                // TODO(M5-delete): U — an imported scalar still presents its
+                // written word; it is looked up as its import at this carrier.
                 crate::kernel::MachineOperandView::Old(word) => {
-                    locals.names_holding_integer(word).find(same_carrier)
+                    let root = crate::kernel::KernelTermImport::default().machine(format, word);
+                    locals.names_holding_operand(&root).find(same_carrier)
                 }
             };
             match local {
@@ -6179,5 +6134,117 @@ fn prepared_argument_binding(argument: &ProgramExpression) -> Option<&crate::ker
         ProgramExpression::Variable(name) => Some(name),
         ProgramExpression::Cast { expression, .. } => prepared_argument_binding(expression),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod assert_spelling_tests {
+    use super::*;
+
+    #[test]
+    fn disjunctive_assert_requirement_always_spells_full_disjunction() {
+        let a_var = Variable(940_101);
+        let b_var = Variable(940_102);
+        let a_val = int32(OldMachineTerm::var(a_var));
+        let b_val = int32(OldMachineTerm::var(b_var));
+        let state = ExecutionState::new()
+            .with_local("a", a_val.clone())
+            .with_local("b", b_val.clone());
+        let condition = ProgramExpression::Or(
+            Box::new(ProgramExpression::Equal(
+                Box::new(ProgramExpression::Variable("a".into())),
+                Box::new(ProgramExpression::value(int32(0))),
+            )),
+            Box::new(ProgramExpression::LessEqual(
+                Box::new(ProgramExpression::Variable("b".into())),
+                Box::new(ProgramExpression::value(int32(10))),
+            )),
+        );
+        let requirement = crate::surface::UnresolvedRequirement {
+            proposition: Proposition::Equal(
+                Term::ProgramValue(int32(0).into()),
+                Term::ProgramValue(int32(1).into()),
+            ),
+            context: None,
+            introductions: Default::default(),
+            call_site: None,
+            assertion_condition: Some(condition),
+            theorem_source: None,
+            statement_safety: false,
+            surface: None,
+        };
+        let a_nonzero = Proposition::condition_is(
+            StoredConditionTerm::machine_compare(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    (&OldMachineTerm::var(a_var)).into(),
+                    (&OldMachineTerm::constant(0)).into(),
+                ],
+            ),
+            false,
+        );
+        let parameters = [
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "a".to_string(),
+                None,
+            ),
+            crate::languages::interface::ImportedParameter::new(
+                InterfaceType::Int32,
+                "b".to_string(),
+                None,
+            ),
+        ];
+        let arguments = [
+            ProgramExpression::value(a_val),
+            ProgramExpression::value(b_val),
+        ];
+        let retained_states = RecordedStates::default();
+        let names = SurfacePropositionMap::default();
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let theorems = TheoremEnvironment::new(&[]);
+
+        for facts in [Vec::new(), vec![a_nonzero]] {
+            let fact_list = PureFactList::from_source(&facts);
+            let proof = Proof::for_fixed_state_frontier_of_list(
+                crate::surface::ClaimId::test("disjunctive assert"),
+                0,
+                &fact_list,
+                ParameterBinding::new(&parameters, &arguments),
+                FixedStateFrame::new(&state, &state, None, &retained_states),
+                &names,
+                SpecDefinitions::new(&predicates, &functions),
+                &theorems,
+                &[],
+            );
+            let spelled = asserted_condition_proposition(
+                requirement
+                    .assertion_condition
+                    .as_ref()
+                    .expect("asserted condition"),
+            );
+            assert_eq!(
+                crate::surface::printing::source_click_proposition(&spelled),
+                "a == 0 or b <= 10"
+            );
+            let full_lowered = proof
+                .lower_surface_goal(&spelled, "full disjunction")
+                .unwrap();
+            assert!(proof.written_states_requirement(&full_lowered, &requirement));
+            let narrowed = SyntaxProposition::Comparison {
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("b".into())),
+                operator: ComparisonOperator::LessEqual,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
+            };
+            let narrowed_lowered = proof
+                .lower_surface_goal(&narrowed, "narrowed disjunct")
+                .unwrap();
+            assert!(
+                !proof.written_states_requirement(&narrowed_lowered, &requirement),
+                "ambient `a != 0` must not narrow `assert(a == 0 || b <= 10)` to `b <= 10`"
+            );
+        }
     }
 }

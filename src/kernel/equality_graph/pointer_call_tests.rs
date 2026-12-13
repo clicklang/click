@@ -7,11 +7,11 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> Address {
         AddressOffset::constant(0),
     )
 }
-fn word(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn word(id: u64) -> KernelTerm {
+    crate::kernel::test_terms::int32_var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
-    PureFunctionArgument::Value(crate::kernel::int32(word(id)))
+    PureFunctionArgument::Value(crate::kernel::test_terms::int32_value(word(id)))
 }
 fn pointer_argument(p: Address) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
@@ -66,7 +66,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
     let memory = SymbolicMemory::new().with_block(p.base.clone(), 4);
     let changed = memory
         .clone()
-        .store(p.clone(), crate::kernel::int32(word(32)));
+        .store(p.clone(), crate::kernel::test_terms::int32_value(word(32)));
     let array = |memory: &SymbolicMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
         point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
         pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32Pointer)),
@@ -104,7 +104,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         &call(
             "typed",
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(word(33))
+                crate::kernel::test_terms::retained_uint32(word(33))
             ))]
         )
     ));
@@ -121,8 +121,10 @@ fn pointer_call_evidence_stays_scoped() {
         call("get", vec![argument(51)]),
     );
     let p = Address::symbolic(Variable(52));
-    let premise =
-        Proposition::condition_is(StoredConditionTerm::int32_equal(word(50), word(51)), true);
+    let premise = Proposition::condition_is(
+        crate::kernel::test_terms::root_condition::int32_equal(word(50), word(51)),
+        true,
+    );
     let held = equal(&p, &a);
     let goal = equal(&p, &b);
     let base = PureFactContext::new().assume_proposition(held.clone());
