@@ -4,13 +4,24 @@ use super::*;
 
 /// Visit direct children in source order. Callers decide whether to descend
 /// further, e.g. to change how variables are collected under an address.
-pub(super) fn for_each_child(
+pub(crate) fn for_each_child(
     expression: &ProgramExpression,
-    mut inner: impl FnMut(&ProgramExpression),
+    mut visit: impl FnMut(&ProgramExpression),
 ) {
+    any_child(expression, |child| {
+        visit(child);
+        false
+    });
+}
+
+/// Search direct children in source order, stopping at the first match.
+pub(super) fn any_child(
+    expression: &ProgramExpression,
+    mut inner: impl FnMut(&ProgramExpression) -> bool,
+) -> bool {
     use ProgramExpression::*;
     match expression {
-        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => {}
+        StringLiteral(_) | Value(_) | Variable(_) | FunctionAddress(_) | StepResult { .. } => false,
         Cast { expression, .. } => inner(expression),
         Negate(expression)
         | FloatNegate(expression)
@@ -23,20 +34,12 @@ pub(super) fn for_each_child(
         }
         | SliceLength(expression)
         | SliceData(expression) => inner(expression),
-        EnumConstruct { fields, .. } => {
-            for field in fields {
-                inner(field);
-            }
-        }
+        EnumConstruct { fields, .. } => fields.iter().any(inner),
         Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            inner(condition);
-            inner(then_branch);
-            inner(else_branch);
-        }
+        } => inner(condition) || inner(then_branch) || inner(else_branch),
         AddressOf(body) | CheckedObjectAddress(body) => inner(body),
         PointerOffsetBytes { pointer, .. }
         | Subobject { pointer, .. }
@@ -46,10 +49,7 @@ pub(super) fn for_each_child(
         | SliceFromRawParts {
             data: left,
             count: right,
-        } => {
-            inner(left);
-            inner(right);
-        }
+        } => inner(left) || inner(right),
     }
 }
 
