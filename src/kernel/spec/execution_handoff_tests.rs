@@ -15,20 +15,13 @@ fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
 fn sum(format: MachineIntegerType) -> SpecExpression {
     SpecExpression::Add(
         Box::new(SpecExpression::value(
-            format
-                .value_from_term(OldMachineTerm::var(Variable(998252)))
-                .expect("written test value"),
+            format.symbolic_value(Variable(998252)),
         )),
         Box::new(SpecExpression::value(
-            format
-                .value_from_term(match format {
-                    MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-                    MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
-                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(1),
-                    MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
-                    _ => unreachable!(),
-                })
-                .expect("written test value"),
+            crate::kernel::execution_value::ExecutionValue::Shared(
+                crate::kernel::test_terms::machine_literal(format, 1),
+            )
+            .into_native(),
         )),
     )
 }
@@ -82,9 +75,9 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7)),
-        )),
+        ProgramExpression::value(
+            ProgramValue::from_word32_root(&crate::kernel::test_terms::uint32_literal(7)).unwrap(),
+        ),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
             Box::new(ProgramExpression::value(
@@ -237,14 +230,10 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
     ] {
         let source = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999997)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(999997)),
             )),
             Box::new(ProgramExpression::value(
-                format
-                    .value_from_term(OldMachineTerm::var(Variable(999998)))
-                    .expect("written test value"),
+                format.symbolic_value(Variable(999998)),
             )),
         );
         let state = ExecutionState::new();

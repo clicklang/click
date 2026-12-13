@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::test_terms as roots;
 use num_bigint::BigInt;
 use num_traits::One;
 
@@ -40,11 +40,11 @@ fn deferred_integer_multiply_precharges_product_work_without_active_tactic() {
 fn from_machine_requires_program_overflow_path_fact() {
     let left = Variable(31);
     let right = Variable(32);
-    let left_bits = OldMachineTerm::var(left);
-    let right_bits = OldMachineTerm::var(right);
+    let left_bits = roots::int32_var(left);
+    let right_bits = roots::int32_var(right);
     let state = ExecutionState::new()
-        .with_local("left", int32(left_bits.clone()))
-        .with_local("right", int32(right_bits.clone()));
+        .with_local("left", roots::int32_value(left_bits.clone()))
+        .with_local("right", roots::int32_value(right_bits.clone()));
     let expression = SpecIntegerExpression::FromMachine(Box::new(
         SpecExpression::ProgramExpression(crate::kernel::program_expression::add(
             crate::kernel::program_expression::variable("left"),
@@ -59,11 +59,11 @@ fn from_machine_requires_program_overflow_path_fact() {
         &mut SpecEvaluation::logical(&mut ExecutionBudget::default()),
     )
     .expect("symbolic machine addition should produce paths");
-    let domain = Proposition::signed_arithmetic_domain(
+    let domain = Proposition::signed_arithmetic_domain_views(
         MachineIntegerType::Int32,
         MachineBinaryOp::Add,
-        &left_bits,
-        &right_bits,
+        MachineOperandView::Shared(&left_bits),
+        MachineOperandView::Shared(&right_bits),
     );
     assert_eq!(paths.len(), 1);
     assert!(
@@ -98,11 +98,11 @@ fn integer_existential_scopes_definedness_with_its_witness() {
     let left = Variable(701);
     let right = Variable(702);
     let witness = Variable(703);
-    let left_bits = OldMachineTerm::var(left);
-    let right_bits = OldMachineTerm::var(right);
+    let left_bits = roots::int32_var(left);
+    let right_bits = roots::int32_var(right);
     let state = ExecutionState::new()
-        .with_local("left", int32(left_bits.clone()))
-        .with_local("right", int32(right_bits.clone()));
+        .with_local("left", roots::int32_value(left_bits.clone()))
+        .with_local("right", roots::int32_value(right_bits.clone()));
     let body = SpecProposition::ExistsInteger {
         name: "z".to_string().into(),
         variable: witness,
@@ -139,11 +139,11 @@ fn integer_existential_scopes_definedness_with_its_witness() {
         panic!("the lowered proposition must retain its Integer existential");
     };
     assert!(var.is_bound());
-    let overflow = Proposition::signed_arithmetic_domain(
+    let overflow = Proposition::signed_arithmetic_domain_views(
         MachineIntegerType::Int32,
         crate::kernel::MachineBinaryOp::Add,
-        &left_bits,
-        &right_bits,
+        MachineOperandView::Shared(&left_bits),
+        MachineOperandView::Shared(&right_bits),
     );
     assert!(
         contains(body, &overflow),
@@ -155,15 +155,13 @@ fn integer_existential_scopes_definedness_with_its_witness() {
             &Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::var(**var).into(),
-                    IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                        MachineIntegerType::Int32,
-                        binary_node!(
-                            Int32,
-                            Add,
-                            OldMachineTerm::var(left),
-                            OldMachineTerm::var(right),
-                        ),
-                    ))
+                    IntegerTerm::Machine(
+                        SharedMachineIntegerTerm::from_shared(
+                            MachineIntegerType::Int32,
+                            roots::int32_add(left_bits.clone(), right_bits.clone()),
+                        )
+                        .unwrap(),
+                    )
                     .into(),
                 ),
                 true,
@@ -178,10 +176,9 @@ fn from_machine_keeps_signed_and_unsigned_values_distinct() {
     let signed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
         crate::kernel::test_terms::int32_literal_value(u32::MAX),
     )));
-    let unsigned =
-        SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(u32::MAX)),
-        ))));
+    let unsigned = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
+        ProgramValue::from_word32_root(&roots::uint32_literal(u32::MAX)).unwrap(),
+    )));
     let evaluate = |expression| {
         evaluate_spec_integer_expression_paths_in(
             SpecScope::unbound(&ExecutionState::default(), None),
@@ -210,10 +207,13 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
     let variable = Variable(47);
     let proposition = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(variable),
-            )),
+            IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    roots::int32_var(variable),
+                )
+                .unwrap(),
+            ),
             IntegerTerm::constant_i64(7),
         ),
         true,
@@ -255,8 +255,8 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
     let accumulator = Variable(71_090);
     let item = Variable(71_091);
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
-        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
+        start: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(0)).unwrap(),
+        end: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(4)).unwrap(),
     }
     .into();
     let data = Pointer::new(
@@ -309,7 +309,7 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
     let [Term::ProgramValue(value)] = arguments.as_slice() else {
         panic!("expected its slice argument");
     };
-    let ProgramValue::Pointer(slice) = value.old_form() else {
+    let ProgramValue::Pointer(slice) = value.value().clone().into_native() else {
         panic!("expected a slice");
     };
     let count = slice.counted_application().unwrap();
@@ -323,22 +323,20 @@ fn fold_obligation_binds_an_integer_carried_only_by_a_slice_count() {
 fn integer_fold_loadable_obligation_keeps_carriers_separate() {
     let shared_id = Variable(71_100);
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
-        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
+        start: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(0)).unwrap(),
+        end: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(4)).unwrap(),
     }
     .into();
-    let integer_address = OldMachineTerm::IntegerToMachine {
-        value: IntegerTerm::var(shared_id).into(),
-        destination: MachineIntegerType::Int32,
-    };
+    let integer_address =
+        roots::integer_to_machine(MachineIntegerType::Int32, IntegerTerm::var(shared_id));
     let integer_address_requirement = Proposition::MemoryLoadable {
         point: Default::default(),
         memory: SymbolicMemory::new(),
         base: Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(integer_address, 4),
+            roots::scaled_int32_root(integer_address, 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let wrapped = integer_range_fold_body_obligation(
@@ -372,9 +370,9 @@ fn integer_fold_loadable_obligation_keeps_carriers_separate() {
         memory: SymbolicMemory::new(),
         base: Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(shared_id), 4),
+            roots::scaled_int32_root(roots::int32_var(shared_id), 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let wrapped =
@@ -398,11 +396,8 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("array", 16));
     let pointer = Address::new(
         AddressBase::Concrete("array".into()),
-        AddressOffset::scaled_int32_node(
-            OldMachineTerm::IntegerToMachine {
-                value: IntegerTerm::var(accumulator).into(),
-                destination: MachineIntegerType::Int32,
-            },
+        roots::scaled_int32_root(
+            roots::integer_to_machine(MachineIntegerType::Int32, IntegerTerm::var(accumulator)),
             4,
         ),
     );
@@ -416,14 +411,14 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
         memory: SymbolicMemory::new(),
         base: Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(load), 4),
+            roots::scaled_int32_root(roots::int32_var(load), 4),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
-        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
+        start: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(0)).unwrap(),
+        end: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(4)).unwrap(),
     }
     .into();
     let wrapped =
@@ -444,7 +439,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
             AddressBase::Concrete("array".into()),
             AddressOffset::variable(load),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let direct_wrapped =
@@ -468,11 +463,8 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
         &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         &Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::IntegerToMachine {
-                    value: IntegerTerm::var(accumulator).into(),
-                    destination: MachineIntegerType::Int32,
-                },
+            roots::scaled_int32_root(
+                roots::integer_to_machine(MachineIntegerType::Int32, IntegerTerm::var(accumulator)),
                 4,
             ),
         ),
@@ -493,12 +485,12 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
             AddressBase::Concrete("array".into()),
             AddressOffset::variable(outer),
         ),
-        bytes: (OldMachineTerm::constant(4)).into(),
+        bytes: roots::stored(roots::int32_literal(4)),
         wide: false,
     };
     let index: IntegerFoldIndexResult = IntegerRangeFoldIndex::Int32 {
-        start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
-        end: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(4)),
+        start: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(0)).unwrap(),
+        end: SharedIntegerRangeEndpoint::from_shared(roots::int32_literal(4)).unwrap(),
     }
     .into();
     let wrapped =
@@ -660,9 +652,9 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
             ),
             ProgramType::Int32Pointer,
         )))),
-        elements: Box::new(SpecExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(item),
-        ))),
+        elements: Box::new(SpecExpression::value(roots::int32_value(roots::int32_var(
+            item,
+        )))),
         byte_width: 4,
     };
     let body = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::MemoryLoad {
@@ -743,9 +735,7 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
         (
             MachineIntegerType::UInt32,
             BigInt::from(u32::MAX),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(u32::MAX),
-            )),
+            ProgramValue::from_word32_root(&roots::uint32_literal(u32::MAX)).unwrap(),
         ),
         (
             MachineIntegerType::Int64,
@@ -928,8 +918,8 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
     let left = Variable(991);
     let right = Variable(992);
     let state = ExecutionState::new()
-        .with_local("left", int32(OldMachineTerm::var(left)))
-        .with_local("right", int32(OldMachineTerm::var(right)));
+        .with_local("left", roots::int32_value(roots::int32_var(left)))
+        .with_local("right", roots::int32_value(roots::int32_var(right)));
     let expression = SpecExpression::IntegerToMachine {
         value: Box::new(SpecIntegerExpression::FromMachine(Box::new(
             SpecExpression::ProgramExpression(crate::kernel::program_expression::add(
@@ -949,11 +939,11 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
     .expect("child expression effects should be preserved");
     assert_eq!(paths.len(), 1);
     assert!(paths[0].facts.contains(&ExecutionPureFact::new(
-        Proposition::signed_arithmetic_domain(
+        Proposition::signed_arithmetic_domain_views(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            &OldMachineTerm::var(left),
-            &OldMachineTerm::var(right),
+            MachineOperandView::Shared(&roots::int32_var(left)),
+            MachineOperandView::Shared(&roots::int32_var(right)),
         )
     )));
     assert_eq!(paths[0].obligations.len(), 3);
@@ -968,11 +958,11 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
             .obligations
             .iter()
             .any(|obligation| obligation.proposition()
-                == &Proposition::signed_arithmetic_domain(
+                == &Proposition::signed_arithmetic_domain_views(
                     MachineIntegerType::Int32,
                     MachineBinaryOp::Add,
-                    &OldMachineTerm::var(left),
-                    &OldMachineTerm::var(right),
+                    MachineOperandView::Shared(&roots::int32_var(left)),
+                    MachineOperandView::Shared(&roots::int32_var(right)),
                 ))
     );
 }
