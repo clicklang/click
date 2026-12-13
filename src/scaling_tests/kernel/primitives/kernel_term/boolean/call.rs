@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::int32_literal;
 
 #[test]
 fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
@@ -39,7 +40,7 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &root,
                     Variable(999411),
-                    &OldMachineTerm::constant(1)
+                    &int32_literal(1)
                 ),
                 Some(root.clone())
             );
@@ -92,7 +93,7 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &root,
                     Variable(999551),
-                    &OldMachineTerm::constant(1),
+                    &int32_literal(1),
                 )
                 .unwrap();
             assert_eq!(mapped, root);

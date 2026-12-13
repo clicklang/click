@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::test_terms::int32_var;
 
 #[test]
 fn retained_integer_arithmetic_substitution_visits_shared_nodes_once_without_exports() {
@@ -50,8 +51,8 @@ fn retained_machine_observation_rewrites_keep_growing_numeric_dags_shared() {
         );
         let root = KernelTermImport::default().integer(&input.into());
         for variable in [from, Variable(991981)] {
-            let source = OldMachineTerm::var(variable);
-            let replacement = OldMachineTerm::var(Variable(991982));
+            let source = int32_var(variable);
+            let replacement = int32_var(Variable(991982));
             let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
             let exports = KernelTermExport::machine_export_count();
             let was_cached = root.has_cached_native_argument();

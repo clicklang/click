@@ -8,6 +8,12 @@ use crate::kernel::{
     RangeIndexKind, RetainedInt32, RetainedUInt64, StoredMachineTerm, Variable,
 };
 
+mod offsets;
+pub(crate) mod root_condition;
+mod words;
+pub(crate) use offsets::*;
+pub(crate) use words::*;
+
 /// A declared machine integer variable at `format`.
 pub(crate) fn machine_variable(format: MachineIntegerType, variable: Variable) -> KernelTerm {
     KernelTerm::variable(KernelType::Program(format.program_type()), variable)

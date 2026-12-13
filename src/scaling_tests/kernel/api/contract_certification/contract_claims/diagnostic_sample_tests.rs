@@ -1,4 +1,5 @@
 // A fixed-size refusal must not visit every fact just to select its sample.
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 #[test]
 fn contract_refusal_sample_ignores_unprinted_facts() {
     let mut samples = Vec::new();
@@ -7,9 +8,9 @@ fn contract_refusal_sample_ignores_unprinted_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::var(Variable(650_000 + index)),
-                    OldMachineTerm::constant(1000),
+                root_condition::signed_less_than(
+                    int32_var(Variable(650_000 + index)),
+                    int32_literal(1000),
                 ),
                 true,
             );

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::StoredConditionTerm;
+use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
 use crate::kernel::{
     KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView as V,
 };
@@ -46,9 +47,9 @@ fn conditional_state_keys_reuse_growing_shared_arms() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 let guard = crate::kernel::KernelTermImport::default().stored_condition(
-                    &StoredConditionTerm::int32_equal(
-                        OldMachineTerm::var(Variable(998222 + index as u64)),
-                        OldMachineTerm::constant(0),
+                    &root_condition::int32_equal(
+                        int32_var(Variable(998222 + index as u64)),
+                        int32_literal(0),
                     ),
                 );
                 root = KernelTerm::machine_if_shared(format, [guard, root.clone(), root.clone()]);
