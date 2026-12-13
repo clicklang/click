@@ -9371,26 +9371,37 @@ impl PureFactContext {
         // A sixty-four-bit `x <u c` with `c <= 2^31` files the same pair on
         // the low word `(uint32)x`, which is `x` itself, and the sign-bit
         // bound `x <=u INT_MAX` that checked range projection asks for by key.
-        if let Some((format, relation, operands)) = comparison
+        if let Some((format, relation, operands)) = view_comparison
             && let Some((term, bound, strict)) =
-                condition_reasoning::unsigned_upper_bound_below_sign_bit(
+                condition_reasoning::unsigned_upper_bound_below_sign_bit_views(
                     format, relation, operands, value,
                 )
         {
-            let term = term.clone();
             if format == MachineIntegerType::UInt64 {
-                let sign_bit_clear = StoredConditionTerm::uint64_less_equal(
-                    term.clone(),
-                    OldMachineTerm::uint64_constant(i32::MAX as u64),
+                let int_max = KernelTerm::written_machine_literal(
+                    MachineIntegerType::UInt64,
+                    i32::MAX as u128,
+                );
+                let sign_bit_clear = StoredConditionTerm::unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    term,
+                    MachineOperandView::Shared(&int_max),
                 );
                 if !matches_written(&sign_bit_clear) {
                     self = self.assume_stored_condition(sign_bit_clear, true, None);
                 }
-                self = self.assume_unsigned_word_range(
-                    OldMachineTerm::uint32_from_64(term),
-                    bound,
-                    strict,
-                );
+                let low_word = match term {
+                    MachineOperandView::Shared(root) => {
+                        MachineOperandView::Shared(&root.checking_low_word())
+                            .retain(MachineIntegerType::UInt32)
+                    }
+                    // TODO(M5-delete): a written 64-bit operand's low word.
+                    MachineOperandView::Old(word) => {
+                        MachineOperandView::Old(&OldMachineTerm::uint32_from_64(word.clone()))
+                            .retain(MachineIntegerType::UInt32)
+                    }
+                };
+                self = self.assume_unsigned_word_range(low_word.operand_view(), bound, strict);
             } else {
                 self = self.assume_unsigned_word_range(term, bound, strict);
             }
@@ -9474,13 +9485,26 @@ impl PureFactContext {
     /// `signed(term) < bound + 1` (strict source) or `signed(term) <= bound`.
     fn assume_unsigned_word_range(
         mut self,
-        term: OldMachineTerm,
+        term: MachineOperandView<'_>,
         bound: u32,
         strict: bool,
     ) -> Self {
-        let term = condition_reasoning::signed_uint32_term(term);
+        let term = condition_reasoning::signed_uint32_operand(term);
+        let signed = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                relation,
+                [left, right],
+            )
+        };
+        let literal = |value: u32| KernelTerm::int32_literal(value);
+        let zero = literal(0);
         self = self.assume_stored_condition(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
+            signed(
+                CompareRelation::LessEqual,
+                MachineOperandView::Shared(&zero),
+                term.operand_view(),
+            ),
             true,
             None,
         );
@@ -9488,14 +9512,24 @@ impl PureFactContext {
         if bound == i32::MAX as u32 {
             self
         } else if strict {
+            let limit = literal(bound + 1);
             self.assume_stored_condition(
-                StoredConditionTerm::signed_less_than(term, OldMachineTerm::constant(bound + 1)),
+                signed(
+                    CompareRelation::LessThan,
+                    term.operand_view(),
+                    MachineOperandView::Shared(&limit),
+                ),
                 true,
                 None,
             )
         } else {
+            let limit = literal(bound);
             self.assume_stored_condition(
-                StoredConditionTerm::signed_less_equal(term, OldMachineTerm::constant(bound)),
+                signed(
+                    CompareRelation::LessEqual,
+                    term.operand_view(),
+                    MachineOperandView::Shared(&limit),
+                ),
                 true,
                 None,
             )
