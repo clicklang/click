@@ -14,7 +14,7 @@ pub(super) struct Origins<'a, A, W> {
     pub(super) bounds: Option<(&'a A, &'a W)>,
     pub(super) known: bool,
 }
-impl<'a> Origins<'a, Address, OldMachineTerm> {
+impl<'a> Origins<'a, Address, KernelTerm> {
     pub(super) fn native(value: &'a Pointer) -> Self {
         Self {
             provenance: value.provenance(),
@@ -43,7 +43,7 @@ pub(super) trait OriginChecks<A, W> {
     fn width(&self, a: &W, b: &W) -> bool;
     fn opaque_is_root(&self, a: &A) -> bool;
 }
-impl OriginChecks<Address, OldMachineTerm> for PureFactContext {
+impl OriginChecks<Address, KernelTerm> for PureFactContext {
     fn provenance(&self, a: &Address, b: &Address) -> bool {
         self.provenance_equal(a, b)
     }
@@ -53,7 +53,7 @@ impl OriginChecks<Address, OldMachineTerm> for PureFactContext {
     fn address(&self, a: &Address, b: &Address) -> bool {
         self.equality_graph.are_equal(a, b)
     }
-    fn width(&self, a: &OldMachineTerm, b: &OldMachineTerm) -> bool {
+    fn width(&self, a: &KernelTerm, b: &KernelTerm) -> bool {
         a == b
     }
     fn opaque_is_root(&self, a: &Address) -> bool {
@@ -216,7 +216,7 @@ mod tests {
     struct Selected<'a> {
         facts: &'a PureFactContext,
         addresses: HashMap<SharedAddress, Address>,
-        widths: HashMap<KernelTerm, OldMachineTerm>,
+        widths: HashMap<KernelTerm, KernelTerm>,
     }
     impl<'a> Selected<'a> {
         fn new(facts: &'a PureFactContext, values: &[(&Pointer, &SharedPointer)]) -> Self {
@@ -354,7 +354,7 @@ mod tests {
                 .with_provenance(provenance.clone())
                 .with_bounds(Some(SubobjectBounds::new(
                     start,
-                    OldMachineTerm::constant(width),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(width)),
                 )))
         };
         let left = make(a.clone(), 4);
@@ -399,7 +399,7 @@ mod tests {
         let stored = Pointer::new(base.clone(), ProgramType::Int32Pointer);
         let bounded = stored.clone().with_bounds(Some(SubobjectBounds::new(
             base.clone(),
-            OldMachineTerm::constant(4),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
         )));
         let held = MemoryRange::new(
             base.clone(),

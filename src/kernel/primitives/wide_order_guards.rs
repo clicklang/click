@@ -203,7 +203,10 @@ mod tests {
                 let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     T::UInt64,
                     relation,
-                    [&a, &b],
+                    [
+                        crate::kernel::MachineOperandView::Old(&a),
+                        crate::kernel::MachineOperandView::Old(&b),
+                    ],
                 );
                 let expected = guards(native.producer_view());
                 if expected_rule < 5 && expected[expected_rule].is_some() {
@@ -275,7 +278,10 @@ mod tests {
         let reversed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             T::UInt64,
             R::GreaterEqual,
-            [&n, &k],
+            [
+                crate::kernel::MachineOperandView::Old(&n),
+                crate::kernel::MachineOperandView::Old(&k),
+            ],
         );
         assert!(guards(reversed.producer_view()).iter().all(Option::is_none));
     }

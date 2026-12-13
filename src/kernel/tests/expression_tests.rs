@@ -105,9 +105,10 @@ fn pointer_values_do_not_adopt_fact_supplied_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(989_900));
     let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer);
-    let bounded = value
-        .clone()
-        .with_bounds(Some(SubobjectBounds::new(pointer, 4u32.into())));
+    let bounded = value.clone().with_bounds(Some(SubobjectBounds::new(
+        pointer,
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
+    )));
     let empty = PureFactContext::new();
     let facts = empty.assume_condition(
         StoredConditionTerm::written_pointer_equal(&value.clone(), &bounded),
@@ -4730,7 +4731,7 @@ fn subobject_pointer(offset: i64, start: i64, width: u32) -> Pointer {
     )
     .with_bounds(Some(SubobjectBounds::new(
         Address::new("pair".into(), AddressOffset::constant(start)),
-        old_word(&int32_literal(width)),
+        crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(width))),
     )))
 }
 
@@ -4816,7 +4817,10 @@ fn substitution_maps_the_bounds_start_with_the_address() {
     };
     let value = ProgramValue::Pointer(
         Pointer::new(address(4), ProgramType::Int32Pointer).with_bounds(Some(
-            SubobjectBounds::new(address(0), old_word(&int32_literal(4))),
+            SubobjectBounds::new(
+                address(0),
+                crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(4))),
+            ),
         )),
     );
     let replacement = int32_var(Variable(98_102));
@@ -4832,7 +4836,7 @@ fn substitution_maps_the_bounds_start_with_the_address() {
         substituted.bounds(),
         Some(&SubobjectBounds::new(
             expected(0),
-            old_word(&int32_literal(4))
+            crate::kernel::MachineOperandView::Old(&old_word(&int32_literal(4)))
         ))
     );
 }
@@ -4845,8 +4849,12 @@ mod scaling_tests {
 #[test]
 fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
     let address = Address::symbolic(Variable(22_102));
-    let pointer = Pointer::new(address.clone(), ProgramType::Int8Pointer)
-        .with_bounds(Some(SubobjectBounds::new(address, 4u32.into())));
+    let pointer = Pointer::new(address.clone(), ProgramType::Int8Pointer).with_bounds(Some(
+        SubobjectBounds::new(
+            address,
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
+        ),
+    ));
     let (value, _) = program_evaluate_speprogram_expression_at_state(
         &ExecutionState::new(),
         &SpecExpression::PointerCoercion(

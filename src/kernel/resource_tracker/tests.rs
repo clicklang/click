@@ -550,13 +550,13 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
         MachineIntegerType::Int32,
         CompareRelation::Equal,
         [
-            &OldMachineTerm::written_binary(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                 MachineIntegerType::Int32,
                 crate::kernel::MachineBinaryOp::Add,
                 read("global:g"),
                 read("global:h"),
-            ),
-            &OldMachineTerm::constant(0),
+            )),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
         ],
     );
     let application = crate::kernel::SharedPureApplication::intern(

@@ -4593,7 +4593,10 @@ mod tests {
         let native = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::Equal,
-            [&read, &zero],
+            [
+                crate::kernel::MachineOperandView::Old(&read),
+                crate::kernel::MachineOperandView::Old(&zero),
+            ],
         );
         let stored = StoredConditionTerm::written_machine_comparison(
             format,

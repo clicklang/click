@@ -847,7 +847,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 crate::kernel::MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &0.into()],
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                ],
             )
         });
         let stored = native.each_ref().map(|field| {
@@ -1467,9 +1470,9 @@ mod tests {
                 )
                 .with_bounds(Some(SubobjectBounds::new(
                     Address::symbolic(Variable(970_011)),
-                    crate::kernel::test_terms::old_word(&crate::kernel::test_terms::int32_var(
-                        Variable(970_012),
-                    )),
+                    crate::kernel::MachineOperandView::Shared(
+                        &crate::kernel::test_terms::int32_var(Variable(970_012)),
+                    ),
                 )))
                 .with_element_count_variable(Variable(970_013)),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),

@@ -305,15 +305,6 @@ impl PureFactContext {
         false
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn resolve_memory_load_term(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<OldMachineTerm> {
-        self.resolve_memory_load_operand(term.into())?
-            .into_compatibility_word()
-    }
-
     pub(in crate::kernel) fn resolve_memory_load_operand(
         &self,
         operand: MachineOperandView<'_>,
@@ -754,7 +745,10 @@ mod tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left_name, &right_name],
+                [
+                    crate::kernel::MachineOperandView::Old(&left_name),
+                    crate::kernel::MachineOperandView::Old(&right_name),
+                ],
             ),
             true,
         );

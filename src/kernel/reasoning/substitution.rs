@@ -2344,7 +2344,7 @@ mod resource_frame_substitution_tests {
                         .with_provenance(Address::symbolic(provenance))
                         .with_bounds(Some(SubobjectBounds::new(
                             Address::symbolic(provenance),
-                            OldMachineTerm::var(end),
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
                         )))
                         .with_element_count(OldMachineTerm::var(count))
                 });
@@ -2401,7 +2401,13 @@ mod resource_frame_substitution_tests {
                         assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
                         let bounds = pointer.array_object().bounds().unwrap();
                         assert_eq!(bounds.start(), &Address::symbolic(provenance));
-                        assert_eq!(bounds.width(), &OldMachineTerm::var(end));
+                        assert_eq!(
+                            bounds.width(),
+                            &crate::kernel::test_terms::machine_variable(
+                                crate::kernel::MachineIntegerType::Int32,
+                                end,
+                            )
+                        );
                     }
                 };
                 let expected = scaled(**var, OldMachineTerm::var(end));
@@ -6909,12 +6915,18 @@ mod machine_integer_substitution_tests {
                 let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&OldMachineTerm::var(variable), &word(5)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&word(5)),
+                    ],
                 );
                 let expected = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
                     relation,
-                    [&word(9), &word(5)],
+                    [
+                        crate::kernel::MachineOperandView::Old(&word(9)),
+                        crate::kernel::MachineOperandView::Old(&word(5)),
+                    ],
                 );
                 let substituted = BitvectorSubstitution::from_operand(
                     variable,
@@ -10034,7 +10046,10 @@ mod integer_to_machine_substitution_tests {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::var(from), &OldMachineTerm::constant(7)],
+                [
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(from)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7)),
+                ],
             ),
         );
         for native in [integer, boolean] {
@@ -12506,7 +12521,10 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
-            [&fold(999971), &OldMachineTerm::constant(1)],
+            [
+                crate::kernel::MachineOperandView::Old(&fold(999971)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+            ],
         ),
         then_term: Box::new(fold(999973)),
         else_term: Box::new(fold(999975)),

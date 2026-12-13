@@ -317,7 +317,10 @@ fn minted_scalar_comparison_readers_reuse_selected_native_read_work() {
         let stored = StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [&read, &zero],
+            [
+                crate::kernel::MachineOperandView::Old(&read),
+                crate::kernel::MachineOperandView::Old(&zero),
+            ],
         );
         let root = stored.root().expect("minted scalar comparison");
         let exports = KernelTermExport::machine_export_count();

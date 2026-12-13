@@ -162,7 +162,7 @@ fn memory_erased_pointer_key(pointer: &Pointer) -> MemoryErasedPointerKey {
         bounds: pointer.bounds().map(|bounds| {
             (
                 memory_erased_address_key(bounds.start()),
-                memory_erased_bitvector_key(bounds.width()),
+                memory_operands::operand(crate::kernel::MachineOperandView::Shared(bounds.width())),
             )
         }),
         bounds_known: pointer.bounds_are_known(),
@@ -2621,7 +2621,7 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                         next_binder,
                     )?,
                     alpha_machine_key::<ALLOW_LOADS>(
-                        crate::kernel::MachineOperandView::Old(bounds.width()),
+                        crate::kernel::MachineOperandView::Shared(bounds.width()),
                         bindings,
                         next_binder,
                     )?,
@@ -6355,12 +6355,11 @@ mod complete_pointer_condition_tests {
         for value in [
             a.clone(),
             a.clone().with_root_bounds(),
-            // TODO(M5-delete): needs root API `SubobjectBounds::new` over a root.
             a.clone().with_bounds(Some(SubobjectBounds::new(
                 Address::null(),
-                crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_literal(4))
-                    .old_form()
-                    .clone(),
+                crate::kernel::MachineOperandView::Shared(
+                    &crate::kernel::test_terms::int32_literal(4),
+                ),
             ))),
         ] {
             let source = StoredConditionTerm::written_pointer_equal(&value, &a.clone());

@@ -1207,8 +1207,10 @@ fn common_boolean_identity_visits_shared_connectives_once() {
                     format,
                     CompareRelation::Equal,
                     [
-                        &OldMachineTerm::var(Variable(964_099)),
-                        &OldMachineTerm::constant(1),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(
+                            964_099,
+                        ))),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     ],
                 ),
             )

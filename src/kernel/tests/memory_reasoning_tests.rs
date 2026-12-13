@@ -5300,6 +5300,7 @@ mod state_object_agreement {
 
 #[test]
 fn memory_resolution_requires_the_loaded_cell_width() {
+    use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
     let stored = Address::new("typed-cell".into(), AddressOffset::constant(0));
     let alias = stored.with_offset(scale_int32(int32_var(Variable(601_001)), 2));
     let memory = SymbolicMemory::new()
@@ -5334,9 +5335,14 @@ fn memory_resolution_requires_the_loaded_cell_width() {
         crate::kernel::LoadKind::UInt16,
         2,
     );
+    let narrow_load = int32_var(narrow);
+    let resolved = assumptions
+        .resolve_memory_load_operand(view(&narrow_load))
+        .expect("the narrow load resolves through its stored cell");
+    let seven = machine_literal(MachineIntegerType::UInt16, 7);
     assert_eq!(
-        assumptions.resolve_memory_load_term(&old_word(&int32_var(narrow))),
-        Some(old_word(&machine_literal(MachineIntegerType::UInt16, 7)))
+        ScalarOperandKey::for_format(MachineIntegerType::UInt16, resolved.operand()),
+        ScalarOperandKey::for_format(MachineIntegerType::UInt16, view(&seven))
     );
     // The shared load name conservatively widens when another access is
     // recorded; it can no longer resolve through the narrow stored cell.
@@ -5346,9 +5352,11 @@ fn memory_resolution_requires_the_loaded_cell_width() {
         crate::kernel::LoadKind::Int32,
         4,
     );
-    assert_eq!(
-        assumptions.resolve_memory_load_term(&old_word(&int32_var(wide))),
-        None
+    let wide_load = int32_var(wide);
+    assert!(
+        assumptions
+            .resolve_memory_load_operand(view(&wide_load))
+            .is_none()
     );
 }
 

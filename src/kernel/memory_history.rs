@@ -9249,8 +9249,9 @@ mod opaque_pointer_frame_tests {
         let field = header.clone().offset_by_bytes(8);
         let buffer = Address::symbolic(Variable(9_880_421));
         let target = Address::symbolic(Variable(9_880_422));
-        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
-            .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())));
+        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+            SubobjectBounds::new(target, crate::kernel::MachineOperandView::Old(&4u32.into())),
+        ));
         let before =
             SymbolicMemory::new().store(field.clone(), ProgramValue::Pointer(stored.clone()));
         let write = buffer.clone().offset_by_bytes(4);
@@ -10299,7 +10300,10 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
                         format
                     },
                     CompareRelation::Equal,
-                    [&named, &term]
+                    [
+                        crate::kernel::MachineOperandView::Old(&named),
+                        crate::kernel::MachineOperandView::Old(&term)
+                    ]
                 ),
                 true
             )]
@@ -10552,8 +10556,8 @@ mod retained_boolean_dependency_tests {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [
-                &read(ProgramPoint::at(&first)),
-                &read(ProgramPoint::at(&second)),
+                crate::kernel::MachineOperandView::Old(&read(ProgramPoint::at(&first))),
+                crate::kernel::MachineOperandView::Old(&read(ProgramPoint::at(&second))),
             ],
         );
         let call = crate::kernel::SharedPureApplication::intern(
@@ -10736,20 +10740,22 @@ mod common_boolean_transport_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    &crate::kernel::OldMachineTerm::read_named(
-                        ProgramPoint::at(&memory),
-                        address,
-                        LoadKind::Int32,
+                    crate::kernel::MachineOperandView::Old(
+                        &crate::kernel::OldMachineTerm::read_named(
+                            ProgramPoint::at(&memory),
+                            address,
+                            LoadKind::Int32,
+                        ),
                     ),
-                    &OldMachineTerm::constant(0),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
                 ],
             ),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::UInt64,
                 CompareRelation::Equal,
                 [
-                    &OldMachineTerm::var(Variable(972_001)),
-                    &OldMachineTerm::var(Variable(972_001)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(972_001))),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(972_001))),
                 ],
             ),
         ] {

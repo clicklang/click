@@ -992,8 +992,9 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
                 OldMachineTerm::constant(1),
             );
         }
-        let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer)
-            .with_bounds(Some(SubobjectBounds::new(pointer, width)));
+        let value = Pointer::new(pointer.clone(), ProgramType::Int32Pointer).with_bounds(Some(
+            SubobjectBounds::new(pointer, crate::kernel::MachineOperandView::Old(&width)),
+        ));
         let parameters = [crate::languages::interface::ImportedParameter::new(
             InterfaceType::Int32Pointer,
             "p".into(),
