@@ -66,12 +66,7 @@ fn an_ended_step_result_leaves_its_bucket() {
     state.set_step_result(4, int32_variable_value(7_300_001));
     state.set_step_result(4, int32_variable_value(7_300_002));
     let results = state.step_results.clone().expect("results were set");
-    assert_eq!(
-        results
-            .keyed_by_variable(Variable(7_300_001))
-            .count(),
-        0
-    );
+    assert_eq!(results.keyed_by_variable(Variable(7_300_001)).count(), 0);
     assert_eq!(
         results
             .keyed_by_variable(Variable(7_300_002))
