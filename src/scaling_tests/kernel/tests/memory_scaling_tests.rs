@@ -2415,15 +2415,6 @@ fn open_sided_condition_queries_read_only_their_variables_facts() {
     );
 }
 
-// TODO(M5-delete): root form costs more in the shallow equality decision.
-// With root views (`MachineOperandView::Shared`) the "unrelated" and
-// "unpinned" shapes charge 88 and 95 units at every size, against 80 and 87
-// on the old words: `decide_bitvector_equality_shallow_views` charges 7 per
-// call on a variable and a literal root against 5 on the old words (the
-// exact-lookup step is 1 against 2, so the extra 3 are in
-// `EqualityGraph::are_int32_equal`, whose `Old` pairs skip
-// `register_int32_operands`, or `EqualityGraph::direct_scalar_constant`).
-// Keep the old words until that path charges roots no more.
 /// Literal discovery and its memory caller must not rediscover equality paths.
 #[test]
 fn direct_literal_checks_do_not_walk_related_equality_classes() {
@@ -2431,7 +2422,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |i| OldMachineTerm::var(Variable(990_000 + i));
+            let var = |i| int32_var(Variable(990_000 + i));
             let mut facts = PureFactContext::new();
             for i in 1..=size {
                 let (a, b) = match shape {
@@ -2439,7 +2430,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     "unrelated" => (var(2 * i), var(2 * i + 1)),
                     _ => (var(0), var(i)),
                 };
-                facts = facts.assume_condition_field(StoredConditionTerm::int32_equal(a, b), true);
+                facts = facts.assume_condition_field(root_condition::int32_equal(a, b), true);
             }
             if shape != "unpinned" {
                 let endpoint = if shape == "unrelated" {
@@ -2448,12 +2439,12 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     var(size)
                 };
                 facts = facts.assume_condition_field(
-                    StoredConditionTerm::int32_equal(endpoint, 7u32.into()),
+                    root_condition::int32_equal(endpoint, int32_literal(7)),
                     true,
                 );
             }
             let query = if shape == "folded" {
-                OldMachineTerm::add(var(0), 1u32.into())
+                folded_add(var(0), int32_literal(1))
             } else {
                 var(0)
             };
@@ -2461,27 +2452,27 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
             let pointer = |index| {
                 Address::new(
                     Address::symbolic(Variable(995_000)).base.clone(),
-                    AddressOffset::scale_int32(index, 4),
+                    scale_int32_root(index, 4),
                 )
             };
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert_eq!(
                         facts.bitvector_constant_from_direct_equalities_view(
-                            crate::kernel::MachineOperandView::Old(&query)
+                            crate::kernel::MachineOperandView::Shared(&query)
                         ),
                         expected
                     );
                     let _ = facts.decide_bitvector_equality_shallow_views(
-                        crate::kernel::MachineOperandView::Old(&query),
-                        crate::kernel::MachineOperandView::Old(&9u32.into()),
+                        crate::kernel::MachineOperandView::Shared(&query),
+                        crate::kernel::MachineOperandView::Shared(&int32_literal(9)),
                     );
                     let _ = crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
-                        &pointer(query.clone()), &pointer(9u32.into()), &facts);
+                        &pointer(query.clone()), &pointer(int32_literal(9)), &facts);
                 }
             });
             let explicit = facts.assume_condition_field(
-                StoredConditionTerm::int32_equal(query.clone(), 7u32.into()),
+                root_condition::int32_equal(query.clone(), int32_literal(7)),
                 true,
             );
             // A folded term was already pinned to 8; do not use a contradictory
@@ -2491,19 +2482,19 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     for _ in 0..4 {
                         assert_eq!(
                             explicit.bitvector_constant_from_direct_equalities_view(
-                                crate::kernel::MachineOperandView::Old(&query)
+                                crate::kernel::MachineOperandView::Shared(&query)
                             ),
                             Some(7)
                         );
                         assert_eq!(
                             explicit.decide_bitvector_equality_shallow_views(
-                                crate::kernel::MachineOperandView::Old(&query),
-                                crate::kernel::MachineOperandView::Old(&9u32.into())
+                                crate::kernel::MachineOperandView::Shared(&query),
+                                crate::kernel::MachineOperandView::Shared(&int32_literal(9))
                             ),
                             Some(false)
                         );
                         assert!(crate::kernel::reasoning::memory_resolution::pointers_proven_distinct_for_memory_resolution(
-                            &pointer(query.clone()), &pointer(9u32.into()), &explicit));
+                            &pointer(query.clone()), &pointer(int32_literal(9)), &explicit));
                     }
                 });
                 assert!(hit_work <= 300, "{shape} hit grew at {size}: {hit_work}");
