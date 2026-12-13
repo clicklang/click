@@ -7182,7 +7182,9 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         );
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         for term in [&left, &right] {
-            let comparisons = root.facts().equality_atom_lookup_comparisons(&old_word(term));
+            let comparisons = root
+                .facts()
+                .equality_atom_lookup_comparisons(&old_word(term));
             assert!(
                 comparisons <= 2 * logarithmic_height + 4,
                 "size {size} equality lookup made {comparisons} key comparisons"
