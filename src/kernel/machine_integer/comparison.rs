@@ -1205,7 +1205,7 @@ pub(crate) enum ComparisonOperand<'a> {
 }
 
 impl ComparisonOperand<'_> {
-    pub(super) fn literal_at(
+    pub(in crate::kernel) fn literal_at(
         format: MachineIntegerType,
         integer: &num_bigint::BigInt,
     ) -> Option<Self> {
