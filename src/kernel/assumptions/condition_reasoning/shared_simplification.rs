@@ -6,6 +6,11 @@ use crate::kernel::{
     KernelTerm, KernelTermNode, KernelType, MachineOperandView as V, SharedMachineIntegerTerm as S,
 };
 
+/// A constant at `format`, as a retained machine literal.
+fn literal(format: MachineIntegerType, bits: u128) -> S {
+    S::from_shared(format, KernelTerm::machine_word(format, bits)).expect("machine literal")
+}
+
 impl PureFactContext {
     /// The native simplifier's rules on a shared DAG. A query memo ensures that
     /// common children are inspected once under this fixed fact context.
@@ -50,10 +55,10 @@ impl PureFactContext {
             let node =
                 |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
             let result = if let Some(bits) = facts.equality_graph.direct_scalar_constant(operand) {
-                S::intern(format, OldMachineTerm::constant(bits))
+                literal(format, u128::from(bits))
             } else if let KernelTermNode::BoolCast { operand, .. } = root.node() {
                 match facts.decide_boolean_operand(BooleanOperandView::Shared(operand)) {
-                    Some(truth) => S::intern(format, OldMachineTerm::constant(u32::from(truth))),
+                    Some(truth) => literal(format, u128::from(truth)),
                     None => retain(root.clone()),
                 }
             } else if matches!(
@@ -205,7 +210,7 @@ impl PureFactContext {
                             && let Some(bits) =
                                 facts.wide_constant_from_equalities_view(V::Shared(child))
                         {
-                            S::intern(format, OldMachineTerm::constant(bits as u32))
+                            literal(format, u128::from(bits as u32))
                         } else {
                             let child =
                                 walk(facts, V::Shared(child), *source, preserve_written, memo);
@@ -261,18 +266,19 @@ impl PureFactContext {
             original
         };
         let bound = |format: MachineIntegerType, relation, n: i64| {
-            let literal = if format == MachineIntegerType::Int64 {
-                OldMachineTerm::int64_constant(n)
-            } else if format == MachineIntegerType::UInt64 {
-                OldMachineTerm::uint64_constant(n as u64)
+            let literal = if matches!(
+                format,
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            ) {
+                KernelTerm::machine_word(format, u128::from(n as u64))
             } else {
-                OldMachineTerm::constant(n as u32)
+                KernelTerm::machine_word(format, u128::from(n as u32))
             };
             self.decide_boolean_operand(
                 condition_for_operand_views(
                     format,
                     relation,
-                    [V::Shared(&carrier), V::Old(&literal)],
+                    [V::Shared(&carrier), V::Shared(&literal)],
                 )
                 .producer_view(),
             ) == Some(true)
@@ -310,11 +316,33 @@ mod tests {
         KernelTermExport, MachineBinaryOp as B, MachineIntegerType as T, Variable,
     };
 
+    fn int32_variable(id: u64) -> KernelTerm {
+        KernelTerm::variable(KernelType::Program(T::Int32.program_type()), Variable(id))
+    }
+
+    fn int32(bits: u32) -> KernelTerm {
+        KernelTerm::machine_word(T::Int32, u128::from(bits))
+    }
+
+    fn int32_relation(
+        relation: CompareRelation,
+        left: &KernelTerm,
+        right: &KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::word32_compare_views(
+            T::Int32,
+            relation,
+            [V::Shared(left), V::Shared(right)],
+        )
+    }
+
+    fn int32_binary(op: B, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
+        KernelTerm::machine_binary_shared(T::Int32, op, [left.clone(), right.clone()])
+    }
+
     #[test]
     fn checking_an_opaque_mixed_call_keeps_its_original_application() {
-        use crate::kernel::{
-            ExecutionState, KernelTermExport, KernelTermImport, SharedPureApplication,
-        };
+        use crate::kernel::{ExecutionState, KernelTermImport, SharedPureApplication};
 
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -323,14 +351,18 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(995_764));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+            .scalar_operand(MachineIntegerType::UInt16, LoadKind::UInt16);
         let arguments = [
-            PureFunctionArgument::SharedMachine(S::intern(
-                MachineIntegerType::UInt16,
-                read.clone(),
-            )),
+            PureFunctionArgument::SharedMachine(
+                S::from_shared(MachineIntegerType::UInt16, read.clone()).expect("typed read"),
+            ),
             PureFunctionArgument::Value(ProgramValue::UInt16(
-                crate::kernel::RetainedUInt16::from_written_word(read),
+                crate::kernel::RetainedUInt16::from_read(
+                    crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+                        .written_read(LoadKind::UInt16),
+                )
+                .expect("registered read"),
             )),
         ];
         for (argument, captured) in arguments.into_iter().zip([true, false]) {
@@ -366,31 +398,33 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(1017103);
         let item = Variable(1017104);
-        let var = OldMachineTerm::var;
+        let var = |variable: Variable| {
+            KernelTerm::variable(KernelType::Program(T::Int32.program_type()), variable)
+        };
         let facts = PureFactContext::new()
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(accumulator), OldMachineTerm::constant(2)),
+                int32_relation(CompareRelation::Equal, &var(accumulator), &int32(2)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::int32_equal(var(item), OldMachineTerm::constant(3)),
+                int32_relation(CompareRelation::Equal, &var(item), &int32(3)),
                 true,
             );
-        let native = OldMachineTerm::RangeFold {
-            start: Box::new(var(accumulator)),
-            end: Box::new(var(item)),
-            initial: Box::new(var(item)),
+        let root = crate::kernel::KernelFold::new(
+            crate::kernel::KernelFoldIndex::Int32,
             accumulator,
             item,
-            body: Box::new(OldMachineTerm::subtract(var(accumulator), var(item))),
-        };
-        let root = crate::kernel::KernelFold::import_machine(&native)
-            .unwrap()
-            .into_term();
-        for view in [V::Old(&native), V::Shared(&root)] {
-            let value = facts.simplify_machine_operand_under_assumptions(view, T::Int32);
-            assert_eq!(value.structural_value(), &OldMachineTerm::constant(1));
-        }
+            [
+                var(accumulator),
+                var(item),
+                var(item),
+                int32_binary(B::Subtract, &var(accumulator), &var(item)),
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::Int32);
+        assert_eq!(value.operand_view().word32_constant(), Some(1));
     }
 
     #[test]
@@ -420,33 +454,33 @@ mod tests {
     }
 
     #[test]
-    fn simplifying_written_bitwise_operands_applies_the_checked_word_constructor() {
+    fn simplifying_bitwise_operands_with_zero_applies_the_checked_word_constructor() {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
-        let a = OldMachineTerm::var(Variable(1017191));
-        let zero = OldMachineTerm::constant(0);
+        let a = int32_variable(1017191);
+        let zero = int32(0);
         for (op, expected) in [
             (B::BitwiseAnd, zero.clone()),
             (B::BitwiseOr, a.clone()),
             (B::BitwiseXor, a.clone()),
         ] {
-            let written = OldMachineTerm::written_binary(T::Int32, op, a.clone(), zero.clone());
-            let root = KernelTerm::retained_machine_operand(T::Int32, (&written).into());
+            let root = int32_binary(op, &a, &zero);
             let exports = KernelTermExport::machine_export_count();
             let simplified =
                 facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::Int32);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(simplified.structural_value(), &expected);
-            assert_eq!(
-                facts.simplify_bitvector_under_assumptions(&written),
-                expected
+            assert!(
+                simplified
+                    .operand_view()
+                    .same_predicate_operand(V::Shared(&expected)),
+                "{op:?}"
             );
         }
     }
 
     #[test]
     fn checking_a_typed_word_call_simplifies_arguments_at_their_own_formats() {
-        use crate::kernel::{ExecutionState, KernelTermImport};
+        use crate::kernel::ExecutionState;
 
         let _session = crate::kernel::VerificationSession::enter();
         let x = Variable(1017182);
@@ -456,18 +490,17 @@ mod tests {
             .program_point()
             .for_exact_read();
         let cell = Address::symbolic(Variable(1017183));
-        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
-        let sibling = KernelTermImport::default()
-            .machine_arithmetic(T::UInt16, &read)
-            .expect("typed machine read");
-        let nested = KernelTerm::machine_word_call(T::Int16, "inner".into(), vec![variable]);
+        let sibling = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+            .scalar_operand(T::UInt16, LoadKind::UInt16);
+        let nested =
+            KernelTerm::machine_word_call(T::Int16, "inner".into(), vec![variable.clone()]);
         let root = KernelTerm::machine_word_call(
             T::UInt64,
             "outer".into(),
             vec![nested.clone(), sibling.clone()],
         );
         let facts = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(OldMachineTerm::var(x), OldMachineTerm::constant(7)),
+            int32_relation(CompareRelation::Equal, &variable, &int32(7)),
             true,
         );
 
@@ -537,78 +570,88 @@ mod tests {
         }
     }
 
+    /// Expected values are the native simplifier's answers for the same
+    /// cases and contexts before it was removed: `None` keeps the input.
     #[test]
-    fn shared_checking_simplification_matches_native_rules_and_sources() {
+    fn shared_checking_simplification_folds_operands_known_from_facts() {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(1017101));
-        let y = OldMachineTerm::var(Variable(1017102));
-        let narrow = OldMachineTerm::machine_integer_cast(
-            T::Int8,
-            T::Int32,
-            OldMachineTerm::machine_integer_cast(T::Int32, T::Int8, x.clone()),
-        );
-        let cases = vec![
-            OldMachineTerm::add(x.clone(), OldMachineTerm::constant(0)),
-            OldMachineTerm::add(x.clone(), y.clone()),
-            OldMachineTerm::multiply(
-                OldMachineTerm::add(x.clone(), OldMachineTerm::constant(2)),
-                y.clone(),
-            ),
-            OldMachineTerm::machine_binary(T::UInt32, B::Divide, x.clone(), y.clone()),
-            OldMachineTerm::machine_binary(
-                T::Int32,
-                B::ShiftLeft,
-                x.clone(),
-                OldMachineTerm::constant(1),
-            ),
-            OldMachineTerm::machine_unary(
+        let x = int32_variable(1017101);
+        let y = int32_variable(1017102);
+        let narrow = KernelTerm::retained_machine_operand(T::Int32, V::Shared(&x))
+            .checking_machine_cast(T::Int32, T::Int8)
+            .checking_machine_cast(T::Int8, T::Int32);
+        let sum = int32_binary(B::Add, &x, &y);
+        let guard = int32_relation(CompareRelation::Equal, &x, &int32(5));
+        let cases = [
+            int32_binary(B::Add, &x, &int32(0)),
+            sum.clone(),
+            int32_binary(B::Multiply, &int32_binary(B::Add, &x, &int32(2)), &y),
+            KernelTerm::machine_binary_shared(T::UInt32, B::Divide, [x.clone(), y.clone()]),
+            int32_binary(B::ShiftLeft, &x, &int32(1)),
+            KernelTerm::machine_unary_shared(
                 T::Int32,
                 crate::kernel::MachineUnaryOp::BitwiseNot,
                 x.clone(),
             ),
             narrow,
-            OldMachineTerm::if_then_else_stored(
-                StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(5)),
-                OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1)),
-                y.clone(),
+            KernelTerm::machine_if_shared(
+                T::Int32,
+                [
+                    guard.kernel_operand(),
+                    int32_binary(B::Add, &x, &int32(1)),
+                    y.clone(),
+                ],
             ),
         ];
+        #[derive(Clone, Copy)]
+        enum Expected {
+            Unchanged,
+            X,
+            Word(u32),
+        }
+        use Expected::{Unchanged as U, Word as W, X};
         let empty = PureFactContext::new();
         let exact = empty
             .clone()
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(5)),
-                true,
-            )
-            .assume_condition_field(
-                StoredConditionTerm::int32_equal(y.clone(), OldMachineTerm::constant(3)),
-                true,
-            );
+            .assume_condition_field(guard.clone(), true)
+            .assume_condition_field(int32_relation(CompareRelation::Equal, &y, &int32(3)), true);
         let bounded = empty
             .clone()
             .assume_condition_field(
-                StoredConditionTerm::signed_greater_equal(
-                    x.clone(),
-                    OldMachineTerm::constant((-128i32) as u32),
-                ),
+                int32_relation(CompareRelation::GreaterEqual, &x, &int32((-128i32) as u32)),
                 true,
             )
             .assume_condition_field(
-                StoredConditionTerm::signed_less_equal(x, OldMachineTerm::constant(127)),
+                int32_relation(CompareRelation::LessEqual, &x, &int32(127)),
                 true,
             );
-        let compound = cases[1].clone();
-        let compound_fact = StoredConditionTerm::int32_equal(compound, OldMachineTerm::constant(9));
-        let compound_context = empty.clone().assume_condition_field(compound_fact, true);
-        for facts in [empty, exact, bounded, compound_context] {
-            for term in &cases {
-                let expected = facts.simplify_bitvector_under_assumptions(term);
-                let input = S::index(T::Int32, term.clone());
+        let compound = empty.clone().assume_condition_field(
+            int32_relation(CompareRelation::Equal, &sum, &int32(9)),
+            true,
+        );
+        let table: [(&str, PureFactContext, [Expected; 8]); 4] = [
+            ("empty", empty, [X, U, U, U, U, U, U, U]),
+            (
+                "exact",
+                exact,
+                [W(5), W(8), W(21), W(1), W(10), W(!5), W(5), W(6)],
+            ),
+            ("bounded", bounded, [X, U, U, U, U, U, X, U]),
+            ("compound", compound, [X, W(9), U, U, U, U, U, U]),
+        ];
+        for (name, facts, expected) in table {
+            for (index, (term, expected)) in cases.iter().zip(expected).enumerate() {
                 let exports = KernelTermExport::machine_export_count();
-                let actual = facts
-                    .simplify_machine_operand_under_assumptions(input.operand_view(), T::Int32);
+                let actual =
+                    facts.simplify_machine_operand_under_assumptions(V::Shared(term), T::Int32);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert_eq!(actual.structural_value(), &expected, "{term:?}");
+                let view = actual.operand_view();
+                let matches = match expected {
+                    U => view.same_predicate_operand(V::Shared(term)),
+                    X => view.same_predicate_operand(V::Shared(&x)),
+                    W(bits) => view.word32_constant() == Some(bits),
+                };
+                assert!(matches, "{name} case {index}: {term:?} => {actual:?}");
             }
         }
     }
