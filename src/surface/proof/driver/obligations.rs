@@ -432,18 +432,26 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let written_call = match statement {
             Some(
                 ProgramStatement::Call {
+                    function_name,
                     arguments,
                     callee: None,
                     reference_binding: None,
                     ..
                 }
                 | ProgramStatement::CallResult {
+                    function_name,
                     arguments,
                     callee: None,
                     ..
                 },
             ) => {
                 !implicit_solve_disabled()
+                    // An inline body can introduce its own reads even when
+                    // every argument is a value. Let its bare step run first.
+                    && !driver_proof.execution_context().is_some_and(|context| {
+                        context.function_environment.get_function(function_name)
+                            .is_some_and(|function| function.has_inline_body())
+                    })
                     && arguments.iter().all(|arg| {
                         matches!(
                             arg,
