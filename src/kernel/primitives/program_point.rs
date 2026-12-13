@@ -4027,7 +4027,11 @@ mod tests {
         };
         let expected = version(&written, &slot);
         assert!(expected.is_some());
-        let range = MemoryRange::new(other.clone(), 0.into(), 1.into());
+        let range = MemoryRange::new(
+            other.clone(),
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&1.into()),
+        );
         let called =
             written
                 .clone()

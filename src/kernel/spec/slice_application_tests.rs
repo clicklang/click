@@ -174,7 +174,9 @@ fn substituting_an_independent_slice_count_preserves_both_producers() {
             crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
                 &slice,
                 from,
-                &OldMachineTerm::var(target),
+                &crate::kernel::proof::term_rewrite::written_replacement_root(
+                    &OldMachineTerm::var(target),
+                ),
             )
         else {
             panic!("a slice")
@@ -223,7 +225,7 @@ fn rewriting_a_count_rewrites_its_application() {
     let renamed = crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
         &slice,
         x,
-        &replacement,
+        &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
     );
     for value in [checked, renamed] {
         let ProgramValue::Pointer(value) = value else {
@@ -243,7 +245,7 @@ fn rewriting_a_count_rewrites_its_application() {
         crate::kernel::reasoning::substitute_bitvector_variable(
             &count(967_010),
             x,
-            &int32(967_011)
+            &crate::kernel::proof::term_rewrite::written_replacement_root(&int32(967_011))
         ),
         count(967_011)
     );

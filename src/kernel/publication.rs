@@ -259,8 +259,8 @@ fn initialize(
                 resource: Box::new(ResourceFact::own_memory(
                     MemoryRange::new_with_element_width(
                         flag.clone(),
-                        0u32.into(),
-                        FLAG_BYTES.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&FLAG_BYTES.into()),
                         1,
                     ),
                 )),
@@ -543,8 +543,8 @@ mod tests {
                 .unchecked_with_fact(right(PublicationSide::Publisher, index))
                 .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
                     cell,
-                    0.into(),
-                    1.into(),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&1.into()),
                 )));
         }
         ExecutionState::new()

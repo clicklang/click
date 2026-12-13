@@ -369,8 +369,8 @@ fn mutex_paths(
                     let storage = current.equality_graph.storage_address(mutex.address());
                     let storage_range = MemoryRange::new_with_element_width(
                         storage,
-                        0u32.into(),
-                        MUTEX_STORAGE_BYTES.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&MUTEX_STORAGE_BYTES.into()),
                         1,
                     );
                     let identity = budget.allocate_kernel_variable()?;
@@ -380,8 +380,8 @@ fn mutex_paths(
                         // exact bound on the runtime representation write.
                         let storage_bound = MemoryRange::new_with_element_width(
                             mutex.address().clone(),
-                            0u32.into(),
-                            MUTEX_STORAGE_BYTES.into(),
+                            crate::kernel::MachineOperandView::Old(&0u32.into()),
+                            crate::kernel::MachineOperandView::Old(&MUTEX_STORAGE_BYTES.into()),
                             1,
                         )
                         .with_typed_carrier()
@@ -460,8 +460,8 @@ fn modeled_pthread_indeterminate_handle(
 ) -> ExecutionResult<ExecutionState> {
     let range = MemoryRange::new_with_element_width(
         slot.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
         8,
     );
     let marker = budget.allocate_kernel_variable()?;

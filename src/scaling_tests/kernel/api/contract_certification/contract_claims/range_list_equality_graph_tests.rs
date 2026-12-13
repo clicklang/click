@@ -12,8 +12,11 @@ fn certified_range_list_graph_queries_scale_without_fact_index() {
         let range = |value| {
             MemoryRange::new(
                 base.clone(),
-                OldMachineTerm::add(value, OldMachineTerm::constant(1)),
-                OldMachineTerm::constant(16),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    value,
+                    OldMachineTerm::constant(1),
+                )),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(16)),
             )
         };
         let left = range(var(0));

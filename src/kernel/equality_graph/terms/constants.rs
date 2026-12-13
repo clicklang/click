@@ -254,6 +254,8 @@ pub(in crate::kernel) fn fold_arithmetic(
     term: &OldMachineTerm,
     mut operand: impl FnMut(&OldMachineTerm) -> SignedConstantResolution,
 ) -> SignedConstantResolution {
+    // TODO(M5-delete): W2/X: written-word arithmetic folding; deleted with
+    // `MachineOperandView::Old`, not ported.
     // Literal operands need no contextual class query or recursion guard.
     let mut operand = |term: &OldMachineTerm| {
         signed_bitvector_constant(term)

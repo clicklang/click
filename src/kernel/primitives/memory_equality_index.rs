@@ -1780,8 +1780,8 @@ impl ResourceContext {
         };
         let envelope = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             range.base().clone(),
-            OldMachineTerm::constant(start as u32),
-            OldMachineTerm::constant(end as u32),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(start as u32)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(end as u32)),
             range.element_width(),
         ));
         match self.constant_owned_overlap(&envelope, assumptions) {
@@ -3111,8 +3111,8 @@ mod tests {
             };
             let owned = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
-                start,
-                end.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
                 4,
             ));
             let resources =
@@ -3120,8 +3120,11 @@ mod tests {
             resources.synchronize_memory_equalities(&facts);
             let query = MemoryRange::new_with_element_width(
                 base,
-                cursor.clone(),
-                OldMachineTerm::add(cursor.clone(), 1u32.into()),
+                crate::kernel::MachineOperandView::Old(&cursor),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::add(
+                    cursor.clone(),
+                    1u32.into(),
+                )),
                 4,
             );
             let exports = KernelTermExport::machine_export_count();
@@ -3162,7 +3165,12 @@ mod tests {
             true,
         );
         let assumptions = PureFactContext::new().assume_proposition(equality);
-        let range = MemoryRange::new_with_element_width(owner, 0u32.into(), 8u32.into(), 4);
+        let range = MemoryRange::new_with_element_width(
+            owner,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&8u32.into()),
+            4,
+        );
         let resources = ResourceContext::new_with_equalities(&assumptions)
             .unchecked_with_fact(ResourceFact::own_memory(range));
         let kept = crate::kernel::primitives::CallKeptRanges::new(resources, vec![], None);
@@ -3216,8 +3224,8 @@ mod tests {
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::new_wide(
                 base.clone(),
-                OldMachineTerm::uint64_constant(0),
-                OldMachineTerm::uint64_constant(5552),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(5552)),
                 1,
             ),
         ));
@@ -3270,8 +3278,8 @@ mod tests {
         let remaining = OldMachineTerm::var(Variable(983_712));
         let available = MemoryRange::new_wide(
             base.clone(),
-            OldMachineTerm::uint64_constant(0),
-            whole.clone(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+            crate::kernel::MachineOperandView::Old(&whole),
             1,
         );
         let selected = base.offset_by_typed_elements(
@@ -3286,8 +3294,8 @@ mod tests {
         let temporary = Address::symbolic(Variable(983_713));
         let required = ResourceFact::view_memory(MemoryRange::new_with_element_width(
             temporary.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             1,
         ));
         let bounded = PureFactContext::new()
@@ -3396,7 +3404,12 @@ mod tests {
                 true,
             );
         let range = |base: Address, start: u32, end: u32| {
-            MemoryRange::new_with_element_width(base, start.into(), end.into(), 4)
+            MemoryRange::new_with_element_width(
+                base,
+                crate::kernel::MachineOperandView::Old(&start.into()),
+                crate::kernel::MachineOperandView::Old(&end.into()),
+                4,
+            )
         };
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(range(parameter.clone(), 0, 2)))
@@ -3470,8 +3483,8 @@ mod tests {
         let owner = |offset| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 old_read.offset_by_bytes(offset),
-                0u32.into(),
-                1u32.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
                 8,
             ))
         };
@@ -3499,8 +3512,8 @@ mod tests {
     fn view(base: &Address, start: u32, end: u32) -> ResourceFact {
         ResourceFact::view_memory(MemoryRange::new_with_element_width(
             base.clone(),
-            start.into(),
-            end.into(),
+            crate::kernel::MachineOperandView::Old(&start.into()),
+            crate::kernel::MachineOperandView::Old(&end.into()),
             1,
         ))
     }
@@ -3551,8 +3564,12 @@ mod tests {
         let base = Address::symbolic(Variable(861_000));
         let middle = Address::symbolic(Variable(861_001));
         let alias = Address::symbolic(Variable(861_002));
-        let owned_range =
-            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 32u32.into(), 1);
+        let owned_range = MemoryRange::new_with_element_width(
+            base.clone(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&32u32.into()),
+            1,
+        );
         let owned = ResourceFact::own_memory(owned_range.clone());
         // An exact-size view must neither grant writes nor hide a longer owner.
         let short = view(&base, 8, 12);
@@ -3605,9 +3622,12 @@ mod tests {
     fn pointer_slot_candidates_preserve_the_checked_logical_width_rule() {
         let base = Address::symbolic(Variable(851_015));
         let facts = PureFactContext::new();
-        let slot = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new(base.clone(), 0u32.into(), 1u32.into()),
-        ));
+        let slot =
+            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+            )));
         assert!(slot.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
         assert!(!slot.permits_memory_read(&base, 16, &facts));
         assert!(
@@ -3620,7 +3640,12 @@ mod tests {
         let bytes = ResourceContext::new().unchecked_with_fact(view(&base, 0, 4));
         assert!(!bytes.permits_memory_read(&base, C_POINTER_BYTE_WIDTH, &facts));
         let byte_owner = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 4u32.into(), 1),
+            MemoryRange::new_with_element_width(
+                base.clone(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&4u32.into()),
+                1,
+            ),
         ));
         assert!(
             byte_owner

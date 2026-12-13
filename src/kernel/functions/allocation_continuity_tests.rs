@@ -27,10 +27,10 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
     let base = Address::new(AddressBase::Heap(930_200), AddressOffset::constant(0));
     let other = Address::new(AddressBase::Heap(930_201), AddressOffset::constant(0));
     let count = OldMachineTerm::var(Variable(930_202));
-    let wide = AllocationSize::new(
+    let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::uint64_multiply(count.clone(), OldMachineTerm::uint64_constant(4)),
-        AllocationSizeKind::UInt64,
-    );
+    ));
     let narrow = AllocationSize::int32(OldMachineTerm::constant(16));
     let assumptions = PureFactContext::new();
     for (input, output) in [(&wide, &narrow), (&narrow, &wide)] {
@@ -57,13 +57,13 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         allocation_continuity(&base, &wide, &base, &wide, &assumptions),
         AllocationContinuity::Same,
     );
-    let other_wide = AllocationSize::new(
+    let other_wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+        crate::kernel::MachineIntegerType::UInt64,
         OldMachineTerm::uint64_multiply(
             OldMachineTerm::var(Variable(930_204)),
             OldMachineTerm::uint64_constant(4),
         ),
-        AllocationSizeKind::UInt64,
-    );
+    ));
     let AllocationContinuity::Undecided(field) =
         allocation_continuity(&base, &wide, &base, &other_wide, &assumptions)
     else {
@@ -89,10 +89,10 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
         AllocationContinuity::Inconsistent,
     );
     let wide_constant = |bytes| {
-        AllocationSize::new(
+        AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::MachineIntegerType::UInt64,
             OldMachineTerm::uint64_constant(bytes),
-            AllocationSizeKind::UInt64,
-        )
+        ))
     };
     assert_eq!(
         allocation_continuity(

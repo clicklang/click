@@ -11,8 +11,8 @@ fn automatic_lifetime_end_consumes_only_local_construction_ownership() {
         let pointer = SymbolicMemory::local_pointer("selected");
         let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
             pointer,
-            0u32.into(),
-            16u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&16u32.into()),
             1,
         ));
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());

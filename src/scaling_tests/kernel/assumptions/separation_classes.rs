@@ -18,14 +18,14 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
             let separation = |left, right| Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     left,
-                    0u32.into(),
-                    8u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&8u32.into()),
                     1,
                 ))),
                 right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                     right,
-                    0u32.into(),
-                    8u32.into(),
+                    crate::kernel::MachineOperandView::Old(&0u32.into()),
+                    crate::kernel::MachineOperandView::Old(&8u32.into()),
                     1,
                 ))),
             };
@@ -84,8 +84,8 @@ fn exact_separation_lookup_ignores_related_widths_and_alias_history() {
         let range = |p, n: u32| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 p,
-                0u32.into(),
-                n.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&n.into()),
                 1,
             ))
         };
@@ -148,8 +148,8 @@ fn symbolic_size_span_lookup_visits_only_its_authority() {
         let bytes = |p: Address, n: u32| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 p,
-                0u32.into(),
-                n.into(),
+                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                crate::kernel::MachineOperandView::Old(&n.into()),
                 1,
             ))
         };

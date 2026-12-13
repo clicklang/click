@@ -313,8 +313,8 @@ mod tests {
     fn owner(name: &str) -> ResourceFact {
         ResourceFact::own_memory(MemoryRange::new(
             SymbolicMemory::local_pointer(name),
-            0u32.into(),
-            1u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
         ))
     }
 

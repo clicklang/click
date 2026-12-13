@@ -118,8 +118,8 @@ fn automatic_lifetime_end_records_the_retired_storage_footprint() {
     assert_eq!(footprint.after_point.id(), after.program_point().id());
     let retired = Resource::Memory(MemoryRange::new_with_element_width(
         slot,
-        0u32.into(),
-        4u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
         1,
     ));
     assert!(footprint.complete);
@@ -129,8 +129,8 @@ fn automatic_lifetime_end_records_the_retired_storage_footprint() {
     let whole_statement = crate::kernel::RegionFootprint::with_scope_cleanup(&statement, footprint);
     let outside = Resource::Memory(MemoryRange::new_with_element_width(
         SymbolicMemory::frame_local_pointer(0, "outside"),
-        0u32.into(),
-        4u32.into(),
+        crate::kernel::MachineOperandView::Old(&0u32.into()),
+        crate::kernel::MachineOperandView::Old(&4u32.into()),
         1,
     ));
     assert!(crate::kernel::region_footprint::separate_using(

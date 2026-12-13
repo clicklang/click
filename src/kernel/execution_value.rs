@@ -2787,15 +2787,6 @@ impl RetainedProgramValue {
         }
     }
 
-    /// The root a rewrite of a rootless machine payload starts from. Only
-    /// integer conversions have one yet: a mixed call's root would carry a
-    /// different storage key from its payload until the two forms key their
-    /// arguments alike, so its rewrite stays on the written path.
-    // TODO(M5-delete): remove with its callers; every payload has a root.
-    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
-        None
-    }
-
     pub(in crate::kernel) fn written_machine_atom(&self) -> Option<storage_keys::ScalarAtom> {
         use storage_keys::ScalarAtom;
         if let Some((_, read)) = self.written_machine_read() {

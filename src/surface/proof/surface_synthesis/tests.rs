@@ -108,8 +108,8 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
         let range = |pointer| {
             Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(pointer, ProgramType::UInt8Pointer),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
                 1,
             ))
         };
@@ -456,14 +456,34 @@ fn separate_round_trips_without_generating_span_obligations() {
             OldMachineTerm::constant(0)
         };
         let range = if wide {
-            MemoryRange::from_pointer_value_wide(&pointer, zero.clone(), end.clone(), 4)
+            MemoryRange::from_pointer_value_wide(
+                &pointer,
+                crate::kernel::MachineOperandView::Old(&zero),
+                crate::kernel::MachineOperandView::Old(&end),
+                4,
+            )
         } else {
-            MemoryRange::from_pointer_value(&pointer, zero.clone(), end.clone(), 4)
+            MemoryRange::from_pointer_value(
+                &pointer,
+                crate::kernel::MachineOperandView::Old(&zero),
+                crate::kernel::MachineOperandView::Old(&end),
+                4,
+            )
         };
         let empty = if wide {
-            MemoryRange::from_pointer_value_wide(&pointer, zero.clone(), zero, 4)
+            MemoryRange::from_pointer_value_wide(
+                &pointer,
+                crate::kernel::MachineOperandView::Old(&zero),
+                crate::kernel::MachineOperandView::Old(&zero),
+                4,
+            )
         } else {
-            MemoryRange::from_pointer_value(&pointer, zero.clone(), zero, 4)
+            MemoryRange::from_pointer_value(
+                &pointer,
+                crate::kernel::MachineOperandView::Old(&zero),
+                crate::kernel::MachineOperandView::Old(&zero),
+                4,
+            )
         };
         let expected = Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(range)),

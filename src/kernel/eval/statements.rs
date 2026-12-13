@@ -552,20 +552,20 @@ fn storage_range(pointer: &Address, bytes: crate::kernel::LayoutSize) -> MemoryR
         // byte, so writing it touches nothing.
         Some(0) => MemoryRange::new_with_element_width(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(0),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             1,
         ),
         Some(bytes) => MemoryRange::new_with_element_width(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
             bytes,
         ),
         None => MemoryRange::new_with_element_width(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            bytes.term(),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&bytes.term()),
             1,
         ),
     }
@@ -833,8 +833,8 @@ fn write_program_lvalue_paths_for_initialization(
                         resource: Box::new(ResourceFact::own_memory(
                             MemoryRange::new_with_element_width(
                                 pointer.clone(),
-                                0u32.into(),
-                                1u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&1u32.into()),
                                 value.program_type().byte_width(),
                             ),
                         )),
@@ -859,8 +859,8 @@ fn write_program_lvalue_paths_for_initialization(
                     // Name the declared slot with the same carrier as `&name`.
                     let range = MemoryRange::from_pointer_value(
                         &Pointer::new(pointer.clone(), ProgramType::VoidPointer),
-                        0u32.into(),
-                        1u32.into(),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(&1u32.into()),
                         bytes,
                     );
                     memory_write_obligation_outcome(
@@ -1551,7 +1551,12 @@ fn stage_aggregate_step_lifetimes(
         let Some(bytes) = next.memory().block_size(&pointer.base).cloned() else {
             continue;
         };
-        let range = MemoryRange::new_with_element_width(pointer.clone(), 0.into(), bytes, 1);
+        let range = MemoryRange::new_with_element_width(
+            pointer.clone(),
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&bytes),
+            1,
+        );
         if let Some(error) = next.automatic_storage_borrow_refusal(&pointer.base) {
             return Err(error);
         }
@@ -1595,8 +1600,8 @@ fn execute_program_aggregate_step_paths(
             .unchecked_with_fact(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     pointer.clone(),
-                    0.into(),
-                    layout.size_bytes().into(),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&layout.size_bytes().into()),
                     1,
                 ),
             ));
@@ -1766,11 +1771,13 @@ fn execute_program_aggregate_copy_paths(
                     );
                     let range = MemoryRange::from_pointer_value(
                         &byte_pointer,
-                        0u32.into(),
-                        layout
-                            .size()
-                            .bytes()
-                            .map_or_else(|| layout.size().term(), Into::into),
+                        crate::kernel::MachineOperandView::Old(&0u32.into()),
+                        crate::kernel::MachineOperandView::Old(
+                            &layout
+                                .size()
+                                .bytes()
+                                .map_or_else(|| layout.size().term(), Into::into),
+                        ),
                         1,
                     );
                     memory_region_write_obligation_outcome(
@@ -1876,8 +1883,8 @@ fn missing_aggregate_copy_write_resource(
             return Some(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     bytes,
                 ),
             ));
@@ -1940,8 +1947,8 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             return Some(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     source.offset_by_layout(field.offset()),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     crate::kernel::assumptions::read_candidate_byte_width(
                         field.program_type().byte_width(),
                     ),
@@ -1961,8 +1968,8 @@ pub(in crate::kernel) fn missing_aggregate_copy_read_resource(
             return Some(ResourceFact::view_memory(
                 MemoryRange::new_with_element_width(
                     pointer,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
                     union.size_bytes(),
                 ),
             ));
@@ -4215,11 +4222,13 @@ fn stage_scope_automatic_lifetimes(
             }
             let range = MemoryRange::new_with_element_width(
                 slot.clone(),
-                0.into(),
-                memory
-                    .block_size(&slot.base)
-                    .expect("live local block")
-                    .clone(),
+                crate::kernel::MachineOperandView::Old(&0.into()),
+                crate::kernel::MachineOperandView::Old(
+                    &memory
+                        .block_size(&slot.base)
+                        .expect("live local block")
+                        .clone(),
+                ),
                 1,
             );
             if let Some(error) = state.automatic_storage_borrow_refusal(&slot.base) {
@@ -5100,8 +5109,10 @@ fn execute_execution_statement_leaf_paths(
                         if let Ok(signed_bytes) = i32::try_from(bytes) {
                             let range = MemoryRange::new_with_element_width(
                                 pointer.clone(),
-                                0u32.into(),
-                                (signed_bytes as u32).into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(
+                                    &(signed_bytes as u32).into(),
+                                ),
                                 1,
                             );
                             facts.extend(
@@ -5115,8 +5126,8 @@ fn execute_execution_statement_leaf_paths(
                         if bytes != 0 && bytes != 1 {
                             let range = MemoryRange::new_with_element_width(
                                 pointer.clone(),
-                                0u32.into(),
-                                1u32.into(),
+                                crate::kernel::MachineOperandView::Old(&0u32.into()),
+                                crate::kernel::MachineOperandView::Old(&1u32.into()),
                                 bytes,
                             );
                             facts.extend(
@@ -5390,8 +5401,8 @@ fn execute_execution_statement_leaf_paths(
                         }
                         let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                             pointer.clone(),
-                            0.into(),
-                            size.into(),
+                            crate::kernel::MachineOperandView::Old(&0.into()),
+                            crate::kernel::MachineOperandView::Old(&size.into()),
                             1,
                         ));
                         if state.resources.exact_count(&owner) == 0 {
@@ -6675,8 +6686,8 @@ fn local_declaration_pointer(
             .unwrap_or(OldMachineTerm::var(Variable(u64::MAX)));
         let old_range = MemoryRange::new_with_element_width(
             previous.clone(),
-            OldMachineTerm::constant(0),
-            end,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&end),
             1,
         );
         if let Some(error) = state.automatic_storage_borrow_refusal(&previous.base) {
@@ -6872,8 +6883,8 @@ fn own_local_array(state: &mut ExecutionState, pointer: &Address, bytes: u32) {
         .unchecked_with_fact(ResourceFact::own_memory(
             MemoryRange::new_with_element_width(
                 pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(bytes),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(bytes)),
                 1,
             ),
         ));
@@ -7164,8 +7175,8 @@ pub(in crate::kernel) fn declare_local(
         }
         _ => MemoryRange::new_with_element_width(
             pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(byte_width),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
             1,
         ),
     };

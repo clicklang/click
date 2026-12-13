@@ -6,8 +6,8 @@ fn at(id: u64) -> Address {
 fn owner(base: Address, start: u32, end: u32) -> ResourceFact {
     ResourceFact::own_memory(MemoryRange::new_with_element_width(
         base,
-        start.into(),
-        end.into(),
+        crate::kernel::MachineOperandView::Old(&start.into()),
+        crate::kernel::MachineOperandView::Old(&end.into()),
         1,
     ))
 }
@@ -205,8 +205,8 @@ fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
     let output = ResourceFact::Own(
         Resource::Memory(MemoryRange::new_with_element_width(
             at(0),
-            0u32.into(),
-            4u32.into(),
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&4u32.into()),
             1,
         )),
         Box::new(crate::kernel::StoredMachineTerm::from_written_word(
@@ -250,7 +250,14 @@ fn explicit_symbolic_boundary_covers_the_actual_partition_and_stays_branch_local
     let _session = crate::kernel::VerificationSession::enter();
     let n = OldMachineTerm::var(Variable(8_770_210));
     let m = OldMachineTerm::var(Variable(8_770_211));
-    let span = |a, b| ResourceFact::own_memory(MemoryRange::new_with_element_width(at(0), a, b, 1));
+    let span = |a, b| {
+        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            at(0),
+            crate::kernel::MachineOperandView::Old(&a),
+            crate::kernel::MachineOperandView::Old(&b),
+            1,
+        ))
+    };
     let left = span(0u32.into(), n.clone());
     let right = span(m.clone(), 16u32.into());
     let output = span(n, m);
@@ -431,9 +438,9 @@ fn legacy_composition_checks_only_new_ownership_and_keeps_untouched_occurrences(
         frame.clone().try_compose_with_fact(
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 at(0),
-                1u32.into(),
-                OldMachineTerm::var(Variable(8_770_999)),
-                1,
+                crate::kernel::MachineOperandView::Old(&1u32.into()),
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(8_770_999))),
+                1
             )),
             &facts
         ),

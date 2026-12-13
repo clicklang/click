@@ -207,7 +207,11 @@ fn sealing_checked_footprints_ignores_cells_in_untouched_objects() {
         }
         let written = start.with_memory(memory);
         let original = written.program_point_id();
-        let ranges = [MemoryRange::new(target, 0.into(), 1.into())];
+        let ranges = [MemoryRange::new(
+            target,
+            crate::kernel::MachineOperandView::Old(&0.into()),
+            crate::kernel::MachineOperandView::Old(&1.into()),
+        )];
         let mut call_memory = written.memory().clone().with_call_memory_havoc(
             Variable(38_131),
             &ranges,
@@ -459,9 +463,17 @@ fn assert_opaque_integer_call_output(ty: ProgramType) {
     let output = slot();
     let sibling = SymbolicMemory::local_pointer("disjoint");
     let width = ty.byte_width();
-    let output_range =
-        MemoryRange::new_with_element_width(output.clone(), 0.into(), 1.into(), width);
-    let sibling_range = MemoryRange::new(sibling.clone(), 0.into(), 1.into());
+    let output_range = MemoryRange::new_with_element_width(
+        output.clone(),
+        crate::kernel::MachineOperandView::Old(&0.into()),
+        crate::kernel::MachineOperandView::Old(&1.into()),
+        width,
+    );
+    let sibling_range = MemoryRange::new(
+        sibling.clone(),
+        crate::kernel::MachineOperandView::Old(&0.into()),
+        crate::kernel::MachineOperandView::Old(&1.into()),
+    );
     let entry = ExecutionState::new().begin_function_entry_memory();
     let start = entry.clone().with_memory(
         entry
@@ -744,7 +756,13 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
         .clone()
         .with_function_entry_memory(entry.memory().clone().with_block(cell.base.clone(), 8));
     let facts = PureFactContext::new();
-    let range = |address| MemoryRange::new(address, 0u32.into(), 1u32.into());
+    let range = |address| {
+        MemoryRange::new(
+            address,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+        )
+    };
     let sibling = range(cell.offset_by_bytes(4));
     let overlap = range(cell.clone());
     let call = |state: &ExecutionState, id, writes: &MemoryRange| {

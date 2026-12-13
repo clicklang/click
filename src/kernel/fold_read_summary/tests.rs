@@ -629,13 +629,13 @@ fn an_alias_needs_a_stated_separation_with_checked_membership() {
     let separate = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(MemoryRange::new(
             a.clone(),
-            OldMachineTerm::constant(0),
-            bv(N),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&bv(N)),
         ))),
         right: Box::new(Resource::Memory(MemoryRange::new(
             b.clone(),
-            OldMachineTerm::constant(0),
-            bv(N),
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&bv(N)),
         ))),
     };
     let in_b = [le(OldMachineTerm::constant(0), bv(J)), lt(bv(J), bv(N))];
@@ -753,7 +753,11 @@ fn a_call_is_framed_only_by_its_checked_write_set() {
     let havoc = |start: OldMachineTerm, end: OldMachineTerm| {
         before.clone().with_call_memory_havoc(
             Variable(2_000),
-            &[MemoryRange::new(v.clone(), start, end)],
+            &[MemoryRange::new(
+                v.clone(),
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+            )],
             &PureFactContext::new(),
             None,
         )
@@ -1100,8 +1104,8 @@ fn wide_ranges_refuse_signed_fold_framing_rules() {
     let base = Address::symbolic(Variable(984_100));
     let wide = MemoryRange::new_wide(
         base.clone(),
-        OldMachineTerm::uint64_constant(0),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(1 << 33)),
         4,
     );
     let narrow = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);

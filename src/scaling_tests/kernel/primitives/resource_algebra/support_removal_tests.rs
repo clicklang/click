@@ -119,7 +119,12 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
         let middle = OldMachineTerm::add(index.clone(), 1u32.into());
         let end = OldMachineTerm::add(index.clone(), 2u32.into());
         let range = |base, start, end| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(base, start, end, 4))
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                base,
+                crate::kernel::MachineOperandView::Old(&start),
+                crate::kernel::MachineOperandView::Old(&end),
+                4,
+            ))
         };
         let facts = PureFactContext::new()
             .assume_condition_field(

@@ -5,8 +5,8 @@ fn write_span_must_fit_inside_owned_byte_footprint() {
     let base = Address::new("global:owned".into(), AddressOffset::constant(0));
     let owned = MemoryRange::new_with_element_width(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),
         1,
     );
     let assumptions = PureFactContext::new();
@@ -39,8 +39,8 @@ fn a_symbolic_index_write_is_placed_by_its_element_bounds() {
     let owned = |end: OldMachineTerm| {
         vec![MemoryRange::new_with_element_width(
             base.clone(),
-            OldMachineTerm::constant(0),
-            end,
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+            crate::kernel::MachineOperandView::Old(&end),
             4,
         )]
     };

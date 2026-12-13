@@ -315,7 +315,12 @@ mod tests {
         let parent = pointer(997_021);
         let selected = member(&parent);
         let returned = pointer(997_022);
-        let held = MemoryRange::from_pointer_value(&selected, 0u32.into(), 1u32.into(), 4);
+        let held = MemoryRange::from_pointer_value(
+            &selected,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&1u32.into()),
+            4,
+        );
         let empty = PureFactContext::new();
         assert!(!empty.access_provenance_match(returned.access_provenance(), &held));
         let facts = equal(empty.clone(), &returned, &selected);
@@ -358,7 +363,12 @@ mod tests {
 
         // Coalescing adjacent holdings can leave one supplier whose carrier
         // names the parent, with no selected bounds of its own.
-        let parent_range = MemoryRange::from_pointer_value(&parent, 0u32.into(), 2u32.into(), 4);
+        let parent_range = MemoryRange::from_pointer_value(
+            &parent,
+            crate::kernel::MachineOperandView::Old(&0u32.into()),
+            crate::kernel::MachineOperandView::Old(&2u32.into()),
+            4,
+        );
         let resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(parent_range.clone()));
         let required = returned.access_provenance();
