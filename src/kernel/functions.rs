@@ -23673,10 +23673,18 @@ fn matches_member_exchange(
     final_release: bool,
     assumptions: &PureFactContext,
 ) -> bool {
-    let expected_quantity = expected_member
-        .owned_quantity_stored()
-        .map(crate::kernel::StoredMachineTerm::old_form)
-        .cloned(); // TODO(M5-delete): A
+    let expected_quantity = expected_member.owned_quantity_stored();
+    let zero = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0);
+    // TODO(M5-delete): the population delta (`imported_member_delta_since_entry`)
+    // is still a written word.
+    let quantity_equals = |actual: &OldMachineTerm, expected: MachineOperandView<'_>| {
+        crate::kernel::quantity_comparison_holds_views(
+            assumptions,
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [MachineOperandView::Old(actual), expected],
+        )
+    };
     let expected_description = match expected_member.resource() {
         Resource::Composite { name, arguments } => Some(ResourceDescription::new(
             name.clone(),
@@ -23700,55 +23708,36 @@ fn matches_member_exchange(
                         return false;
                     };
                     let consumed = if scope == *description
-                        && expected_quantity.as_ref().and_then(|q| q.as_const()) == Some(1)
+                        && expected_quantity
+                            .and_then(|quantity| quantity.operand_view().written_word32())
+                            == Some(1)
                     {
                         after.spent_imported_member_since(before, description)
                     } else {
-                        expected_quantity.as_ref().is_some_and(|expected| {
+                        expected_quantity.is_some_and(|expected| {
                             after
                                 .imported_member_delta_since_entry(description)
                                 .is_some_and(|(produce, actual)| {
                                     (!produce
-                                        || crate::kernel::quantity_comparison_holds(
-                                            assumptions,
-                                            MachineIntegerType::Int32,
-                                            CompareRelation::Equal,
+                                        || quantity_equals(
                                             &actual,
-                                            &OldMachineTerm::constant(0),
+                                            MachineOperandView::Shared(&zero),
                                         ))
-                                        && crate::kernel::quantity_comparison_holds(
-                                            assumptions,
-                                            MachineIntegerType::Int32,
-                                            CompareRelation::Equal,
-                                            &actual,
-                                            expected,
-                                        )
+                                        && quantity_equals(&actual, expected.operand_view())
                                 })
                         })
                     };
                     consumed && after.retired_imported_authority_since(before, &scope)
                 })
             } else if let (Some(description), Some(expected_quantity)) =
-                (expected_description.as_ref(), expected_quantity.as_ref())
+                (expected_description.as_ref(), expected_quantity)
             {
                 after
                     .imported_member_delta_since_entry(description)
                     .is_some_and(|(actual_produce, actual_quantity)| {
                         (actual_produce == produce
-                            || crate::kernel::quantity_comparison_holds(
-                                assumptions,
-                                MachineIntegerType::Int32,
-                                CompareRelation::Equal,
-                                &actual_quantity,
-                                &OldMachineTerm::constant(0),
-                            ))
-                            && crate::kernel::quantity_comparison_holds(
-                                assumptions,
-                                MachineIntegerType::Int32,
-                                CompareRelation::Equal,
-                                &actual_quantity,
-                                expected_quantity,
-                            )
+                            || quantity_equals(&actual_quantity, MachineOperandView::Shared(&zero)))
+                            && quantity_equals(&actual_quantity, expected_quantity.operand_view())
                     })
             } else {
                 false

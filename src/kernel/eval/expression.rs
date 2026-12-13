@@ -34,7 +34,7 @@ fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Opti
 }
 
 fn add_float_to_integer_obligations(
-    value: &OldMachineTerm,
+    operand: &KernelTerm,
     source_type: ProgramType,
     target_type: ProgramType,
     obligations: &mut Vec<ProofObligation>,
@@ -58,21 +58,15 @@ fn add_float_to_integer_obligations(
     };
     // Concrete casts were evaluated before requesting these symbolic bounds.
     // Both ordered comparisons exclude NaN and keep the cast operand on the left.
-    let mut import = KernelTermImport::for_exact_field_inputs();
-    let operand = import.float(format, value);
-    let mut bound = |magnitude, negative, operator| {
+    let bound = |magnitude, negative, operator| {
         let cutoff = match format {
-            KernelFloatType::Float32 => {
-                OldMachineTerm::constant(integer_to_float32_bits(negative, magnitude))
-            }
-            KernelFloatType::Float64 => {
-                OldMachineTerm::uint64_constant(integer_to_float64_bits(negative, magnitude))
-            }
+            KernelFloatType::Float32 => u64::from(integer_to_float32_bits(negative, magnitude)),
+            KernelFloatType::Float64 => integer_to_float64_bits(negative, magnitude),
         };
         let root = KernelTerm::float_compare(
             format,
             operator,
-            [operand.clone(), import.float(format, &cutoff)],
+            [operand.clone(), format.literal_from_bits(cutoff)],
         )
         .expect("cast bound operands have the source float type");
         Proposition::condition_is(
@@ -126,7 +120,8 @@ fn add_float_to_integer_obligations(
 }
 
 fn float_to_integer_conversion_value(
-    value: OldMachineTerm,
+    value: &KernelTerm,
+    written: OldMachineTerm,
     source_type: ProgramType,
     target_type: ProgramType,
     obligations: &mut Vec<ProofObligation>,
@@ -148,13 +143,13 @@ fn float_to_integer_conversion_value(
         ProgramType::UInt64 => "uint64",
         _ => return None,
     };
-    let term = OldMachineTerm::opaque_conversion(
-        format!("c_{source_name}_to_{target_name}"),
-        value.clone(),
-    );
+    // TODO(M5-delete): RetainedWord64 admits a written word call but not a
+    // typed `FloatConvert` root (`KernelTerm::numeric_float_convert`), lane S.
+    let term =
+        OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), written);
     let format = MachineIntegerType::from_program_type(target_type)?;
     let converted = crate::kernel::wrap_exact_machine_value(format, term)?;
-    add_float_to_integer_obligations(&value, source_type, target_type, obligations, assumptions)?;
+    add_float_to_integer_obligations(value, source_type, target_type, obligations, assumptions)?;
     Some(converted)
 }
 
@@ -709,6 +704,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
                 float32_to_integer_value(bits as u32, target)
             } else {
                 float_to_integer_conversion_value(
+                    value.root(),
                     value.old_form().clone(),
                     ProgramType::Float32,
                     target,
@@ -734,6 +730,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
                 float64_to_integer_value(bits, target)
             } else {
                 float_to_integer_conversion_value(
+                    value.root(),
                     value.old_form().clone(),
                     ProgramType::Float64,
                     target,
@@ -6200,7 +6197,9 @@ mod checked_uint64_owning_tests {
             KernelFloatType::Float64.written_binary(FloatBinaryOperator::Add, [&variable, &one]);
         let expected = OldMachineTerm::opaque_conversion("c_float64_to_uint64", operand.clone());
         let mut obligations = Vec::new();
+        let root = KernelTermImport::default().float(KernelFloatType::Float64, &operand);
         let value = float_to_integer_conversion_value(
+            &root,
             operand,
             ProgramType::Float64,
             ProgramType::UInt64,
@@ -6337,21 +6336,16 @@ mod checked_uint64_owning_tests {
 mod integer_to_float_tests {
     use super::*;
 
-    /// The written `c_<source>_to_<float>` conversion this producer replaced.
+    /// The folded `c_<source>_to_<float>` conversion root this producer
+    /// must build.
     fn written_conversion(value: &ProgramValue, target: ProgramType) -> ProgramValue {
-        let name = format!(
-            "c_{}_to_{}",
-            crate::kernel::program_type_spelling(value.program_type()),
-            crate::kernel::program_type_spelling(target)
-        );
-        let term = OldMachineTerm::opaque_conversion(
-            name,
-            crate::kernel::spec::program_value_bitvector_term(value).unwrap(),
-        );
-        match target {
-            ProgramType::Float32 => crate::kernel::float32(term),
-            _ => crate::kernel::float64(term),
-        }
+        let (format, operand) = value
+            .written_integer_operand()
+            .expect("an integer producer");
+        let operand = KernelTerm::written_machine_operand_view(format, operand);
+        let root = KernelTerm::numeric_conversion_folded(value.program_type(), target, operand)
+            .expect("an integer-to-float conversion");
+        ExecutionValue::Shared(root).into_native()
     }
 
     fn root(value: &ProgramValue) -> KernelTerm {
@@ -6372,9 +6366,13 @@ mod integer_to_float_tests {
             crate::kernel::test_terms::int32_literal_value(-3i32 as u32),
             crate::kernel::test_terms::int32_literal_value(i32::MIN as u32),
             crate::kernel::test_terms::int32_literal_value(16_777_217),
-            uint32(OldMachineTerm::constant(u32::MAX)),
-            int64(OldMachineTerm::int64_constant(-(1 << 60) + 1)).unwrap(),
-            uint64(OldMachineTerm::uint64_constant(u64::MAX)).unwrap(),
+            ProgramValue::from_word32_root(&crate::kernel::test_terms::machine_literal(
+                MachineIntegerType::UInt32,
+                u128::from(u32::MAX),
+            ))
+            .unwrap(),
+            ProgramValue::int64_literal(-(1 << 60) + 1),
+            ProgramValue::uint64_literal(u64::MAX),
             crate::kernel::test_terms::int32_variable_value(996_101),
             ProgramValue::from_word32_root(&variable(ProgramType::UInt32, 996_102)).unwrap(),
             ProgramValue::from_narrow_root(&variable(ProgramType::Int16, 996_103)).unwrap(),
