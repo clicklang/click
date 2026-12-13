@@ -12,7 +12,7 @@ pub(in crate::kernel) enum ResolvedMemoryLoad {
 }
 
 impl ResolvedMemoryLoad {
-    pub(super) fn operand(&self) -> MachineOperandView<'_> {
+    pub(in crate::kernel) fn operand(&self) -> MachineOperandView<'_> {
         match self {
             Self::Retained(root) => MachineOperandView::Shared(root),
             Self::Native(word) => MachineOperandView::Old(word),

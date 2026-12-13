@@ -13976,14 +13976,11 @@ mod integer_observation_tests {
             let source = Proposition::condition_is(bound.clone(), truth);
             let parent = PureFactContext::new();
             let child = parent.clone().assume_proposition(source.clone());
-            for (a, overflow) in [(0, false), (i32::MAX as u32, true)] {
-                let a = OldMachineTerm::uint32_constant(a);
-                let one = OldMachineTerm::constant(1);
-                assert_eq!(parent.exact_signed_add_overflow(&a, &one), None);
+            for (a, overflow) in [(0, false), (i32::MAX, true)] {
+                let literal = a.overflowing_add(1).1;
+                assert_eq!(parent.exact_literal_value(literal), None);
                 let (answer, sources) = collect_consulted_premises(|| {
-                    capture_implicit_consulted_premises(|| {
-                        child.exact_signed_add_overflow(&a, &one)
-                    })
+                    capture_implicit_consulted_premises(|| child.exact_literal_value(literal))
                 });
                 assert_eq!(answer, Some(truth == overflow));
                 assert_eq!(sources, vec![source.clone()]);
