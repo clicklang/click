@@ -34,6 +34,7 @@ pub(super) use temporaries::{
     moved_drop_operands, scalar_expression_operands, tested_option_box_local,
 };
 mod traits;
+mod try_flow;
 mod user_iterators;
 mod vec_methods;
 

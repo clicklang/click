@@ -81,7 +81,10 @@ fn wide_pointer_value_matches_stay_flat() {
         // Related input: the counts are equal through a chain of `size`.
         for index in 0..size {
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(count(958_000 + index), count(958_001 + index)),
+                crate::kernel::test_terms::root_condition::uint64_equal(
+                    count(958_000 + index),
+                    count(958_001 + index),
+                ),
                 true,
             );
         }

@@ -1,13 +1,17 @@
 use super::*;
+use crate::kernel::test_terms::{
+    conditions, folded_multiply, int32_literal, int32_var, scale_int32_root, scaled_int32_root,
+    scaled_int64_root, uint32_literal,
+};
 
-fn scalar(id: u64) -> OldMachineTerm {
-    OldMachineTerm::var(Variable(id))
+fn scalar(id: u64) -> KernelTerm {
+    int32_var(Variable(id))
 }
 fn offset(id: u64) -> AddressOffset {
     AddressOffset::variable(Variable(id))
 }
 fn scaled(id: u64, width: i64) -> AddressOffset {
-    AddressOffset::scale_int32(scalar(id), width)
+    scale_int32_root(scalar(id), width)
 }
 fn nested(term: AddressOffset) -> AddressOffset {
     AddressOffset::raw_add(term, offset(90))
@@ -34,7 +38,7 @@ fn scaled_int32_congruence_propagates_early_and_late_into_addition_aliases() {
         assert!(!sibling.are_offsets_equal(&offset(10).clone(), &offset(11).clone()));
         assert!(!graph.are_offsets_equal(&scaled(1, 4).clone(), &scaled(3, 8).clone()));
         for unsigned in [false, true] {
-            let wide = |id| AddressOffset::scaled_int64_node(scalar(id), 4, unsigned);
+            let wide = |id| scaled_int64_root(scalar(id), 4, unsigned);
             assert!(!graph.are_offsets_equal(&scaled(1, 4).clone(), &wide(1).clone()));
             assert!(!graph.are_offsets_equal(&wide(1).clone(), &wide(3).clone()));
         }
@@ -49,7 +53,7 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
     for value in [0, 1, u32::MAX, i32::MIN as u32] {
         for early in [false, true] {
             let mut graph = EqualityGraph::default();
-            let literal = OldMachineTerm::constant(value);
+            let literal = int32_literal(value);
             if early {
                 graph.add_int32_equality(&scalar(1), &literal);
             }
@@ -57,16 +61,16 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
             if !early {
                 graph.add_int32_equality(&literal, &scalar(1));
             }
-            let folded = AddressOffset::scale_int32(literal.clone(), 4);
+            let folded = scale_int32_root(literal.clone(), 4);
             assert!(
                 graph.are_offsets_equal(&offset(10).clone(), &(nested(folded.clone())).clone())
             );
-            let explicit = AddressOffset::scaled_int32_node(literal, 4);
+            let explicit = scaled_int32_root(literal, 4);
             assert!(graph.are_offsets_equal(&explicit.clone(), &folded.clone()));
         }
     }
     let mut graph = EqualityGraph::default();
-    graph.add_int32_equality(&scalar(1), &OldMachineTerm::constant(2));
+    graph.add_int32_equality(&scalar(1), &int32_literal(2));
     assert!(!graph.are_offsets_equal(
         &scaled(1, i64::MAX).clone(),
         &AddressOffset::constant(-2).clone()
@@ -75,7 +79,7 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
 
 #[test]
 fn scaled_int32_restriction_removes_only_unsupported_consequences() {
-    let equality = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
+    let equality = crate::kernel::test_terms::root_condition::int32_equal(scalar(1), scalar(2));
     let explicit = StoredConditionTerm::address_offset_equal(&scaled(2, 4), &offset(10));
     let context = PureFactContext::new()
         .assume_condition_field(equality.clone(), true)
@@ -102,18 +106,18 @@ fn scaled_int32_restriction_removes_only_unsupported_consequences() {
 /// keeps when it is formed.
 fn byte_product(id: u64, stride: u32, product_first: bool) -> AddressOffset {
     let (left, right) = if product_first {
-        (scalar(id), OldMachineTerm::constant(stride))
+        (scalar(id), int32_literal(stride))
     } else {
-        (OldMachineTerm::constant(stride), scalar(id))
+        (int32_literal(stride), scalar(id))
     };
-    AddressOffset::scale_int32(OldMachineTerm::multiply(left, right), 1)
+    scale_int32_root(folded_multiply(left, right), 1)
 }
 
 fn no_overflow(id: u64, stride: u32, product_first: bool) -> crate::kernel::StoredConditionTerm {
     if product_first {
-        StoredConditionTerm::signed_multiply_overflows(scalar(id), OldMachineTerm::constant(stride))
+        conditions::signed_multiply_overflows(scalar(id), int32_literal(stride))
     } else {
-        StoredConditionTerm::signed_multiply_overflows(OldMachineTerm::constant(stride), scalar(id))
+        conditions::signed_multiply_overflows(int32_literal(stride), scalar(id))
     }
 }
 
@@ -159,11 +163,11 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
 
 #[test]
 fn stored_unsigned_stride_names_the_same_byte_product() {
-    use crate::kernel::{KernelTerm, KernelTermImport, OverflowOperation};
+    use crate::kernel::OverflowOperation;
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
-    let variable = KernelTermImport::default().machine(ty, &scalar(1));
-    let stride = KernelTermImport::default().machine(ty, &OldMachineTerm::uint32_constant(4));
+    let variable = scalar(1);
+    let stride = uint32_literal(4).with_machine_observation_type(ty);
     let root =
         KernelTerm::boolean_overflow_raw(ty, OverflowOperation::Multiply, [variable, stride]);
     let fact = StoredConditionTerm::from_root(root.clone()).unwrap();
@@ -194,17 +198,17 @@ fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
     assert!(graph.are_offsets_equal(&byte_product(1, 8, true).clone(), &scaled(1, 8).clone()));
     assert!(!unrelated(Some((no_overflow(1, 1, true), false))));
     assert!(!unrelated(Some((
-        StoredConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)),
+        conditions::signed_multiply_overflows(scalar(1), scalar(2)),
         false
     ))));
     // (x * 4) * 1 cannot overflow even when x * 4 wraps.
-    let inner = OldMachineTerm::multiply(scalar(1), OldMachineTerm::constant(4));
-    let one = OldMachineTerm::constant(1);
+    let inner = folded_multiply(scalar(1), int32_literal(4));
+    let one = int32_literal(1);
     for factors in [[&inner, &one], [&one, &inner]] {
         let outer = StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             crate::kernel::OverflowOperation::Multiply,
-            factors.map(crate::kernel::MachineOperandView::Old),
+            factors.map(crate::kernel::MachineOperandView::Shared),
         );
         assert!(!unrelated(Some((outer, false))));
     }
@@ -226,17 +230,11 @@ fn affine_form_is_the_same_for_old_offsets_and_their_handles() {
     let variable = |id| AddressOffset::variable(Variable(id));
     let mut values = vec![constant(-8), constant(0), constant(12), variable(994201)];
     for width in [1, 4, -8] {
-        values.push(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(Variable(994202)),
-            width,
-        ));
-        values.push(AddressOffset::scaled_int32_node(
-            OldMachineTerm::constant(3),
-            width,
-        ));
+        values.push(scaled_int32_root(int32_var(Variable(994202)), width));
+        values.push(scaled_int32_root(int32_literal(3), width));
         for unsigned in [false, true] {
-            values.push(AddressOffset::scaled_int64_node(
-                OldMachineTerm::var(Variable(994203)),
+            values.push(scaled_int64_root(
+                int32_var(Variable(994203)),
                 width,
                 unsigned,
             ));

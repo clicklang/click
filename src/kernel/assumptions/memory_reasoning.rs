@@ -14,8 +14,8 @@ fn uint64_literal_root(value: u64) -> KernelTerm {
     KernelTerm::written_machine_literal(MachineIntegerType::UInt64, value.into())
 }
 
-// TODO(M5-delete): read-over-write canonicalization (`canonical_term`,
-// `word_comparison_match_key`) has only the old form.
+// TODO(M5-delete): read-over-write canonicalization (`canonical_term`)
+// has only the old form.
 fn written_order_operand(
     view: MachineOperandView<'_>,
 ) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
@@ -3545,8 +3545,11 @@ impl PureFactContext {
         let [Some(left), Some(right)] = operands.map(written_order_operand) else {
             return false;
         };
-        let key =
-            super::word_comparison_match_key(MachineIntegerType::Int32, relation, &left, &right);
+        let key = super::word_comparison_match_key_views(
+            MachineIntegerType::Int32,
+            relation,
+            [&*left, &*right].map(MachineOperandView::Old),
+        );
         // The index also files the mirrored order under this key. Only a
         // true written machine comparison in that bucket supplies evidence.
         self.condition_facts_by_sides
