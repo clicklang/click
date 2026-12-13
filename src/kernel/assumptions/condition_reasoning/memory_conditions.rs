@@ -305,15 +305,6 @@ impl PureFactContext {
         false
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn resolve_memory_load_term(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<OldMachineTerm> {
-        self.resolve_memory_load_operand(term.into())?
-            .into_compatibility_word()
-    }
-
     pub(in crate::kernel) fn resolve_memory_load_operand(
         &self,
         operand: MachineOperandView<'_>,
