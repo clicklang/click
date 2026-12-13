@@ -143,7 +143,11 @@ fn retained_bitwise_operations_do_not_export_growing_arithmetic_operands() {
                     &crate::kernel::machine_integer::range::constant_word(f, &1.into()).unwrap(),
                 ),
             );
-            let right = input(f, &OldMachineTerm::var(Variable(995616)), true);
+            let right = input(
+                f,
+                &crate::kernel::test_terms::int32_var(Variable(995616)),
+                true,
+            );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {
