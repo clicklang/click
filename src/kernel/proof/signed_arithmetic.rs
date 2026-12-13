@@ -924,8 +924,7 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
         if crate::instrumentation::deadline_exceeded_with_work(0) {
             return None;
         }
-        let (_, _, operands) = condition.written_comparison_operands()?;
-        affine_difference(order.map(|index| MachineOperandView::Old(operands[index])))?
+        affine_difference(order.map(|index| operands[index]))?
     };
     if relation == Relation::Less {
         if !charge_bigint_binary_work(&constant, &BigInt::one()) {
