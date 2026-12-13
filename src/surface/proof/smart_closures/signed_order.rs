@@ -215,13 +215,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if frontier.facts().contains(&kernel) {
             return None;
         }
-        let path = crate::kernel::search::ProofSearch::signed_order_chain_premises(
-            frontier.facts().assumptions(),
-            &kernel,
-        )?;
-        if path.len() < minimum_edges {
-            return None;
-        }
+        // A reusable prefix needs just one transitivity application. The
+        // minimum length only governs discovery of a fresh chain.
+        let context = frontier.facts().assumptions();
+        let path =
+            crate::kernel::search::ProofSearch::signed_lower_bound_extension(context, &kernel)
+                .or_else(|| {
+                    crate::kernel::search::ProofSearch::signed_order_chain_premises(
+                        context, &kernel,
+                    )
+                    .filter(|path| path.len() >= minimum_edges)
+                })?;
         let premises = Self::resolve_solve_premises_unmeasured(frontier, &path, &[])?
             .into_iter()
             .map(|(kernel, spelling)| CitedPremise { kernel, spelling })

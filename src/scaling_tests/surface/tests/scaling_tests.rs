@@ -6843,9 +6843,8 @@ fn signed_store_order_expansion_reuses_bounds() {
                 &selected_claim,
             )
             .unwrap_or_else(|error| panic!("{stores} stores: {}", error.report()));
-            let applications = expanded
-                .matches("apply(click::integer::int32_less_")
-                .count();
+            let applications = expanded.matches("apply(click::integer::int32_le_").count()
+                + expanded.matches("apply(click::integer::int32_lt_").count();
             assert!(
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"

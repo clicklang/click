@@ -5,7 +5,7 @@ A simple tactic must cost work proportional to its own input and the C
 operation it executes (docs/internals/verification-efficiency.md). Each shape
 below generates one natural C function and an explicit one-`step()`-per-
 statement proof at several sizes N, verifies it with `CLICK_TIMINGS`, and
-reports the total and maximum deterministic step work. A shape whose per-step
+reports deterministic step work and exclusive step time. A shape whose per-step
 operation and effect stay fixed should show roughly flat step work as N grows.
 When the maximum grows, inspect which step grew and whether its own input or
 effect grew with the shape.
@@ -492,10 +492,28 @@ SHAPES["heap_objects"] = heap_objects
 
 
 TACTIC = re.compile(
-    r"click timing: tactic (?P<file>\S+):(?P<line>\d+):\d+ \d+ "
-    r"(?P<name>step|loop|branch) class (?P<kind>simple|control|smart) "
-    r".* (?P<seconds>[0-9.]+)s work (?P<work>\d+)"
+    r"click timing: tactic (?P<claim>.+?) \d+ (?P<name>.+?) class (?P<kind>\w+) "
+    r".* (?P<seconds>\d+\.\d+)s work (?P<work>\d+)$"
 )
+LOCATION = re.compile(r"(?P<file>.+):(?P<line>\d+):\d+$")
+
+
+def exclusive_tactic_times(lines):
+    # CLICK_TIMINGS reports inclusive elapsed time but charges each tactic
+    # its own work. Subtract each direct child's full time exactly once.
+    children = []
+    for line in lines:
+        if line.startswith("click timing: started tactic "):
+            children.append(0.0)
+        elif line.startswith("click timing: failed tactic "):
+            if children:
+                children.pop()
+        elif event := TACTIC.match(line):
+            elapsed = float(event["seconds"])
+            nested = children.pop() if children else 0.0
+            if children:
+                children[-1] += elapsed
+            yield event, max(0.0, elapsed - nested)
 
 
 def caller_work(path, lines):
@@ -504,14 +522,14 @@ def caller_work(path, lines):
     with open(path) as source:
         start = max(i for i, line in enumerate(source, 1) if line.startswith("int32 caller("))
     steps, controls = [], []
-    for line in lines:
-        event = TACTIC.match(line)
-        if not event or os.path.basename(event["file"]) != os.path.basename(path):
+    for event, elapsed in exclusive_tactic_times(lines):
+        location = LOCATION.match(event["claim"])
+        if not location or os.path.basename(location["file"]) != os.path.basename(path):
             continue
-        if int(event["line"]) < start:
+        if int(location["line"]) < start:
             continue
         if event["name"] == "step" and event["kind"] == "simple":
-            steps.append((int(event["work"]), float(event["seconds"])))
+            steps.append((int(event["work"]), elapsed))
         elif event["name"] in ("loop", "branch"):
             controls.append(int(event["work"]))
     return steps, controls
@@ -561,7 +579,7 @@ def main():
             mean_ms.append(1000 * sum(seconds for _, seconds in steps) / len(steps))
             print(
                 f"{shape:18} N={n:<4} steps={len(steps):<4} total={sum(work):<9} "
-                f"largest step={max(work):<7} mean step={mean_ms[-1]:.2f} ms"
+                f"largest step={max(work):<7} mean exclusive step={mean_ms[-1]:.2f} ms"
                 + (f" largest control={max(controls)}" if controls else "")
             )
             if args.steps:
@@ -581,7 +599,7 @@ def main():
             control = largest_control[-1] / largest_control[first] if largest_control[first] else 1
             verdict = "GROWS" if max(growth, timing, control) > 2 else "flat"
             print(
-                f"{shape:18} largest step x{growth:.1f}, mean step time x{timing:.1f}, "
+                f"{shape:18} largest step x{growth:.1f}, mean exclusive step time x{timing:.1f}, "
                 f"largest loop/branch x{control:.1f} from N={sizes[first]} to "
                 f"N={sizes[len(largest) - 1]}: {verdict}"
             )

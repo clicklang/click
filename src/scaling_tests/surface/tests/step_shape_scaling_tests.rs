@@ -1093,6 +1093,40 @@ fn calls_beside_owned_objects_cost_the_same_at_every_position() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies growing chains and replays the expanded proof"]
+fn ordered_index_lower_bounds_extend_the_previous_store() {
+    // The first store establishes bounds along the whole chain. Each
+    // subsequent store can extend the preceding lower bound in one step.
+    let work = [4, 8, 16, 32].map(|n| {
+        let (c, proof) = order_chain(n);
+        let sources = [("hunt.c", c.as_str())];
+        let (result, samples) =
+            crate::instrumentation::collect_tactic_work(|| verify_c_sources(&proof, &sources));
+        result.unwrap_or_else(|error| panic!("{}", error.report()));
+        if n == 4 {
+            let expanded = expand_function_proof_source(&proof, &sources, "caller").unwrap();
+            assert!(expanded.contains("int32_le_trans(0, x3, x4)"), "{expanded}");
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&expanded, &sources).unwrap();
+                let missing = expanded.replace("requires 0 <= x0;", "");
+                assert_ne!(missing, expanded);
+                assert!(verify_c_sources(&missing, &sources).is_err());
+            });
+        }
+        samples
+            .iter()
+            .filter(|sample| {
+                sample.tactic.tactic_name == crate::instrumentation::IMPLICIT_SOLVE_TACTIC
+                    && sample.tactic.statement_index == n + 1
+            })
+            .map(|sample| sample.work)
+            .sum::<usize>()
+    });
+    assert!(work.iter().all(|&w| w > 0 && w <= work[0] + 32), "{work:?}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.9s in the parallel gate"]
 fn ordered_index_stores_cost_the_same_at_every_position() {
     // A store's cost climbs with the stores within about 32 positions of it

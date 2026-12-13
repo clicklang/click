@@ -22,12 +22,9 @@ regression over several sizes shows the step flat.
 ## Remaining measurements
 
 The loop return grows by four units per loop despite a single local.
-Trace the accumulated effects at exit. In two runs of `order_chain`,
-mean step time grew from 7–8 ms at N = 8 to 24–26 ms at N = 128 while
-maximum step work went from 4,260 to 4,292. Profile for uncharged work
-under isolated load. Account for the operation's own effect when reading
-the other growth flags. The deep chain reads N links and the straight-line
-return ends N locals.
+Trace the accumulated effects at exit. Account for the operation's own
+effect when reading the other growth flags. The deep chain reads N links
+and the straight-line return ends N locals.
 
 ```sh
 cargo build --profile profiling --bin click
@@ -53,6 +50,16 @@ The release test grows private pointer slots. The branch test grows
 previous interfaces while holding each new split and join fixed.
 See [Verification Efficiency](../docs/internals/verification-efficiency.md)
 for the scope of these checks.
+
+`order_chain` exposed repeated work in the implicit closer. The timing
+log includes that work in the elapsed time of the enclosing `step()`
+and charges it to the closer. The hunt now reports exclusive step time.
+The first store still proves the upper bound along the chain. Later stores
+extend the previous lower bound with one checked `int32_le_trans` application.
+In the optimized 128-link hunt the final store's implicit work fell from
+16,934 to 696 units. Every store from `x2` through `x128` took 696 units.
+`ordered_index_lower_bounds_extend_the_previous_store` measures the final
+store's implicit work at 4, 8, 16 and 32 links and checks proof replay.
 
 ## What the existing checks establish
 

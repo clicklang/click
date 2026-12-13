@@ -858,6 +858,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/signed_order.rs	mixed	::retain	driver	2
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::close_selected_signed_order	driver	1
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::retain_signed_order_bounds	resolve_solve_premises_unmeasured	1
+src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::retain_signed_order_bounds	signed_lower_bound_extension	1
 src/surface/proof/smart_closures/signed_order.rs	search	ProofSearch::retain_signed_order_bounds	signed_order_chain_premises	1
 src/surface/proof/smart_closures/pointer_offsets.rs	mixed	Emitter::arithmetic	try_signed_definedness_bounds	1
 src/surface/proof/smart_closures/pointer_offsets.rs	search	ProofSearch::try_pointer_translation_using	driver	3
