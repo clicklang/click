@@ -3544,26 +3544,29 @@ impl MemoryRange {
         start: OldMachineTerm,
         end: OldMachineTerm,
     ) -> Self {
-        let format = self.kind.machine_format();
-        let bound = |term: OldMachineTerm| {
-            // A word equality can supply an unsigned literal for a signed
-            // index. The range still reads those bits as a signed index.
-            let term = if format == MachineIntegerType::Int32
-                && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
-            {
-                OldMachineTerm::constant(bits as u32)
-            } else {
-                term
-            };
-            StoredMachineTerm::new(format, term)
-        };
         Self {
-            start_bound: bound(start),
-            end_bound: bound(end),
+            start_bound: self.stored_bound(start),
+            end_bound: self.stored_bound(end),
             base,
             holes: Default::default(),
             ..self.clone()
         }
+    }
+
+    /// A written word stored as a bound of this range, at
+    /// [`Self::bound_format`].
+    pub(crate) fn stored_bound(&self, term: OldMachineTerm) -> StoredMachineTerm {
+        let format = self.kind.machine_format();
+        // A word equality can supply an unsigned literal for a signed
+        // index. The range still reads those bits as a signed index.
+        let term = if format == MachineIntegerType::Int32
+            && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
+        {
+            OldMachineTerm::constant(bits as u32)
+        } else {
+            term
+        };
+        StoredMachineTerm::new(format, term)
     }
 
     /// The machine format both bounds are stored at.
