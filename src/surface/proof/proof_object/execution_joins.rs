@@ -2371,6 +2371,7 @@ impl<'a> Proof<'a> {
                     PostExecutionTactic::If {
                         condition: surface_condition.clone(),
                         disjunction: split_condition.is_cases(),
+                        local_join: false,
                         execution_route: terminal_route,
                         ensuring: None,
                         then_tactics: Arc::new(then_post_execution),

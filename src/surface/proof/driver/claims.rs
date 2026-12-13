@@ -326,82 +326,140 @@ impl DeferredOutcomeLocals {
     }
 }
 
-/// A local return join checks each resource arm through the ordinary
-/// outcome operations. The arm certificates replay the operations as written.
+/// Check operations in order against each arm's actual outcome. Only a
+/// restored arm can contribute facts to the shared continuation.
+fn checked_return_arm<'a>(
+    root: &Proof<'a>,
+    mut arm: Proof<'a>,
+    steps: &[DeferredPostExecutionTactic],
+    assertions: Option<&[ProofAssertion]>,
+    split: &str,
+    common: &mut super::smart_closures::ReturnJoinFacts,
+) -> Result<Proof<'a>, ClickError> {
+    for step in steps {
+        arm = arm.at_source_tactic(step.source_index);
+        arm = match &step.tactic {
+            PostExecutionTactic::Leaf(tactic) => arm.driver().apply_step_at(
+                SourceContext::PostExecution
+                    .leaf_step(tactic)
+                    .ok_or_else(|| {
+                        arm.step_error("expected an outcome operation in a rejoining arm")
+                    })?,
+                step.source_index,
+            )?,
+            PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved {
+                step: resource_step,
+                proof,
+            }) => super::checked_drivers::apply_source_step_proofs(
+                &arm,
+                resource_step,
+                proof,
+                step.tactic_index,
+            )?,
+            PostExecutionTactic::Have(have) => {
+                let scope = arm.driver().open_source_have(have)?;
+                super::checked_drivers::solve_nested_have(scope, have, &mut None)?
+                    .ok_or_else(|| arm.step_error("return arm could not prove its `have`"))?
+                    .join()?
+            }
+            PostExecutionTactic::Apply(application) => {
+                super::checked_drivers::apply_written_theorem(&arm, application)?
+            }
+            _ => return Err(arm.step_error("unsupported operation in a rejoining return arm")),
+        };
+    }
+
+    arm.check_return_restoration(root, split)?;
+    if let Some(assertions) = assertions {
+        arm = arm.check_sole_arm_interface(assertions)?;
+    }
+    common.include(root, &arm)?;
+    Ok(arm)
+}
+
 fn checked_balanced_return_match<'a>(
     root: &Proof<'a>,
     source: &ProofMatch,
     arms: &[DeferredArm],
 ) -> Result<Option<(Proof<'a>, ProofCertificate)>, ClickError> {
-    if source.ensuring.is_some() {
-        return Ok(None);
-    }
-    let mut changes_resources = false;
-    for step in arms.iter().flat_map(|arm| arm.iter()) {
-        match &step.tactic {
-            PostExecutionTactic::Leaf(
-                ProofTactic::UnfoldResource(_)
-                | ProofTactic::DestroyResource(_)
-                | ProofTactic::FoldResource(_)
-                | ProofTactic::CreateResource(_),
-            ) => changes_resources = true,
-            PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved { step, .. })
-                if matches!(
-                    step.as_ref(),
-                    ProofTactic::FoldResource(_) | ProofTactic::CreateResource(_)
-                ) =>
-            {
-                changes_resources = true;
-            }
-            PostExecutionTactic::Have(_)
-            | PostExecutionTactic::Leaf(ProofTactic::Reveal(_) | ProofTactic::Instantiate { .. }) =>
-                {}
-            _ => return Ok(None),
-        }
-    }
-    if !changes_resources {
-        return Ok(None);
-    }
     let mut common = super::smart_closures::ReturnJoinFacts::default();
-    let checked = root.try_join_balanced_return_match(source, |mut arm, written| {
-        for step in arms[written].iter() {
-            arm = arm.at_source_tactic(step.source_index);
-            arm = match &step.tactic {
-                PostExecutionTactic::Leaf(tactic) => arm.driver().apply_step_at(
-                    SourceContext::PostExecution
-                        .leaf_step(tactic)
-                        .expect("admitted outcome leaf"),
-                    step.source_index,
-                )?,
-                PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved {
-                    step: resource_step,
-                    proof,
-                }) => super::checked_drivers::apply_source_step_proofs(
-                    &arm,
-                    resource_step,
-                    proof,
-                    step.tactic_index,
-                )?,
-                PostExecutionTactic::Have(have) => {
-                    let scope = arm.driver().open_source_have(have)?;
-                    super::checked_drivers::solve_nested_have(scope, have, &mut None)?
-                        .ok_or_else(|| {
-                            arm.step_error("return match arm could not prove its `have`")
-                        })?
-                        .join()?
-                }
-                _ => unreachable!("the local return join checked the arm form"),
-            };
-        }
-        common.include(root, &arm)?;
-        Ok(arm)
+    let checked = root.try_join_balanced_return_match(source, |arm, written| {
+        checked_return_arm(
+            root,
+            arm,
+            &arms[written],
+            source.ensuring.as_deref(),
+            "match",
+            &mut common,
+        )
     })?;
     checked
         .map(|certificate| {
-            let joined = root.publish_restored_return_match_facts(common.into_common())?;
-            Ok((joined, certificate))
+            Ok((
+                root.publish_restored_return_facts(common.into_common())?,
+                certificate,
+            ))
         })
         .transpose()
+}
+
+fn checked_binary_return_join<'a>(
+    mut root: Proof<'a>,
+    condition: &SyntaxProposition,
+    disjunction: bool,
+    assertions: Option<&[ProofAssertion]>,
+    arms: [&DeferredArm; 2],
+    surface: &mut Vec<ProofTactic>,
+) -> Result<Proof<'a>, ClickError> {
+    let mut partition = root.return_binary_arms(condition, disjunction)?;
+    if disjunction && partition.is_none() {
+        let marker = root.checkpoint();
+        let have = ProofHave {
+            proposition: condition.clone(),
+            proof: SourceProof::Default,
+        };
+        let scope = root.driver().open_source_have(&have)?;
+        root = super::checked_drivers::solve_nested_have(scope, &have, &mut None)?
+            .ok_or_else(|| root.step_error("return cases requires a proof of the disjunction"))?
+            .join()?;
+        surface.extend(root.certificate_since(&marker)?.to_proof_tactics());
+        partition = root.return_binary_arms(condition, true)?;
+    }
+    let [left, right] =
+        partition.ok_or_else(|| root.step_error("could not establish return split coverage"))?;
+    let marker = root.checkpoint();
+    let mut common = super::smart_closures::ReturnJoinFacts::default();
+    let mut check = |arm, steps: &DeferredArm| {
+        let checked = checked_return_arm(
+            &root,
+            arm,
+            steps,
+            assertions,
+            if disjunction { "cases" } else { "if" },
+            &mut common,
+        )?;
+        checked.certificate_since(&marker).map(Box::new)
+    };
+    let left = check(left, arms[0])?;
+    let right = check(right, arms[1])?;
+    let ensuring = assertions.map(<[_]>::to_vec);
+    let step = if disjunction {
+        ProofStep::Cases {
+            disjunction: condition.clone(),
+            ensuring,
+            left_proof: left,
+            right_proof: right,
+        }
+    } else {
+        ProofStep::If {
+            condition: condition.clone(),
+            ensuring,
+            then_proof: left,
+            else_proof: right,
+        }
+    };
+    surface.extend(ProofCertificate::from_validated_steps(vec![step]).to_proof_tactics());
+    root.publish_restored_return_facts(common.into_common())
 }
 
 /// Keep proposition steps in the selected arm's own goal scope. A resource
@@ -580,43 +638,44 @@ fn next_checked_post_execution_tactic<'a>(
             let root = required_outcome(proof)?;
             let mut restore_scope = None;
             let mut restore_integers = None;
-            let (arm, bindings) = if let Some(selected) =
-                root.checked_outcome_match_arm(deferred.source_index)
-            {
-                if *routes_finish || !selected.integers.is_empty() {
-                    restore_scope = Some(
-                        enclosing
-                            .cloned()
-                            .unwrap_or_else(|| root.surface_local_scope()),
-                    );
-                }
-                if !selected.integers.is_empty() {
+            let (arm, bindings) =
+                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
+                    if *routes_finish || !selected.integers.is_empty() {
+                        restore_scope = Some(
+                            enclosing
+                                .cloned()
+                                .unwrap_or_else(|| root.surface_local_scope()),
+                        );
+                    }
+                    if !selected.integers.is_empty() {
+                        restore_integers = Some(root.integer_local_scope());
+                        *proof = Some(root.with_integer_local_scope(selected.integers));
+                    }
+                    (selected.written, selected.values)
+                } else {
+                    // An unpartitioned match checks the state reached by
+                    // its preceding proof tactics.
+                    locals.enter(proof, deferred.source_index, enclosing);
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(deferred.source_index);
+                    if !*routes_finish
+                        && let Some((joined, checked)) =
+                            checked_balanced_return_match(&root, source, arms)?
+                    {
+                        surface_tactics.extend(checked.to_proof_tactics());
+                        *proof = Some(joined);
+                        continue;
+                    }
+                    restore_scope = Some(root.surface_local_scope());
                     restore_integers = Some(root.integer_local_scope());
-                    *proof = Some(root.with_integer_local_scope(selected.integers));
-                }
-                (selected.written, selected.values)
-            } else {
-                // An unpartitioned match checks the state reached by
-                // its preceding proof tactics.
-                locals.enter(proof, deferred.source_index, enclosing);
-                let root = required_outcome(proof)?
-                    .clone()
-                    .at_source_tactic(deferred.source_index);
-                if let Some((joined, checked)) = checked_balanced_return_match(&root, source, arms)?
-                {
-                    surface_tactics.extend(checked.to_proof_tactics());
-                    *proof = Some(joined);
-                    continue;
-                }
-                restore_scope = Some(root.surface_local_scope());
-                restore_integers = Some(root.integer_local_scope());
-                let (entered, arm, bindings) =
-                    root.enter_decided_outcome_match(source).map_err(|error| {
-                        error.with_context(format!("post-execution path {path_index}"))
-                    })?;
-                *proof = Some(entered);
-                (arm, bindings)
-            };
+                    let (entered, arm, bindings) =
+                        root.enter_decided_outcome_match(source).map_err(|error| {
+                            error.with_context(format!("post-execution path {path_index}"))
+                        })?;
+                    *proof = Some(entered);
+                    (arm, bindings)
+                };
             if let Some(outer_scope) = restore_scope {
                 pending.push(PendingPostExecutionTactic::EndMatchArm {
                     choice: choices.len(),
@@ -670,6 +729,7 @@ fn next_checked_post_execution_tactic<'a>(
                 condition,
                 disjunction,
                 execution_route,
+                local_join,
                 ensuring,
                 then_tactics,
                 else_tactics,
@@ -688,6 +748,21 @@ fn next_checked_post_execution_tactic<'a>(
                 if !has_bindings && let Some(bindings) = &scope {
                     scoped = scoped.with_surface_local_scope(bindings);
                 }
+                let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
+                    PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
+                    _ => None,
+                });
+                if *local_join {
+                    *proof = Some(checked_binary_return_join(
+                        scoped,
+                        condition,
+                        *disjunction,
+                        assertions.as_deref(),
+                        [then_tactics, else_tactics],
+                        surface_tactics,
+                    )?);
+                    continue;
+                }
                 if *disjunction
                     && let Some(have) = scoped
                         .focused_outcome_data()
@@ -705,10 +780,6 @@ fn next_checked_post_execution_tactic<'a>(
                     scoped.checked_outcome_if_value(condition, *execution_route)
                 }
                 .map_err(|error| error.with_context(format!("post-execution path {path_index}")))?;
-                let assertions = ensuring.as_ref().and_then(|check| match &check.tactic {
-                    PostExecutionTactic::Ensuring(assertions) => Some(assertions.clone()),
-                    _ => None,
-                });
                 (
                     if *disjunction {
                         SurfacePathSelector::Disjunction(condition.clone(), assertions)

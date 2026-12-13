@@ -736,6 +736,7 @@ fn defer_post_execution_case_split<'a>(
         condition: condition.clone(),
         disjunction,
         execution_route: None,
+        local_join: false,
         ensuring: DeferredPostExecutionTactic::interface_check(ensuring, index),
         then_tactics,
         else_tactics,
@@ -1647,11 +1648,13 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                if ensuring.is_none()
+                let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
+                    .into_iter()
+                    .any(|arm| direct_finish_site(arm).is_some());
+                if !in_open_scope
+                    && !has_finishing_arm
+                    && ensuring.is_none()
                     && !ends_after_split(continuation)
-                    && [then_branch.as_ref(), else_branch.as_ref()]
-                        .into_iter()
-                        .all(|arm| direct_finish_site(arm).is_none())
                 {
                     return Err(Decline::TerminalIfContinuation(*source_index));
                 }
@@ -1659,6 +1662,7 @@ fn deferred_region_with_bindings(
                     condition: condition.clone(),
                     disjunction: false,
                     execution_route: None,
+                    local_join: in_open_scope && !has_finishing_arm,
                     ensuring: DeferredPostExecutionTactic::interface_check(
                         ensuring.as_deref(),
                         *index,
@@ -1714,10 +1718,10 @@ fn deferred_region_with_bindings(
                 let has_finishing_arm = [then_branch.as_ref(), else_branch.as_ref()]
                     .into_iter()
                     .any(|arm| direct_finish_site(arm).is_some());
-                if !has_finishing_arm && ensuring.is_some() {
+                if !in_open_scope && !has_finishing_arm && ensuring.is_some() {
                     return Err(Decline::Shape);
                 }
-                if !has_finishing_arm && !ends_after_split(continuation) {
+                if !in_open_scope && !has_finishing_arm && !ends_after_split(continuation) {
                     return Err(Decline::TerminalCasesContinuation(*source_index));
                 }
                 deferred.push(DeferredPostExecutionTactic {
@@ -1729,6 +1733,7 @@ fn deferred_region_with_bindings(
                         condition: disjunction.clone(),
                         disjunction: true,
                         execution_route: None,
+                        local_join: in_open_scope && !has_finishing_arm,
                         ensuring: DeferredPostExecutionTactic::interface_check(
                             ensuring.as_deref(),
                             *index,
