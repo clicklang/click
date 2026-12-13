@@ -3276,14 +3276,10 @@ pub(crate) fn exit_with_unheld_produced_binders_adopted(
     let FunctionOutcome::Return { value, state } = outcome else {
         return outcome;
     };
-    let binders = function
-        .resource_requires()
-        .iter()
-        .chain(function.resource_ensures())
-        .filter_map(ResourceSpec::instance_identity)
-        .collect::<BTreeSet<_>>();
+    let rule = &function.contract_interface().resource_transfer_rule;
     let mut state = *state;
-    for produced in function.resource_ensures() {
+    for &index in &rule.unique_instance_outputs {
+        let produced = &function.resource_ensures()[index];
         crate::instrumentation::record_deterministic_work(1);
         let Some(identity) = produced.instance_identity() else {
             continue;
@@ -3294,21 +3290,12 @@ pub(crate) fn exit_with_unheld_produced_binders_adopted(
         let Some(shape) = instance_binder_shape(produced) else {
             continue;
         };
-        if function
-            .resource_ensures()
-            .iter()
-            .filter(|other| instance_binder_shape(other) == Some(shape))
-            .count()
-            != 1
-        {
-            continue;
-        }
         let [only] = state
             .resources()
             .owned_instances_of_shape(shape.0, shape.1)
             .into_iter()
             .filter(|instance| {
-                !binders.contains(&instance.identity())
+                !rule.binders.contains(&instance.identity())
                     && instance.identity().created_by_execution()
             })
             .collect::<Vec<_>>()[..]

@@ -10831,6 +10831,57 @@ fn one_hundred_twenty_eight_early_returns_expand_and_reverify() {
         .unwrap();
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies early returns between linked pointer stores"]
+fn pointer_returns_ignore_previous_links_and_unrelated_owners() {
+    let measure = |returns: usize, owners: usize| {
+        let params = (0..owners)
+            .map(|i| format!("struct node* n{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let signature = format!("int32 mark(int32 x, {params})");
+        let mut c = format!("struct node {{ struct node* next; int32 v; }};\n{signature} {{\n");
+        for i in 0..returns {
+            c.push_str(&format!(
+                "    n{i}->next = n{};\n    if (x == {i}) {{ return 1; }}\n",
+                i + 1
+            ));
+        }
+        c.push_str("    return 0;\n}\n");
+        let owns = (0..owners)
+            .map(|i| format!("    owns *n{i};\n"))
+            .collect::<String>();
+        let proof = early_return_expanded_closers(returns)
+            .replace("int32 mark(int32 *a, int32 x)", &signature)
+            .replace(&format!("    owns a[0..{returns}];\n"), &owns);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::proof::without_implicit_solve(|| {
+                verify_c_sources(&proof, &[("mark.c", &c)])
+            })
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        let steps = samples
+            .iter()
+            .filter(|s| s.tactic.tactic_name == "step")
+            .map(|s| s.work)
+            .collect::<Vec<_>>();
+        assert_eq!(steps.len(), 3 * returns);
+        // First store and return, then (next store, return, skip) with
+        // the final fallthrough return in place of a further store.
+        let mut costs = vec![steps[1], steps[steps.len() - 1]];
+        costs.extend((1..returns).map(|i| steps[3 * i]));
+        eprintln!("returns={returns}, owners={owners}: {costs:?}");
+        *costs.iter().max().unwrap()
+    };
+    let sizes = [4, 8, 16, 32];
+    let histories = sizes.map(|n| measure(n, 33));
+    let owners = sizes.map(|n| measure(4, n + 1));
+    for costs in [histories, owners] {
+        assert!(costs.iter().all(|work| *work <= costs[0] + 8), "{costs:?}");
+    }
+}
+
 /// The proof `click expand` writes for [`early_return_project`]'s implicit
 /// proof: each return in its own proof `if`. A case's `else` arm takes the
 /// C `if`'s two entry steps and stops at its shared continuation; the next
