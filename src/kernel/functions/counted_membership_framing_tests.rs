@@ -117,7 +117,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
         .clone()
         .unchecked_with_fact(ResourceFact::own_quantity(
             Resource::Memory(flat.clone()),
-            0u32.into(),
+            0u32,
         ));
     assert!(
         record(&zero, &repackaged).holds_access(&cell, 4, &assumptions),

@@ -9384,7 +9384,7 @@ mod retained_lowering_result_tests {
             vec![],
         );
         let quantity = StoredMachineTerm::from_root(count.clone()).unwrap();
-        let owned = ResourceFact::own_quantity_stored(
+        let owned = ResourceFact::own_quantity(
             ResourceFact::own_token("ticket".into(), vec![])
                 .resource()
                 .clone(),

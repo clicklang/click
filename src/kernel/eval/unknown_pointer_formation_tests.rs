@@ -145,7 +145,7 @@ fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
     assert!(!permits(&p, 16, &context, &ResourceContext::new()));
     let resources = ResourceContext::new().unchecked_with_fact(allocation.clone());
     assert!(!resources.permits_memory_read(p.address(), 4, &context));
-    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32.into());
+    let empty = ResourceFact::own_quantity(allocation.resource().clone(), 0u32);
     assert!(empty.allocation_bounds_fact(&root).is_none());
 }
 
@@ -392,10 +392,7 @@ fn formation_selects_the_containing_symbolic_piece_beside_prefix_and_suffix_view
         .clone()
         .without_exact_representation(&owner)
         .unwrap()
-        .unchecked_with_fact(ResourceFact::own_quantity(
-            owner.resource().clone(),
-            0u32.into(),
-        ));
+        .unchecked_with_fact(ResourceFact::own_quantity(owner.resource().clone(), 0u32));
     zero.synchronize_memory_equalities(&facts);
     assert!(!permits_at(&p, &position, &facts, &zero));
     assert!(permits_at(&p, &position, &facts, &resources));

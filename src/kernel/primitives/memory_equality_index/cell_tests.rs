@@ -1029,7 +1029,7 @@ fn object_evidence_uses_provenance_classes_and_live_nonempty_occurrences() {
                 4u32.into(),
                 1,
             )),
-            0u32.into(),
+            0u32,
         ),
     ] {
         assert!(

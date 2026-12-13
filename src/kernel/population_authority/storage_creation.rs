@@ -900,7 +900,11 @@ impl CreationEvents {
                 .resources()
                 .exact_resource_facts(&member)
                 .into_iter()
-                .filter_map(|fact| fact.owned_quantity_term().cloned())
+                .filter_map(|fact| {
+                    fact.owned_quantity_stored()
+                        .map(crate::kernel::StoredMachineTerm::old_form)
+                        .cloned()
+                }) // TODO(M5-delete): B
                 .collect::<Vec<_>>();
             let numeric_members = owned
                 .iter()

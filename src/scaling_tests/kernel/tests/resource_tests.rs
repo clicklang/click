@@ -3515,8 +3515,7 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
     let mut samples = Vec::new();
     for count in [4u32, 16, 64] {
         let context = ResourceContext::new().unchecked_with_facts(
-            (2..count + 2)
-                .map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity.into())),
+            (2..count + 2).map(|quantity| ResourceFact::own_quantity(resource.clone(), quantity)),
         );
         let (selected, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.directly_supporting_owned_entry(&required, &facts)
@@ -3535,8 +3534,8 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
         samples.windows(2).all(|pair| pair[0] == pair[1]),
         "{samples:?}"
     );
-    let empty_owner = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32.into()));
+    let empty_owner =
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_quantity(resource, 0u32));
     assert!(
         empty_owner
             .directly_supporting_owned_entry(&required, &facts)

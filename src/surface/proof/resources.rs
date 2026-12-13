@@ -1689,7 +1689,8 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     }
     if explicit_quantity {
         let quantity = abstract_resource
-            .owned_quantity_term()
+            .owned_quantity_stored()
+            .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
             .expect("an explicitly quantified observation lowers to owned authority");
         let positive = quantity.as_const().is_some_and(|value| value > 0)
             || holds_by_lookup_or_decision(
@@ -2160,7 +2161,10 @@ fn project_held_resource_observable_facts(
     // `amount of R(..)` holds `amount` instances of `R`'s body, so its body
     // describes an instance only where `amount > 0` is known; with zero there
     // is none, and its facts need not hold. `observe` makes the same check.
-    if let Some(quantity) = resource.owned_quantity_term()
+    // TODO(M5-delete): U
+    if let Some(quantity) = resource
+        .owned_quantity_stored()
+        .map(crate::kernel::StoredMachineTerm::old_form)
         && !owned_quantity_is_positive(quantity, available_pure_facts.assumptions())
     {
         return Ok(state.memory().clone());
@@ -2984,7 +2988,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         &[]
     };
     let requested_quantity = abstract_resource
-        .owned_quantity_term()
+        .owned_quantity_stored()
+        .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
         .cloned()
         .unwrap_or(OldMachineTerm::constant(1));
     let assumptions = available_pure_facts.assumptions().clone();
@@ -3831,7 +3836,8 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Some(spec_definitions),
             )?;
             let quantity = population
-                .owned_quantity_term()
+                .owned_quantity_stored()
+                .map(crate::kernel::StoredMachineTerm::old_form) // TODO(M5-delete): U
                 .expect("fold requires owned composite authority")
                 .clone();
             let name = match population.resource() {

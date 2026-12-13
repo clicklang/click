@@ -63,7 +63,7 @@ fn evaluated_resource_quantity_retains_the_existing_common_producer() {
     )
     .unwrap()
     .unwrap();
-    let fact = ResourceFact::own_quantity_stored(Resource::Emp, quantity);
+    let fact = ResourceFact::own_quantity(Resource::Emp, quantity);
     let ResourceFact::Own(_, quantity) = fact else {
         panic!("owned");
     };

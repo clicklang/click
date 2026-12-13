@@ -2001,7 +2001,7 @@ fn walk_resource_fact<S: VariableSubstitution + ?Sized>(
     s: &S,
 ) -> ResourceFact {
     match resource {
-        ResourceFact::Own(resource, quantity) => ResourceFact::own_quantity_stored(
+        ResourceFact::Own(resource, quantity) => ResourceFact::own_quantity(
             walk_resource(resource, s),
             crate::kernel::StoredMachineTerm::from_value(s.expression_value(quantity.value()))
                 .expect("substitution preserves quantity type"),
