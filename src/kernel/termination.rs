@@ -1420,14 +1420,17 @@ pub(in crate::kernel) fn collect_program_expression_variables(
 /// about.
 pub(super) fn address_taken_locals(statement: &ProgramStatement) -> BTreeSet<BindingName> {
     let mut names = BTreeSet::new();
-    collect_address_taken_locals(statement, &mut names);
+    visit_statement_expressions(statement, &mut |expression| {
+        expression_address_taken_locals(expression, &mut names)
+    });
     names
 }
 
-fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeSet<BindingName>) {
+fn visit_statement_expressions(
+    statement: &ProgramStatement,
+    visit: &mut impl FnMut(&ProgramExpression),
+) {
     charge_termination_work(1);
-    let mut escapes =
-        |expression: &ProgramExpression| expression_address_taken_locals(expression, names);
     match statement {
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
@@ -1447,47 +1450,47 @@ fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeS
                 .iter()
                 .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
             {
-                escapes(expression);
+                visit(expression);
             }
         }
         ProgramStatement::Assign { expression, .. }
         | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => escapes(expression),
+        | ProgramStatement::Throw(expression) => visit(expression),
         ProgramStatement::CreateClosure {
             captures: arguments,
             ..
         }
         | ProgramStatement::CallConstruct { arguments, .. }
         | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(escapes),
-        ProgramStatement::HeapAllocate { bytes, .. } => escapes(bytes),
-        ProgramStatement::HeapFree { pointer } => escapes(pointer),
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().for_each(visit),
+        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
+        ProgramStatement::HeapFree { pointer } => visit(pointer),
         ProgramStatement::Assert { condition, .. }
         | ProgramStatement::LoopTest { condition, .. }
         | ProgramStatement::StepValue {
             expression: condition,
             ..
-        } => escapes(condition),
+        } => visit(condition),
         ProgramStatement::Store { pointer, value }
         | ProgramStatement::TypedStore { pointer, value, .. } => {
-            escapes(pointer);
-            escapes(value);
+            visit(pointer);
+            visit(value);
         }
         ProgramStatement::CopyAggregate { target, source, .. }
         | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            escapes(target);
-            escapes(source);
+            visit(target);
+            visit(source);
         }
         ProgramStatement::Update {
             target, operand, ..
         } => {
-            escapes(target);
-            escapes(operand);
+            visit(target);
+            visit(operand);
         }
         ProgramStatement::Seq(statements) => {
             charge_seq_spine(statements);
             for statement in statements.iter() {
-                collect_address_taken_locals(statement, names);
+                visit_statement_expressions(statement, visit);
             }
         }
         ProgramStatement::TryCatchInt32 {
@@ -1497,17 +1500,17 @@ fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeS
             body: try_body,
             cleanup: handler,
         } => {
-            collect_address_taken_locals(try_body, names);
-            collect_address_taken_locals(handler, names);
+            visit_statement_expressions(try_body, visit);
+            visit_statement_expressions(handler, visit);
         }
         ProgramStatement::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            escapes(condition);
-            collect_address_taken_locals(then_branch, names);
-            collect_address_taken_locals(else_branch, names);
+            visit(condition);
+            visit_statement_expressions(then_branch, visit);
+            visit_statement_expressions(else_branch, visit);
         }
         ProgramStatement::Loop {
             test: loop_test,
@@ -1518,20 +1521,20 @@ fn collect_address_taken_locals(statement: &ProgramStatement, names: &mut BTreeS
             let condition = loop_test.source_condition();
             let test = loop_test.source_region();
             if let Some(condition) = condition {
-                escapes(condition);
+                visit(condition);
             }
-            collect_address_taken_locals(body, names);
+            visit_statement_expressions(body, visit);
             if let Some(test) = test {
-                collect_address_taken_locals(&test.statement, names);
+                visit_statement_expressions(&test.statement, visit);
             }
             if let Some(update) = update {
-                collect_address_taken_locals(update, names);
+                visit_statement_expressions(update, visit);
             }
         }
         ProgramStatement::Switch { expression, cases } => {
-            escapes(expression);
+            visit(expression);
             for case in cases {
-                collect_address_taken_locals(&case.body, names);
+                visit_statement_expressions(&case.body, visit);
             }
         }
     }
@@ -4608,127 +4611,14 @@ fn expression_function_addresses(expression: &ProgramExpression, taken: &mut BTr
     }
 }
 
-fn statement_function_addresses(statement: &ProgramStatement, taken: &mut BTreeSet<String>) {
-    charge_termination_work(1);
-    let mut visit =
-        |expression: &ProgramExpression| expression_function_addresses(expression, taken);
-    match statement {
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::DeclareAggregate { .. } => {}
-        ProgramStatement::Declare {
-            initializer,
-            zero_fill,
-            ..
-        } => {
-            for expression in initializer
-                .iter()
-                .chain(zero_fill.iter().flat_map(ZeroFill::expressions))
-            {
-                visit(expression);
-            }
-        }
-        ProgramStatement::Assign { expression, .. }
-        | ProgramStatement::Return(expression)
-        | ProgramStatement::Throw(expression) => visit(expression),
-        ProgramStatement::CreateClosure {
-            captures: arguments,
-            ..
-        }
-        | ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => {
-            arguments.iter().for_each(visit);
-        }
-        ProgramStatement::HeapAllocate { bytes, .. } => visit(bytes),
-        ProgramStatement::HeapFree { pointer } => visit(pointer),
-        ProgramStatement::Assert { condition, .. }
-        | ProgramStatement::LoopTest { condition, .. }
-        | ProgramStatement::StepValue {
-            expression: condition,
-            ..
-        } => visit(condition),
-        ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            visit(pointer);
-            visit(value);
-        }
-        ProgramStatement::CopyAggregate { target, source, .. }
-        | ProgramStatement::InitializeScalarArray { target, source, .. } => {
-            visit(target);
-            visit(source);
-        }
-        ProgramStatement::Update {
-            target, operand, ..
-        } => {
-            visit(target);
-            visit(operand);
-        }
-
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                statement_function_addresses(statement, taken);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            statement_function_addresses(try_body, taken);
-            statement_function_addresses(handler, taken);
-        }
-        ProgramStatement::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit(condition);
-            statement_function_addresses(then_branch, taken);
-            statement_function_addresses(else_branch, taken);
-        }
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let condition = loop_test.source_condition();
-            let test = loop_test.source_region();
-            if let Some(condition) = condition {
-                visit(condition);
-            }
-            statement_function_addresses(body, taken);
-            if let Some(test) = test {
-                statement_function_addresses(&test.statement, taken);
-            }
-            if let Some(update) = update {
-                statement_function_addresses(update, taken);
-            }
-        }
-        ProgramStatement::Switch { expression, cases } => {
-            visit(expression);
-            for case in cases {
-                statement_function_addresses(&case.body, taken);
-            }
-        }
-    }
-}
-
 /// Every function whose address `function` takes: in its body, and in the
 /// initial values of the static storage it links, which is where a `const`
 /// callback table names its entries. These are all the ways a function in
 /// the verified set becomes the target of a function pointer.
 fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<String>) {
-    statement_function_addresses(&function.source_body, taken);
+    visit_statement_expressions(&function.source_body, &mut |expression| {
+        expression_function_addresses(expression, taken)
+    });
     let scalars = function
         .global_variables()
         .iter()
