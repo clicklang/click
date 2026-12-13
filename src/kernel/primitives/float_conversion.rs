@@ -368,6 +368,71 @@ pub(in crate::kernel) fn fold_numeric_conversion(
     }
 }
 
+impl KernelTerm {
+    /// The C numeric conversion of `operand` from `source` to `target`, at
+    /// least one of them a float format. A literal operand folds as the
+    /// conversion is built, as `fold_numeric_conversion` folds a written
+    /// literal; an undefined float-to-integer constant, and every other
+    /// operand, keeps the written conversion.
+    pub(in crate::kernel) fn numeric_conversion_folded(
+        source: ProgramType,
+        target: ProgramType,
+        operand: KernelTerm,
+    ) -> Result<KernelTerm, &'static str> {
+        if let Some(folded) = folded_numeric_conversion(source, target, &operand) {
+            return Ok(folded);
+        }
+        Self::numeric_float_convert(target, source, operand)
+    }
+}
+
+fn folded_numeric_conversion(
+    source: ProgramType,
+    target: ProgramType,
+    operand: &KernelTerm,
+) -> Option<KernelTerm> {
+    use crate::kernel::KernelFloatType::{Float32, Float64};
+    use ProgramType as T;
+    let float_bits = || {
+        matches!(operand.node(), KernelTermNode::FloatLiteral { .. })
+            .then(|| crate::kernel::FloatOperandView::Shared(operand).constant_bits())
+            .flatten()
+    };
+    match (source, target) {
+        (T::Float32, T::Float64) => {
+            Some(Float64.literal_from_bits(float32_to_float64_bits(float_bits()? as u32)))
+        }
+        (T::Float64, T::Float32) => {
+            Some(Float32.literal_from_bits(u64::from(float64_to_float32_bits(float_bits()?))))
+        }
+        (source, T::Float32 | T::Float64) => {
+            MachineIntegerType::from_program_type(source)?;
+            MachineOperandView::Shared(operand).written_literal_bits()?;
+            let value = crate::kernel::execution_value::ExecutionValue::Shared(operand.clone())
+                .try_into_native()
+                .ok()?;
+            let (negative, magnitude) = integer_constant_as_sign_magnitude(&value)?;
+            Some(if target == T::Float32 {
+                Float32.literal_from_bits(u64::from(integer_to_float32_bits(negative, magnitude)))
+            } else {
+                Float64.literal_from_bits(integer_to_float64_bits(negative, magnitude))
+            })
+        }
+        (T::Float32 | T::Float64, target) => {
+            let bits = float_bits()?;
+            let value = if source == T::Float32 {
+                float32_to_integer_value(bits as u32, target)?
+            } else {
+                float64_to_integer_value(bits, target)?
+            };
+            let (format, word) = value.written_integer_operand()?;
+            (format.format().bits() <= 64)
+                .then(|| KernelTerm::written_machine_operand_view(format, word))
+        }
+        _ => None,
+    }
+}
+
 impl OldMachineTerm {
     /// Rebuild an existing native application. Only recognized numeric float
     /// conversions with literal operands simplify; ordinary calls keep identity.
