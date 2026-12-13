@@ -345,9 +345,7 @@ impl KernelMatch {
                 Task::Body(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
                     schedule(&mut import, &scrutinee, arms, &mut pending);
                 }
-                Task::Body(word) => {
-                    bodies.push(KernelTerm::owned_written_machine_operand(format, word))
-                }
+                Task::Body(word) => bodies.push(import.machine(format, &word)),
                 Task::Finish(scrutinee, declarations) => {
                     let children = bodies.split_off(bodies.len() - declarations.len());
                     let matched = Self::new(

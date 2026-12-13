@@ -154,7 +154,8 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
     pub(crate) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
-                || root.selected_read_load().is_some())
+                || root.selected_read_load().is_some()
+                || root.owned_integer_read().is_some())
             && if BITS == 128 {
                 Self::FORMAT.accepts_wide_operand(MachineOperandView::Shared(root))
             } else {
@@ -915,6 +916,9 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                 return Self::from_exact_word(argument.retained_written_operand()?.clone());
             };
             root = producer;
+        }
+        if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+            return Self::from_read(root.owned_integer_read()?.into_owned()).ok();
         }
         if let Some(slot) = root.written_scalar_slot() {
             if slot.is_pointer_integer() {
@@ -5194,6 +5198,44 @@ mod checked_uint64_constructor_tests {
             super::super::kernel_term::wrap_exact_machine_value(format, wide.clone()).is_none()
         );
         assert!(format.value_from_term(wide).is_none());
+    }
+
+    #[test]
+    fn owned_read_roots_keep_their_selected_load_at_each_integer_width() {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let address = Address::symbolic(Variable(1_033_919));
+        let exports = KernelTermExport::machine_export_count();
+        macro_rules! check {
+            ($carrier:ident, $ty:ident) => {{
+                let format = MachineIntegerType::$carrier;
+                let kind = LoadKind::of_type(format.program_type()).unwrap();
+                let read =
+                    WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
+                let root = KernelTerm::from_owned_machine_read(format, read.clone());
+                let retained = $ty::from_exact_root(&root).expect(stringify!($carrier));
+                assert_eq!(retained.operand_root(), &root);
+                assert_eq!(
+                    root.owned_integer_read().unwrap().identity(),
+                    read.identity()
+                );
+                assert!(!root.has_cached_machine_leaf());
+            }};
+        }
+        check!(Int8, RetainedInt8);
+        check!(UInt8, RetainedUInt8);
+        check!(Int16, RetainedInt16);
+        check!(UInt16, RetainedUInt16);
+        check!(Int32, RetainedInt32);
+        check!(UInt32, RetainedUInt32);
+        check!(Int64, RetainedInt64);
+        check!(UInt64, RetainedUInt64);
+        check!(Int128, RetainedInt128);
+        check!(UInt128, RetainedUInt128);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
