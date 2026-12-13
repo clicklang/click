@@ -8,8 +8,8 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
         let mut costs = Vec::new();
         for size in [0, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = OldMachineTerm::var(Variable(970_001 + size * 4));
-            let right = OldMachineTerm::var(Variable(970_002 + size * 4));
+            let left = int32_variable(970_001 + size * 4);
+            let right = int32_variable(970_002 + size * 4);
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
@@ -21,10 +21,11 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
                 );
             }
             if established {
-                facts = facts.assume_proposition(Proposition::signed_division_exclusion(
+                let [l, r] = views(&left, &right);
+                facts = facts.assume_proposition(Proposition::signed_division_exclusion_views(
                     MachineIntegerType::Int32,
-                    &left,
-                    &right,
+                    l,
+                    r,
                 ));
             }
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {

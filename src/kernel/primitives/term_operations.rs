@@ -218,6 +218,7 @@ impl StoredConditionTerm {
         Self::signed_word64_order(CompareRelation::LessEqual, left, right)
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::signed_word64_order(CompareRelation::GreaterThan, left, right)
     }
@@ -2393,6 +2394,7 @@ impl OldMachineTerm {
 
     /// Both typed values use the same 64-bit bitvector carrier. Signedness
     /// determines the following operators; this conversion preserves the bits.
+    // TODO(M5-delete): callers move to `KernelTerm::int64_from_uint64_bits`.
     pub(crate) fn int64_from_uint64_bits(value: Self) -> Self {
         match value {
             literal_word
@@ -2445,6 +2447,7 @@ impl OldMachineTerm {
     /// Logical arithmetic preserves symbolic operations so a stored raw
     /// operation has an exact Surface spelling. Only two literal operands
     /// use the constant evaluator; algebraic identities belong to checking.
+    // TODO(M5-delete): callers move to `KernelTerm::logical_machine_binary`.
     pub(crate) fn logical_machine_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -3704,10 +3707,12 @@ impl StoredConditionTerm {
         Self::unsigned_word64_order(CompareRelation::LessEqual, left, right)
     }
 
+    #[cfg(test)]
     pub(crate) fn uint64_greater_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::unsigned_word64_order(CompareRelation::GreaterThan, left, right)
     }
 
+    #[cfg(test)]
     pub(crate) fn uint64_greater_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::unsigned_word64_order(CompareRelation::GreaterEqual, left, right)
     }

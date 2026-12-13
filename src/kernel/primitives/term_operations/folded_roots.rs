@@ -102,6 +102,63 @@ impl KernelTerm {
         }
     }
 
+    /// The signed reading of a `uint64` word's bits, as
+    /// `OldMachineTerm::int64_from_uint64_bits` builds it: a literal is
+    /// respelled, a widening to `uint64` becomes the matching widening to
+    /// `int64`, and any other word is its own bits read at `int64`.
+    pub(in crate::kernel) fn int64_from_uint64_bits(operand: MachineOperandView<'_>) -> Self {
+        use MachineCastSpelling as E;
+        use MachineIntegerType::{Int32, Int64, UInt32};
+        if let Some((MachineIntegerType::UInt64, bits)) = operand.written_literal_bits() {
+            return Self::machine_word(Int64, bits);
+        }
+        match operand.cast() {
+            Some((E::UInt64FromInt64, _, _, inner)) => {
+                Self::written_machine_operand_view(Int64, inner)
+            }
+            Some((E::UInt64From32, _, _, inner)) => {
+                Self::machine_cast_folded(E::Int64FromUInt32, UInt32, Int64, inner)
+            }
+            Some((E::UInt64FromInt32, _, _, inner)) => {
+                Self::machine_cast_folded(E::Int64From32, Int32, Int64, inner)
+            }
+            _ => Self::written_machine_operand_view(Int64, operand),
+        }
+    }
+
+    /// Logical arithmetic over operand roots, as
+    /// `OldMachineTerm::logical_machine_binary` builds it: two 32- or 64-bit
+    /// literals take the operator's folds; any other pair keeps the written
+    /// operation, with a 32-bit literal respelled in `format`.
+    pub(in crate::kernel) fn logical_machine_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        use MachineIntegerType as Ty;
+        let literal = |operand: MachineOperandView<'_>| {
+            matches!(
+                operand.written_literal_bits(),
+                Some((Ty::Int32 | Ty::UInt32 | Ty::Int64 | Ty::UInt64, _))
+            )
+        };
+        if operands.into_iter().all(literal) {
+            return Self::machine_binary_folded(format, op, operands);
+        }
+        if format.format().bits() == 32 {
+            let [left, right] = operands.map(|operand| operand32(format, operand));
+            return Self::written_node(
+                format,
+                op,
+                [
+                    MachineOperandView::Shared(&left),
+                    MachineOperandView::Shared(&right),
+                ],
+            );
+        }
+        Self::written_node(format, op, operands)
+    }
+
     /// The unfolded node `left op right` at `format`, as
     /// `OldMachineTerm::written_binary` builds it: a shift's count keeps its
     /// own format.
@@ -954,6 +1011,118 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Golden answers of the written `int64_from_uint64_bits`: a literal is
+    /// respelled, the three widenings to `uint64` become their `int64`
+    /// counterparts, and a bare word is read at `int64`.
+    #[test]
+    fn signed_readings_of_uint64_bits_keep_the_written_answers() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable};
+        use MachineCastSpelling as E;
+        use MachineIntegerType::{Int64, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let reading = |root: &KernelTerm| {
+            KernelTerm::int64_from_uint64_bits(MachineOperandView::Shared(root))
+        };
+        assert_eq!(
+            reading(&machine_literal(UInt64, 5)),
+            machine_literal(Int64, 5)
+        );
+        let x = machine_variable(UInt32, Variable(1_018_041));
+        let y = machine_variable(Int32, Variable(1_018_042));
+        let z = machine_variable(Int64, Variable(1_018_043));
+        let u = machine_variable(UInt64, Variable(1_018_044));
+        let widened = |encoding, source, operand: &KernelTerm| {
+            KernelTerm::machine_cast_shared(encoding, source, UInt64, operand.clone())
+        };
+        assert_eq!(
+            reading(&widened(E::UInt64From32, UInt32, &x)),
+            KernelTerm::machine_cast_folded(
+                E::Int64FromUInt32,
+                UInt32,
+                Int64,
+                MachineOperandView::Shared(&x)
+            ),
+        );
+        assert_eq!(
+            reading(&widened(E::UInt64FromInt32, Int32, &y)),
+            KernelTerm::machine_cast_folded(
+                E::Int64From32,
+                Int32,
+                Int64,
+                MachineOperandView::Shared(&y)
+            ),
+        );
+        assert_eq!(reading(&widened(E::UInt64FromInt64, Int64, &z)), z);
+        assert_eq!(reading(&u), u.with_machine_observation_type(Int64));
+    }
+
+    /// Golden answers of the written `logical_machine_binary`: two literals
+    /// fold, any other pair keeps the written operation, and a 32-bit literal
+    /// operand is respelled in the operator's format.
+    #[test]
+    fn logical_operators_keep_the_written_answers() {
+        use crate::kernel::test_terms::{machine_literal, machine_variable};
+        use MachineBinaryOp as Op;
+        use MachineIntegerType::{Int64, UInt64};
+        let _session = crate::kernel::VerificationSession::enter();
+        let logical = |format, op, left: &KernelTerm, right: &KernelTerm| {
+            KernelTerm::logical_machine_binary(
+                format,
+                op,
+                [left, right].map(MachineOperandView::Shared),
+            )
+        };
+        let x = machine_variable(Int32, Variable(1_018_051));
+        let w = machine_variable(Int64, Variable(1_018_052));
+        let v = machine_variable(UInt64, Variable(1_018_053));
+        assert_eq!(
+            logical(
+                Int32,
+                Op::Add,
+                &machine_literal(Int32, 3),
+                &machine_literal(Int32, 4)
+            ),
+            machine_literal(Int32, 7),
+        );
+        assert_eq!(
+            logical(
+                UInt32,
+                Op::Add,
+                &machine_literal(UInt32, u128::from(u32::MAX)),
+                &machine_literal(UInt32, 1)
+            ),
+            machine_literal(UInt32, 0),
+        );
+        assert_eq!(
+            logical(Int32, Op::Add, &x, &machine_literal(Int32, 0)),
+            KernelTerm::machine_binary_shared(
+                Int32,
+                Op::Add,
+                [x.clone(), machine_literal(Int32, 0)]
+            ),
+        );
+        assert_eq!(
+            logical(Int32, Op::Multiply, &x, &machine_literal(UInt32, 5)),
+            KernelTerm::machine_binary_shared(
+                Int32,
+                Op::Multiply,
+                [x.clone(), machine_literal(Int32, 5)],
+            ),
+        );
+        assert_eq!(
+            logical(Int64, Op::Subtract, &w, &w),
+            KernelTerm::machine_binary_shared(Int64, Op::Subtract, [w.clone(), w.clone()]),
+        );
+        assert_eq!(
+            logical(UInt64, Op::BitwiseAnd, &v, &machine_literal(UInt64, 7)),
+            KernelTerm::machine_binary_shared(
+                UInt64,
+                Op::BitwiseAnd,
+                [v.clone(), machine_literal(UInt64, 7)],
+            ),
+        );
     }
 
     #[test]
