@@ -242,7 +242,14 @@ pub(crate) fn comparison(
         Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
     };
     Some((
-        crate::kernel::StoredConditionTerm::machine_compare(ty, compare, left, right),
+        crate::kernel::StoredConditionTerm::machine_compare(
+            ty,
+            compare,
+            [
+                crate::kernel::MachineOperandView::Old(&left),
+                crate::kernel::MachineOperandView::Old(&right),
+            ],
+        ),
         relation != Relation::NotEqual,
     ))
 }

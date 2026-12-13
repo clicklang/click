@@ -1767,8 +1767,10 @@ mod retained_fold_endpoint_tests {
             let source = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                native(Variable(999102)),
-                native(Variable(999101)),
+                [
+                    crate::kernel::MachineOperandView::Old(&native(Variable(999102))),
+                    crate::kernel::MachineOperandView::Old(&native(Variable(999101))),
+                ],
             );
             let empty = PureFactContext::new();
             let cold_exports = KernelTermExport::machine_export_count();

@@ -736,7 +736,7 @@ fn an_integer_converted_pointer_is_spelled_as_its_conversion() {
     let fact = Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
             &crate::kernel::Pointer::new(
-                Address::from_integer_address(masked)
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&masked))
                     .expect("test value reconstructs a numeric address"),
                 ProgramType::Int32Pointer,
             ),
@@ -14511,9 +14511,11 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
 #[test]
 fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
     let _session = crate::kernel::VerificationSession::enter();
-    let address = Address::from_integer_address(OldMachineTerm::uint64_constant(32))
-        .expect("an integer-derived address")
-        .with_offset(AddressOffset::constant(8));
+    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::uint64_constant(32),
+    ))
+    .expect("an integer-derived address")
+    .with_offset(AddressOffset::constant(8));
     let (load, ty) = synthesize_cell_place(
         &address,
         ProgramType::Int32,

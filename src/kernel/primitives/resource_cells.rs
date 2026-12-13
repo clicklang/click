@@ -150,9 +150,10 @@ impl ResourceCellLayout {
             }
         }
         for index in start..end {
-            let pointer = range
-                .base()
-                .offset_by_elements(OldMachineTerm::constant(index), element_width);
+            let pointer = range.base().offset_by_elements(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index)),
+                element_width,
+            );
             if memory.cells.contains_key(&pointer) {
                 continue;
             }

@@ -166,8 +166,10 @@ fn cast_variable_guards_keep_native_spelling_without_exporting_arithmetic() {
                 crate::kernel::StoredConditionTerm::machine_compare(
                     destination,
                     relation,
-                    zero.clone(),
-                    native.clone()
+                    [
+                        crate::kernel::MachineOperandView::Old(&zero),
+                        crate::kernel::MachineOperandView::Old(&native)
+                    ]
                 )
             );
         }

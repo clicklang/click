@@ -426,7 +426,14 @@ impl SpecValue {
             narrow_read_bound(right, self).map(|(format, read, bound)| (format, bound, read))
         }) {
             return Ok(Some(Proposition::condition_is(
-                StoredConditionTerm::machine_compare(format, relation, left, right),
+                StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    [
+                        crate::kernel::MachineOperandView::Old(&left),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
+                ),
                 op != ComparisonOperator::NotEqual,
             )));
         }
@@ -1591,8 +1598,10 @@ mod condition_output_tests {
                     StoredConditionTerm::machine_compare(
                         *format,
                         relation,
-                        written_left.clone(),
-                        written_right.clone(),
+                        [
+                            crate::kernel::MachineOperandView::Old(&written_left),
+                            crate::kernel::MachineOperandView::Old(&written_right),
+                        ],
                     ),
                     value,
                 );

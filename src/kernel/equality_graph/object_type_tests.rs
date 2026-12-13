@@ -67,8 +67,10 @@ fn integer_address_word_aliases_do_not_supply_an_object_type() {
     let _session = VerificationSession::enter();
     let a = OldMachineTerm::var(Variable(880_010));
     let b = OldMachineTerm::var(Variable(880_011));
-    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
-    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
+    let p = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&a))
+        .expect("numeric test address");
+    let q = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&b))
+        .expect("numeric test address");
     let context = PureFactContext::new()
         .assume_proposition(source("typed", &p))
         .assume_condition_field(StoredConditionTerm::uint64_equal(a, b), true);

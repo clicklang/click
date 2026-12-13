@@ -3283,8 +3283,10 @@ mod native_observation_guard_tests {
                 let native = StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    expression.clone(),
-                    right.clone(),
+                    [
+                        crate::kernel::MachineOperandView::Old(&expression),
+                        crate::kernel::MachineOperandView::Old(&right),
+                    ],
                 );
                 let observed = condition_for_operand_views(
                     format,
@@ -3462,13 +3464,17 @@ mod native_observation_guard_tests {
             let source = StoredConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,
-                OldMachineTerm::logical_machine_binary(
-                    ty,
-                    MachineBinaryOp::Multiply,
-                    OldMachineTerm::var(Variable(984001)),
-                    OldMachineTerm::var(Variable(984002)),
-                ),
-                OldMachineTerm::var(Variable(984003)),
+                [
+                    crate::kernel::MachineOperandView::Old(
+                        &OldMachineTerm::logical_machine_binary(
+                            ty,
+                            MachineBinaryOp::Multiply,
+                            OldMachineTerm::var(Variable(984001)),
+                            OldMachineTerm::var(Variable(984002)),
+                        ),
+                    ),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(984003))),
+                ],
             );
             let exports = KernelTermExport::machine_export_count();
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();

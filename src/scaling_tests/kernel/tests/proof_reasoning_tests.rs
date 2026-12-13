@@ -896,9 +896,11 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         StoredConditionTerm::int32_equal(
                             OldMachineTerm::read_named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                                Box::new(
-                                    data.offset_by_int32_elements(OldMachineTerm::var(fact_index)),
-                                ),
+                                Box::new(data.offset_by_int32_elements(
+                                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(
+                                        fact_index,
+                                    )),
+                                )),
                                 crate::kernel::LoadKind::Int32,
                             ),
                             OldMachineTerm::constant(7),
@@ -929,7 +931,9 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                                 OldMachineTerm::read_named(
                                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                                     Box::new(unrelated.offset_by_int32_elements(
-                                        OldMachineTerm::var(unrelated_index),
+                                        crate::kernel::MachineOperandView::Old(
+                                            &OldMachineTerm::var(unrelated_index),
+                                        ),
                                     )),
                                     crate::kernel::LoadKind::Int32,
                                 ),
@@ -958,7 +962,9 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
             let target = Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
-                base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
+                base: data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+                    &OldMachineTerm::var(target_index),
+                )),
                 bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             };
@@ -1877,7 +1883,7 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
     let derived = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: base.offset_by_int32_elements(1u32.into()),
+        base: base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1u32.into())),
         bytes: 4u32.into(),
         wide: false,
     };

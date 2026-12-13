@@ -12462,9 +12462,9 @@ mod shared_fold_operand_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let tagged = ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_numeric_address_word(OldMachineTerm::var(
-                dependent_name,
-            ))
+            crate::kernel::RetainedUInt64::from_numeric_address_word(
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(dependent_name)),
+            )
             .expect("written numeric address name"),
         )
         .complete_word(plain);

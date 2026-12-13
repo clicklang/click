@@ -1203,7 +1203,8 @@ mod tests {
             [write].into_iter().collect(),
             true,
         ));
-        let boundary = base.offset_by_elements(endpoint.clone(), 4);
+        let boundary =
+            base.offset_by_elements(crate::kernel::MachineOperandView::Old(&endpoint), 4);
         let held = Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(0u32.into(), endpoint),
             true,

@@ -295,8 +295,14 @@ mod tests {
                     "{format:?} {op:?}"
                 );
             }
-            let expected =
-                StoredConditionTerm::machine_compare(format, CompareRelation::Equal, a, b);
+            let expected = StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                [
+                    crate::kernel::MachineOperandView::Old(&a),
+                    crate::kernel::MachineOperandView::Old(&b),
+                ],
+            );
             assert_eq!(
                 KernelTerm::boolean_comparison(format, CompareRelation::Equal, args),
                 expected.kernel_operand(),

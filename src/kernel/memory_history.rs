@@ -7630,7 +7630,9 @@ fn transport_framed_atomic_pointer(
         // word. Carry loads inside that word across the same checked frame
         // as offset loads; cloning the block would retain the old state.
         let word = transport_framed_atomic_bitvector(bits, after, assumptions)?;
-        Address::from_integer_address(word)?.base.clone()
+        Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))?
+            .base
+            .clone()
     } else {
         pointer.base.clone()
     };
@@ -8694,7 +8696,10 @@ mod opaque_pointer_frame_tests {
         ));
         // Arithmetic resemblance to a typed producer supplies no read
         // identity: an address indexed by the cell's scalar is not the read.
-        let scalar_indexed = field.offset_by_elements(cell_bits(&right), 4);
+        let scalar_indexed = field.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&cell_bits(&right)),
+            4,
+        );
         assert!(!complete_pointer_reads_equal_across_frame(
             &a,
             &scalar_indexed,
@@ -10432,7 +10437,8 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
         OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Bits64),
         OldMachineTerm::read_named(second.clone(), cell, LoadKind::Bits64),
     );
-    let address = Address::from_integer_address(word.clone()).expect("written address");
+    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+        .expect("written address");
     let AddressBase::PureFunctionApplication(application) = &address.base else {
         panic!("expected reconstructed address");
     };

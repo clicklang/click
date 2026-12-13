@@ -419,7 +419,12 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
 #[test]
 fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
     let base = Address::new("chain".into(), AddressOffset::constant(0));
-    let cell = |index: usize| base.offset_by_elements(OldMachineTerm::constant(index as u32), 4);
+    let cell = |index: usize| {
+        base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(index as u32)),
+            4,
+        )
+    };
     let mut samples = Vec::new();
     for length in [32usize, 64, 96, 128] {
         let mut memory = SymbolicMemory::new().store(
@@ -1046,7 +1051,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
     );
     let index = OldMachineTerm::var(Variable(99_701));
     let write = base.offset_by_bytes(12);
-    let read = base.offset_by_int32_elements(index.clone());
+    let read = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let resources =

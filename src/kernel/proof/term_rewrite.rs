@@ -753,8 +753,10 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                 StoredConditionTerm::machine_compare(
                     format,
                     relation,
-                    OldMachineTerm::var(variable),
-                    zero,
+                    [
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                        crate::kernel::MachineOperandView::Old(&zero),
+                    ],
                 )
                 .negated()
             } else {
@@ -8028,7 +8030,9 @@ impl<'a> TermRewrite<'a> {
                     } else if let Some(bits) =
                         word.and_then(RetainedProgramValue::legacy_retained_word)
                     {
-                        let Some(address) = Address::from_integer_address(bits.clone()) else {
+                        let Some(address) = Address::from_integer_address(
+                            crate::kernel::MachineOperandView::Old(&bits),
+                        ) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
                         };
@@ -9592,7 +9596,12 @@ impl<'a> TermRewrite<'a> {
             let [left, right] =
                 [left, right].map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
             return Some(StoredConditionTerm::machine_compare(
-                format, relation, left, right,
+                format,
+                relation,
+                [
+                    crate::kernel::MachineOperandView::Old(&left),
+                    crate::kernel::MachineOperandView::Old(&right),
+                ],
             ));
         }
         if needs_index_guards
@@ -13021,7 +13030,7 @@ mod tests {
         let pointer = Pointer::new(base, ProgramType::Int32Pointer);
         let cast = |word| {
             pointer.clone().with_address(
-                Address::from_integer_address(word)
+                Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
                     .expect("test value reconstructs a numeric address"),
             )
         };
@@ -13201,7 +13210,7 @@ mod tests {
         let pointers = [&a, &b].map(|word| {
             base.clone()
                 .with_address(
-                    Address::from_integer_address(word.clone())
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
                         .expect("test value reconstructs a numeric address"),
                 )
                 .into_shared()
@@ -13354,9 +13363,10 @@ mod tests {
         });
         let claims = native_queries.each_ref().map(|pairs| {
             pairs.each_ref().map(|pair| {
-                let addresses = pair
-                    .clone()
-                    .map(|word| Address::from_integer_address(word).expect("numeric test address"));
+                let addresses = pair.clone().map(|word| {
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+                        .expect("numeric test address")
+                });
                 KernelTermImport::for_exact_field_inputs().integer_address_equality(
                     MachineIntegerType::Int64,
                     addresses.each_ref().map(Address::shared),
@@ -15757,8 +15767,10 @@ mod tests {
             let c_bool = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
-                word,
-                OldMachineTerm::constant(0),
+                [
+                    crate::kernel::MachineOperandView::Old(&word),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                ],
             )
             .negated();
             [
@@ -16856,8 +16868,14 @@ mod comparison_read_batch_tests {
                     let (_, _, operands) = view.comparison().unwrap();
                     let [left, right] =
                         pair.map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
-                    let expected =
-                        StoredConditionTerm::machine_compare(format, relation, left, right);
+                    let expected = StoredConditionTerm::machine_compare(
+                        format,
+                        relation,
+                        [
+                            crate::kernel::MachineOperandView::Old(&left),
+                            crate::kernel::MachineOperandView::Old(&right),
+                        ],
+                    );
                     let mut rewrite = TermRewrite::empty();
                     rewrite.comparison_reads = Some(&replacements);
                     assert_eq!(

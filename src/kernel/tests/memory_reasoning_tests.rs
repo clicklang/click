@@ -43,7 +43,7 @@ mod ordered_range_access_tests {
         end: &OldMachineTerm,
     ) -> bool {
         context.pointer_access_in_range(
-            &base.offset_by_elements(index.clone(), 4),
+            &base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4),
             4,
             base,
             crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
@@ -180,7 +180,9 @@ fn loadability_coverage_refuses_a_wrapped_pointer_displacement() {
     let goal = Proposition::MemoryLoadable {
         point: Default::default(),
         memory,
-        base: base.offset_by_int32_elements(OldMachineTerm::constant(0x4000_0001)),
+        base: base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(0x4000_0001),
+        )),
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
@@ -204,7 +206,10 @@ fn memory_range_can_be_framed_as_a_byte_footprint() {
     let (byte_base, byte_length) = range.byte_footprint();
     assert_eq!(
         byte_base,
-        base.offset_by_elements(OldMachineTerm::constant(2), 1)
+        base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+            1
+        )
     );
     assert_eq!(byte_length, OldMachineTerm::constant(3));
 
@@ -213,7 +218,10 @@ fn memory_range_can_be_framed_as_a_byte_footprint() {
     let (int32_base, int32_length) = int32_range.byte_footprint();
     assert_eq!(
         int32_base,
-        base.offset_by_elements(OldMachineTerm::constant(2), 4)
+        base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(2)),
+            4
+        )
     );
     assert_eq!(int32_length, OldMachineTerm::constant(12));
     assert_ne!(range, int32_range);
@@ -335,7 +343,10 @@ fn mixed_width_separation_does_not_block_same_width_coverage() {
 #[test]
 fn typed_reads_can_use_a_differently_indexed_byte_footprint() {
     let base = Address::new("struct-buffer".into(), AddressOffset::constant(0));
-    let byte_field = base.offset_by_elements(OldMachineTerm::constant(1), 1);
+    let byte_field = base.offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        1,
+    );
     let assumptions = PureFactContext::new();
 
     assert!(assumptions.pointer_access_in_range(
@@ -347,7 +358,10 @@ fn typed_reads_can_use_a_differently_indexed_byte_footprint() {
         4,
     ));
     assert!(!assumptions.pointer_access_in_range(
-        &base.offset_by_elements(OldMachineTerm::constant(8), 1),
+        &base.offset_by_elements(
+            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(8)),
+            1
+        ),
         1,
         &base,
         crate::kernel::assumptions::RangeBound::View((&OldMachineTerm::constant(0)).into()),
@@ -719,8 +733,8 @@ fn byte_pointer_distinctness_uses_byte_scaled_indices() {
     let i = OldMachineTerm::var(Variable(93_500));
     let j = OldMachineTerm::var(Variable(93_501));
     let base = Address::new("byte-buffer".into(), AddressOffset::constant(0));
-    let left = base.offset_by_elements(i.clone(), 1);
-    let right = base.offset_by_elements(j.clone(), 1);
+    let left = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
+    let right = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&j), 1);
     let assumptions = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::int32_equal(i, j), false);
 
@@ -736,8 +750,8 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
     let i = OldMachineTerm::var(Variable(93_502));
     let j = OldMachineTerm::var(Variable(93_503));
     let base = Address::new("byte-buffer".into(), AddressOffset::constant(0));
-    let written = base.offset_by_elements(i.clone(), 1);
-    let read = base.offset_by_elements(j.clone(), 1);
+    let written = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 1);
+    let read = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&j), 1);
     let before = SymbolicMemory::new();
     let after = before.clone().store(written.clone(), uint8(7));
     let assumptions = PureFactContext::new().assume_condition_field(
@@ -775,7 +789,7 @@ fn byte_pointer_access_is_contained_by_a_byte_range() {
     let index = OldMachineTerm::var(Variable(93_504));
     let length = OldMachineTerm::var(Variable(93_505));
     let base = Address::new("byte-buffer".into(), AddressOffset::constant(0));
-    let pointer = base.offset_by_elements(index.clone(), 1);
+    let pointer = base.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 1);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_greater_equal(index.clone(), OldMachineTerm::constant(0)),
@@ -803,7 +817,9 @@ fn structural_range_offset_precedes_proof_aware_pointer_resolution() {
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(93_301)), 4),
     );
     let required = memory_range(
-        base.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2),
+        )),
         0,
         1,
     );
@@ -913,7 +929,11 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
             true,
         ));
-    let owner_field = memory_range(owner.offset_by_int32_elements(2.into()), 0, 1);
+    let owner_field = memory_range(
+        owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&2.into())),
+        0,
+        1,
+    );
     let data_cell = memory_range(data.clone(), 0, 1);
 
     assert!(
@@ -924,7 +944,8 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
     );
 
     let memory = SymbolicMemory::new().with_block("call-havoc:0", 0);
-    let data_field = owner.offset_by_int32_elements(2.into());
+    let data_field =
+        owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&2.into()));
     let loaded_data_offset = AddressOffset::scale_int32(
         OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -943,7 +964,11 @@ fn exact_separation_resolves_contained_symbolic_ranges_without_general_search() 
             StoredConditionTerm::signed_less_than(OldMachineTerm::constant(1), length),
             true,
         ));
-    let owner_len_field = memory_range(owner.offset_by_int32_elements(1.into()), 0, 1);
+    let owner_len_field = memory_range(
+        owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1.into())),
+        0,
+        1,
+    );
     let second_data_cell = memory_range(loaded_data, 1, 2);
     assert!(
         assumptions.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
@@ -960,14 +985,16 @@ fn direct_resource_match_uses_exact_field_load_equalities() {
     let loaded_data = owner.with_offset(AddressOffset::scale_int32(
         OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-            Box::new(owner.offset_by_int32_elements(2.into())),
+            Box::new(
+                owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&2.into())),
+            ),
             crate::kernel::LoadKind::Int32,
         ),
         4,
     ));
     let loaded_length = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-        Box::new(owner.offset_by_int32_elements(1.into())),
+        Box::new(owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1.into()))),
         crate::kernel::LoadKind::Int32,
     );
     let named_data = owner.with_offset(AddressOffset::scale_int32(
@@ -1092,7 +1119,7 @@ fn explicit_range_alias_bounds_stay_on_the_shallow_candidate_path() {
     let right_base = Address::new("shallow-right".into(), AddressOffset::constant(0));
     let index = OldMachineTerm::var(Variable(93_100));
     let end = OldMachineTerm::var(Variable(93_101));
-    let left = left_base.offset_by_int32_elements(index.clone());
+    let left = left_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
     let right = right_base.clone();
     let left_range = MemoryRange::new(left_base, OldMachineTerm::constant(0), end.clone());
     let right_range = memory_range(right_base, 0, 1);
@@ -1281,7 +1308,9 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         "arg-memory".into(),
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(87)), 4),
     );
-    let owner_data_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(2));
+    let owner_data_cell = owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(2),
+    ));
     let base_memory = SymbolicMemory::new();
     let execution_memory = base_memory
         .clone()
@@ -1312,7 +1341,8 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     let index = OldMachineTerm::var(Variable(88));
     let capacity = OldMachineTerm::var(Variable(89));
     let metadata_cell = owner.clone();
-    let written_cell = execution_data.offset_by_int32_elements(index.clone());
+    let written_cell =
+        execution_data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
     let after_memory = execution_memory
         .clone()
         .store(written_cell.clone(), int32(7));
@@ -1490,7 +1520,9 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(95)), 4),
     );
     let owner_len_cell = owner.clone();
-    let owner_data_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(2));
+    let owner_data_cell = owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(2),
+    ));
     let before = SymbolicMemory::new();
     let data_value = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
@@ -1508,8 +1540,10 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
     );
     let index = OldMachineTerm::var(Variable(96));
     let capacity = OldMachineTerm::var(Variable(97));
-    let written_cell = data.offset_by_int32_elements(index.clone());
-    let terminator_cell = data.offset_by_int32_elements(length.clone());
+    let written_cell =
+        data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
+    let terminator_cell =
+        data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&length));
     let after = before.clone().store(written_cell.clone(), int32(7));
     let fact = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
@@ -1620,7 +1654,8 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
         crate::kernel::LoadKind::Bits64,
     );
     let pointer = Pointer::from_read(
-        Address::from_integer_address(bits).expect("test value reconstructs a numeric address"),
+        Address::from_integer_address(crate::kernel::MachineOperandView::Old(&bits))
+            .expect("test value reconstructs a numeric address"),
         ProgramType::VoidPointer,
         &before,
         &field,
@@ -1833,7 +1868,9 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
 fn access_outside_range_probe(index: u32, byte_width: u32) -> bool {
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 4, 8);
-    let pointer = base.offset_by_int32_elements(OldMachineTerm::constant(index));
+    let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(index),
+    ));
     PureFactContext::new().ranges_directly_disjoint_from_access(&[range], &pointer, byte_width)
 }
 
@@ -1869,7 +1906,9 @@ fn constant_field_offset_is_disjoint_from_earlier_constant_range() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
     );
     let first_field = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
-    let third_field = base.offset_by_int32_elements(OldMachineTerm::constant(2));
+    let third_field = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(2),
+    ));
 
     assert!(
         PureFactContext::new().ranges_proven_disjoint_from_pointer(&[first_field], &third_field)
@@ -2183,7 +2222,9 @@ fn condition_fact_transport_preserves_arithmetic_structure() {
 fn adjacent_disjoint_fact_ranges_cover_larger_disjoint_goal() {
     let n_bits = OldMachineTerm::var(Variable(87));
     let p_base = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let p_plus_one = p_base.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let p_plus_one = p_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
     let q_base = Address::new(
         "arg-memory".into(),
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(88)), 4),
@@ -3058,13 +3099,21 @@ fn memory_resolution_alias_check_uses_explicit_separation() {
     });
 
     assert!(pointers_proven_distinct_for_memory_resolution(
-        &left_base.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &right_base.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        &left_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &right_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2)
+        )),
         &assumptions,
     ));
     assert!(!pointers_proven_equal_for_memory_resolution(
-        &left_base.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &right_base.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        &left_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &right_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2)
+        )),
         &assumptions,
     ));
 
@@ -3097,8 +3146,12 @@ fn memory_resolution_alias_check_uses_explicit_separation() {
             ))),
         });
     assert!(pointers_proven_distinct_for_memory_resolution(
-        &left_base.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &right_base.offset_by_int32_elements(OldMachineTerm::constant(2)),
+        &left_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &right_base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(2)
+        )),
         &normalized_assumptions,
     ));
 }
@@ -3284,7 +3337,9 @@ fn a_composition_separates_a_store_from_a_load_only_through_two_owners() {
     );
 
     // A cell one element past the owned range is in no member at all.
-    let past_the_end = acquired.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let past_the_end = acquired.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
     assert!(
         owned_composition_store_separated_evidence(&value, 4, &past_the_end, 4, &owners).is_none(),
         "a read outside every owned member inherits nothing from the composition"
@@ -3592,7 +3647,8 @@ fn memory_resolution_uses_compact_composition_for_dependent_indexed_range() {
 
     assert!(pointers_proven_distinct_for_memory_resolution(
         &pointer(query_arena),
-        &pointer(query_data).offset_by_int32_elements(absolute),
+        &pointer(query_data)
+            .offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&absolute)),
         &assumptions,
     ));
 }
@@ -3711,8 +3767,10 @@ fn memory_resolution_alias_check_uses_exact_transitive_range_bounds() {
         );
 
     assert!(pointers_proven_distinct_for_memory_resolution(
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &data.offset_by_int32_elements(index),
+        &owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index)),
         &assumptions,
     ));
 
@@ -3736,8 +3794,10 @@ fn memory_resolution_alias_check_uses_exact_transitive_range_bounds() {
             true,
         );
     assert!(pointers_proven_distinct_for_memory_resolution(
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &data.offset_by_int32_elements(incremented),
+        &owner.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+            &OldMachineTerm::constant(1)
+        )),
+        &data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&incremented)),
         &incremented_assumptions,
     ));
 }
@@ -4259,7 +4319,9 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
                 StoredConditionTerm::int32_equal(
                     OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(live.clone()))),
-                        Box::new(base.offset_by_int32_elements(OldMachineTerm::var(k))),
+                        Box::new(base.offset_by_int32_elements(
+                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(k)),
+                        )),
                         crate::kernel::LoadKind::Int32,
                     ),
                     OldMachineTerm::constant(0),
@@ -4278,7 +4340,7 @@ fn quantified_load_witness_does_not_certify_loadability_in_a_freed_state() {
             StoredConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(1)),
             true,
         );
-    let cell = base.offset_by_int32_elements(j);
+    let cell = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&j));
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -4317,7 +4379,9 @@ fn freed_external_allocation_is_not_still_available() {
         .clone()
         .free_heap_block(&base, &PureFactContext::new())
         .expect("the claimed allocation can be freed");
-    let element = base.offset_by_int32_elements(OldMachineTerm::constant(1));
+    let element = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(
+        &OldMachineTerm::constant(1),
+    ));
 
     assert!(crate::kernel::reasoning::memory_range_still_available(
         &live,
@@ -5819,7 +5883,10 @@ fn a_store_through_one_parameter_forgets_another_unless_ownership_separates_them
     };
     let p = parameter(98_001);
     let q = parameter(98_002);
-    let q_field = q.offset_by_elements(OldMachineTerm::constant(1), 4);
+    let q_field = q.offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        4,
+    );
     let memory = SymbolicMemory::new().store(q_field.clone(), int32(5));
     let survives = |assumptions: &PureFactContext| {
         memory
@@ -5863,8 +5930,8 @@ fn a_store_through_one_parameter_forgets_another_unless_ownership_separates_them
     );
     let i = OldMachineTerm::var(Variable(98_005));
     let j = OldMachineTerm::var(Variable(98_006));
-    let element_i = shared_member.offset_by_elements(i.clone(), 4);
-    let element_j = shared_member.offset_by_elements(j.clone(), 4);
+    let element_i = shared_member.offset_by_elements(crate::kernel::MachineOperandView::Old(&i), 4);
+    let element_j = shared_member.offset_by_elements(crate::kernel::MachineOperandView::Old(&j), 4);
     let in_bounds = compose(vec![own_memory_fact(
         shared_member.clone(),
         0,
@@ -5914,7 +5981,10 @@ fn a_cell_straddling_two_owned_members_is_not_separated_from_either() {
         AddressBase::ExternalArgument,
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(98_101)), 4),
     );
-    let upper = object.offset_by_elements(OldMachineTerm::constant(1), 4);
+    let upper = object.offset_by_elements(
+        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(1)),
+        4,
+    );
     let words = PureFactContext::new().assume_proposition(Proposition::ResourceComposition(
         [
             own_memory_fact(object.clone(), 0, 1),
@@ -5962,7 +6032,7 @@ fn symbolic_zero_based_membership_requires_index_and_byte_span_bounds() {
     let base = Address::symbolic(Variable(94_000));
     let index = OldMachineTerm::var(Variable(94_001));
     let end = OldMachineTerm::var(Variable(94_002));
-    let pointer = base.offset_by_int32_elements(index.clone());
+    let pointer = base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&index));
     let range = memory_range(base.clone(), 0, end.clone());
     let lower = StoredConditionTerm::signed_less_equal(0.into(), index.clone());
     let upper = StoredConditionTerm::signed_less_than(index.clone(), end.clone());
@@ -5991,18 +6061,25 @@ fn symbolic_zero_based_membership_requires_index_and_byte_span_bounds() {
         );
     }
     assert!(
-        !contains(&base.offset_by_int32_elements(end.clone()), &context(None)),
+        !contains(
+            &base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&end)),
+            &context(None)
+        ),
         "the upper endpoint is excluded"
     );
     assert!(
         !contains(
-            &base.offset_by_int32_elements(u32::MAX.into()),
+            &base
+                .offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&u32::MAX.into())),
             &context(None)
         ),
         "negative indices are excluded"
     );
     assert!(
-        !contains(&pointer.offset_by_int32_elements(1.into()), &context(None)),
+        !contains(
+            &pointer.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&1.into())),
+            &context(None)
+        ),
         "a bound on k is not a bound on k+1"
     );
     assert!(
@@ -6141,8 +6218,11 @@ fn explicit_separation_frames_accesses_with_different_element_widths() {
             true,
         )
         .assume_condition_field(StoredConditionTerm::signed_less_than(i.clone(), n), true);
-    let cell =
-        crate::kernel::test_terms::int32_literal_range(data.offset_by_int32_elements(i), 0, 1);
+    let cell = crate::kernel::test_terms::int32_literal_range(
+        data.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&i)),
+        0,
+        1,
+    );
     assert!(
         facts.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
             &field_range,
@@ -6325,7 +6405,7 @@ fn a_checked_parameter_partition_refuses_an_indexed_address_alias() {
         AddressOffset::variable(Variable(991_012)),
     );
     let index = OldMachineTerm::var(Variable(991_013));
-    let write = p.offset_by_elements(index, 4);
+    let write = p.offset_by_elements(crate::kernel::MachineOperandView::Old(&index), 4);
     let fact = own_memory_fact(p, 0, 4);
     let range = fact.memory_own_range().unwrap().clone();
     let owner = ResourceContext::new()
