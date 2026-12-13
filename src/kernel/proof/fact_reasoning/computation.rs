@@ -1399,16 +1399,20 @@ pub(super) fn canonical_affine_atom_key(
             });
         }
     }
-    if let MachineOperandView::Shared(root) = operand
-        && let KernelType::Program(ty) = root.ty()
-        && MachineIntegerType::from_program_type(*ty).is_some()
-    {
-        return Some(crate::kernel::eval::canonical_root(root).scalar_storage_key());
+    match operand {
+        // Only a machine-integer root is an affine atom.
+        MachineOperandView::Shared(root) => {
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            MachineIntegerType::from_program_type(*ty)?;
+            Some(crate::kernel::eval::canonical_root(root).scalar_storage_key())
+        }
+        // TODO(M5-delete): X. A written operand is canonicalized in its written form.
+        MachineOperandView::Old(word) => Some(ScalarStorageKey::native(
+            &crate::kernel::eval::canonical_term(word),
+        )),
     }
-    let written = operand.written_predicate_operand();
-    Some(ScalarStorageKey::native(
-        &crate::kernel::eval::canonical_term(&written),
-    ))
 }
 
 /// Decide a machine equality by flattening sums and differences modulo the
