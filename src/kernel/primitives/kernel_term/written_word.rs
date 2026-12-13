@@ -701,7 +701,10 @@ mod tests {
         let count = SharedPureApplication::intern(
             "slice".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(997_602)),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    Variable(997_602),
+                ),
             ))],
         );
         let words = [
@@ -775,9 +778,12 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "pick".into(),
                     arguments: vec![
-                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
-                            Variable(997_608),
-                        ))),
+                        PureFunctionArgument::Value(crate::kernel::int32(
+                            crate::kernel::StoredMachineTerm::variable(
+                                crate::kernel::MachineIntegerType::Int32,
+                                Variable(997_608),
+                            ),
+                        )),
                         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                             Ty::UInt32,
                             OldMachineTerm::add(

@@ -1147,9 +1147,8 @@ fn synthesize_read_at_recorded_point(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let (selector, state) = recorded_point_of_load(read)?;
-    let expression = raise_old_word(
-        None,
-        &read.clone().into_word(),
+    let expression = raise_kernel_term(
+        &read.integer_operand()?,
         parameter_binding,
         &state,
         bound_variables,
@@ -3725,9 +3724,8 @@ fn synthesize_load_defining_equation(
             retained_state,
             bound_variables,
         )?;
-        let right = raise_old_word(
-            None,
-            &load.into_word(),
+        let right = raise_kernel_term(
+            &load.integer_operand()?,
             parameter_binding,
             retained_state,
             bound_variables,
@@ -6157,7 +6155,6 @@ fn raise_machine_variable(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let view = MachineOperandView::Shared(term);
-    let old = OldMachineTerm::var(variable);
     if let Some(name) = proof_binder_name(variable) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -6201,16 +6198,16 @@ fn raise_machine_variable(
         return synthesize_scalar_model_field(variable, state);
     }
     if variable.counted_slice().is_some() {
-        return slices::raise_slice_count(&old, parameter_binding, state, bound_variables);
+        return slices::raise_slice_count(view, parameter_binding, state, bound_variables);
     }
     if !variable.is_ordinary() {
         return None.or_declined(|| format!("{variable:?}: no raise for its binder origin"));
     }
-    synthesize_local_aggregate_field(MachineOperandView::Old(&old), state)
-        .or_else(|| synthesize_state_local(MachineOperandView::Old(&old)))
-        .or_else(|| synthesize_recorded_local(MachineOperandView::Old(&old)))
+    synthesize_local_aggregate_field(view, state)
+        .or_else(|| synthesize_state_local(view))
+        .or_else(|| synthesize_recorded_local(view))
         .or_else(|| {
-            synthesize_recorded_cell_value_with(MachineOperandView::Old(&old), |cell_state| {
+            synthesize_recorded_cell_value_with(view, |cell_state| {
                 raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
             })
         })
@@ -6252,9 +6249,8 @@ fn raise_load_minted_variable(
         return Some(named);
     }
     if let Some(load) = registered_load_in_state(&variable, state) {
-        return raise_old_word(
-            None,
-            &load.into_word(),
+        return raise_kernel_term(
+            &load.integer_operand()?,
             parameter_binding,
             state,
             bound_variables,
@@ -6265,9 +6261,8 @@ fn raise_load_minted_variable(
             let slot = slot.borrow();
             let entry = slot.as_ref()?;
             let load = registered_load_in_state(&variable, entry)?;
-            Some(SyntaxTerm::Old(Box::new(raise_old_word(
-                None,
-                &load.into_word(),
+            Some(SyntaxTerm::Old(Box::new(raise_kernel_term(
+                &load.integer_operand()?,
                 parameter_binding,
                 entry,
                 bound_variables,

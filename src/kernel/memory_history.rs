@@ -1448,8 +1448,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt128(term) => {
             ProgramValue::UInt128(canonicalize_retained_integer(term, true))
         }
-        ProgramValue::Float32(term) => crate::kernel::float32(scalar(term.old_form())),
-        ProgramValue::Float64(term) => crate::kernel::float64(scalar(term.old_form())),
+        ProgramValue::Float32(term) => {
+            crate::kernel::KernelFloatType::Float32.value(scalar(term.old_form()))
+        }
+        ProgramValue::Float64(term) => {
+            crate::kernel::KernelFloatType::Float64.value(scalar(term.old_form()))
+        }
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
         }
@@ -1563,12 +1567,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::Float32(term) => {
-                crate::kernel::float32(canonicalize_atomic_loads(term.old_form()))
-            }
-            ProgramValue::Float64(term) => {
-                crate::kernel::float64(canonicalize_atomic_loads(term.old_form()))
-            }
+            ProgramValue::Float32(term) => crate::kernel::KernelFloatType::Float32
+                .value(canonicalize_atomic_loads(term.old_form())),
+            ProgramValue::Float64(term) => crate::kernel::KernelFloatType::Float64
+                .value(canonicalize_atomic_loads(term.old_form())),
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
                 pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
             ),
@@ -6308,7 +6310,7 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let initial = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block("global:canonical-wide-read", 16))
         .begin_function_entry_memory();
-    let word = |n| crate::kernel::uint64(OldMachineTerm::uint64_constant(n)).unwrap();
+    let word = |n| ProgramValue::uint64_literal(n);
     let stored = initial
         .clone()
         .with_memory(initial.memory().clone().store(cell.clone(), word(u64::MAX)));

@@ -8335,10 +8335,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                 .unwrap_or_else(|| value.clone())
         }
         ProgramValue::Float32(bits) => {
-            crate::kernel::float32(substitution.bitvector(bits.old_form()))
+            crate::kernel::KernelFloatType::Float32.value(substitution.bitvector(bits.old_form()))
         }
         ProgramValue::Float64(bits) => {
-            crate::kernel::float64(substitution.bitvector(bits.old_form()))
+            crate::kernel::KernelFloatType::Float64.value(substitution.bitvector(bits.old_form()))
         }
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(substitution.pointer_value(pointer))
@@ -10252,9 +10252,12 @@ mod integer_match_substitution_scope_tests {
                 name: "bound_inner".into(),
                 arguments: vec![
                     PureFunctionArgument::algebraic(variable(996_481)),
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
-                        Variable(996_482),
-                    ))),
+                    PureFunctionArgument::Value(crate::kernel::int32(
+                        crate::kernel::StoredMachineTerm::variable(
+                            crate::kernel::MachineIntegerType::Int32,
+                            Variable(996_482),
+                        ),
+                    )),
                 ],
             },
         };
@@ -12254,24 +12257,24 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         )),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(u64::MAX),
-        crate::kernel::float32(OldMachineTerm::constant(0x80000000)),
-        crate::kernel::float32(OldMachineTerm::constant(1)),
-        crate::kernel::float32(OldMachineTerm::constant(0x7f800000)),
-        crate::kernel::float32(OldMachineTerm::constant(0x7f800123)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff0000010000000)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff0000000000000)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0xfff8000000000123)),
+        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x80000000)),
+        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(1)),
+        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x7f800000)),
+        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x7f800123)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x3ff0000010000000)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x7ff0000000000000)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0xfff8000000000123)),
     ];
     for value in sources {
         for target in [ProgramType::Float32, ProgramType::Float64] {
             let (symbolic_value, literal) = match &value {
                 ProgramValue::Float32(term) => (
-                    crate::kernel::float32(OldMachineTerm::var(variable)),
+                    crate::kernel::float32(variable),
                     MachineOperandView::Old(term.old_form()),
                 ),
                 ProgramValue::Float64(term) => (
-                    crate::kernel::float64(OldMachineTerm::var(variable)),
+                    crate::kernel::float64(variable),
                     MachineOperandView::Old(term.old_form()),
                 ),
                 _ => {
@@ -12294,9 +12297,9 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             };
             let instantiated = substitute_bitvector_variable(term, variable, literal);
             let actual = if target == ProgramType::Float32 {
-                crate::kernel::float32(instantiated)
+                crate::kernel::KernelFloatType::Float32.value(instantiated)
             } else {
-                crate::kernel::float64(instantiated)
+                crate::kernel::KernelFloatType::Float64.value(instantiated)
             };
             assert_eq!(
                 actual,
@@ -12314,7 +12317,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         unreachable!()
     };
     assert_eq!(
-        crate::kernel::float64(substitute_bitvector_variable(
+        crate::kernel::KernelFloatType::Float64.value(substitute_bitvector_variable(
             nested.old_form(),
             variable,
             &OldMachineTerm::constant(16_777_217)
@@ -12328,8 +12331,8 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         ),
     );
     for source in [
-        crate::kernel::float32(OldMachineTerm::constant(0x3fe00000)),
-        crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ffc000000000000)),
+        crate::kernel::float32(crate::kernel::FloatWord::int32_bits(0x3fe00000)),
+        crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x3ffc000000000000)),
     ] {
         for target in [
             MachineIntegerType::Int8,
@@ -12342,14 +12345,8 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             MachineIntegerType::UInt64,
         ] {
             let (symbolic, literal) = match &source {
-                ProgramValue::Float32(term) => (
-                    crate::kernel::float32(OldMachineTerm::var(variable)),
-                    term.old_form(),
-                ),
-                ProgramValue::Float64(term) => (
-                    crate::kernel::float64(OldMachineTerm::var(variable)),
-                    term.old_form(),
-                ),
+                ProgramValue::Float32(term) => (crate::kernel::float32(variable), term.old_form()),
+                ProgramValue::Float64(term) => (crate::kernel::float64(variable), term.old_form()),
                 _ => unreachable!(),
             };
             let symbolic = evaluate_cast_value(symbolic, target.program_type());
@@ -12722,9 +12719,9 @@ mod scalar_producer_bound_variable_tests {
             declared: crate::kernel::DeclaredResultType::int32(),
         };
         vec![
-            crate::kernel::float32(bound),
-            crate::kernel::float32(call("scalar_float32", 1_012_920)),
-            crate::kernel::float64(call("scalar_float64", 1_012_930)),
+            crate::kernel::KernelFloatType::Float32.value(bound),
+            crate::kernel::KernelFloatType::Float32.value(call("scalar_float32", 1_012_920)),
+            crate::kernel::KernelFloatType::Float64.value(call("scalar_float64", 1_012_930)),
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
                 OldMachineTerm::var(Variable(1_012_940)),
             )),

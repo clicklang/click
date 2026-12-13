@@ -53,7 +53,10 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
         let mut input = call(
             "scalar",
             vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(variable),
+                crate::kernel::StoredMachineTerm::variable(
+                    crate::kernel::MachineIntegerType::Int32,
+                    variable,
+                ),
             ))],
         );
         let mut expected = call(

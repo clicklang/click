@@ -212,13 +212,21 @@ impl KernelFloatType {
             Self::Float32 => MachineIntegerType::Int32,
             Self::Float64 => MachineIntegerType::UInt64,
         };
-        KernelTerm::intern(
-            KernelType::Program(self.program_type()),
-            KernelTermNode::FloatLiteral {
-                carrier,
-                bits: u128::from(bits),
-            },
-        )
+        self.literal_at(carrier, u128::from(bits))
+            .expect("the default float carrier")
+    }
+
+    /// The literal of this format written as the `carrier` word `bits`. The
+    /// carrier is part of the literal's identity: a `float32` literal is
+    /// written at `int32` or `uint32`, a `float64` literal at `uint64`.
+    /// `None` for any other carrier, or bits wider than it.
+    pub(crate) fn literal_at(self, carrier: MachineIntegerType, bits: u128) -> Option<KernelTerm> {
+        (bits <= carrier.format().mask() && self.carrier_bits(carrier, bits).is_some()).then(|| {
+            KernelTerm::intern(
+                KernelType::Program(self.program_type()),
+                KernelTermNode::FloatLiteral { carrier, bits },
+            )
+        })
     }
 
     fn sign_bit(self) -> u64 {
