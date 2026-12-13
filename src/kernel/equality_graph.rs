@@ -2262,6 +2262,13 @@ impl EqualityGraph {
                                 pending.push(integer_child(integer));
                             }
                         }
+                        // A call carrying its application walks the application's
+                        // arguments, as its written form's are walked.
+                        N::Call { .. } if let Some(call) = term.captured_machine_application() => {
+                            pending.extend(call.arguments().iter().map(Work::Argument))
+                        }
+                        // TODO(M5-delete): X. Written wrappers and calls without an
+                        // application still walk their conversion leaf.
                         N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
                         | N::Call { .. }
