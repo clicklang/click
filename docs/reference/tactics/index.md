@@ -3397,7 +3397,7 @@ mathematical product.
 | `fold(resource(args)[i])` | simple | Specialized | Restore one guarded ownership slot. | [Reference](#indexed-resource-unfolding-and-folding) |
 | `fold(resource(args)[..])` | simple | Specialized | Form the whole iterated clause from its covering range. | [Reference](#whole-clause-resource-unfolding-and-folding) |
 | `unfold(resource(args)[..])` | simple | Specialized | Recover the covering range from the whole iterated clause. | [Reference](#whole-clause-resource-unfolding-and-folding) |
-| `name(args, { binder: instance })` | simple | Specialized | Apply a verified tactic with resource bindings. | [Reference](#user-defined-tactic-calls) |
+| `name(args)`, `name(args, { binder: instance })` | simple | Specialized | Apply a verified tactic with resource bindings. | [Reference](#user-defined-tactic-calls) |
 | `observe(resource)` | simple | Specialized | Read a resource's persistent observations. | [Reference](#observing-resources) |
 
 Predicate calls are opaque to framing until their definitions are unfolded.
@@ -3738,7 +3738,7 @@ indexed `fold`.
 
 ### User-defined tactic calls
 
-**Form:** `name(args, { binder: instance })`
+**Form:** `name(args)` or `name(args, { binder: instance })`
 
 **Specialized.** Write it to apply a `tactic` the project declares, such as a
 resource reshaping lemma. Apply the user-defined tactic `name` at a running
@@ -3763,18 +3763,20 @@ the tactic itself, for recursion), when:
 - There is one argument per parameter. Use a C-valued expression over the
   current state, including `result` on a return or `exception` on a throw,
   or the literal `0` at a pointer parameter.
-- The map names every instance binder the tactic's `consumes`, `owns`, or
-  `views` clauses declare, each mapped to an instance of the binder's
-  resource that the proof holds. The map is left out only when the tactic
-  declares no such binder; an instance of the binder's own name is not
-  picked up without it.
+- With an omitted or empty input map, Click uses the same inference as
+  `step()`. For each input, there must be exactly one input binder and
+  exactly one owned instance of that resource family and arity. Neither
+  binder names nor argument values break ties. Click still checks the
+  selected instance against the contract.
+- A nonempty map must name every instance binder declared by `consumes`,
+  `owns`, or `views`, each mapped to an instance the proof holds.
 - Every `produces` binder is named by the `let { binder: name }` pattern,
   including when the tactic produces just one resource.
 - Each instantiated `requires` is proved at the call site. A recursive
   application also requires the facts establishing its `decreases` measure's
   descent.
 
-It consumes the mapped consumed instances, adds the produced ones under the
+It consumes the instances named by `consumes`, adds the produced ones under the
 `let` names, and adds the `ensures` facts.
 
 **Outside it**, with what to write instead:

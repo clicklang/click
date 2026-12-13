@@ -3738,6 +3738,10 @@ uses:
 let { y: y, z: z } = divide(p, { x: x });
 ```
 
+As with `step`, the proof can omit the input map or pass `{}` when
+each input has a unique binding. A nonempty input map must be complete.
+The output pattern still names every produced instance.
+
 An application first proves its argument evaluation obligations and the
 instantiated `requires` clauses at the caller's frontier. It uses the same
 `by` and `requires` proof suffixes as `step`, with implicit `close()` for
