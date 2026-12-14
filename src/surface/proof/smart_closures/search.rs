@@ -13700,6 +13700,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ProofContext::FixedState(context) => context.theorem_environment,
             ProofContext::Execution(context) => context.theorem_environment,
         };
+        // Match the proposition a name denotes. Keep the original citations
+        // for application, including facts captured at earlier program points.
+        let premises = surfaces
+            .iter()
+            .map(|p| search_input.fact_spelling(p))
+            .collect::<Vec<_>>();
         for candidate in environment.conclusion_candidates(goal) {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 attempt::record_theorem_discovery_note(
@@ -13716,7 +13722,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 definition,
                 candidate.conclusion(definition),
                 goal,
-                surfaces,
+                &premises,
             ) {
                 matched = true;
                 let application = match outcome {

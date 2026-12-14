@@ -1673,6 +1673,8 @@ whole theorem and closes the selected goal. See the
 The goal supplies arguments
 that appear in the conclusion. For a remaining
 argument, the matcher can match a theorem requirement against a listed premise.
+A fact name matches as the proposition it names. The matcher can also use
+individual conjuncts of a requirement or listed premise to infer arguments.
 For example, given a theorem from `P(x, k)` to `Q(x)`, the goal `Q(a)` and
 `deduce(P(a, b))` supply `x = a` and `k = b`. Ordinary application checking
 infers generic type arguments. The solver checks the instantiated requirements

@@ -291,7 +291,7 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
     theorem: &'a TheoremDefinition,
     conclusion: &'a SyntaxProposition,
     goal: &'a SyntaxProposition,
-    premises: &'a [SyntaxProposition],
+    premises: &'a [&'a SyntaxProposition],
 ) -> impl Iterator<Item = TheoremConclusionMatch<'a>> + 'a {
     use SyntaxProposition as P;
     use SyntaxTerm as E;
@@ -304,8 +304,9 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
         FindArgument {
             name: &'a str,
             requirements: &'a [Requirement],
-            facts: &'a [P],
+            facts: &'a [&'a P],
         },
+        Premise(&'a P, &'a P),
         RequireBinding(&'a str),
     }
     let parameters = theorem
@@ -357,8 +358,36 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
                                 facts: rest,
                             }],
                         ));
-                        pending
-                            .extend([Pair::RequireBinding(name), Pair::Proposition(pattern, fact)]);
+                        pending.extend([Pair::RequireBinding(name), Pair::Premise(pattern, fact)]);
+                    }
+                    Pair::Premise(pattern, fact) => {
+                        // Try whole conjunctions first, then match their leaves.
+                        // These are only binding hints. Apply still checks every
+                        // requirement against the original cited evidence.
+                        let children = match (pattern, fact) {
+                            (P::And(l, r), _) => Some([(l.as_ref(), fact), (r.as_ref(), fact)]),
+                            (_, P::And(l, r)) => {
+                                Some([(pattern, l.as_ref()), (pattern, r.as_ref())])
+                            }
+                            _ => None,
+                        };
+                        if let Some(children) = children {
+                            for (part, actual) in children.into_iter().rev() {
+                                if crate::instrumentation::deadline_exceeded_with_work(
+                                    arguments.len() + pending.len(),
+                                ) {
+                                    alternatives.clear();
+                                    return Some(TheoremConclusionMatch::Exhausted);
+                                }
+                                let mut next = pending.clone();
+                                next.push(Pair::Premise(part, actual));
+                                alternatives.push((arguments.clone(), next));
+                            }
+                            if !matches!((pattern, fact), (P::And(..), P::And(..))) {
+                                continue 'alternative;
+                            }
+                        }
+                        pending.push(Pair::Proposition(pattern, fact));
                     }
                     Pair::RequireBinding(name) if !arguments.contains_key(name) => {
                         continue 'alternative;
