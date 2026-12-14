@@ -7439,11 +7439,18 @@ fn select_scalar_reads_impl(
     term_results.pop().unwrap()
 }
 
-pub(in crate::kernel) fn canonical_int32_operand(view: MachineOperandView<'_>) -> KernelTerm {
-    canonical_root(&KernelTerm::written_machine_operand_view(
-        MachineIntegerType::Int32,
-        view,
-    ))
+/// Retain a selected producer at its own type. The carrier gives an
+/// untyped written input the observation used by the calling index.
+pub(in crate::kernel) fn canonical_machine_operand(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+) -> KernelTerm {
+    match operand {
+        MachineOperandView::Shared(root) => canonical_root(root),
+        MachineOperandView::Old(word) => {
+            canonical_root(&KernelTerm::written_machine_operand(format, word))
+        }
+    }
 }
 
 /// Compare the signed addends of a successor claim. A registered variable
@@ -7464,7 +7471,8 @@ pub(in crate::kernel) fn same_canonical_int32(
     if !operand_mentions_a_memory_load(left) && !operand_mentions_a_memory_load(right) {
         return false;
     }
-    let [left, right] = [left, right].map(canonical_int32_operand);
+    let [left, right] =
+        [left, right].map(|v| canonical_machine_operand(MachineIntegerType::Int32, v));
     MachineOperandView::Shared(&left).same_predicate_operand(MachineOperandView::Shared(&right))
 }
 

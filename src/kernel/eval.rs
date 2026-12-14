@@ -217,7 +217,7 @@ pub(crate) use memory_loads::{
     point_named_pointer_cell_read,
 };
 pub(crate) use memory_loads::{canonical_int32_offset, canonicalized_offset_index};
-pub(in crate::kernel) use memory_loads::{canonical_int32_operand, same_canonical_int32};
+pub(in crate::kernel) use memory_loads::{canonical_machine_operand, same_canonical_int32};
 pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,

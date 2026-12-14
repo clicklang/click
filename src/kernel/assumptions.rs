@@ -921,11 +921,7 @@ fn overflow_condition_match_key(
     if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
         return None;
     }
-    let mut sides = operands.map(|operand| {
-        condition_side_word_key(&crate::kernel::eval::canonical_term(
-            &operand.written_predicate_operand(),
-        ))
-    });
+    let mut sides = operands.map(|operand| canonical_side_word_key(format, operand, false));
     sides.sort();
     Some(ConditionMatchKey::OverflowAdd(sides))
 }
@@ -963,29 +959,7 @@ fn word_comparison_match_key_views(
         {
             return key;
         }
-        if let MachineOperandView::Shared(root) = operand
-            && matches!(
-                root.node(),
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-            )
-        {
-            let canonical = crate::kernel::eval::canonical_root(root);
-            return unchanged_side_word_key(&canonical, equality).unwrap_or_else(|| {
-                NumericWordKey::of_view(MachineOperandView::Shared(&canonical))
-            });
-        }
-        // TODO(M5-delete): migrate the remaining comparison shapes to canonical_root.
-        let _census = crate::omt_census::enter_if(
-            matches!(operand, MachineOperandView::Shared(_)),
-            "comparison_read_canonical_form",
-        );
-        let word = operand.written_predicate_operand();
-        if equality {
-            let canonical = crate::kernel::eval::canonical_term(word.sign_cast32_bits());
-            condition_side_word_key(&canonical.constant_word32())
-        } else {
-            condition_side_word_key(&crate::kernel::eval::canonical_term(&word))
-        }
+        canonical_side_word_key(format, operand, equality)
     });
     let (strict, sides) = match relation {
         CompareRelation::LessThan => (true, [left, right]),
@@ -1005,12 +979,28 @@ fn word_comparison_match_key_views(
     }
 }
 
-/// The key of a typed comparison side whose comparison form is its written
-/// word, as `condition_side_word_key` files that word: read-free arithmetic
-/// (which `canonical_word_key` leaves unchanged) under the one `int32` carrier
-/// that equality and order share, and a literal, whose `uint32` word an
-/// equality reads as its `int32` word (rule K1). Any other side, including
-/// arithmetic over a load variable, has a canonical form to take.
+/// Equality observes the bits under one sign cast. Order and overflow
+/// observe the cast itself. Select memory reads after choosing that operand.
+fn canonical_side_word_key(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+    equality: bool,
+) -> NumericWordKey {
+    let (format, operand) = match operand.cast() {
+        Some((crate::kernel::MachineCastSpelling::Generic, from, to, inner))
+            if equality && is_sign_cast32(from, to) =>
+        {
+            (from, inner)
+        }
+        _ => (format, operand),
+    };
+    let canonical = crate::kernel::eval::canonical_machine_operand(format, operand);
+    unchanged_side_word_key(&canonical, equality)
+        .unwrap_or_else(|| NumericWordKey::of_view(MachineOperandView::Shared(&canonical)))
+}
+
+/// Read-free arithmetic shares an `int32` carrier across equality and order.
+/// Equality also reads a `uint32` literal as its `int32` word (rule K1).
 fn unchanged_side_word_key(root: &KernelTerm, equality: bool) -> Option<NumericWordKey> {
     let operand = MachineOperandView::Shared(root);
     match root.node() {
@@ -1068,30 +1058,6 @@ fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
     NumericWordKey::of_view(MachineOperandView::Shared(side))
 }
 
-fn condition_side_word_key(word: &OldMachineTerm) -> NumericWordKey {
-    // The comparison form leaves read-free arithmetic intact. Reuse its
-    // exact imported syntax under one carrier so equality and order use
-    // the same operand identity across signed and unsigned comparisons.
-    let format = MachineIntegerType::Int32;
-    if SharedMachineIntegerTerm::read_free_arithmetic_depth(word).is_some()
-        && let Some(retained) = SharedMachineIntegerTerm::import_arithmetic(format, word)
-        && let Some(root) = retained.shared_operand()
-        && root.matches_native_arithmetic(word)
-    {
-        return NumericWordKey::Shared(
-            crate::kernel::equality_graph::MachineAtom::from_numeric_operand(
-                format,
-                retained.operand_view(),
-            ),
-        );
-    }
-    NumericWordKey::written(word)
-}
-
-/// The key a `ResourceContains` fact is filed under: a memory range's base
-/// block, or any other resource itself. `resource_contains_builtin` relates a
-/// memory parent only to ranges over related addresses, and any other parent
-/// only to itself.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::kernel) enum ResourceContainsKey {
     Block(AddressBase),
@@ -15406,7 +15372,8 @@ impl OrderFactsByLower {
         &'a self,
         lower: MachineOperandView<'_>,
     ) -> impl Iterator<Item = &'a StoredConditionTerm> + use<'a> {
-        let canonical = crate::kernel::eval::canonical_int32_operand(lower);
+        let canonical =
+            crate::kernel::eval::canonical_machine_operand(MachineIntegerType::Int32, lower);
         self.canonical
             .get(&checked_scalar_facts::ScalarOperandKey::for_format(
                 MachineIntegerType::Int32,
@@ -17290,115 +17257,157 @@ mod promotion_key_tests {
         KernelTermExport, KernelType, MachineCastSpelling, MachineIntegerType as Ty,
     };
 
-    /// A typed promotion is filed under the condition key of its written
-    /// cast word, for equality and order, on either side.
+    use crate::kernel::primitives::ConditionMatchKey as Key;
+    use crate::kernel::test_terms;
+
+    fn expected(format: Ty, relation: CompareRelation, mut sides: [NumericWordKey; 2]) -> Key {
+        use CompareRelation::*;
+        if relation == Equal {
+            sides.sort();
+            return Key::Equal(sides);
+        }
+        if matches!(relation, GreaterThan | GreaterEqual) {
+            sides.reverse();
+        }
+        let strict = matches!(relation, LessThan | GreaterThan);
+        if format == Ty::UInt32 {
+            Key::UnsignedOrder(strict, sides)
+        } else {
+            Key::Order(strict, sides)
+        }
+    }
+
+    const RELATIONS: [CompareRelation; 5] = [
+        CompareRelation::LessThan,
+        CompareRelation::LessEqual,
+        CompareRelation::Equal,
+        CompareRelation::GreaterThan,
+        CompareRelation::GreaterEqual,
+    ];
+
     #[test]
-    fn a_typed_promotion_keys_conditions_as_its_written_word() {
+    fn equality_peels_one_sign_cast_but_keeps_a_widening_promotion() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (index, (source, destination)) in [
-            (Ty::Int32, Ty::UInt32),
-            (Ty::UInt32, Ty::Int32),
-            (Ty::Int8, Ty::Int32),
-            (Ty::UInt16, Ty::UInt32),
+        for (index, (source, destination, sign)) in [
+            (Ty::Int32, Ty::UInt32, true),
+            (Ty::UInt32, Ty::Int32, true),
+            (Ty::Int8, Ty::Int32, false),
+            (Ty::UInt16, Ty::UInt32, false),
         ]
         .into_iter()
         .enumerate()
         {
             let variable = Variable(1_047_000 + index as u64);
-            let root = KernelTerm::machine_cast_shared(
+            let cast = KernelTerm::machine_cast_shared(
                 MachineCastSpelling::Generic,
                 source,
                 destination,
                 KernelTerm::variable(KernelType::Program(source.program_type()), variable),
             );
-            let word = MachineOperandView::Shared(&root)
-                .written_predicate_operand()
-                .into_owned();
-            let bound = OldMachineTerm::constant(7);
-            for relation in [
-                CompareRelation::LessThan,
-                CompareRelation::LessEqual,
-                CompareRelation::Equal,
-                CompareRelation::GreaterThan,
-                CompareRelation::GreaterEqual,
-            ] {
-                let key = |operand| {
-                    [
-                        word_comparison_match_key_views(
-                            destination,
-                            relation,
-                            [operand, MachineOperandView::Old(&bound)],
-                        ),
-                        word_comparison_match_key_views(
-                            destination,
-                            relation,
-                            [MachineOperandView::Old(&bound), operand],
-                        ),
-                    ]
+            let bound = KernelTerm::int32_literal(7);
+            let exports = KernelTermExport::machine_export_count();
+            for relation in RELATIONS {
+                let key = if sign && relation == CompareRelation::Equal {
+                    NumericWordKey::Atom(ScalarAtom::Variable(variable))
+                } else {
+                    NumericWordKey::Compound(cast.scalar_storage_key())
                 };
-                assert_eq!(
-                    key(MachineOperandView::Shared(&root)),
-                    key(MachineOperandView::Old(&word)),
-                    "{source:?} to {destination:?} {relation:?}"
-                );
+                let bound_key = NumericWordKey::Atom(ScalarAtom::Constant(Ty::Int32, 7));
+                for (operands, sides) in [
+                    ([&cast, &bound], [key.clone(), bound_key.clone()]),
+                    ([&bound, &cast], [bound_key, key]),
+                ] {
+                    assert_eq!(
+                        word_comparison_match_key_views(
+                            destination,
+                            relation,
+                            operands.map(MachineOperandView::Shared)
+                        ),
+                        expected(destination, relation, sides),
+                        "{source:?} to {destination:?} {relation:?}"
+                    );
+                }
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
-    /// A typed variable or literal side is filed under the key of its written
-    /// word, for equality and order, at every word format, without export.
+
     #[test]
-    fn a_typed_leaf_keys_conditions_as_its_written_word() {
+    fn only_equality_peels_the_unsigned_word32_literal_tag() {
         let _session = crate::kernel::VerificationSession::enter();
         for (index, format) in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64]
             .into_iter()
             .enumerate()
         {
+            let variable = Variable(1_047_100 + index as u64);
             let leaves = [
-                KernelTerm::variable(
-                    KernelType::Program(format.program_type()),
-                    Variable(1_047_100 + index as u64),
-                ),
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable),
                 KernelTerm::written_machine_literal(format, 9),
                 KernelTerm::written_machine_literal(format, u128::from(u32::MAX)),
             ];
-            let words = leaves.each_ref().map(|root| {
-                MachineOperandView::Shared(root)
-                    .written_predicate_operand()
-                    .into_owned()
-            });
-            for relation in [
-                CompareRelation::LessThan,
-                CompareRelation::LessEqual,
-                CompareRelation::Equal,
-                CompareRelation::GreaterThan,
-                CompareRelation::GreaterEqual,
-            ] {
-                for (left, left_word) in leaves.iter().zip(&words) {
-                    for (right, right_word) in leaves.iter().zip(&words) {
-                        let exports = KernelTermExport::machine_export_count();
-                        let typed = word_comparison_match_key_views(
-                            format,
-                            relation,
-                            [
-                                MachineOperandView::Shared(left),
-                                MachineOperandView::Shared(right),
-                            ],
-                        );
-                        if relation != CompareRelation::Equal {
-                            assert_eq!(KernelTermExport::machine_export_count(), exports);
-                        }
+            let exports = KernelTermExport::machine_export_count();
+            for relation in RELATIONS {
+                let tag = if relation == CompareRelation::Equal && format == Ty::UInt32 {
+                    Ty::Int32
+                } else {
+                    format
+                };
+                let keys = [
+                    ScalarAtom::Variable(variable),
+                    ScalarAtom::Constant(tag, 9),
+                    ScalarAtom::Constant(tag, u128::from(u32::MAX)),
+                ]
+                .map(NumericWordKey::Atom);
+                for (left, lhs) in leaves.iter().zip(&keys) {
+                    for (right, rhs) in leaves.iter().zip(&keys) {
                         assert_eq!(
-                            typed,
                             word_comparison_match_key_views(
                                 format,
                                 relation,
-                                [left_word, right_word].map(MachineOperandView::Old)
+                                [left, right].map(MachineOperandView::Shared)
                             ),
-                            "{format:?} {relation:?} {left_word:?} {right_word:?}"
+                            expected(format, relation, [lhs.clone(), rhs.clone()]),
+                            "{format:?} {relation:?}"
                         );
                     }
                 }
             }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn overflow_keys_resolve_the_held_cell_without_exporting_the_read() {
+        use crate::kernel::{ExecutionState, KernelMemoryRead, SymbolicMemory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = SymbolicMemory::global_pointer("overflow-key");
+        let entry = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("global:overflow-key", 16))
+            .begin_function_entry_memory();
+        let memory = entry
+            .memory()
+            .clone()
+            .store(cell.clone(), test_terms::int32_literal_value(13));
+        let point = entry.with_memory(memory).program_point().for_exact_read();
+        let read = KernelTerm::from_owned_machine_read(
+            Ty::Int32,
+            KernelMemoryRead::at(point, &cell).written_read(crate::kernel::LoadKind::Int32),
+        );
+        let bound = KernelTerm::int32_literal(7);
+        let exports = KernelTermExport::machine_export_count();
+        for sides in [[&read, &bound], [&bound, &read]] {
+            assert_eq!(
+                overflow_condition_match_key(
+                    Ty::Int32,
+                    OverflowOperation::Add,
+                    sides.map(MachineOperandView::Shared)
+                ),
+                Some(Key::OverflowAdd([7, 13].map(|n| NumericWordKey::Atom(
+                    ScalarAtom::Constant(Ty::Int32, n)
+                ))))
+            );
+        }
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
