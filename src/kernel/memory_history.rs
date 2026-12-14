@@ -2,7 +2,7 @@ use super::primitives::*;
 use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
-use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
+use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling};
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 use crate::kernel::{
     ExecutionFactSource, ExecutionValue, KernelTermNode, KernelType, RetainedProgramValue,
@@ -7263,9 +7263,8 @@ mod shared_index_transport;
 #[allow(dead_code)]
 mod shared_pointer_transport;
 pub(in crate::kernel) use shared_index_transport::{
-    index_syntax_equal as pointer_index_syntax_equal, map_index as map_shared_pointer_index,
-    map_index_with_borrowed_leaves as map_shared_pointer_index_with_borrowed_leaves,
-    map_machine_root, normalize_exact_index as normalize_exact_machine_operand,
+    index_syntax_equal as pointer_index_syntax_equal, map_machine_root,
+    normalize_exact_index as normalize_exact_machine_operand,
     transported_scaled_index as rebuild_scaled_pointer_index,
 };
 use shared_index_transport::{
@@ -7548,276 +7547,33 @@ pub(super) fn normalize_exact_memory_loads_in_pointer_offset(
         .expect("normalization produces one pointer offset")
 }
 
-enum ExactLoadNormalizationTask {
-    Visit(OldMachineTerm),
-    RebuildBinary(BitvectorBinaryOp),
-    RebuildUnary(BitvectorUnaryOp),
-    RebuildIf(crate::kernel::StoredConditionTerm),
-    RebuildPureFunction { name: String, argument_count: usize },
-    LeaveLoad(OldMachineTerm),
-}
-
-fn normalize_exact_memory_loads_in_bitvector_iterative(
-    term: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> OldMachineTerm {
-    fn push_binary(
-        tasks: &mut Vec<ExactLoadNormalizationTask>,
-        operator: BitvectorBinaryOp,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) {
-        tasks.push(ExactLoadNormalizationTask::RebuildBinary(operator));
-        tasks.push(ExactLoadNormalizationTask::Visit(right));
-        tasks.push(ExactLoadNormalizationTask::Visit(left));
-    }
-
-    #[allow(clippy::boxed_local)]
-    fn push_unary(
-        tasks: &mut Vec<ExactLoadNormalizationTask>,
-        operator: BitvectorUnaryOp,
-        value: Box<OldMachineTerm>,
-    ) {
-        tasks.push(ExactLoadNormalizationTask::RebuildUnary(operator));
-        tasks.push(ExactLoadNormalizationTask::Visit(*value));
-    }
-
-    let mut tasks = vec![ExactLoadNormalizationTask::Visit(term.clone())];
-    let mut results = Vec::new();
-    let mut active_loads = std::collections::HashSet::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            ExactLoadNormalizationTask::Visit(term) => {
-                crate::instrumentation::record_deterministic_work(1);
-                if crate::kernel::assumptions::reasoning_interrupted() {
-                    results.push(term);
-                    continue;
-                }
-                match term {
-                    OldMachineTerm::SharedLeaf(_) => results.push(term),
-                    OldMachineTerm::Cast {
-                        spelling: MachineCastSpelling::Generic,
-                        value,
-                        from: source,
-                        to: destination,
-                    } => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::Cast {
-                            spelling: MachineCastSpelling::Generic,
-                            from: source,
-                            to: destination,
-                        },
-                        value,
-                    ),
-
-                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                        results.push(term)
-                    }
-                    OldMachineTerm::RetainedBinary {
-                        format,
-                        op,
-                        left,
-                        right,
-                    } => push_binary(
-                        &mut tasks,
-                        BitvectorBinaryOp::Machine(format, op),
-                        left.written().clone(),
-                        right.written().clone(),
-                    ),
-                    OldMachineTerm::FloatArithmetic(operation) => {
-                        if let Some((op, left, right)) = operation.binary_spelling() {
-                            push_binary(&mut tasks, op, left.clone(), right.clone())
-                        } else {
-                            let (op, value) = operation.unary_spelling().expect("float negation");
-                            push_unary(&mut tasks, op, Box::new(value.clone()))
-                        }
-                    }
-
-                    cast_term!(Int64From32, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),
-                        value,
-                    ),
-                    cast_term!(UInt64From32, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32),
-                        value,
-                    ),
-                    cast_term!(UInt32From64, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt32From64),
-                        value,
-                    ),
-                    cast_term!(Int64FromUInt32, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64FromUInt32),
-                        value,
-                    ),
-                    cast_term!(UInt64FromInt32, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt32),
-                        value,
-                    ),
-                    cast_term!(UInt64FromInt64, value) => push_unary(
-                        &mut tasks,
-                        BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64FromInt64),
-                        value,
-                    ),
-                    OldMachineTerm::RetainedUnary(unary) => {
-                        let (format, op, _) = unary.parts();
-                        push_unary(
-                            &mut tasks,
-                            BitvectorUnaryOp::Machine(format, op),
-                            Box::new(unary.written_child().clone()),
-                        );
-                    }
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } => {
-                        tasks.push(ExactLoadNormalizationTask::RebuildIf(condition));
-                        tasks.push(ExactLoadNormalizationTask::Visit(*else_term));
-                        tasks.push(ExactLoadNormalizationTask::Visit(*then_term));
-                    }
-                    OldMachineTerm::RangeFold { .. } | OldMachineTerm::BoolCast { .. } => {
-                        results.push(term)
-                    }
-                    OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                        let argument_count = arguments.len();
-                        tasks.push(ExactLoadNormalizationTask::RebuildPureFunction {
-                            name,
-                            argument_count,
-                        });
-                        for argument in arguments.into_iter().rev() {
-                            tasks.push(ExactLoadNormalizationTask::Visit(argument));
-                        }
-                    }
-                    OldMachineTerm::ClickFunctionApplication { .. }
-                    | OldMachineTerm::PureApplicationCount(_)
-                    | OldMachineTerm::AlgebraicMatch { .. }
-                    | OldMachineTerm::IntegerToMachine { .. } => results.push(term),
-                    OldMachineTerm::IntegerAddress(_, _) => results.push(term),
-                    load @ OldMachineTerm::MemoryLoad(_, _, _) => {
-                        if !active_loads.insert(load.clone()) {
-                            results.push(load);
-                            continue;
-                        }
-                        let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &load else {
-                            unreachable!()
-                        };
-                        // The state's own cell answers only a read of its
-                        // kind: an `int32` cell is not a byte read's value.
-                        let resolved = memory
-                            .seen_memory()
-                            .known_value(pointer)
-                            .filter(|_| kind.is_word32())
-                            .and_then(|value| kind.read_cell(&value))
-                            .and_then(|value| {
-                                let (_, operand) = value.written_integer_operand()?;
-                                if operand.same_predicate_operand(MachineOperandView::Old(&load)) {
-                                    return None;
-                                }
-                                operand
-                                    .try_written_predicate_operand()
-                                    .ok()
-                                    .map(|word| word.into_owned())
-                            })
-                            .or_else(|| {
-                                // TODO(M5-delete): normalize_exact_memory_loads_in_bitvector
-                                // still returns written results to its leaf mapper.
-                                assumptions
-                                    .resolve_memory_load_operand(MachineOperandView::Old(&load))?
-                                    .operand()
-                                    .try_written_predicate_operand()
-                                    .ok()
-                                    .map(std::borrow::Cow::into_owned)
-                            });
-                        let Some(resolved) = resolved else {
-                            active_loads.remove(&load);
-                            results.push(load);
-                            continue;
-                        };
-                        tasks.push(ExactLoadNormalizationTask::LeaveLoad(load));
-                        tasks.push(ExactLoadNormalizationTask::Visit(resolved));
-                    }
-                }
-            }
-            ExactLoadNormalizationTask::RebuildBinary(operator) => {
-                let right = results.pop().expect("visited right bitvector term");
-                let left = results.pop().expect("visited left bitvector term");
-                results.push(operator.build(left, right));
-            }
-            ExactLoadNormalizationTask::RebuildUnary(operator) => {
-                let value = results.pop().expect("visited unary bitvector term");
-                results.push(operator.build(value));
-            }
-            ExactLoadNormalizationTask::RebuildIf(condition) => {
-                let else_term = results.pop().expect("visited else term");
-                let then_term = results.pop().expect("visited then term");
-                results.push(OldMachineTerm::If {
-                    condition,
-                    then_term: Box::new(then_term),
-                    else_term: Box::new(else_term),
-                });
-            }
-            ExactLoadNormalizationTask::RebuildPureFunction {
-                name,
-                argument_count,
-            } => {
-                let first = results.len() - argument_count;
-                let arguments = results.split_off(first);
-                results.push(OldMachineTerm::rebuild_pure_application(name, arguments));
-            }
-            ExactLoadNormalizationTask::LeaveLoad(load) => {
-                active_loads.remove(&load);
-            }
-        }
-    }
-    results
-        .pop()
-        .expect("normalization produces one bitvector term")
-}
-
-pub(super) fn normalize_exact_memory_loads_in_bitvector(
-    term: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> OldMachineTerm {
-    normalize_exact_memory_loads_in_bitvector_iterative(term, assumptions)
-}
-
-// TODO(M5-delete): exact normalization still takes and returns written words.
 #[cfg(test)]
 mod exact_load_normalization_tests {
     use super::*;
 
-    fn load_chain(length: usize, tail: u32) -> OldMachineTerm {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm, test_terms,
+    };
+
+    fn load_chain(length: usize, tail: u32) -> KernelTerm {
         let pointer = Address::new(
             "normalization-load-chain".into(),
             AddressOffset::constant(0),
         );
-        (0..length).fold(OldMachineTerm::constant(tail), |value, _| {
-            let memory = SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(value));
-            crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(memory))),
+        (0..length).fold(test_terms::int32_literal(tail), |value, _| {
+            let memory = SymbolicMemory::new().store_retained(pointer.clone(), value.into());
+            test_terms::read_word(
+                ProgramPoint::at(&intern_memory(memory)),
                 pointer.clone(),
-                crate::kernel::LoadKind::Int32,
+                LoadKind::Int32,
             )
         })
     }
 
-    fn nested_add(length: usize, tail: OldMachineTerm) -> OldMachineTerm {
-        (0..length).fold(tail, |term, _| {
-            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
-        })
+    fn index(root: KernelTerm) -> SharedMachineIntegerTerm {
+        SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap()
     }
 
-    /// A state's own cell answers a load term only when the cell is that
-    /// read: a word cell is not the value of a byte read at its address, and
-    /// a signed byte cell is not the value of an unsigned byte read. Every
-    /// route that resolves a load against the state it names — exact-load
-    /// normalization, the deep canonical form, and the materialized-load
-    /// frame — asks the same question, so one table pins all of them.
     #[test]
     fn a_state_cell_answers_only_a_read_of_its_own_kind() {
         use crate::kernel::LoadKind;
@@ -7881,10 +7637,25 @@ mod exact_load_normalization_tests {
                 )),
                 _ => unreachable!(),
             }
-            assert_ne!(
-                normalize_exact_memory_loads_in_bitvector(&load(memory, other), &context),
-                value,
-                "exact normalization answers only a read of the cell's kind"
+            let read = test_terms::read_word(
+                ProgramPoint::at(&intern_memory(memory.clone())),
+                pointer.clone(),
+                other,
+            );
+            let input = SharedMachineIntegerTerm::from_shared(
+                other.written_integer_format().unwrap(),
+                read,
+            )
+            .unwrap();
+            let result = normalize_exact_index(&input, &context).unwrap();
+            assert!(
+                result.operand_view().same_predicate_operand(other_view),
+                "exact normalization retains the load kind"
+            );
+            assert!(
+                !result
+                    .operand_view()
+                    .same_predicate_operand(MachineOperandView::Old(&value))
             );
         }
         // A cell holding a read of another kind does not materialize this
@@ -7913,14 +7684,16 @@ mod exact_load_normalization_tests {
 
     #[test]
     fn exact_load_normalization_is_complete_past_the_old_depth_limit() {
-        let term = nested_add(80, load_chain(80, 29));
-        assert_eq!(
-            normalize_exact_memory_loads_in_bitvector(&term, &PureFactContext::new()),
-            OldMachineTerm::constant(29)
-        );
+        let term = (0..80).fold(load_chain(80, 29), |term, _| {
+            test_terms::int32_binary(MachineBinaryOp::Add, test_terms::int32_literal(0), term)
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let result = normalize_exact_index(&index(term), &PureFactContext::new()).unwrap();
+        assert_eq!(result.operand_view().word32_constant(), Some(29));
+        assert_eq!(exports, KernelTermExport::machine_export_count());
 
         let offset = (0..80).fold(
-            AddressOffset::scaled_int32_node(load_chain(80, 7), 4),
+            AddressOffset::int32_scaled(index(load_chain(80, 7)), 4),
             |offset, _| AddressOffset::raw_add(AddressOffset::constant(0), offset),
         );
         assert_eq!(
