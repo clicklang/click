@@ -414,7 +414,10 @@ fn uint32_and_int32_chains_cost_alike() {
                     let op = ops[index as usize % ops.len()];
                     term = binary(format, op, &term, &var(Ty::Int32, 188_010 + index));
                 }
-                term
+                // The query reads both results as int32. Prepare that
+                // observation outside the measurement for both chains;
+                // the operation nodes retain their own signedness.
+                term.with_machine_observation_type(Ty::Int32)
             };
             let (a, b) = (var(Ty::Int32, 188_000), var(Ty::Int32, 188_001));
             let (left, right) = (chain(a.clone()), chain(b.clone()));

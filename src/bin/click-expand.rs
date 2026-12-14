@@ -806,7 +806,7 @@ mod tests {
         let arguments = parse_arguments(
             [
                 "--claim",
-                "string_get_size.click:104:3",
+                &claim_location(&path, "by {\n    have len as uint64 <= 2147483647u64"),
                 path.to_str().unwrap(),
             ]
             .map(str::to_string),

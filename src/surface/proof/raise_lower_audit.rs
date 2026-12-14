@@ -783,7 +783,7 @@ int32 short_sum(int32 seed) {
             "ensures to_integer(total) == to_integer(seed + 1) by {",
         ] {
             let claim = &crate::surface::claim_labels::claim(source, &[], claim);
-            let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\thave\t");
+            let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\trewrite\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line.split('\t').nth(7).is_some_and(|raised| {
@@ -993,7 +993,7 @@ void inspect(struct cell *slot, struct cell *replacement) {
             (
                 "undeclared_aggregate_call_has_a_separate_copy.md",
                 include_str!("../../../mdtests/undeclared_aggregate_call_has_a_separate_copy.md"),
-                "old(*&statement(0).call(make_pair, 0).result[4]) == 4",
+                "old(statement(0).call(make_pair, 0).result[4]) == 4",
             ),
         ] {
             let lines = round_trips(name, text);
@@ -1749,29 +1749,25 @@ pass
         );
     }
 
-    /// A raised form that does not lower records the lowering error as its
-    /// reason.
+    /// The const source byte read used to fail lowering. Keep checking
+    /// that this exact copy now round-trips without a decline reason.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+    fn a_memcpy_const_source_read_round_trips_without_a_lowering_error() {
         let lines = round_trip_reasons(
             "memcpy_const_char_source.md",
             include_str!("../../../mdtests/memcpy_const_char_source.md"),
         );
-        let unlowered = lines
-            .iter()
-            .filter(|(outcome, _, _)| outcome == "unlowered")
-            .collect::<Vec<_>>();
-        assert!(!unlowered.is_empty(), "{lines:#?}");
         assert!(
-            unlowered
-                .iter()
-                .all(|(_, _, reasons)| reasons
-                    .split("; ")
-                    .any(|reason| reason.starts_with("lowering: ")
-                        && reason.len() > "lowering: ".len())),
-            "{unlowered:#?}"
+            lines.iter().any(|(outcome, fact, reasons)| {
+                outcome == "same" && fact.contains("old(*(&src[k]") && reasons.is_empty()
+            }),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _, _)| outcome != "unlowered"),
+            "{lines:#?}"
         );
     }
 
@@ -4968,10 +4964,14 @@ int32 keep(int32* p) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 6s in the parallel gate"]
     fn a_static_array_element_at_a_loop_index_raises_its_index() {
-        let lines = raised_round_trips(
-            "a_static_array_read_at_a_loop_index_expands.md",
-            include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md"),
-        );
+        // The branches simplify the index to a constant. Observe the read
+        // before the split so it still carries the symbolic exit index.
+        let fixture = include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md")
+            .replace(
+                "    if j == 0 ensuring",
+                "    have *((round_up.static(0).storage() as (uint32 *)) + j) == *((round_up.static(0).storage() as (uint32 *)) + j) by { close(); }\n    if j == 0 ensuring",
+            );
+        let lines = raised_round_trips("a_static_array_read_at_a_loop_index_expands.md", &fixture);
         let element = |raised: &str| raised.contains(".storage()") && raised.contains("+ j");
         assert!(
             lines.iter().any(|(_, raised)| element(raised)),
@@ -5640,23 +5640,23 @@ struct node* list_prepend(int32 value, struct node* tail) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.84s in the parallel gate"]
     fn a_match_rewritten_onto_a_constructor_round_trips() {
-        // A rewrite keeps a match on a constructor as written. Its arms
-        // re-use C payload binders as constructor fields, which lowering
-        // casts to their own types, so lowering's evaluation found no
-        // retained form and selected the arm.
+        // The reveal records the symbolic match. Rewriting the goal
+        // specializes the call with its scalar, pointer and enum fields.
         let lines = round_trips(
             "normalize_algebraic_match_after_rewrite.md",
             include_str!("../../../mdtests/normalize_algebraic_match_after_rewrite.md"),
         );
-        let matches = lines
-            .iter()
-            .filter(|(_, original)| original.starts_with("match Payload::At("))
-            .collect::<Vec<_>>();
-        assert!(!matches.is_empty(), "{lines:#?}");
-        assert!(
-            matches.iter().all(|(outcome, _)| outcome == "same"),
-            "{matches:#?}"
-        );
+        for expected in [
+            "repack(v) == match v {",
+            "repack(Payload::At(n, p, c)) == Payload::At(n, p, c)",
+        ] {
+            assert!(
+                lines.iter().any(|(outcome, original)| {
+                    outcome == "same" && original.starts_with(expected)
+                }),
+                "{lines:#?}"
+            );
+        }
     }
 
     #[test]
@@ -6631,7 +6631,7 @@ pass
 
     /// A resource fact over a declared composite raises as the composite's
     /// name applied to its arguments, a local's storage as `&pool`:
-    /// `contains(slot(&pool, p), memory(p[0]))`.
+    /// `contains(slot(&pool, old(p)), memory(p[0]))`.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -6640,7 +6640,7 @@ pass
             "authority_wildcard_create_private_body.md",
             include_str!("../../../mdtests/authority_wildcard_create_private_body.md"),
         );
-        let fact = "contains(slot(&pool, p), memory(p[0]))";
+        let fact = "contains(slot(&pool, old(p)), memory(p[0]))";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"

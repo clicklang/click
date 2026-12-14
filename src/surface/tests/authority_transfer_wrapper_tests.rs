@@ -279,10 +279,17 @@ fn authority_transfer_wrapper_memory_frame_cannot_supply_missing_or_duplicate_ch
             "produces member(object) by {",
             "produces member(object); produces member(object) by {",
         ),
-        MEMORY_FRAME_SOURCE.replace(
-            "unfold(held(object));",
-            "unfold(held(object)); unfold(held(object));",
-        ),
+        // A second unfold can reuse an exposed body. It cannot supply
+        // a second unit of the child to the caller.
+        MEMORY_FRAME_SOURCE
+            .replace(
+                "unfold(held(object));",
+                "unfold(held(object)); unfold(held(object));",
+            )
+            .replace(
+                "produces member(object) by {",
+                "produces member(object); produces member(object) by {",
+            ),
     ] {
         verify_c_project(&project(&source), &[("wrapper.c", MEMORY_FRAME_C)])
             .expect_err("borrowed fields cannot manufacture wrapper or child authority");

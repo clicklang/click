@@ -5207,7 +5207,7 @@ void child_release(struct child* obj) {
     ensures obj->payload == old(obj->payload);
 } by {
     unfold(child_control(obj));
-    unfold(child_ref(obj));
+    destroy(child_ref(obj));
     have to_integer(obj->refs - 1) >= 1;
     step();
     fold(child_control(obj));

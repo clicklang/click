@@ -1582,16 +1582,14 @@ fn signed_arithmetic_smart_planner_preserves_explicit_definedness() {
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn signed_arithmetic_smart_planner_handles_deep_supported_terms_iteratively() {
     let depth = 40;
-    let mut bindings = String::from("let a0: int32 = n;\n");
-    for index in 1..=depth {
-        bindings.push_str(&format!("let a{index}: int32 = a{} + 1;\n", index - 1));
-    }
+    // Contract lets are opaque proof values. Give the planner the full
+    // arithmetic spine, including every intermediate overflow obligation.
+    let expression = format!("n{}", " + 1".repeat(depth));
     let source = format!(
         "theorem deep_signed_add(n: int32) {{\n\
             requires 0 <= n;\n\
             requires n <= 100;\n\
-            {bindings}\
-            ensures 0 <= a{depth} by {{ deduce(0 <= n, n <= 100); }}\n\
+            ensures 0 <= {expression} by {{ deduce(0 <= n, n <= 100); }}\n\
         }}"
     );
     let verified = verify_click_theorems(&source).expect("deep supported arithmetic should verify");

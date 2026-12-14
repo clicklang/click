@@ -255,7 +255,10 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                     let source=format!("theorem interval(n: Integer, d: Integer) {{
                         requires {ln} <= n; requires n <= {un}; requires {ld} <= d; requires d <= {ud}; requires d != 0;
                         let value: Integer = {op}(n, d);
-                        ensures {goal} by {{ deduce({ln} <= n, n <= {un}, {ld} <= d, d <= {ud}); }}
+                        ensures {goal} by {{
+                            rewrite(value, {op}(n, d));
+                            deduce({ln} <= n, n <= {un}, {ld} <= d, d <= {ud});
+                        }}
                     }}");
                     verify_c_sources(&source, &[])
                         .unwrap_or_else(|error| panic!("{source}\n{}", error.message()));
@@ -371,13 +374,20 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 } else {
                     ""
                 };
+                // The proof sees a fresh value and its defining equality.
+                // Expose the operation before citing only the four endpoints.
+                let rewrite = if lo_x < 0 {
+                    "rewrite(named_product, x * y);"
+                } else {
+                    ""
+                };
                 let premises = format!("{lo_x} <= x, x <= {hi_x}, {lo_y} <= y, y <= {hi_y}");
                 let source = format!(
                     "theorem bound(x: Integer, y: Integer) {{
                     requires {lo_x} <= x; requires x <= {hi_x};
                     requires {lo_y} <= y; requires y <= {hi_y};
                     {binding}
-                    ensures {goal} by {{ deduce({premises}); }}
+                    ensures {goal} by {{ {rewrite} deduce({premises}); }}
                 }}"
                 );
                 verify_c_sources(&source, &[]).unwrap();
@@ -941,7 +951,10 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             source.replace("value < divisor", "value <= divisor"),
             source.replace("value < divisor", "divisor != 0u32"),
             source.replace("== value by", "== divisor by"),
-            source.replace("is_value(value, divisor)", "is_value(divisor, value)"),
+            source.replace(
+                "uint32_rem_eq_self_of_lt(value, divisor)",
+                "uint32_rem_eq_self_of_lt(divisor, value)",
+            ),
             source.replace("requires value < divisor;", "requires divisor == 0u32;"),
             expanded.replace("requires value < divisor;", ""),
             expanded.replace(
@@ -949,6 +962,8 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "ensures value % divisor == divisor",
             ),
         ] {
+            assert_ne!(invalid, source);
+            assert_ne!(invalid, expanded);
             assert!(verify_c_sources(&invalid, &[]).is_err(), "{invalid}");
         }
     }

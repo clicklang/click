@@ -917,8 +917,8 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         ClickFunctionEnvironment::new(click_file.click_function_definitions());
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
-    let run = |size: u32| {
-        let root = Proof::for_execution_frontier(
+    let prepare = |size: u32| {
+        Proof::for_execution_frontier(
             crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
@@ -944,7 +944,11 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
             &resource_environment,
             SpecDefinitions::new(&predicate_environment, &click_function_environment),
             &theorem_environment,
-        );
+        )
+    };
+    // Measure the cursor transition on a prepared frontier, excluding
+    // construction and indexing of the unrelated input propositions.
+    let run = |root: Proof<'_>| {
         let (split, record) = root
             .split_focused_execution_branch()
             .expect("scaling branch should split");
@@ -984,10 +988,14 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     for size in [8_u32, 32, 128, 512] {
         // Warm the shared parser/kernel caches so the measured cursor work
         // reflects the transition and join paths rather than one-time setup.
-        let _ = run(size);
-        let (first, first_work) = crate::instrumentation::measure_deterministic_work(|| run(size));
-        let (second, _second_work) =
-            crate::instrumentation::measure_deterministic_work(|| run(size));
+        let _ = run(prepare(size));
+        let measure = || {
+            let root = prepare(size);
+            crate::instrumentation::measure_deterministic_work(|| run(root))
+        };
+        let (first, first_work) = measure();
+        let (second, second_work) = measure();
+        assert_eq!(first_work, second_work, "cursor work at size {size}");
         assert_eq!(
             first, second,
             "cursor result must be deterministic at size {size}"
