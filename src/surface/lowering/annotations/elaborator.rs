@@ -1095,6 +1095,10 @@ impl Elaborator<'_> {
                     // operation's own type answers, or the operand's pointer
                     // that `byte_offset` moves.
                     None => match op {
+                        CUnaryOp::Cast(shape) if let Some(name) = &shape.pointee_struct => self
+                            .definitions
+                            .element_width(&crate::surface::PointerElement::Struct(name.clone()))
+                            .map(Some),
                         CUnaryOp::Cast(shape) => Ok(shape
                             .target_type
                             .pointee_type()

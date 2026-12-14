@@ -5312,11 +5312,11 @@ fn synthesize_surface_atomic_proposition(
         }
     }
     if wide_equality && !unsigned_equality {
-        // A signed conditional keeps its interpretation when its neighbor's
+        // A signed conditional or negative literal keeps its interpretation when its neighbor's
         // declared type is unsigned. An explicit cast ties the spelling to
         // the comparison's signed operands.
         for (term, neighbor) in [(left, &mut surface_right), (right, &mut surface_left)] {
-            if term.conditional_view().is_some()
+            if (term.conditional_view().is_some() || term.int64_constant().is_some_and(|n| n < 0))
                 && wide_operand_sign(term, parameter_binding, state) == WideOperandSign::Signed
                 && spelled_declared_type(neighbor, parameter_binding, state)
                     == Some(ProgramType::UInt64)
@@ -7344,13 +7344,17 @@ fn raise_integer_operation(
 
 // A printed comparison operand or conditional arm can reparse arithmetic as
 // Integer. Keep the machine context of the bounded operation there.
-fn spell_bounded_wide_arithmetic_operand(
+fn spell_bounded_arithmetic_operand(
     term: &crate::kernel::KernelTerm,
     expression: SyntaxTerm,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::KernelTermNode as Node;
     if let Node::MachineBinary {
-        format: format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
+        format:
+            format @ (MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64),
         operator,
         arguments,
     } = term.node()
@@ -7362,7 +7366,7 @@ fn spell_bounded_wide_arithmetic_operand(
                         Node::Variable(_),
                         Node::Variable(_) | Node::MachineLiteral(_)
                     ] | [Node::MachineLiteral(_), Node::Variable(_)]
-                ) && (*format == MachineIntegerType::UInt64
+                ) && (!format.format().is_signed()
                     || arguments
                         .iter()
                         .all(|child| matches!(child.node(), Node::Variable(_))))
@@ -7386,6 +7390,20 @@ fn spell_bounded_wide_arithmetic_operand(
                 | SyntaxTerm::Remainder(..)
         )
     {
+        // A cast of the result alone can leave the inner operation
+        // signed. Give a literal its type where the operands are joined.
+        let mut expression = expression;
+        if *format == MachineIntegerType::UInt32
+            && let SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) =
+                &mut expression
+            && let Some(index) = arguments
+                .iter()
+                .position(|child| matches!(child.node(), Node::MachineLiteral(_)))
+        {
+            let spelling = if index == 0 { a } else { b };
+            **spelling = synthesize_uint32_operand((**spelling).clone())?;
+            return Some(expression);
+        }
         synthesize_observation_operand(expression, format.program_type())
     } else {
         Some(expression)
@@ -7599,10 +7617,17 @@ fn raise_conditional(
         }
         // A call arm is the call as declared, as a call operand of the
         // equality itself is: lowering reads its word at the joined format.
-        if sign_agnostic && let Node::Call { name, arguments } = term.node() {
+        if let Node::Call { name, arguments } = term.node()
+            && (sign_agnostic
+                || term.declared_result().get() == Some(&KernelType::Program(ProgramType::UInt64))
+                    && (matches!(sibling.node(), Node::MachineLiteral(literal)
+                        if literal.written_bits().0 == MachineIntegerType::UInt64)
+                        || matches!(sibling.node(), Node::Call { .. })
+                            && sibling.declared_result().get() == term.declared_result().get()))
+        {
             return raise_call(name, arguments, parameter_binding, state, bound_variables);
         }
-        let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
+        let expression = spell_bounded_arithmetic_operand(term, recurse(term)?)?;
         // The signed 64-bit reading of an unsigned variable retains
         // the word, so its name needs the arm's type on the surface. Under
         // a sign-agnostic equality it needs it only to join a sibling arm
@@ -7847,7 +7872,10 @@ fn raise_kernel_term_dispatch(
                 })
             });
             let operand = |term| {
-                let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
+                let mut expression = spell_bounded_arithmetic_operand(term, recurse(term)?)?;
+                if *format == MachineIntegerType::Int32 {
+                    spell_signed_low_word_operand(V::Shared(term), &mut expression);
+                }
                 if unsigned_literal || (unsigned_word && unsigned_cast(V::Shared(term))) {
                     Some(expression)
                 } else {
@@ -8772,6 +8800,7 @@ fn wide_operand_sign(
         term if let Some((MachineIntegerType::UInt64, _)) = term.written_literal_bits() => {
             WideOperandSign::Unsigned
         }
+        term if term.int64_constant().is_some_and(|n| n < 0) => WideOperandSign::Signed,
         term if term.int64_constant().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -9180,6 +9209,28 @@ fn synthesize_unsigned_comparison(
                     state,
                     bound_variables,
                 )?;
+                // A C cast around the entire conditional can read a
+                // wrapping arithmetic arm at int32 before the outer cast.
+                // Observe the word where the conditional selects it.
+                if term.conditional_view().is_some_and(|(_, arms)| {
+                    arms.iter().any(|arm| {
+                        matches!(
+                            arm.binary(),
+                            Some((
+                                MachineIntegerType::UInt32,
+                                MachineBinaryOp::Add
+                                    | MachineBinaryOp::Subtract
+                                    | MachineBinaryOp::Multiply,
+                                _
+                            ))
+                        )
+                    })
+                }) {
+                    return Some(SyntaxTerm::Call {
+                        name: "to_integer".into(),
+                        arguments: vec![expression],
+                    });
+                }
                 // A state-relative operand is the uint32 word itself, spelled
                 // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
@@ -9188,8 +9239,18 @@ fn synthesize_unsigned_comparison(
                 synthesize_uint32_operand(expression)
             }),
     };
-    let left = operand(left)?;
-    let right = operand(right)?;
+    let mut left = operand(left)?;
+    let mut right = operand(right)?;
+    if is_integer_observation(&left) || is_integer_observation(&right) {
+        for side in [&mut left, &mut right] {
+            if !is_integer_observation(side) {
+                *side = SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![side.clone()],
+                };
+            }
+        }
+    }
     Some(SyntaxProposition::Comparison {
         left,
         operator,
@@ -9965,7 +10026,35 @@ pub(super) fn synthesize_surface_resource_subject(
             unspelled("materialized result base");
             return None;
         };
-        base
+        // An aggregate result is materialized in byte storage. The
+        // declaration supplies its element type when naming that object.
+        if let AddressBase::AutomaticLocal { binding, .. } = &range.base().base
+            && let Some(name) = binding.struct_name()
+            && matches!(range.base().offset.view(), OffsetView::Constant(0))
+            && SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                let owners = slot.borrow();
+                let owners = owners.as_ref()?;
+                owners
+                    .structs
+                    .get(name)
+                    .or_else(|| owners.prepared_record_layouts.get(name))
+                    .map(|layout| layout.size_bytes())
+            }) == Some(range.element_width())
+            && matches!(base, SyntaxTerm::RegionResult(_))
+        {
+            SyntaxTerm::CUnary {
+                operand: Box::new(base),
+                op: CUnaryOp::Cast(CastShape {
+                    pointee_struct: Some(name.to_owned()),
+                    ..CastShape::new(
+                        ProgramType::Int32Pointer,
+                        crate::kernel::IntegerCastMode::Standard,
+                    )
+                }),
+            }
+        } else {
+            base
+        }
     } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
         object
     } else if let Some(pointer) = member_base.as_ref() {
@@ -12551,7 +12640,11 @@ fn synthesize_legacy_call_argument(
         // A word argument's term carries its own width; the candidate's
         // round trip confirms the call lowers it at the parameter's type.
         crate::kernel::PureFunctionArgument::Value(
-            value @ (ProgramValue::Int32(_)
+            value @ (ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)
+            | ProgramValue::Int32(_)
             | ProgramValue::UInt32(_)
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
@@ -12561,17 +12654,13 @@ fn synthesize_legacy_call_argument(
             let (_, word) = value.written_integer_operand()?;
             raise_written_word(word, parameter_binding, state, bound_variables)?
         }
-        crate::kernel::PureFunctionArgument::SharedMachine(value)
-            if value.ty().format().bits() >= 32 =>
-        {
-            raise_old_word(
-                Some(MachineIntegerType::of_format(value.ty().format())),
-                value.value(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?
-        }
+        crate::kernel::PureFunctionArgument::SharedMachine(value) => raise_old_word(
+            Some(MachineIntegerType::of_format(value.ty().format())),
+            value.value(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
         crate::kernel::PureFunctionArgument::Integer(value) => {
             synthesize_surface_integer(value, parameter_binding, state, bound_variables)?
         }
@@ -15637,6 +15726,22 @@ fn synthesize_surface_pointer_expression_routes(
         let base = synthesize_observation_operand(base, stride_type)?;
         Some(SyntaxTerm::Add(Box::new(base), Box::new(index)))
     };
+    // A string literal names its storage directly. Keep an index
+    // containing a proof function in the surface expression: converting
+    // it to a program expression would discard the call.
+    if matches!(pointer.base, AddressBase::StringLiteral { .. })
+        && matches!(
+            pointer.offset.view(),
+            OffsetView::Int64Scaled { byte_width: 1, .. }
+                | OffsetView::Int32Scaled { byte_width: 1, .. }
+        )
+    {
+        let origin = pointer.with_offset(AddressOffset::constant(0));
+        let base = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::typed_pointer(origin, ProgramType::UInt8Pointer),
+        ));
+        return raise_displaced_base(base, ProgramType::UInt8Pointer);
+    }
     // A pointer load nested in an address has no type of its own: it raises
     // through the place that names it (field, static slot, parameter), at
     // that declaration's type, object or function pointer, or as
