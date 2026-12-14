@@ -744,64 +744,47 @@ fn decode_artifact(
             .iter()
             .map(|function| function.body.as_slice()),
     );
-    while let Some(statements) = pending.pop() {
-        for statement in statements {
-            crate::instrumentation::record_deterministic_work(1);
-            match statement {
-                CppStatement::ThrowIosFailure {
-                    constructor,
-                    declaration_file,
-                    ..
-                } => {
-                    if contracts.get(constructor.function.as_str()).copied() != Some(constructor)
-                        || dependency_files
-                            .get(constructor.header.as_str())
-                            .map(|path| path.as_ref())
-                            != Some(declaration_file.as_str())
-                        || !metadata_files.contains(declaration_file.as_str())
-                    {
-                        return Err("opaque exception constructor differs from its pinned locked declaration".into());
-                    }
+    for statement in super::schema::inventory_statements(pending) {
+        match statement {
+            CppStatement::ThrowIosFailure {
+                constructor,
+                declaration_file,
+                ..
+            } => {
+                if contracts.get(constructor.function.as_str()).copied() != Some(constructor)
+                    || dependency_files
+                        .get(constructor.header.as_str())
+                        .map(|path| path.as_ref())
+                        != Some(declaration_file.as_str())
+                    || !metadata_files.contains(declaration_file.as_str())
+                {
+                    return Err(
+                        "opaque exception constructor differs from its pinned locked declaration"
+                            .into(),
+                    );
                 }
-                CppStatement::LibraryAssert {
-                    contract, metadata, ..
-                } => {
-                    if contracts.get(contract.function.as_str()).copied() != Some(contract) {
-                        return Err("C++ artifact library assertion differs from its configured assumed contract".into());
-                    }
-                    for argument in metadata {
-                        if let super::schema::CppLibraryMetadata::Literal(literal) = argument
-                            && dependency_files
-                                .get(literal.constructor.header.as_str())
-                                .map(|path| path.as_ref())
-                                != Some(literal.declaration_file.as_str())
-                        {
-                            return Err("C++ literal metadata declaration differs from its pinned constructor header".into());
-                        }
-                        if !metadata_files.contains(argument.declaration_file()) {
-                            return Err("C++ library metadata declaration must belong to the locked preprocessor closure".into());
-                        }
-                    }
-                }
-                CppStatement::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    pending.push(then_branch);
-                    pending.push(else_branch);
-                }
-                CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                    pending.push(body)
-                }
-                CppStatement::TryCatchInt32 {
-                    try_body, handler, ..
-                } => {
-                    pending.push(try_body);
-                    pending.push(handler);
-                }
-                _ => {}
             }
+            CppStatement::LibraryAssert {
+                contract, metadata, ..
+            } => {
+                if contracts.get(contract.function.as_str()).copied() != Some(contract) {
+                    return Err("C++ artifact library assertion differs from its configured assumed contract".into());
+                }
+                for argument in metadata {
+                    if let super::schema::CppLibraryMetadata::Literal(literal) = argument
+                        && dependency_files
+                            .get(literal.constructor.header.as_str())
+                            .map(|path| path.as_ref())
+                            != Some(literal.declaration_file.as_str())
+                    {
+                        return Err("C++ literal metadata declaration differs from its pinned constructor header".into());
+                    }
+                    if !metadata_files.contains(argument.declaration_file()) {
+                        return Err("C++ library metadata declaration must belong to the locked preprocessor closure".into());
+                    }
+                }
+            }
+            _ => {}
         }
     }
     Ok(export)

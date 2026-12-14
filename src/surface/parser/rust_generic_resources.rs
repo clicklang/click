@@ -276,7 +276,7 @@ fn block_at(
 
 /// The names of the type parameters between `<` at `open` and `>` at
 /// `close`, when each is abstract: a name bound by `Copy` and `Clone` only.
-fn abstract_parameters(
+pub(super) fn abstract_parameters(
     source: &[Spanned],
     open: usize,
     close: usize,

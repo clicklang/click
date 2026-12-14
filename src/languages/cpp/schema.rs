@@ -2177,6 +2177,45 @@ pub(super) fn record_layout_order<'a>(
     Ok(ordered)
 }
 
+/// Inventory each body in source order before visiting its nested bodies.
+/// The last scheduled body runs first, including else before then and
+/// handler before try. Keep that order for first-error diagnostics.
+pub(super) fn inventory_statements(
+    mut pending: Vec<&[CppStatement]>,
+) -> impl Iterator<Item = &CppStatement> {
+    let mut current = [].iter();
+    std::iter::from_fn(move || {
+        loop {
+            let Some(statement) = current.next() else {
+                current = pending.pop()?.iter();
+                continue;
+            };
+            crate::instrumentation::record_deterministic_work(1);
+            match statement {
+                CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
+                    pending.push(body)
+                }
+                CppStatement::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    pending.push(then_branch);
+                    pending.push(else_branch);
+                }
+                CppStatement::TryCatchInt32 {
+                    try_body, handler, ..
+                } => {
+                    pending.push(try_body);
+                    pending.push(handler);
+                }
+                _ => {}
+            }
+            return Some(statement);
+        }
+    })
+}
+
 // Every layout must belong to a typed declaration in the selected graph.
 // This structural check is separate from the supported field-type policy.
 fn validate_reachable_records(
@@ -2221,36 +2260,15 @@ fn validate_reachable_records(
             }
             _ => {}
         }
-        let mut pending = vec![function.body.as_slice()];
-        while let Some(body) = pending.pop() {
-            for statement in body {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    CppStatement::ThrowAggregate { value_type, .. } => {
-                        reference(value_type, &mut referenced)
-                    }
-                    CppStatement::Declare { local, .. } => {
-                        reference(&local.value_type, &mut referenced)
-                    }
-                    CppStatement::Scope { body, .. } | CppStatement::While { body, .. } => {
-                        pending.push(body)
-                    }
-                    CppStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => {
-                        pending.push(then_branch);
-                        pending.push(else_branch);
-                    }
-                    CppStatement::TryCatchInt32 {
-                        try_body, handler, ..
-                    } => {
-                        pending.push(try_body);
-                        pending.push(handler);
-                    }
-                    _ => {}
+        for statement in inventory_statements(vec![&function.body]) {
+            match statement {
+                CppStatement::ThrowAggregate { value_type, .. } => {
+                    reference(value_type, &mut referenced)
                 }
+                CppStatement::Declare { local, .. } => {
+                    reference(&local.value_type, &mut referenced)
+                }
+                _ => {}
             }
         }
     }
@@ -5583,34 +5601,11 @@ impl<'a> FunctionPlaces<'a> {
         for parameter in &function.parameters {
             places.insert(parameter)?;
         }
-        let mut pending = vec![function.body.as_slice()];
-        while let Some(body) = pending.pop() {
-            for statement in body {
-                crate::instrumentation::record_deterministic_work(1);
-                match statement {
-                    CppStatement::Declare { local, .. } => places.insert(local)?,
-                    CppStatement::Scope { body, .. } => pending.push(body),
-                    CppStatement::TryCatchInt32 {
-                        try_body,
-                        binding,
-                        handler,
-                        ..
-                    } => {
-                        places.insert(binding)?;
-                        pending.push(try_body);
-                        pending.push(handler);
-                    }
-                    CppStatement::If {
-                        then_branch,
-                        else_branch,
-                        ..
-                    } => {
-                        pending.push(then_branch);
-                        pending.push(else_branch);
-                    }
-                    CppStatement::While { body, .. } => pending.push(body),
-                    _ => {}
-                }
+        for statement in inventory_statements(vec![&function.body]) {
+            match statement {
+                CppStatement::Declare { local, .. } => places.insert(local)?,
+                CppStatement::TryCatchInt32 { binding, .. } => places.insert(binding)?,
+                _ => {}
             }
         }
         Ok(places)
