@@ -345,19 +345,17 @@ mod tests {
     fn cited_machine_conditional_retains_its_written_guard_root() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let [left, right] = [Variable(992183), Variable(992184)].map(OldMachineTerm::var);
+        use crate::kernel::test_terms::{int32_if, int32_literal, int32_variable};
+        let [left, right] = [992183, 992184].map(int32_variable);
         let overflow = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
-            [&left, &right].map(MachineOperandView::Old),
+            [&left, &right].map(MachineOperandView::Shared),
         );
         let comparison = StoredConditionTerm::from_written_machine_comparison(
             format,
             CompareRelation::GreaterEqual,
-            [
-                crate::kernel::MachineOperandView::Old(&right),
-                crate::kernel::MachineOperandView::Old(&left),
-            ],
+            [&right, &left].map(MachineOperandView::Shared),
         );
         for field in [overflow, comparison] {
             let root = field.root().expect("stored predicate");
@@ -367,16 +365,13 @@ mod tests {
                     .root(),
                 Some(root)
             );
-            let word = OldMachineTerm::If {
-                condition: field.clone(),
-                then_term: Box::new(OldMachineTerm::constant(1)),
-                else_term: Box::new(OldMachineTerm::constant(2)),
-            };
+            let word = int32_if(&field, int32_literal(1), int32_literal(2));
             for (truth, result) in [(true, 1), (false, 2)] {
                 let conditions = HashMap::from([(field.clone(), truth)]);
                 assert_eq!(
-                    TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&word),
-                    OldMachineTerm::constant(result)
+                    TermRewrite::for_decided_guards(&HashMap::new(), &conditions)
+                        .shared_machine_operand(&word),
+                    Some(int32_literal(result))
                 );
             }
         }
@@ -386,28 +381,31 @@ mod tests {
     fn stored_float_rewrites_use_exact_operands_and_citations() {
         let _session = VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let [nan, other_nan, zero] = match format {
-                KernelFloatType::Float32 => {
-                    [0x7fc01234, 0x7fc01235, 0x80000000].map(OldMachineTerm::uint32_constant)
-                }
-                KernelFloatType::Float64 => {
-                    [0x7ff8000000001234, 0x7ff8000000001235, 0x8000000000000000]
-                        .map(OldMachineTerm::uint64_constant)
-                }
+            use crate::kernel::test_terms::{int32_literal, int32_variable, machine_literal};
+            let (carrier, nan_bits, zero_bits) = match format {
+                KernelFloatType::Float32 => (MachineIntegerType::UInt32, 0x7fc0_1234, 0x8000_0000),
+                KernelFloatType::Float64 => (
+                    MachineIntegerType::UInt64,
+                    0x7ff8_0000_0000_1234,
+                    0x8000_0000_0000_0000,
+                ),
             };
-            let subject = OldMachineTerm::var(Variable(992188));
-            let operand = |term| KernelTermImport::for_exact_field_inputs().float(format, term);
-            let compare = |left, right| {
+            let [nan, other_nan, zero] = [nan_bits, nan_bits + 1, zero_bits]
+                .map(|bits| format.written_literal(carrier, bits));
+            let subject =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(992188));
+            let subject_root = int32_variable(992188);
+            let zero_replacement = machine_literal(carrier, zero_bits);
+            let compare = |left: &KernelTerm, right: &KernelTerm| {
                 KernelTerm::float_compare(
                     format,
                     ComparisonOperator::LessThan,
-                    [operand(left), operand(right)],
+                    [left.clone(), right.clone()],
                 )
                 .unwrap()
             };
-            let classify = |value| {
-                KernelTerm::float_classify(format, FloatClassification::Nan, operand(value))
-                    .unwrap()
+            let classify = |value: &KernelTerm| {
+                KernelTerm::float_classify(format, FloatClassification::Nan, value.clone()).unwrap()
             };
             for (root, expected, other) in [
                 (
@@ -429,10 +427,6 @@ mod tests {
                     } else {
                         field.clone()
                     };
-                    let subject_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(&subject);
-                    let zero_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&zero);
                     let mut rewrite =
                         TermRewrite::for_bits_checked(&subject_root, &zero_replacement);
                     let claim = Proposition::condition_is(field.clone(), false);
@@ -443,17 +437,17 @@ mod tests {
                     assert!(rewrite.changed);
                     assert_eq!(rewrite.refusal(), None);
                     assert_eq!(result.root(), Some(&expected));
-                    let word = OldMachineTerm::BoolCast {
-                        to: MachineIntegerType::Int32,
-                        value: field.clone(),
-                    };
+                    let word =
+                        KernelTerm::bool_cast(MachineIntegerType::Int32, field.kernel_operand())
+                            .unwrap();
                     let inputs = HashMap::new();
                     for cited in [&field, &wrong] {
                         let facts = HashMap::from([(cited.clone(), false)]);
                         let mut replay = TermRewrite::for_decided_guards(&inputs, &facts);
-                        let actual = replay.bits(&word);
+                        let actual = replay.shared_machine_operand(&word).unwrap();
+                        assert_eq!(replay.refusal(), None);
                         if cited == &field {
-                            assert_eq!(actual, OldMachineTerm::constant(0));
+                            assert_eq!(actual, int32_literal(0));
                         } else {
                             assert_eq!(actual, word);
                         }
@@ -492,12 +486,10 @@ mod tests {
                     true,
                 );
                 let goal = Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(
-                        OldMachineTerm::BoolCast {
-                            to: MachineIntegerType::Int32,
-                            value: guard,
-                        },
-                        OldMachineTerm::constant(0),
+                    crate::kernel::test_terms::conditions::int32_equal(
+                        KernelTerm::bool_cast(MachineIntegerType::Int32, guard.kernel_operand())
+                            .unwrap(),
+                        crate::kernel::test_terms::int32_literal(0),
                     ),
                     true,
                 );
@@ -519,26 +511,20 @@ mod tests {
     fn retained_overflow_rewrites_use_only_cited_guard_truth() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let operands = [
-            OldMachineTerm::var(Variable(992180)),
-            OldMachineTerm::var(Variable(992181)),
-        ];
+        let operands = [992180, 992181].map(crate::kernel::test_terms::int32_variable);
         let field = StoredConditionTerm::written_overflow(
             format,
             OverflowOperation::Add,
-            operands.each_ref().map(MachineOperandView::Old),
+            operands.each_ref().map(MachineOperandView::Shared),
         );
-        let _root = field.root().expect("stored overflow");
+        let root = field.root().expect("stored overflow");
         let nested = StoredConditionTerm::boolean_if_raw(
             field.clone(),
             StoredConditionTerm::constant(true),
             StoredConditionTerm::constant(false),
         );
         let cast_format = MachineIntegerType::UInt16;
-        let cast = OldMachineTerm::BoolCast {
-            to: cast_format,
-            value: field.clone(),
-        };
+        let cast = KernelTerm::bool_cast(cast_format, root.clone()).unwrap();
         for truth in [true, false] {
             let conditions = HashMap::from([(field.clone(), truth)]);
             let replacement = StoredConditionTerm::constant(!truth);
@@ -556,10 +542,11 @@ mod tests {
                 .rewrite_boolean_field(&nested)
                 .expect("retained conditional result");
             assert_eq!(nested.producer_view().constant(), Some(truth));
-            let expected = OldMachineTerm::bool_literal_word(cast_format, truth);
+            let expected = KernelTerm::machine_word(cast_format, u128::from(truth));
             assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&cast),
-                expected
+                TermRewrite::for_decided_guards(&HashMap::new(), &conditions)
+                    .shared_machine_operand(&cast),
+                Some(expected)
             );
         }
         let ambient = PureFactContext::new().assume_condition_field(field.clone(), false);

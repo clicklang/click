@@ -56,18 +56,16 @@ fn retained_sources_rewrite_to_the_replacement_without_export() {
                 ),
                 (other.clone(), other.clone(), false),
             ] {
-                // The old-form bits walk keeps its own coverage until it goes.
-                let (written_goal, written_expected) = (old_word(&goal), old_word(&expected));
+                let exports = KernelTermExport::machine_export_count();
                 let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
                 assert_eq!(
-                    rewrite.bits(&written_goal),
-                    written_expected,
+                    rewrite.shared_machine_operand(&goal).as_ref(),
+                    Some(&expected),
                     "{format:?}, {source:?}"
                 );
                 assert_eq!(rewrite.changed, changed);
                 assert_eq!(rewrite.refusal(), None);
 
-                let exports = KernelTermExport::machine_export_count();
                 let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
                 assert_eq!(
                     rewrite.integer(&machine(format, &goal)),
@@ -222,9 +220,6 @@ fn opaque_source_matching_preserves_existing_fold_scope_refusals() {
     }
 }
 
-// TODO(M5-delete): V2. `integer` of a root-built observation does not yet
-// give the fresh root (it keeps a different identity with the same written
-// word), so the integer check still lowers from the old form.
 #[test]
 fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     let _session = VerificationSession::enter();
@@ -247,24 +242,15 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     assert!(rewrite.refusal().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-    let source = OldMachineTerm::integer_address(Address::symbolic(Variable(992560)));
-    let replacement = OldMachineTerm::integer_address(Address::symbolic(Variable(992561)));
-    let sum = |address| OldMachineTerm::uint64_add(address, OldMachineTerm::var(Variable(992562)));
-    let input = IntegerTerm::from_machine(
-        format,
-        crate::kernel::MachineOperandView::Old(&sum(source.clone())),
-    )
-    .unwrap();
-    let expected = IntegerTerm::from_machine(
-        format,
-        crate::kernel::MachineOperandView::Old(&sum(replacement.clone())),
-    )
-    .unwrap();
-    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+    // An Integer observes the numeric identity and retains the selected
+    // producer separately. Construct each observation from its own root.
+    let observe = |root| {
+        IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(format, root).unwrap())
+    };
+    let input = observe(sum(source.clone()));
+    let expected = observe(sum(replacement.clone()));
     let exports = KernelTermExport::machine_export_count();
-    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+    let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
     assert_eq!(rewrite.integer(&input), expected);
     assert!(rewrite.refusal().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);

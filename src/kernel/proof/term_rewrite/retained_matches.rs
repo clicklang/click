@@ -1322,107 +1322,88 @@ mod tests {
             MachineIntegerType::Int128,
             MachineIntegerType::UInt128,
         ] {
-            let native = OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                    AlgebraicValueType::Program(format.program_type()),
-                ])),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    binding_names: Default::default(),
-                    bindings: vec![AlgebraicValue::Program(
-                        format
-                            .value_from_term(OldMachineTerm::var(Variable(2)))
-                            .expect("test value admits its written operand"),
-                    )],
-                    body: OldMachineTerm::written_binary(
-                        format,
-                        MachineBinaryOp::Add,
-                        OldMachineTerm::var(Variable(1)),
-                        OldMachineTerm::var(Variable(2)),
-                    ),
-                }],
+            let word = |id| crate::kernel::test_terms::machine_variable(format, Variable(id));
+            let sum = |left, right| {
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
             };
-            let common =
-                KernelMatch::import_machine(&mut KernelTermImport::default(), format, &native)
-                    .unwrap();
-            for target in [Variable(1), Variable(2)] {
-                let source = OldMachineTerm::var(target);
-                let replacement = OldMachineTerm::var(Variable(2));
-                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-                let replacement_replacement =
-                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                let mut old = TermRewrite::for_bits(&source_root, &replacement_replacement);
-                let expected = old.bits(&native);
-                assert_eq!(old.refusal(), None);
-                let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-                let replacement_replacement =
-                    crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                let mut new = TermRewrite::for_bits(&source_root, &replacement_replacement);
+            let matched = program_match(word(2), sum(word(1), word(2)));
+            // The replacement mentions the binder. Rename it even when
+            // shadowing prevents the substitution from entering the body.
+            for (target, left) in [(1, 2), (2, 1)] {
+                let source = word(target);
+                let replacement = word(2);
+                let mut rewrite = TermRewrite::for_bits(&source, &replacement);
                 let exports = KernelTermExport::machine_export_count();
-                let actual = new.retained_match(&common).unwrap();
+                let actual = rewrite.retained_match(&matched).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
+                let binding = &actual.arms[0].bindings[0];
+                let KernelTermNode::Variable(fresh) = binding.node() else {
+                    panic!("expected a fresh machine variable");
+                };
+                assert_ne!(*fresh, Variable(1));
+                assert_ne!(*fresh, Variable(2));
                 assert_eq!(
-                    actual
-                        .export_machine(&mut KernelTermExport::default())
-                        .unwrap(),
-                    expected
+                    actual,
+                    program_match(word(fresh.0), sum(word(left), word(fresh.0)))
                 );
-                assert!(new.scope.program_values.is_empty());
+                assert!(rewrite.scope.program_values.is_empty());
             }
         }
     }
 
+    fn program_match(binding: KernelTerm, body: KernelTerm) -> KernelMatch {
+        let KernelType::Program(ty) = binding.ty() else {
+            panic!("expected a program binding");
+        };
+        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
+        KernelMatch::new(
+            body.ty().clone(),
+            KernelTermImport::default().algebraic(&scrutinee),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    binding_names: Default::default(),
+                    bindings: vec![binding],
+                },
+                body,
+            )],
+        )
+        .unwrap()
+    }
+
     #[test]
     fn common_match_pointer_transport_preserves_states_and_avoids_capture() {
+        use crate::kernel::test_terms::{int32_add, int32_read};
         let _session = VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new());
         let source = Variable(3);
         let bound = Variable(2);
-        let read = |variable| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(Address::symbolic(variable)),
-                LoadKind::Int32,
-            )
-        };
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32Pointer),
-            ])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                binding_names: Default::default(),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::typed_pointer(
-                    Address::symbolic(bound),
-                    ProgramType::Int32Pointer,
-                ))],
-                body: OldMachineTerm::written_binary(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    read(source),
-                    read(bound),
-                ),
-            }],
-        };
-        let common = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &native,
-        )
-        .unwrap();
+        let read = |variable| int32_read(ProgramPoint::at(&memory), Address::symbolic(variable));
+        let binding = KernelTermImport::default().match_field(&AlgebraicValue::Program(
+            ProgramValue::typed_pointer(Address::symbolic(bound), ProgramType::Int32Pointer),
+        ));
+        let matched = program_match(binding, int32_add(read(source), read(bound)));
         let replacement = Address::symbolic(bound);
-        let mut old = TermRewrite::for_pointer_variable(source, &replacement);
-        let expected = old.bits(&native);
-        assert_eq!(old.refusal(), None);
-        let mut new = TermRewrite::for_pointer_variable(source, &replacement);
-        let actual = new.retained_match(&common).unwrap();
+        let mut rewrite = TermRewrite::for_pointer_variable(source, &replacement);
+        let actual = rewrite.retained_match(&matched).unwrap();
+        let binding = &actual.arms[0].bindings[0];
+        let pointer = binding.pointer_payload().unwrap().written_view().unwrap();
+        let AddressBase::Symbolic(fresh) = pointer.address().base else {
+            panic!("expected a symbolic pointer binding");
+        };
+        assert_ne!(fresh, source);
+        assert_ne!(fresh, bound);
+        // A newly allocated pointer can have the same value and a different
+        // producer. Check the binder as a pointer and the reads as exact roots.
         assert_eq!(
-            actual
-                .export_machine(&mut KernelTermExport::default())
-                .unwrap(),
-            expected
+            ProgramValue::Pointer(pointer.clone()),
+            ProgramValue::typed_pointer(Address::symbolic(fresh), ProgramType::Int32Pointer)
         );
-        assert!(new.scope.program_values.is_empty());
+        assert_eq!(
+            actual,
+            program_match(binding.clone(), int32_add(read(bound), read(fresh)))
+        );
+        assert!(rewrite.scope.program_values.is_empty());
     }
 
     #[test]
@@ -1496,50 +1477,17 @@ mod tests {
     }
 
     #[test]
-    fn common_match_refusal_restores_scope_and_keeps_the_native_refusal() {
-        let source = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(1)),
-            OldMachineTerm::var(Variable(2)),
+    fn common_match_refuses_a_composite_source_under_a_program_binder_and_restores_scope() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable};
+        let source = int32_add(int32_variable(1), int32_variable(2));
+        let matched = program_match(int32_variable(2), source.clone());
+        let replacement = int32_literal(7);
+        let mut rewrite = TermRewrite::for_bits(&source, &replacement);
+        assert_eq!(
+            rewrite.retained_match(&matched),
+            Err(RewriteRefusal::UnsupportedScope)
         );
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32),
-            ])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                binding_names: Default::default(),
-                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    crate::kernel::StoredMachineTerm::variable(
-                        crate::kernel::MachineIntegerType::Int32,
-                        Variable(2),
-                    ),
-                ))],
-                body: source.clone(),
-            }],
-        };
-        let common = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
-            MachineIntegerType::Int32,
-            &native,
-        )
-        .unwrap();
-        let replacement = OldMachineTerm::constant(7);
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut old = TermRewrite::for_bits(&source_root, &replacement_replacement);
-        let _ = old.bits(&native);
-        let expected = old
-            .refusal()
-            .expect("composite source under a C binder refuses");
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-        let mut new = TermRewrite::for_bits(&source_root, &replacement_replacement);
-        assert_eq!(new.retained_match(&common), Err(expected));
-        assert!(new.scope.program_values.is_empty());
+        assert!(rewrite.scope.program_values.is_empty());
     }
 
     #[test]
