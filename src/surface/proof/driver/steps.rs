@@ -182,10 +182,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let mut current = driver_proof.clone();
             let mut has_range = false;
             for single in witness.singles() {
-                has_range |= matches!(
-                    current.surface_goal(),
-                    Some(SyntaxProposition::RangeAny { .. })
-                );
+                has_range |= current
+                    .goal()
+                    .is_some_and(crate::surface::proof::proof_object::bounded_existential);
                 current = current
                     .driver()
                     .apply_step_with_origin_inner(ProofStep::Witness(single), None)?;
@@ -623,10 +622,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }
 
         if matches!(step, ProofStep::Witness(_))
-            && matches!(
-                driver_proof.surface_goal(),
-                Some(SyntaxProposition::RangeAny { .. })
-            )
+            && driver_proof
+                .goal()
+                .is_some_and(crate::surface::proof::proof_object::bounded_existential)
         {
             return self.finish_range_witness(step, transition);
         }
@@ -656,22 +654,25 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         else {
             return Err(proof.step_error("expected a range witness refinement"));
         };
-        let (Proposition::And(bounds, body), Some(SyntaxProposition::And(written, predicate))) =
-            (goal.proposition(), goal.surface.as_deref())
-        else {
+        let Proposition::And(bounds, body) = goal.proposition() else {
             return Err(proof.step_error("expected the range bounds and witness body"));
         };
+        // The bounds are spelled as raised from the kernel goal, like any
+        // refined goal; a bound that does not raise is a raising defect.
+        let written = proof.spelled_goal(bounds).ok_or_else(|| {
+            proof.step_error("internal error: the witness range bounds have no Surface spelling")
+        })?;
         let proved = if proof.facts().contains(bounds) {
             proof.clone()
         } else {
             self.prove_application_obligation(
-                written.as_ref().clone(),
+                written.clone(),
                 Some(bounds.as_ref().clone()),
                 !super::execution_statements::implicit_solve_disabled(),
                 |_| {
                     proof.step_error(format!(
                         "unproved witness range: `{}`",
-                        crate::surface::printing::source_click_proposition(written)
+                        crate::surface::printing::source_click_proposition(&written)
                     ))
                 },
             )?
@@ -679,7 +680,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let branch = proved.refined_proposition(
             proved.refined_branch_state(proved.facts().clone()),
             body.as_ref().clone(),
-            Some(predicate.as_ref().clone()),
             true,
         );
         let state = proved.publish_checked_transition(CheckedFocusedTransition::replacing(

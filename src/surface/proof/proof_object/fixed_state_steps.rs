@@ -1670,37 +1670,6 @@ impl<'a> Proof<'a> {
         Ok(self.checked_fact_transition(locals, facts, false, added, vec![fact]))
     }
 
-    fn machine_witness_body(
-        &self,
-        witness: &ProofWitness,
-    ) -> Result<Option<SyntaxProposition>, ClickError> {
-        let (name, body, range) = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => (name, body, None),
-            Some(SyntaxProposition::RangeAny {
-                start,
-                end,
-                item,
-                body,
-                ..
-            }) => (item, body, Some((start, end))),
-            _ => return Ok(None),
-        };
-        // Only the body is in the binder's scope. Both endpoints and the
-        // supplied value can refer to an outer binding with the same name.
-        let value = witness.value().clone();
-        let body =
-            substitute_click_proposition(body, &BTreeMap::from([(name.clone(), value.clone())]))
-                .map_err(|message| {
-                    self.step_error(format!(
-                        "could not instantiate machine witness goal: {message}"
-                    ))
-                })?;
-        Ok(Some(match range {
-            Some((start, end)) => range_witness_body(start.clone(), end.clone(), value, body),
-            None => body,
-        }))
-    }
-
     pub(super) fn apply_fixed_state_witness(
         &self,
         witness: &ProofWitness,
@@ -1770,23 +1739,10 @@ impl<'a> Proof<'a> {
                 crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
                     body, **var, &value,
                 );
-            let surface_goal = match self.surface_goal() {
-                Some(SyntaxProposition::Exists { name, body, .. }) => {
-                    let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                    Some(
-                        substitute_click_proposition(body, &substitutions).map_err(|message| {
-                            self.step_error(format!(
-                                "could not instantiate algebraic witness goal: {message}"
-                            ))
-                        })?,
-                    )
-                }
-                _ => None,
-            };
             let context = self.refined_branch_state(self.facts().clone());
             return Ok(CheckedFocusedTransition::replacing(
                 self.state().locals().clone(),
-                Some(self.refined_proposition(context, proposition, surface_goal, true)),
+                Some(self.refined_proposition(context, proposition, true)),
                 Vec::new(),
                 Vec::new(),
             ));
@@ -1813,22 +1769,13 @@ impl<'a> Proof<'a> {
             view.spec_definitions,
             view.fixed_state.recorded_states,
         )?;
-        let goal = apply_witness_tactic(
-            value,
-            goal,
-            matches!(
-                self.surface_goal(),
-                Some(SyntaxProposition::RangeAny { .. })
-            ),
-            view.claim_label,
-            0,
-            view.tactic_index,
-        )?;
-        let surface_goal = self.machine_witness_body(witness)?;
+        let bounded = super::bounded_existential(&goal);
+        let goal =
+            apply_witness_tactic(value, goal, bounded, view.claim_label, 0, view.tactic_index)?;
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, goal, surface_goal, true)),
+            Some(self.refined_proposition(context, goal, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -1954,23 +1901,20 @@ impl<'a> Proof<'a> {
             .map_err(|message| {
                 self.step_error(format!("could not evaluate witness value: {message}"))
             })?;
+        let bounded = super::bounded_existential(&goal);
         let proposition = apply_witness_tactic(
             value,
             goal,
-            matches!(
-                self.surface_goal(),
-                Some(SyntaxProposition::RangeAny { .. })
-            ),
+            bounded,
             self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
         .map_err(|error| self.attach_step_diagnostic(error))?;
-        let surface_goal = self.machine_witness_body(witness)?;
         let branch = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(branch, proposition, surface_goal, true)),
+            Some(self.refined_proposition(branch, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -1997,23 +1941,10 @@ impl<'a> Proof<'a> {
             &body, *var, &value,
         )
         .map_err(|error| self.step_error(format!("could not apply Integer witness: {error}")))?;
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate Integer witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, surface_goal, true)),
+            Some(self.refined_proposition(context, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
@@ -2044,23 +1975,10 @@ impl<'a> Proof<'a> {
         let proposition = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
             &body, *var, &value,
         );
-        let surface_goal = match self.surface_goal() {
-            Some(SyntaxProposition::Exists { name, body, .. }) => {
-                let substitutions = BTreeMap::from([(name.clone(), witness.value().clone())]);
-                Some(
-                    substitute_click_proposition(body, &substitutions).map_err(|message| {
-                        self.step_error(format!(
-                            "could not instantiate algebraic witness goal: {message}"
-                        ))
-                    })?,
-                )
-            }
-            _ => None,
-        };
         let context = self.refined_branch_state(self.facts().clone());
         Ok(CheckedFocusedTransition::replacing(
             self.state().locals().clone(),
-            Some(self.refined_proposition(context, proposition, surface_goal, true)),
+            Some(self.refined_proposition(context, proposition, true)),
             Vec::new(),
             Vec::new(),
         ))
