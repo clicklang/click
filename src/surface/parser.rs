@@ -6292,23 +6292,16 @@ impl Parser {
                         }
                     }
                     self.expect(Token::Semicolon)?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
                     requirement_positions.push(clause_start.clone());
-                    requires.push(
-                        apply_contract_lets_to_requirement(
-                            Requirement::Resource(resource),
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    requires.push(Requirement::Resource(resource));
                 }
                 // `allocates(result, n)` is `produces allocation(result, n)`
                 // of an allocation the call creates: no pointer that existed
@@ -6331,34 +6324,23 @@ impl Parser {
                     self.tokens[at] = Token::Ident("allocates".to_string());
                     let resource = resource?;
                     let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Produced,
                     );
                     ensure_kinds.push(ClaimClauseKind::Produces);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: false,
-                                view_source: None,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(resource_ensure(
+                        resource,
+                        proof,
+                        &contract_lets,
+                        false,
+                        None,
+                    ));
                 }
                 Some("produces") => {
                     self.position += 1;
@@ -6421,34 +6403,23 @@ impl Parser {
                         None
                     };
                     let proof = self.parse_proof_clause_or_default()?;
-                    let binder_resource =
-                        apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
-                            .map_err(|message| self.error(message))?;
+                    let resource = apply_contract_lets_to_resource_clause(resource, &contract_lets)
+                        .map_err(|message| self.error(message))?;
                     self.record_callee_resource_binder(
                         signature.name(),
-                        &binder_resource,
+                        &resource,
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Produced,
                     );
                     ensure_kinds.push(ClaimClauseKind::Produces);
                     clause_positions.push(clause_start.clone());
-                    ensures.push(
-                        apply_contract_lets_to_ensure_clause(
-                            EnsureClause {
-                                refinement: None,
-                                proof_bindings: Vec::new(),
-                                proof_goal: None,
-                                name: None,
-                                ensure: Ensure::Resource(resource),
-                                proof,
-                                borrowed: false,
-                                view_source,
-                                condition: None,
-                            },
-                            &contract_lets,
-                        )
-                        .map_err(|message| self.error(message))?,
-                    );
+                    ensures.push(resource_ensure(
+                        resource,
+                        proof,
+                        &contract_lets,
+                        false,
+                        view_source,
+                    ));
                 }
                 Some("constructs") => {
                     self.position += 1;

@@ -1868,18 +1868,29 @@ pub(in crate::surface) fn borrowed_resource_clauses(
     bindings: &[ContractLetBinding],
 ) -> Result<(ResourceClause, EnsureClause), String> {
     let resource = apply_contract_lets_to_resource_clause(resource, bindings)?;
-    let ensure = EnsureClause {
+    let ensure = resource_ensure(resource.clone(), proof, bindings, true, None);
+    Ok((resource, ensure))
+}
+
+/// The resource has already had its contract aliases applied.
+pub(in crate::surface) fn resource_ensure(
+    resource: ResourceClause,
+    proof: SourceProof,
+    bindings: &[ContractLetBinding],
+    borrowed: bool,
+    view_source: Option<usize>,
+) -> EnsureClause {
+    EnsureClause {
         refinement: None,
         proof_bindings: contract_proof_bindings(bindings),
         proof_goal: None,
         name: None,
-        ensure: Ensure::Resource(resource.clone()),
+        ensure: Ensure::Resource(resource),
         proof,
-        borrowed: true,
-        view_source: None,
+        borrowed,
+        view_source,
         condition: None,
-    };
-    Ok((resource, ensure))
+    }
 }
 
 pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
@@ -1898,17 +1909,20 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
         condition,
     } = clause;
     let proof_bindings = contract_proof_bindings(bindings);
-    // The proof binds each value alias by its name, so the goal it reads
-    // keeps those names; only aliases without a value are applied.
-    let unvalued = bindings
-        .iter()
-        .filter(|binding| binding.value().is_none())
-        .cloned()
-        .collect::<Vec<_>>();
     let proof_goal = match &ensure {
-        Ensure::Proposition(proposition) if !proof_bindings.is_empty() => Some(
-            apply_contract_lets_to_proposition(proposition.clone(), &unvalued)?,
-        ),
+        Ensure::Proposition(proposition) if !proof_bindings.is_empty() => {
+            // The proof binds each value alias by its name, so the goal it reads
+            // keeps those names; only aliases without a value are applied.
+            let unvalued = bindings
+                .iter()
+                .filter(|binding| binding.value().is_none())
+                .cloned()
+                .collect::<Vec<_>>();
+            Some(apply_contract_lets_to_proposition(
+                proposition.clone(),
+                &unvalued,
+            )?)
+        }
         _ => None,
     };
     let ensure = match ensure {
