@@ -1668,7 +1668,7 @@ impl SharedMachineIntegerTerm {
         ))
     }
 
-    pub(super) fn from_selected_address_root(
+    pub(in crate::kernel) fn from_selected_address_root(
         ty: MachineIntegerType,
         root: &KernelTerm,
     ) -> Option<Self> {
@@ -1753,6 +1753,22 @@ impl SharedMachineIntegerTerm {
         Some(Self::find_existing(&Self::written_call_compound_key(
             ty, root, written,
         )))
+    }
+
+    /// The numeric key can be shared by an exact read and an indexed
+    /// read. Keep the supplied call as the producer in either case.
+    pub(in crate::kernel) fn from_selected_word_call(
+        ty: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<Self> {
+        if root.ty() != &KernelType::Program(ty.program_type()) {
+            return None;
+        }
+        let identity = Self::call_with_unsized_argument(ty, root)?;
+        Some(Self::with_written_observation(
+            identity,
+            WrittenObservation::Root(root.clone()),
+        ))
     }
 
     fn call_with_unsized_argument(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {

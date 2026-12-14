@@ -1773,7 +1773,9 @@ impl TermClasses {
                         };
                         Node::MachineNarrow(MachineAtom::new(canonical, atom))
                     } else if wide {
-                        if let Some((point, pointer)) = uint64_read(term) {
+                        if let Some((point, pointer)) =
+                            uint64_read(crate::kernel::MachineOperandView::Old(term))
+                        {
                             // Values enter through explicit equations, never cell-cache lookups.
                             let node = self.uint64_read_node(&point, &pointer);
                             uint64_read_cell = Some((point, pointer));

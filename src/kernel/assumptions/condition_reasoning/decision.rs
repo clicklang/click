@@ -3166,6 +3166,14 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
         assert_eq!(replay(&parent, field).producer_view().constant(), None);
         assert_eq!(parent.decide_boolean_operand(view), None);
     }
+    for field in &fields {
+        let (_, _, [MachineOperandView::Shared(root), _]) =
+            field.producer_view().overflow().unwrap()
+        else {
+            panic!("expected an ordered call producer");
+        };
+        assert!(!root.node().written_call_has_native_output());
+    }
 }
 
 #[test]

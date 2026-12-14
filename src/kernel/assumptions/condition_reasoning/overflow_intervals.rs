@@ -2516,6 +2516,7 @@ mod shared_overflow_query_tests {
 // interval rules. Arithmetic parents remain shared and memoized by node id.
 fn opaque_operand(view: MachineOperandView<'_>) -> MachineOperandView<'_> {
     match view {
+        MachineOperandView::Shared(root) if root.node().written_word_slots().is_some() => view,
         MachineOperandView::Shared(root) => root
             .machine_conversion_leaf()
             .map(MachineOperandView::Old)

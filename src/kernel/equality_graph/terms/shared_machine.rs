@@ -4,18 +4,25 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::{
     BitvectorBinaryOp as B, CarrierWidth as W, KernelMachineLiteral as L, KernelTerm,
-    KernelTermNode as N, OldMachineTerm as T,
+    KernelTermNode as N,
 };
+
+#[cfg(test)]
+use crate::kernel::OldMachineTerm as T;
+
+fn graph_format(width: W) -> MachineIntegerType {
+    match width {
+        W::Bits8 => MachineIntegerType::UInt8,
+        W::Bits16 => MachineIntegerType::UInt16,
+        W::Bits32 => MachineIntegerType::Int32,
+        W::Bits64 => MachineIntegerType::UInt64,
+        W::Bits128 => MachineIntegerType::UInt128,
+    }
+}
 
 impl TermClasses {
     fn intern_opaque_shared_machine(&mut self, term: &KernelTerm, width: W) -> u64 {
-        let format = match width {
-            W::Bits8 => MachineIntegerType::UInt8,
-            W::Bits16 => MachineIntegerType::UInt16,
-            W::Bits32 => MachineIntegerType::Int32,
-            W::Bits64 => MachineIntegerType::UInt64,
-            W::Bits128 => MachineIntegerType::UInt128,
-        };
+        let format = graph_format(width);
         let atom = if let N::Variable(name) = term.node() {
             // Variable graph nodes are keyed by declaration and carrier width.
             let root = KernelTerm::variable(
@@ -26,12 +33,44 @@ impl TermClasses {
                 crate::kernel::SharedMachineIntegerTerm::from_shared(format, root)
                     .expect("machine variable"),
             )
+        } else if let N::MachineLiteral(_) = term.node() {
+            // Word equality forgets the signedness of 32-bit constants.
+            // A narrow slot observes only the low bits of a narrow literal.
+            let (spelling, bits) = crate::kernel::MachineOperandView::Shared(term)
+                .written_literal_bits()
+                .expect("machine literal");
+            if (width == W::Bits32 && spelling == MachineIntegerType::UInt32)
+                || (matches!(width, W::Bits8 | W::Bits16)
+                    && matches!(spelling.format().bits(), 8 | 16 | 128))
+            {
+                MachineAtom::literal(format, bits & format.format().mask())
+            } else {
+                MachineAtom(
+                    crate::kernel::SharedMachineIntegerTerm::from_shared(
+                        format,
+                        term.with_machine_observation_type(format),
+                    )
+                    .expect("literal observation"),
+                )
+            }
+        } else if let N::IntegerAddress { address, .. } = term.node() {
+            if width == W::Bits64 {
+                return self.numeric_address(address.written().expect("integer address"));
+            }
+            MachineAtom(
+                crate::kernel::SharedMachineIntegerTerm::from_selected_address_root(format, term)
+                    .expect("address observation"),
+            )
         } else {
             MachineAtom::from_numeric_operand(
                 format,
                 crate::kernel::MachineOperandView::Shared(term),
             )
         };
+        self.intern_machine_atom(width, atom)
+    }
+
+    fn intern_machine_atom(&mut self, width: W, atom: MachineAtom) -> u64 {
         self.intern_node(match width {
             W::Bits8 | W::Bits16 => Node::MachineNarrow(atom),
             W::Bits32 => Node::Int32(atom),
@@ -281,14 +320,8 @@ impl TermClasses {
                                 Some(b)
                             }
                             MachineBinaryOp::Subtract if left == right => {
-                                Some(self.intern_typed_machine(
-                                    &if *format == MachineIntegerType::Int64 {
-                                        T::int64_constant(0)
-                                    } else {
-                                        T::uint64_constant(0)
-                                    },
-                                    width,
-                                ))
+                                let zero = KernelTerm::machine_word(*format, 0);
+                                Some(self.intern_opaque_shared_machine(&zero, width))
                             }
                             _ => None,
                         }
@@ -449,11 +482,7 @@ impl TermClasses {
                     if let crate::kernel::IntegerTerm::Machine(source) = value.as_ref()
                         && source.ty() == *destination
                     {
-                        let word = if let Some(root) = source.shared_operand() {
-                            self.intern_shared_machine(root, width)
-                        } else {
-                            self.intern_typed_machine(source.value(), width)
-                        };
+                        let word = self.intern_shared_machine(&source.producer_root(), width);
                         self.intern_observation_round_trip(*destination, word)
                     } else {
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
@@ -478,24 +507,43 @@ impl TermClasses {
                 N::Call { name, arguments } => {
                     self.intern_retained_machine_call(name, arguments, width)
                 }
-                N::ApplicationCount(_)
-                | N::IntegerAddress { .. }
-                | N::MachineObservationInput { .. }
-                | N::WrittenMachine(_) => self.intern_typed_machine(
-                    term.machine_conversion_leaf().expect("conversion leaf"),
-                    width,
-                ),
-                N::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
-                    self.intern_opaque_shared_machine(term, width)
+                node if node.written_word_slots().is_some()
+                    && let Some(call) =
+                        crate::kernel::SharedMachineIntegerTerm::from_selected_word_call(
+                            graph_format(width),
+                            term,
+                        ) =>
+                {
+                    self.intern_machine_atom(width, MachineAtom(call))
                 }
-                N::Variable(variable) => self.intern_typed_machine(&T::var(*variable), width),
-                N::MachineLiteral(_) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    self.intern_typed_machine(
-                        &term.retained_machine_leaf().expect("literal"),
+                N::MachineObservationInput { .. } | N::WrittenMachine(_) => self
+                    .intern_typed_machine(
+                        term.machine_conversion_leaf().expect("conversion leaf"),
                         width,
-                    )
+                    ),
+                N::Variable(variable)
+                    if crate::kernel::is_load_variable(variable)
+                        && let Some(read) = crate::kernel::eval::registered_scalar_read_term(
+                            variable,
+                            graph_format(width),
+                        ) =>
+                {
+                    if width == W::Bits64
+                        && let Some((point, address)) =
+                            uint64_read(crate::kernel::MachineOperandView::Shared(term))
+                    {
+                        let node = self.uint64_read_node(&point, &address);
+                        let id = self.intern_node(node);
+                        self.enqueue_call_kept_uint64_read(id, point, address);
+                        id
+                    } else {
+                        self.intern_opaque_shared_machine(&read, width)
+                    }
                 }
+                N::Variable(_)
+                | N::MachineLiteral(_)
+                | N::ApplicationCount(_)
+                | N::IntegerAddress { .. } => self.intern_opaque_shared_machine(term, width),
                 _ => unreachable!("cached shared native fragment"),
             };
             if width == W::Bits32 && matches!(term.node(), N::If { .. }) {
@@ -696,22 +744,57 @@ mod tests {
     }
 
     #[test]
-    fn common_pointer_address_registration_matches_native_classes() {
+    fn graph_address_identity_keeps_the_pointer_and_carrier_width() {
         use crate::kernel::{Address, KernelTermExport};
         let _session = crate::kernel::VerificationSession::enter();
-        let native = T::object_pointer_address(Address::symbolic(Variable(999460)), None);
-        for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-            let root = KernelTermImport::default().machine(format, &native);
-            assert!(matches!(root.node(), N::IntegerAddress { .. }));
-            for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
-                let mut classes = TermClasses::default();
-                let exports = KernelTermExport::machine_export_count();
-                let shared = classes.intern_shared_machine(&root, width);
-                let written = classes.intern_typed_machine(&native, width);
-                assert_eq!(classes.root(shared), classes.root(written));
-                assert_eq!(KernelTermExport::machine_export_count(), exports);
-            }
+        let address = Address::symbolic(Variable(999460));
+        let sibling = address.offset_by_bytes(8);
+        let [signed, unsigned] = [MachineIntegerType::Int64, MachineIntegerType::UInt64]
+            .map(|format| KernelTerm::rewritten_integer_address(format, &address, None));
+        let other =
+            KernelTerm::rewritten_integer_address(MachineIntegerType::UInt64, &sibling, None);
+        let mut classes = TermClasses::default();
+        let exports = KernelTermExport::machine_export_count();
+        let numeric = classes.numeric_address(&address);
+        let mut keys = std::collections::BTreeSet::new();
+        for width in [W::Bits8, W::Bits16, W::Bits32, W::Bits64, W::Bits128] {
+            let [a, b, c] =
+                [&signed, &unsigned, &other].map(|term| classes.intern_shared_machine(term, width));
+            assert_eq!(classes.root(a), classes.root(b), "{width:?}");
+            assert_ne!(classes.root(a), classes.root(c), "{width:?}");
+            assert_eq!(classes.root(a) == classes.root(numeric), width == W::Bits64);
+            assert!(keys.insert(classes.root(a)));
         }
+        for root in [&signed, &unsigned, &other] {
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn graph_literals_join_only_at_their_observed_width() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as Ty};
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut classes = TermClasses::default();
+        let exports = KernelTermExport::machine_export_count();
+        for (format, canonical, width, bits) in [
+            (Ty::UInt32, Ty::Int32, W::Bits32, u32::MAX as u128),
+            (Ty::Int16, Ty::UInt16, W::Bits16, 0xffff),
+            (Ty::Int8, Ty::UInt8, W::Bits8, 0xff),
+            (Ty::UInt128, Ty::UInt8, W::Bits8, 0x1ff),
+        ] {
+            let source = KernelTerm::machine_word(format, bits);
+            let reduced = KernelTerm::machine_word(canonical, bits & canonical.format().mask());
+            let other = KernelTerm::machine_word(canonical, 0);
+            let a = classes.intern_shared_machine(&source, width);
+            let b = classes.intern_shared_machine(&reduced, width);
+            let c = classes.intern_shared_machine(&other, width);
+            assert_eq!(classes.root(a), classes.root(b));
+            assert_ne!(classes.root(a), classes.root(c));
+            assert!(!source.has_cached_machine_leaf());
+            assert!(!reduced.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
