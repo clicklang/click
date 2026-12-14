@@ -209,6 +209,7 @@ fn float_conversion_chains_preserve_shared_operands_without_exports() {
 
 #[test]
 fn float_to_machine_construction_retains_shared_float_prefixes() {
+    let mut wide_costs = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut operand =
@@ -222,6 +223,7 @@ fn float_to_machine_construction_retains_shared_float_prefixes() {
             .unwrap();
         }
         let exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
         for target in [ProgramType::Int8, ProgramType::UInt32, ProgramType::Int64] {
             let (root, work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTerm::numeric_float_convert(target, ProgramType::Float32, operand.clone())
@@ -229,9 +231,21 @@ fn float_to_machine_construction_retains_shared_float_prefixes() {
             });
             assert!(work <= 4, "size={size}, work={work}");
             assert_eq!(root.children()[0].id(), operand.id());
+            if target == ProgramType::Int64 {
+                let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    crate::kernel::RetainedInt64::from_operator_result(root.clone()).unwrap()
+                });
+                assert_eq!(value.operand_root(), &root);
+                wide_costs.push(work);
+            }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
     }
+    assert!(
+        wide_costs.iter().all(|&work| work == wide_costs[0]),
+        "{wide_costs:?}"
+    );
 }
 
 #[test]

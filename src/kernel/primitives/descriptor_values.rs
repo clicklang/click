@@ -999,6 +999,15 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             let key = ExactWrittenKey::ProjectedAddress(address.clone());
             return Ok(Self(WideWordProducer::Atom(root, key)));
         }
+        if let KernelTermNode::FloatConvert { destination, .. } = root.node() {
+            if *destination != format.program_type() {
+                return Err(root);
+            }
+            let Some(key) = root.exact_written_scalar_atom() else {
+                return Err(root);
+            };
+            return Ok(Self(WideWordProducer::Atom(root, key)));
+        }
         if let KernelTermNode::IntegerToMachine {
             destination,
             operand,
@@ -1247,6 +1256,9 @@ impl WideWordProducer {
             }
             WideWordProducer::Call(root) => {
                 root.node().exact_written_call_key().expect("checked call")
+            }
+            WideWordProducer::Atom(_, ExactWrittenKey::Call(key)) => {
+                ExactWrittenKey::Call(std::borrow::Cow::Borrowed(key.as_ref()))
             }
             WideWordProducer::Atom(_, key) => key.clone(),
             WideWordProducer::Arithmetic(_) => unreachable!("operator has its own key"),

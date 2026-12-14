@@ -121,34 +121,16 @@ fn add_float_to_integer_obligations(
 
 fn float_to_integer_conversion_value(
     value: &KernelTerm,
-    written: OldMachineTerm,
-    source_type: ProgramType,
     target_type: ProgramType,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    let source_name = match source_type {
-        ProgramType::Float32 => "float32",
-        ProgramType::Float64 => "float64",
-        _ => return None,
-    };
-    let target_name = match target_type {
-        ProgramType::Int8 => "int8",
-        ProgramType::Int16 => "int16",
-        ProgramType::Int32 => "int32",
-        ProgramType::UInt8 => "uint8",
-        ProgramType::UInt16 => "uint16",
-        ProgramType::UInt32 => "uint32",
-        ProgramType::Int64 => "int64",
-        ProgramType::UInt64 => "uint64",
-        _ => return None,
-    };
-    // TODO(M5-delete): RetainedWord64 admits a written word call but not a
-    // typed `FloatConvert` root (`KernelTerm::numeric_float_convert`), lane S.
-    let term =
-        OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), written);
+    let source_type = crate::kernel::FloatOperandView::from_shared(value)?
+        .format()
+        .program_type();
     let format = MachineIntegerType::from_program_type(target_type)?;
-    let converted = crate::kernel::wrap_exact_machine_value(format, term)?;
+    let root = KernelTerm::numeric_float_convert(target_type, source_type, value.clone()).ok()?;
+    let converted = crate::kernel::wrap_machine_root(format, &root)?;
     add_float_to_integer_obligations(value, source_type, target_type, obligations, assumptions)?;
     Some(converted)
 }
@@ -689,14 +671,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             {
                 float32_to_integer_value(bits as u32, target)
             } else {
-                float_to_integer_conversion_value(
-                    value.root(),
-                    value.old_form().clone(),
-                    ProgramType::Float32,
-                    target,
-                    obligations,
-                    assumptions,
-                )
+                float_to_integer_conversion_value(value.root(), target, obligations, assumptions)
             }
         }
         (
@@ -715,14 +690,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             {
                 float64_to_integer_value(bits, target)
             } else {
-                float_to_integer_conversion_value(
-                    value.root(),
-                    value.old_form().clone(),
-                    ProgramType::Float64,
-                    target,
-                    obligations,
-                    assumptions,
-                )
+                float_to_integer_conversion_value(value.root(), target, obligations, assumptions)
             }
         }
         _ => None,
@@ -6247,25 +6215,139 @@ mod checked_uint64_owning_tests {
         let expected = OldMachineTerm::opaque_conversion("c_float64_to_uint64", operand.clone());
         let mut obligations = Vec::new();
         let root = KernelTermImport::default().float(KernelFloatType::Float64, &operand);
+        // Construct the two bounds before any attempt to discharge them.
+        // The ordinary prover can still inspect the written float inputs.
+        let mut domains = Vec::new();
+        let exports = KernelTermExport::float_export_count();
+        let explicit = float_to_integer_conversion_value(
+            &root,
+            ProgramType::UInt64,
+            &mut domains,
+            &PureFactContext::new().retaining_written_statement_domains(),
+        )
+        .unwrap();
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert_eq!(domains.len(), 2);
+        assert!(
+            domains
+                .iter()
+                .all(|goal| goal.float_to_integer_bound && goal.statement_entry_required)
+        );
         let value = float_to_integer_conversion_value(
             &root,
-            operand,
-            ProgramType::Float64,
             ProgramType::UInt64,
             &mut obligations,
             &PureFactContext::new(),
         )
         .unwrap();
+        assert_eq!(explicit, value);
+        assert!(
+            domains
+                .iter()
+                .zip(&obligations)
+                .all(|(domain, goal)| domain.proposition == goal.proposition)
+        );
         let ProgramValue::UInt64(value) = value else {
             panic!("symbolic UInt64 conversion");
         };
         assert_eq!(obligations.len(), 2);
+        assert!(matches!(value.operand_root().node(),
+            KernelTermNode::FloatConvert { source: ProgramType::Float64, destination: ProgramType::UInt64, operand } if operand == &root));
         let mut native_hash = DefaultHasher::new();
         let mut retained_hash = DefaultHasher::new();
         expected.hash(&mut native_hash);
         value.hash(&mut retained_hash);
         assert_eq!(retained_hash.finish(), native_hash.finish());
         assert_eq!(value.export_written_word(), Some(expected));
+    }
+
+    #[test]
+    fn symbolic_float_casts_retain_the_source_and_both_domain_bounds() {
+        use crate::kernel::{KernelType, MachineOperandView};
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new().retaining_written_statement_domains();
+        let word_exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let source_type = format.program_type();
+            let variable =
+                KernelTerm::variable(KernelType::Program(source_type), Variable(994_602));
+            let read = KernelTerm::float_read(
+                format,
+                ExecutionState::new()
+                    .begin_function_entry_memory()
+                    .program_point()
+                    .for_exact_read(),
+                Address::symbolic(Variable(994_603)).shared().clone(),
+            );
+            let call =
+                KernelTerm::float_call(format, "selected_float".into(), vec![(read.clone(), None)]);
+            let nested = KernelTerm::float_convert(
+                format,
+                ProgramType::Int32,
+                crate::kernel::test_terms::int32_var(Variable(994_604)),
+            )
+            .unwrap();
+            for root in [&variable, &read, &call, &nested] {
+                for target in [
+                    ProgramType::Int8,
+                    ProgramType::UInt8,
+                    ProgramType::Int16,
+                    ProgramType::UInt16,
+                    ProgramType::Int32,
+                    ProgramType::UInt32,
+                    ProgramType::Int64,
+                    ProgramType::UInt64,
+                ] {
+                    let mut obligations = Vec::new();
+                    let result = float_to_integer_conversion_value(
+                        root,
+                        target,
+                        &mut obligations,
+                        &assumptions,
+                    )
+                    .expect("supported symbolic float cast");
+                    assert_eq!(obligations.len(), 2);
+                    assert!(
+                        obligations.iter().all(
+                            |goal| goal.float_to_integer_bound && goal.statement_entry_required
+                        )
+                    );
+                    let Some((stored, MachineOperandView::Shared(converted))) =
+                        result.written_integer_operand()
+                    else {
+                        panic!("typed integer result");
+                    };
+                    assert_eq!(stored.program_type(), target);
+                    assert!(
+                        matches!(converted.node(), KernelTermNode::FloatConvert { source, destination, operand }
+                        if *source == source_type && *destination == target && operand == root)
+                    );
+                    // Reinterpreting an existing result must not retarget the C cast.
+                    if target != ProgramType::UInt64 {
+                        assert!(
+                            crate::kernel::RetainedUInt64::from_operator_result(converted.clone())
+                                .is_err()
+                        );
+                    }
+                    assert!(!converted.has_cached_machine_leaf());
+                }
+                assert!(!root.has_cached_machine_leaf());
+            }
+            let mut obligations = Vec::new();
+            assert!(
+                float_to_integer_conversion_value(
+                    &variable,
+                    ProgramType::UInt128,
+                    &mut obligations,
+                    &assumptions,
+                )
+                .is_none()
+            );
+            assert!(obligations.is_empty());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), word_exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
     }
 
     #[test]

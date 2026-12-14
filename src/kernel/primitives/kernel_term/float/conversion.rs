@@ -66,18 +66,7 @@ impl<'a> FloatOperandView<'a> {
         let Self::Shared(root) = self else {
             return None;
         };
-        let KernelTermNode::FloatConvert {
-            source,
-            destination,
-            operand,
-        } = root.node()
-        else {
-            return None;
-        };
-        Some((
-            numeric_float_conversion_name(*source, *destination),
-            operand,
-        ))
+        root.numeric_conversion_parts()
     }
 
     pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
@@ -102,6 +91,25 @@ impl<'a> FloatOperandView<'a> {
 }
 
 impl KernelTerm {
+    /// Both directions use the same C conversion name in exact word keys
+    /// and at the explicit output boundary.
+    pub(in crate::kernel::primitives::kernel_term) fn numeric_conversion_parts(
+        &self,
+    ) -> Option<(String, &Self)> {
+        let KernelTermNode::FloatConvert {
+            source,
+            destination,
+            operand,
+        } = self.node()
+        else {
+            return None;
+        };
+        Some((
+            numeric_float_conversion_name(*source, *destination),
+            operand,
+        ))
+    }
+
     pub(crate) fn float_convert(
         target: KernelFloatType,
         source: ProgramType,
@@ -172,16 +180,11 @@ impl KernelTermExport {
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn float_to_machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
         let _conversion = crate::omt_census::enter("float_to_machine");
-        let KernelTermNode::FloatConvert {
-            source,
-            destination,
-            operand,
-        } = term.node()
-        else {
-            return Err("float conversion root");
-        };
+        let (name, operand) = term
+            .numeric_conversion_parts()
+            .ok_or("float conversion root")?;
         Ok(OldMachineTerm::PureFunctionApplication {
-            name: numeric_float_conversion_name(*source, *destination),
+            name,
             arguments: vec![Self::float_machine(operand)?],
         })
     }
