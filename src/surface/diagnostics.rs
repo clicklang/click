@@ -6574,6 +6574,15 @@ fn typed_literal_spelling(spelled: String, suffix: &str) -> String {
     let literal = magnitude.starts_with(|first: char| first.is_ascii_digit())
         && magnitude.parse::<f64>().is_ok();
     if literal {
+        // In Click and C sidecars these widths need an explicit cast.
+        if !rust_spelling() {
+            match suffix {
+                "i8" => return format!("({spelled} as int8)"),
+                "i16" => return format!("({spelled} as int16)"),
+                "u16" => return format!("({spelled} as uint16)"),
+                _ => {}
+            }
+        }
         format!("{spelled}{suffix}")
     } else {
         spelled
@@ -8873,6 +8882,11 @@ fn describe_contract_expression_grouping_casts(
             pointee_struct: None,
             ..
         }) => format!("address({})", describe_program_expression(expression)),
+        // A C++ reference actual denotes the address of its checked place.
+        // Print the source expression when replaying its call requirements.
+        SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(place)) => {
+            format!("&({})", describe_program_expression(place))
+        }
         SyntaxTerm::ProgramExpression(expression) => describe_program_expression(expression),
         SyntaxTerm::Field { .. } if let Some(accessor) = describe_model_accessor(expression) => {
             accessor
