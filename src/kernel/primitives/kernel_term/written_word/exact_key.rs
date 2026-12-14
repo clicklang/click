@@ -482,9 +482,7 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
         WrittenWordSlot::IntegerConversion(value, destination, _) => Some(
             ExactWrittenKey::IntegerConversion(value.clone(), *destination),
         ),
-        WrittenWordSlot::FloatArithmetic(operation, _) => {
-            Some(ExactWrittenKey::FloatArithmetic(operation.clone()))
-        }
+        WrittenWordSlot::Float(root) => float_argument_key(root),
         _ => match ExactWrittenKey::from_slot(slot)? {
             ExactWrittenKey::Read(load, kind) => Some(ExactWrittenKey::Read(load, kind)),
             ExactWrittenKey::Cast(key) => Some(ExactWrittenKey::Cast(Cow::Owned(key.into_owned()))),

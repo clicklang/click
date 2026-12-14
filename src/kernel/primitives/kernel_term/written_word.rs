@@ -199,8 +199,10 @@ pub(crate) enum WrittenWordSlot {
         MachineIntegerType,
         OnceLock<OldMachineTerm>,
     ),
-    FloatArithmetic(StoredFloatArithmetic, OnceLock<OldMachineTerm>),
-    Compound(WrittenCompound),
+    /// A floating argument keeps its own width, including when a rewrite
+    /// selects an atom in place of an arithmetic operation.
+    Float(KernelTerm),
+    Compound(Arc<WrittenCompound>),
     BoolCast(
         MachineIntegerType,
         StoredConditionTerm,
@@ -235,9 +237,7 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 Self::IntegerConversion(value, destination, OnceLock::new())
             }
-            OldMachineTerm::FloatArithmetic(operation) => {
-                Self::FloatArithmetic(operation, OnceLock::new())
-            }
+            OldMachineTerm::FloatArithmetic(operation) => Self::Float(operation.root()),
             OldMachineTerm::RetainedBinary {
                 format,
                 op,
@@ -257,7 +257,9 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             word @ (OldMachineTerm::Cast { .. }
             | OldMachineTerm::If { .. }
             | OldMachineTerm::RangeFold { .. }
-            | OldMachineTerm::AlgebraicMatch { .. }) => Self::Compound(WrittenCompound::new(word)),
+            | OldMachineTerm::AlgebraicMatch { .. }) => {
+                Self::Compound(Arc::new(WrittenCompound::new(word)))
+            }
             OldMachineTerm::BoolCast { to, value } => Self::BoolCast(to, value, OnceLock::new()),
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
@@ -303,7 +305,7 @@ impl KernelTerm {
 impl WrittenWordSlot {
     /// Consume a conversion's retained operand. Nested signatures determine
     /// their own source types, independently of the outer observation.
-    pub(super) fn into_numeric_operand(self, mut ty: ProgramType) -> KernelTerm {
+    pub(in crate::kernel) fn into_numeric_operand(self, mut ty: ProgramType) -> KernelTerm {
         use crate::kernel::primitives::float_conversion::numeric_float_conversion_types;
         let mut conversions = Vec::new();
         let mut slot = self;
@@ -343,9 +345,7 @@ impl WrittenWordSlot {
                     let (point, address, _) = read.written_read_parts();
                     KernelTerm::float_read(format, point.clone(), address.shared().clone())
                 }
-                Self::FloatArithmetic(operation, _) if operation.format() == format => {
-                    operation.root()
-                }
+                Self::Float(root) if root.ty() == &KernelType::Program(ty) => root,
                 Self::MixedCall(call) => {
                     let mut import = KernelTermImport::for_exact_field_inputs();
                     let arguments = call
@@ -482,6 +482,13 @@ impl WrittenWordSlot {
         match self {
             Self::Leaf(leaf, _) => Some(leaf.leaf()),
             Self::Produced(producer) => producer.operand_view().written_leaf(),
+            Self::Float(root) => match root.node() {
+                KernelTermNode::Variable(name) => Some(WrittenMachineLeaf::Variable(*name)),
+                KernelTermNode::FloatLiteral { carrier, bits } => {
+                    Some(WrittenMachineLeaf::Literal(*carrier, *bits))
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -537,9 +544,7 @@ impl WrittenWordSlot {
                     destination: *destination,
                 })
             }
-            Self::FloatArithmetic(operation, word) => {
-                word.get_or_init(|| OldMachineTerm::FloatArithmetic(operation.clone()))
-            }
+            Self::Float(root) => root.float_written_word().expect("floating argument"),
             Self::Compound(operation) => operation.word(),
             Self::BoolCast(to, value, word) => word.get_or_init(|| OldMachineTerm::BoolCast {
                 to: *to,
@@ -643,11 +648,13 @@ impl WrittenWordSlot {
                 unreachable!("integer address observed at machine format {result:?}")
             }
             Self::Compound(compound) => compound.opened(result),
-            // TODO(M5-delete): unsized calls and floating arguments still
-            // enter a machine conversion through their written spelling.
-            Self::FloatArithmetic(..) | Self::Call(_) => {
-                transitional_written_import(result, self.written())
-            }
+            Self::Float(root) => KernelTerm::from_written_word_input(
+                result,
+                WrittenWordInput::Word(Self::Float(root.clone())),
+            ),
+            // TODO(M5-delete): a borrowed call still needs its argument slots
+            // when opened at the observation width.
+            Self::Call(_) => transitional_written_import(result, self.written()),
         }
     }
 }
@@ -1421,13 +1428,15 @@ mod tests {
                 let [
                     WrittenWordSlot::Address(_, _, address),
                     WrittenWordSlot::IntegerConversion(_, _, conversion),
-                    WrittenWordSlot::FloatArithmetic(_, float),
+                    WrittenWordSlot::Float(float),
                 ] = slots
                 else {
                     panic!("selected word slots")
                 };
                 assert!(
-                    address.get().is_none() && conversion.get().is_none() && float.get().is_none()
+                    address.get().is_none()
+                        && conversion.get().is_none()
+                        && !float.has_cached_machine_leaf()
                 );
                 let OldMachineTerm::IntegerAddress(_, selected) = slots[0].word() else {
                     panic!("selected address")
@@ -1446,7 +1455,7 @@ mod tests {
                 };
                 assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
                 assert!(output.get().is_none());
-                assert!(conversion.get().is_none() && float.get().is_none());
+                assert!(conversion.get().is_none() && !float.has_cached_machine_leaf());
             }
         }
     }

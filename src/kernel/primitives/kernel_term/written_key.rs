@@ -59,7 +59,7 @@ pub(super) enum SlotKey<'a> {
     Read(&'a WrittenMachineRead),
     Address(&'a Address, &'a AddressObjectClass),
     IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
-    FloatArithmetic(&'a StoredFloatArithmetic),
+    Float(&'a KernelTerm),
     Compound(&'a WrittenCompound),
     BoolCast(MachineIntegerType, &'a KernelTerm),
 }
@@ -76,7 +76,7 @@ impl<'a> SlotKey<'a> {
             WrittenWordSlot::IntegerConversion(value, format, _) => {
                 Self::IntegerConversion(value, *format)
             }
-            WrittenWordSlot::FloatArithmetic(operation, _) => Self::FloatArithmetic(operation),
+            WrittenWordSlot::Float(root) => Self::Float(root),
             WrittenWordSlot::Compound(compound) => Self::Compound(compound),
             WrittenWordSlot::BoolCast(format, condition, _) => Self::BoolCast(
                 *format,
@@ -122,7 +122,7 @@ impl PartialEq for SlotKey<'_> {
                 Self::IntegerConversion(left, left_format),
                 Self::IntegerConversion(right, right_format),
             ) => left_format == right_format && left == right,
-            (Self::FloatArithmetic(left), Self::FloatArithmetic(right)) => left == right,
+            (Self::Float(left), Self::Float(right)) => left == right,
             (Self::Compound(left), Self::Compound(right)) => same_compound(left, right),
             (Self::BoolCast(left_format, left), Self::BoolCast(right_format, right)) => {
                 left_format == right_format && left == right
@@ -164,7 +164,7 @@ impl Hash for SlotKey<'_> {
                 value.hash(state);
                 format.hash(state);
             }
-            Self::FloatArithmetic(operation) => operation.hash(state),
+            Self::Float(root) => root.hash(state),
             Self::Compound(compound) => hash_compound(compound, state),
             Self::BoolCast(format, root) => {
                 format.hash(state);

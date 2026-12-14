@@ -342,7 +342,7 @@ impl ScalarStorageKey {
             WrittenWordSlot::IntegerConversion(value, destination, _) => {
                 Self::integer_conversion(value, *destination)
             }
-            WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
+            WrittenWordSlot::Float(root) => root.scalar_storage_key(),
             WrittenWordSlot::Compound(operation) => Self::written_compound(operation.parts()),
             WrittenWordSlot::BoolCast(to, value, _) => Self::new(ScalarShape::BoolCast(
                 *to,
