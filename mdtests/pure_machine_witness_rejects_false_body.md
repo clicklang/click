@@ -11,5 +11,5 @@ theorem wrong_sum(n: int32) {
 ```
 
 ```expect
-fail: could not establish `(to_integer(n) + to_integer(1)) == to_integer(n)`
+fail: could not establish `(to_integer(n) + 1) == to_integer(n)`
 ```

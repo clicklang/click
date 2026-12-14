@@ -3500,16 +3500,17 @@ impl<'a> Proof<'a> {
         &self,
         state: BranchState,
         kernel: Proposition,
-        surface: Option<SyntaxProposition>,
         witness_refinement: bool,
     ) -> OpenBranch {
         let outcome = self.refinement_outcome();
+        // The refined goal is the raised kernel goal; no step edits a
+        // carried Surface copy (`docs/internals/raise-lower-principle.md`).
         let surface = if witness_refinement && kernel.literal_condition() == Some((false, true)) {
             Some(SyntaxProposition::Value(crate::surface::bool_literal(
                 false,
             )))
         } else {
-            surface.or_else(|| self.spelled_goal(&kernel))
+            self.spelled_goal(&kernel)
         };
         let presentation =
             self.refinement_presentation(surface, witness_refinement.then(|| kernel.clone()));
@@ -4524,6 +4525,39 @@ mod execution_statements;
 pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
+/// An existential whose body begins with range bounds on its binder, `lo <=
+/// j and j < hi and ...`: the kernel form of `(lo..hi).any(|j| ...)`, and
+/// of any `exists` written with those leading bounds. `witness` proves such
+/// bounds before the rest of the body, whichever way the goal was written.
+/// An unsigned range from zero has a lower bound the kernel already decided,
+/// the constant `true`.
+pub(in crate::surface::proof) fn bounded_existential(goal: &Proposition) -> bool {
+    let Proposition::Exists { var, body, .. } = goal else {
+        return false;
+    };
+    let Proposition::And(bounds, _) = body.as_ref() else {
+        return false;
+    };
+    let Proposition::And(lower, upper) = bounds.as_ref() else {
+        return false;
+    };
+    // `bound` is `left relation right` with the binder at `side`.
+    let binder_bound = |bound: &Proposition, relation, side: usize| {
+        let Proposition::ConditionIs(condition, true) = bound else {
+            return false;
+        };
+        condition
+            .producer_view()
+            .comparison()
+            .is_some_and(|(_, found, operands)| {
+                found == relation && operands[side].variable() == Some(&**var)
+            })
+    };
+    (lower.literal_condition() == Some((true, true))
+        || binder_bound(lower, crate::kernel::CompareRelation::LessEqual, 1))
+        && binder_bound(upper, crate::kernel::CompareRelation::LessThan, 0)
+}
+
 mod fixed_state_steps;
 pub(in crate::surface::proof) use fixed_state_steps::{OutcomeBindings, frontier_returned_value};
 mod lineage;
