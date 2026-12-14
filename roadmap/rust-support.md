@@ -56,8 +56,10 @@ for constraints on unsafe Rust.
   libraries and host plugins with the pinned rustc. The capture records
   resolved versions and features, including explicit `features` and
   `default_features` selections. A member manifest selects one workspace
-  library and tracks the shared lock and local dependencies. Verification
-  replays without registry dependency sources, Cargo or the frontend. A project imports its own contracts
+  library and tracks the shared lock and local dependencies. Cargo aliases
+  distinguish contracts for multiple versions of a library. Verification
+  replays without registry dependency sources, Cargo or the frontend.
+  A project imports its own contracts
   explicitly and reviews their applicability on upgrades.
 - **Release.** No tagged Click release exists yet. A first tagged release
   whose assets carry both front ends, installed clean-room on each launch
@@ -79,8 +81,6 @@ for constraints on unsafe Rust.
    library, and the docs say that a crate is verified as that target on
    every host, so `cfg` code for another target is not what is checked.
 2. **Crates with dependencies.** The remaining work:
-   - **Cargo coverage.** Support renamed dependencies and multiple
-     versions of the same library.
    - **Dependency interfaces.** Extend explicit free-function contracts to
      dependency types, trait implementations and generics. Decide how to
      associate distributed interfaces with resolved package versions.

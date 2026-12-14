@@ -295,10 +295,25 @@ new capture, even when the source files are unchanged.
 The caller needs contracts for the dependency functions it reaches.
 Dependencies used only inside a trusted library require no additional
 contracts. The same signature limits as for local path dependencies apply.
-This mode supports crates.io libraries with unique library names, including
-transitive dependencies and procedural macros. It excludes renamed
-dependencies and custom registries. For local libraries outside a workspace
-use the explicit path configuration above.
+This mode supports crates.io libraries, including transitive dependencies
+and procedural macros. Custom registries are unsupported. For local
+libraries outside a workspace use the explicit path configuration above.
+
+Use the name visible to Rust in the caller when writing a dependency
+contract. The [alias example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-aliases)
+depends on two versions of the same package.
+
+```toml
+[dependencies]
+legacy = { package = "memchr", version = "=1.0.2", default-features = false }
+modern = { package = "memchr", version = "=2.8.2" }
+```
+
+Import separate contracts for `legacy::memchr` and `modern::memchr`.
+Each alias is tied to its own locked package and compiler declaration.
+Multiple versions used only inside dependencies need no extra configuration.
+If a call reaches a function from an ambiguous transitive dependency, add
+that version as a direct dependency with a distinct name.
 
 The [Serde fixture](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-serde)
 uses `Serialize` and `Deserialize` derives. Its proof covers the selected

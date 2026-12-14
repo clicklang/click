@@ -1,0 +1,9 @@
+{
+  "units": {
+    "app": {
+      "language": "rust",
+      "manifest": "Cargo.toml",
+      "roots": ["search::find"]
+    }
+  }
+}

@@ -412,16 +412,24 @@ fn dependency_function(
             .files
             .get(f.item_meta.span.data().file_id)
             .ok_or("missing registry declaration source")?;
-        if &file.crate_name != root
-            || !matches!(&file.name, a::FileName::Virtual(p) if p.starts_with(Path::new("/click-registry").join(root)))
-        {
+        let key = match &file.name {
+            a::FileName::Virtual(path) => path
+                .strip_prefix("/click-registry")
+                .ok()
+                .and_then(|p| p.iter().next())
+                .and_then(|s| s.to_str()),
+            _ => None,
+        }
+        .filter(|key| &file.crate_name == root && cargo.bindings.get(*key) == Some(root))
+        .ok_or_else(|| format!("dependency declaration outside the locked package `{root}`"))?;
+        if key.contains('@') {
             return Err(format!(
-                "dependency declaration outside the locked package `{root}`"
+                "dependency `{key}` needs a direct Cargo alias for its interface"
             ));
         }
         let mut path = f.item_meta.name.clone();
-        path.name[0] = a::PathElem::Ident(root.clone(), a::Disambiguator::ZERO);
-        qualified_item_name(&path, root)?
+        path.name[0] = a::PathElem::Ident(key.to_owned(), a::Disambiguator::ZERO);
+        qualified_item_name(&path, key)?
     } else {
         qualified_item_name(&f.item_meta.name, root)?
     };

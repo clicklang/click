@@ -54,6 +54,7 @@ pub(super) struct Plan {
     pub manifests: BTreeSet<String>,
     pub libraries: Vec<LibraryInput>,
     pub registry: BTreeSet<String>,
+    pub bindings: BTreeMap<String, String>,
     pub exports: BTreeMap<String, String>,
 }
 
@@ -149,7 +150,8 @@ pub(super) fn plan(
     let mut plan = Plan::default();
     if let Some(resolution) = &config.registry {
         plan.manifests = resolution.inputs(files)?;
-        plan.registry = resolution.names();
+        plan.bindings = resolution.bindings();
+        plan.registry = plan.bindings.values().cloned().collect();
         plan.exports = resolution.exports();
         return Ok(plan);
     }

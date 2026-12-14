@@ -44,6 +44,10 @@ pub(crate) struct Resolution {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
+    // Package map keys are the caller's names. Preserve the compiler's
+    // crate name separately when a dependency has been renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library: Option<String>,
     name: String,
     version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,8 +173,11 @@ impl Resolution {
             .flat_map(|p| p.exports.clone())
             .collect()
     }
-    pub(super) fn names(&self) -> BTreeSet<String> {
-        self.packages.keys().cloned().collect()
+    pub(super) fn bindings(&self) -> BTreeMap<String, String> {
+        self.packages
+            .iter()
+            .map(|(key, p)| (key.clone(), p.library.as_ref().unwrap_or(key).clone()))
+            .collect()
     }
 }
 fn input(root: &Path, name: &str) -> Result<Vec<u8>, String> {
@@ -489,6 +496,7 @@ fn compile(
     temp: &Path,
     meta: &Metadata,
     root_id: &str,
+    keys: &BTreeMap<String, String>,
 ) -> Result<Outputs, String> {
     let sysroot = runtime.run_rustc(&["--print=sysroot".into()], root, LIMITS)?;
     let sysroot = Path::new(
@@ -512,28 +520,25 @@ fn compile(
         .filter(|f| !f.starts_with("--edition=") && !f.starts_with("--target="))
         .cloned()
         .collect();
+    // Path prefixes bind rustc's original crate names to stable package
+    // identities. The longest matching source directory must win.
+    let mut prefixes = BTreeMap::new();
     for p in &meta.packages {
-        if p.id != root_id
-            && let Ok(lib) = p.library()
-        {
+        if let Some(key) = keys.get(&p.id) {
             let dir = p.manifest_path.parent().ok_or("missing package root")?;
-            flags.push(format!(
-                "--remap-path-prefix={}=/click-registry/{}",
-                dir.display(),
-                lib.name
-            ));
-            // Cargo passes member sources relative to the workspace, but
-            // registry sources by absolute path.
+            prefixes.insert(dir, key);
             if p.source.is_none()
                 && let Ok(relative) = dir.strip_prefix(&meta.workspace_root)
             {
-                flags.push(format!(
-                    "--remap-path-prefix={}=/click-registry/{}",
-                    relative.display(),
-                    lib.name
-                ));
+                prefixes.insert(relative, key);
             }
         }
+    }
+    for (dir, key) in prefixes {
+        flags.push(format!(
+            "--remap-path-prefix={}=/click-registry/{key}",
+            dir.display()
+        ));
     }
     env.insert("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"));
     let args = unit.arguments(&[
@@ -642,6 +647,56 @@ fn member_sources(
         .collect()
 }
 
+// Cargo IDs may contain absolute checkout paths. Never write them to a
+// capture. Direct edges use the spelling rustc accepts in the caller.
+// Transitive libraries without a unique name get a versioned identity.
+fn package_keys(
+    nodes: &[&Node],
+    names: &BTreeMap<String, (&MetadataPackage, &Target)>,
+    root_id: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut keys = BTreeMap::new();
+    let root = nodes.last().ok_or("missing Cargo root")?;
+    let root_name = &names[root_id].1.name;
+    let mut taken = BTreeSet::from([root_name.clone()]);
+    for edge in root.normal() {
+        if matches!(edge.name.as_str(), "std" | "alloc" | "core" | "_")
+            || !taken.insert(edge.name.clone())
+            || keys.insert(edge.pkg.clone(), edge.name.clone()).is_some()
+        {
+            return Err(format!(
+                "ambiguous or reserved dependency name `{}`",
+                edge.name
+            ));
+        }
+    }
+    for (id, (p, lib)) in names {
+        if id == root_id {
+            continue;
+        }
+        if &lib.name == root_name {
+            return Err(format!(
+                "dependency crate name `{root_name}` conflicts with the selected library"
+            ));
+        }
+        if keys.contains_key(id) {
+            continue;
+        }
+        let key = if taken.contains(&lib.name)
+            || names.values().filter(|(_, t)| t.name == lib.name).count() > 1
+        {
+            format!("{}@{}-{}", lib.name, p.name, p.version)
+        } else {
+            lib.name.clone()
+        };
+        if !taken.insert(key.clone()) {
+            return Err(format!("ambiguous Cargo package `{key}`"));
+        }
+        keys.insert(id.clone(), key);
+    }
+    Ok(keys)
+}
+
 pub(super) fn capture(
     runtime: &Runtime,
     root: &Path,
@@ -675,7 +730,6 @@ pub(super) fn capture(
     order(&meta.resolve, root_id, &mut BTreeSet::new(), &mut nodes)?;
     let mut packages = BTreeMap::new();
     let mut names = BTreeMap::new();
-    let mut seen = BTreeSet::new();
     for n in &nodes {
         let p = meta
             .packages
@@ -683,13 +737,8 @@ pub(super) fn capture(
             .find(|p| p.id == n.id)
             .ok_or("missing Cargo package")?;
         let lib = p.library()?;
-        if !seen.insert(lib.name.clone())
-            || matches!(lib.name.as_str(), "std" | "alloc" | "core" | "_")
-        {
-            return Err(format!(
-                "ambiguous or reserved Cargo library name `{}`",
-                lib.name
-            ));
+        if matches!(lib.name.as_str(), "std" | "alloc" | "core" | "_") {
+            return Err(format!("reserved Cargo library name `{}`", lib.name));
         }
         if n.id != root_id && p.source.as_deref() != Some(REGISTRY) {
             if p.source.is_some() || !meta.workspace_members.contains(&p.id) {
@@ -711,7 +760,8 @@ pub(super) fn capture(
         names.insert(n.id.clone(), (p, lib));
     }
     runtime.check(&root, LIMITS)?;
-    let outputs = compile(runtime, &root, unit, temp.path(), &meta, root_id)?;
+    let keys = package_keys(&nodes, &names, root_id)?;
+    let outputs = compile(runtime, &root, unit, temp.path(), &meta, root_id, &keys)?;
     for n in nodes {
         let (p, lib) = names[&n.id];
         let mut flags = vec![
@@ -720,10 +770,7 @@ pub(super) fn capture(
         ];
         let mut dependencies = Vec::new();
         for edge in n.normal() {
-            let dep = &names[&edge.pkg].1.name;
-            if edge.name != *dep {
-                return Err("renamed Cargo dependencies are not supported".into());
-            }
+            let dep = &keys[&edge.pkg];
             if n.id == root_id {
                 let path = outputs
                     .libraries
@@ -838,16 +885,18 @@ pub(super) fn capture(
                 .map_err(|_| "Cargo library outside its package")?;
             (Some(checksum.to_owned()), None, dir.join(src))
         };
+        let key = &keys[&n.id];
         packages.insert(
-            lib.name.clone(),
+            key.clone(),
             Package {
+                library: (*key != lib.name).then(|| lib.name.clone()),
                 name: p.name.clone(),
                 version: p.version.clone(),
                 checksum,
                 member,
                 features: n.features.clone(),
                 dependencies,
-                exports: exports(&lib.name, &src),
+                exports: exports(key, &src),
             },
         );
     }
