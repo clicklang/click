@@ -15414,7 +15414,14 @@ mod shared_load_atom_comparison_tests {
         }
     }
 
-    fn load_pair(ty: MachineIntegerType) -> (OldMachineTerm, OldMachineTerm, Variable, Variable) {
+    fn load_pair(
+        ty: MachineIntegerType,
+    ) -> (
+        crate::kernel::WrittenMachineRead,
+        crate::kernel::WrittenMachineRead,
+        Variable,
+        Variable,
+    ) {
         let kind = match ty {
             MachineIntegerType::Int32 => LoadKind::Int32,
             MachineIntegerType::UInt32 => LoadKind::UInt32,
@@ -15426,8 +15433,12 @@ mod shared_load_atom_comparison_tests {
         let load = |block: &str| {
             let point = ProgramPoint::starting_at(&SymbolicMemory::new().with_block(block, 16));
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
-            let read = OldMachineTerm::read_named(point.for_exact_read(), pointer, kind);
-            let (variable, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+            let read = crate::kernel::WrittenMachineRead::named(
+                point.for_exact_read(),
+                Box::new(pointer),
+                kind,
+            );
+            let (variable, _) = crate::kernel::eval::name_written_load(&read);
             (read, variable)
         };
         let (left, a) = load("shared-left");
@@ -15442,12 +15453,12 @@ mod shared_load_atom_comparison_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let (read, _, _, _) = load_pair(MachineIntegerType::Int32);
         let comparison = |format| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::test_terms::root_condition::written_comparison(
                 format,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&read),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    &read.producer(format),
+                    &crate::kernel::test_terms::machine_literal(format, 0),
                 ],
             )
         };
@@ -15482,14 +15493,10 @@ mod shared_load_atom_comparison_tests {
     fn common_composite_guards_do_not_inherit_load_matching_authority() {
         let _session = crate::kernel::VerificationSession::enter();
         let (a, b, _, _) = load_pair(MachineIntegerType::Int32);
-        let atom = |value| {
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&value),
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                ],
+        let atom = |value: crate::kernel::WrittenMachineRead| {
+            crate::kernel::test_terms::root_condition::int32_equal(
+                value.producer(MachineIntegerType::Int32),
+                crate::kernel::test_terms::int32_literal(0),
             )
         };
         let a = atom(a);
@@ -15568,8 +15575,8 @@ mod shared_load_atom_comparison_tests {
                         return false;
                     }
                     calls.set(calls.get() + 1);
-                    assert!(l.same_predicate_operand((&left_load).into()));
-                    assert!(r.same_predicate_operand((&right_load).into()));
+                    assert!(l.same_predicate_operand((&left_load.producer(ty)).into()));
+                    assert!(r.same_predicate_operand((&right_load.producer(ty)).into()));
                     true
                 };
                 assert!(boolean_operands_equal_with_load_atoms(
@@ -15595,7 +15602,7 @@ mod shared_load_atom_comparison_tests {
                 let mixed = OldMachineTerm::written_binary(
                     ty,
                     MachineBinaryOp::Multiply,
-                    right_load.clone(),
+                    right_load.clone().into_word(),
                     OldMachineTerm::var(Variable(990001)),
                 );
                 let mixed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -15656,9 +15663,7 @@ mod shared_load_atom_comparison_tests {
             if let Some(v) = word.operand_view().variable() {
                 *v
             } else {
-                crate::kernel::eval::load_variable_for_term(&word.export_written_word().unwrap())
-                    .expect("observed Int32 read")
-                    .0
+                crate::kernel::test_terms::name_integer_read(word.operand_root()).0
             }
         };
         let before = read_variable(&before_read);

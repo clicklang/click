@@ -1397,12 +1397,12 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Address::new("registered-index".into(), AddressOffset::constant(0));
         let before = SymbolicMemory::new().with_block("registered-index", 16);
-        let load = OldMachineTerm::read_named(
+        let load = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
             Box::new(pointer.clone()),
             LoadKind::Int32,
         );
-        let (variable, _) = crate::kernel::eval::load_variable_for_term(&load).unwrap();
+        let (variable, _) = crate::kernel::test_terms::name_integer_read(&load);
         let term =
             OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
         let after = before.clone().store(

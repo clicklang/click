@@ -9,26 +9,24 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let ty = MachineIntegerType::Int32;
                 let (left_read, right_read, a, b) = load_pair(ty);
-                let leaf = |read: &OldMachineTerm, variable| {
+                let leaf = |read: &WrittenMachineRead, variable| {
                     if structural {
-                        crate::kernel::KernelTermImport::default()
-                            .machine_arithmetic(ty, read)
-                            .unwrap()
+                        read.producer(ty)
                     } else {
                         KernelTerm::variable(KernelType::Program(ty.program_type()), variable)
                     }
                 };
                 let mut left = leaf(&left_read, a);
                 let mut right = leaf(&right_read, b);
-                let zero = crate::kernel::KernelTermImport::default()
-                    .machine(ty, &OldMachineTerm::constant(0));
-                let guard = |read, variable| {
+                let zero = KernelTerm::machine_word(ty, 0);
+                let guard = |read: &WrittenMachineRead, variable| {
+                    // A guard selects a registered name at the read site. Keep
+                    // the bare variable only in the unguarded arithmetic case.
                     let operand = if structural {
-                        leaf(read, variable)
+                        read.producer(ty)
                     } else {
-                        // Import the named read exactly as the original guard input.
-                        crate::kernel::KernelTermImport::default()
-                            .machine(ty, &OldMachineTerm::var(variable))
+                        crate::kernel::eval::registered_scalar_read_term(&variable, ty)
+                            .expect("the guard variable names the selected load")
                     };
                     KernelTerm::boolean_comparison_raw(
                         ty,

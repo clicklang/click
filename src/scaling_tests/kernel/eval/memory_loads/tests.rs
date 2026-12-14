@@ -74,15 +74,17 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
                 &empty,
                 Some(&kept),
             );
-            let load = OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+            let load = crate::kernel::WrittenMachineRead::named(
+                ProgramPoint::at(&crate::kernel::intern_memory_ref(&memory)),
                 Box::new(cell.clone()),
                 LoadKind::Int32,
             );
-            let (named, units) = crate::instrumentation::measure_deterministic_work(|| {
-                load_variable_for_term(&load)
-            });
-            assert!(named.is_some(), "a load term has a name");
+            let ((name, definition), units) =
+                crate::instrumentation::measure_deterministic_work(|| name_written_load(&load));
+            assert_eq!(
+                registered_load_read_for_variable(&name).as_ref(),
+                Some(&definition)
+            );
             work.push(units);
         }
         // The first call registers the chain; every later one is the
@@ -180,12 +182,11 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     assert!(latest_pointer_read_observation(&volatile).is_none());
     assert!(decode(&volatile).is_none());
     assert!(!equal(&left, &volatile, &facts));
-    let scalar = OldMachineTerm::read_named(
-        ProgramPoint::at(&(intern_memory(base.clone()))),
-        Box::new(address.clone()),
-        LoadKind::Int32,
+    let scalar = crate::kernel::test_terms::int32_read(
+        ProgramPoint::at(&crate::kernel::intern_memory(base.clone())),
+        address.clone(),
     );
-    let scalar = Address::symbolic(load_variable_for_term(&scalar).unwrap().0);
+    let scalar = Address::symbolic(crate::kernel::test_terms::name_integer_read(&scalar).0);
     assert!(latest_pointer_read_observation(&scalar).is_none());
     assert!(decode(&scalar).is_none());
     assert!(!equal(&left, &scalar, &facts));

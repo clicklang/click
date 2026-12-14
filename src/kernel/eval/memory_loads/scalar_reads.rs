@@ -9,7 +9,6 @@ use super::*;
 /// Constructing this view performs no version selection or registry lookup.
 #[derive(Clone, Copy)]
 pub(super) struct ScalarReadDescriptor<'a> {
-    input: Option<&'a OldMachineTerm>,
     point: &'a ProgramPoint,
     pointer: &'a Address,
     kind: LoadKind,
@@ -21,11 +20,7 @@ impl<'a> ScalarReadDescriptor<'a> {
     }
 
     pub(super) fn lookup_key(self) -> (Load, LoadKind) {
-        let load = match self.input {
-            Some(OldMachineTerm::MemoryLoad(_, cell, _)) => cell.load().clone(),
-            _ => Load::at(self.point.clone(), self.pointer),
-        };
-        (load, self.kind)
+        (Load::at(self.point.clone(), self.pointer), self.kind)
     }
 
     /// The read's own point.
@@ -50,27 +45,12 @@ impl<'a> ScalarReadDescriptor<'a> {
             point,
             pointer,
             kind,
-            input: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn from_term(term: &'a OldMachineTerm) -> Option<Self> {
-        let (point, pointer, kind) = crate::kernel::MachineOperandView::Old(term).read_point()?;
-        Some(Self {
-            input: Some(term),
-            ..Self::new(point, pointer, kind)
-        })
     }
 
     fn read(self) -> WrittenMachineRead {
-        match self.input {
-            Some(word) => {
-                WrittenMachineRead::from_word(word.clone()).expect("a descriptor's input is a read")
-            }
-            None => crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
-                .written_read(self.kind),
-        }
+        crate::kernel::KernelMemoryRead::at(self.point.clone(), self.pointer)
+            .written_read(self.kind)
     }
 
     fn holds_integer_arithmetic(self) -> bool {

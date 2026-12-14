@@ -55,18 +55,25 @@ const BYTE_PAIRS: [(i64, i64); 7] = [
 fn a_signed_byte_read_is_its_own_load() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-    let signed = OldMachineTerm::memory_read(memory.clone(), byte(0), LoadKind::Int8);
-    assert!(matches!(
-        signed,
-        OldMachineTerm::MemoryLoad(_, _, LoadKind::Int8)
-    ));
-    assert_eq!(signed.signed_byte_operand(), None);
-    // Its canonical form is its own load's, and the read is named.
+    let signed = crate::kernel::test_terms::read_word(
+        crate::kernel::ProgramPoint::at(&memory),
+        byte(0),
+        LoadKind::Int8,
+    );
+    let operand = crate::kernel::test_terms::view(&signed);
+    let (_, pointer, kind) = operand.written_read_parts().expect("a direct byte read");
+    assert_eq!((pointer, kind), (&byte(0), LoadKind::Int8));
+    assert!(operand.cast().is_none());
     assert_ne!(
         crate::kernel::test_terms::canonical_load(memory.clone(), &byte(0), LoadKind::Int8),
         crate::kernel::test_terms::canonical_load(memory, &byte(0), LoadKind::UInt8)
     );
-    assert!(crate::kernel::eval::load_variable_for_term(&signed).is_some());
+    let (name, _) = crate::kernel::test_terms::name_integer_read(&signed);
+    assert_eq!(
+        crate::kernel::eval::registered_load_kind_for_variable(&name),
+        Some(LoadKind::Int8)
+    );
+    assert!(!signed.has_cached_machine_leaf());
     // The native sign cast still folds a constant: the byte 0xC8 is -56.
     assert_eq!(
         OldMachineTerm::signed_byte(old_word(&constant(MachineIntegerType::UInt8, 0xC8))),

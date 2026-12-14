@@ -503,7 +503,7 @@ fn retained_named_reads_do_not_rewalk_their_address_on_each_import() {
             offset =
                 AddressOffset::raw_add(offset, AddressOffset::variable(Variable(993501 + index)));
         }
-        let raw = OldMachineTerm::read_named(
+        let raw = crate::kernel::test_terms::read_word(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
             Box::new(Address::new(
                 AddressBase::Symbolic(Variable(993499)),
@@ -511,7 +511,7 @@ fn retained_named_reads_do_not_rewalk_their_address_on_each_import() {
             )),
             LoadKind::Int32,
         );
-        let (name, _) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, _) = crate::kernel::test_terms::name_integer_read(&raw);
         let expected =
             crate::kernel::eval::registered_scalar_read_term(&name, MachineIntegerType::Int32)
                 .unwrap();

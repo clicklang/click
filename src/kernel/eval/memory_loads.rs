@@ -7947,11 +7947,6 @@ pub(crate) fn latest_pointer_read_observation(value: &Address) -> Option<(Shared
         .with(|registry| registry.borrow().get(&(epoch, value.clone())).cloned())
 }
 
-#[cfg(test)]
-pub(crate) fn latest_wide_load_observation(variable: &Variable) -> Option<OldMachineTerm> {
-    latest_wide_load_read(variable).map(WrittenMachineRead::into_word)
-}
-
 pub(in crate::kernel) fn latest_wide_load_read(variable: &Variable) -> Option<WrittenMachineRead> {
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     crate::instrumentation::record_deterministic_work(1);
@@ -8048,19 +8043,6 @@ pub(in crate::kernel) fn latest_scalar_read_observation(
     read: &WrittenMachineRead,
 ) -> Option<WrittenMachineRead> {
     read_observations::latest(read)
-}
-
-/// Returns the load variable for a load term's history-stable form.
-/// The term is first canonicalized without assumptions, resolving cached
-/// cells and state representation differences. The same cell loaded at
-/// different symbolic states therefore shares one load variable whenever
-/// the difference is representational. The second return value is the form
-/// retained in the producer binding, exactly as registered under the name.
-#[cfg(test)]
-pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable, OldMachineTerm)> {
-    let read = WrittenMachineRead::from_word(bits.clone()).ok()?;
-    let (variable, defining) = name_written_load(&read);
-    Some((variable, defining.into_word()))
 }
 
 /// Name a completed read with the existing history-stable cache and return
@@ -8180,23 +8162,6 @@ fn name_written_load_uncached(read: &WrittenMachineRead) -> Variable {
     load_variable_for_cell(origin, address, read_kind)
 }
 
-/// Binds a load term to its load variable and records the defining
-/// equation in the path's fact stream. The defining equation is
-/// kernel-certified by construction: the load variable represents this
-/// load. It must not demand a checkable assumption derivation
-/// downstream.
-#[cfg(test)]
-fn mint_load_variable(
-    bits: &OldMachineTerm,
-    facts: &mut ExecutionFacts,
-    _assumptions: &PureFactContext,
-    source: Option<&LoadSourceId>,
-) -> Option<Variable> {
-    let (fresh, load) = load_variable_for_term(bits)?;
-    record_load_variable_defining_fact_with_source(fresh, load, facts, source);
-    Some(fresh)
-}
-
 /// Records a load variable's exact defining fact in a fact
 /// stream, deduplicated by proposition. The equation is kernel-certified by
 /// construction: the load variable represents this load. It must not demand
@@ -8204,7 +8169,7 @@ fn mint_load_variable(
 #[cfg(test)]
 pub(crate) fn record_load_variable_defining_fact(
     variable: Variable,
-    load: OldMachineTerm,
+    load: WrittenMachineRead,
     facts: &mut ExecutionFacts,
 ) {
     record_load_variable_defining_fact_with_source(variable, load, facts, None);
@@ -8213,15 +8178,11 @@ pub(crate) fn record_load_variable_defining_fact(
 #[cfg(test)]
 pub(crate) fn record_load_variable_defining_fact_with_source(
     variable: Variable,
-    load: OldMachineTerm,
+    load: WrittenMachineRead,
     facts: &mut ExecutionFacts,
     source: Option<&LoadSourceId>,
 ) {
-    if let Ok(read) = WrittenMachineRead::from_word(load) {
-        record_load_variable_defining_fact_with_source_and_pointer(
-            variable, read, facts, source, None,
-        );
-    }
+    record_load_variable_defining_fact_with_source_and_pointer(variable, load, facts, source, None);
 }
 
 fn record_load_variable_defining_fact_with_source_and_pointer(
@@ -9369,14 +9330,12 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64)
+                WrittenMachineRead::named(selected, Box::new(address.clone()), LoadKind::Bits64)
             };
             let selected = |name| {
-                let Some(OldMachineTerm::MemoryLoad(point, _, LoadKind::Bits64)) =
-                    latest_wide_load_observation(&name)
-                else {
-                    panic!("wide observation")
-                };
+                let read = latest_wide_load_read(&name).expect("wide observation");
+                let (point, pointer, kind) = read.written_read_parts();
+                assert_eq!((pointer, kind), (&address, LoadKind::Bits64));
                 point.is_exact_read()
             };
             let registered = |name| {
@@ -9396,11 +9355,11 @@ mod tests {
                 point.is_exact_read()
             };
             let empty = capture_load_variable_registry();
-            let (name, _) = load_variable_for_term(&read(exact_first)).unwrap();
+            let (name, _) = name_written_load(&read(exact_first));
             assert_eq!(selected(name), exact_first);
             assert_eq!(registered(name), exact_first);
             let first = capture_load_variable_registry();
-            let (other, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            let (other, _) = name_written_load(&read(!exact_first));
             assert_eq!(other, name);
             assert_eq!(selected(name), !exact_first);
             assert_eq!(registered(name), exact_first);
@@ -9414,9 +9373,9 @@ mod tests {
             assert!(registered_written_load_for_variable(&name).is_none());
             assert_eq!(crate::kernel::interned_load_count(), 0);
             restore_load_variable_registry(&empty);
-            assert!(latest_wide_load_observation(&name).is_none());
+            assert!(latest_wide_load_read(&name).is_none());
             assert!(registered_written_load_for_variable(&name).is_none());
-            let (fresh, _) = load_variable_for_term(&read(!exact_first)).unwrap();
+            let (fresh, _) = name_written_load(&read(!exact_first));
             assert_eq!(fresh, name);
             assert_eq!(selected(fresh), !exact_first);
             assert_eq!(registered(fresh), !exact_first);
@@ -9491,24 +9450,29 @@ mod tests {
         let ExpressionOutcome::Value(value) = &path.outcome else {
             panic!("static storage supplies the word: {:?}", path.outcome);
         };
-        let word = crate::kernel::spec::program_value_bitvector_term(&value.native())
-            .expect("one symbolic word read");
-        let OldMachineTerm::MemoryLoad(version, address, kind) = &word else {
-            panic!("one symbolic word read");
-        };
+        // The C result may carry pointer provenance on a wide word.
+        // Inspect the numeric payload and keep its selected read.
+        let result = value.native();
+        let (format, operand) = result
+            .numeric_value()
+            .written_integer_operand()
+            .expect("one integer result");
+        assert_eq!(format.program_type(), ty);
+        let read = written_read_operand(operand).expect("one symbolic word read");
+        let (version, address, kind) = read.written_read_parts();
         assert_eq!(version.read_version_id(), entry.program_point_id());
-        assert_eq!(address.address(), &cell);
-        assert_eq!(*kind, LoadKind::of_type(ty).expect("scalar load kind"));
+        assert_eq!(address, &cell);
+        assert_eq!(kind, LoadKind::of_type(ty).expect("scalar load kind"));
         if ty == ProgramType::UInt64 {
-            let loads = crate::kernel::interned_load_contents();
-            let (name, _) = load_variable_for_term(&word).expect("name the completed indexed read");
-            let (read, bytes) =
+            let loads = interned_load_contents();
+            let (name, _) = name_written_load(&read);
+            let (registered, bytes) =
                 registered_written_load_for_variable(&name).expect("reuse the indexed read");
-            let (selected, pointer, actual_kind) = read.written_read_parts();
+            let (selected, pointer, actual_kind) = registered.written_read_parts();
             assert!(selected.written_read_key() == version.written_read_key());
-            assert_eq!((pointer, actual_kind, bytes), (&cell, *kind, 8));
-            assert_eq!(read.identity().0, address.load().clone());
-            assert_eq!(crate::kernel::interned_load_contents(), loads);
+            assert_eq!((pointer, actual_kind, bytes), (&cell, kind, 8));
+            assert_eq!(registered.identity(), read.identity());
+            assert_eq!(interned_load_contents(), loads);
         }
         assert_eq!(
             point
@@ -9908,10 +9872,10 @@ mod tests {
         let before = intern_memory_ref(&memory);
         let after = crate::kernel::intern_memory(memory.store(pointer.clone(), int32(9)));
         let identity = |memory: SharedMemory, kind| {
-            let read = OldMachineTerm::memory_read(memory, pointer.clone(), kind);
-            scalar_reads::select_comparison_identity(
-                ScalarReadDescriptor::from_term(&read).unwrap(),
-            )
+            let point = ProgramPoint::unplaced(&memory);
+            scalar_reads::select_comparison_identity(ScalarReadDescriptor::new(
+                &point, &pointer, kind,
+            ))
             .0
         };
         assert_ne!(
@@ -10770,28 +10734,26 @@ mod tests {
         let address = Address::symbolic(Variable(89_007));
         for kind in [LoadKind::Int32, LoadKind::Bits64] {
             let read = || {
-                crate::kernel::OldMachineTerm::read_named(
+                WrittenMachineRead::named(
                     ProgramPoint::starting_at(&memory).for_exact_read(),
-                    address.clone(),
+                    Box::new(address.clone()),
                     kind,
                 )
             };
             let first = read();
             let second = read();
-            let (first_name, first_definition) =
-                load_variable_for_term(&first).expect("first read");
-            let (second_name, second_definition) =
-                load_variable_for_term(&second).expect("second read");
+            let (first_name, first_definition) = name_written_load(&first);
+            let (second_name, second_definition) = name_written_load(&second);
             assert_ne!(first_name, second_name);
             assert_eq!(first_definition, first);
             assert_eq!(second_definition, second);
             assert_eq!(
-                registered_load_origin_term_for_variable(&first_name),
+                registered_load_origin_read_for_variable(&first_name),
                 Some(first.clone())
             );
             if kind == LoadKind::Bits64 {
-                assert_eq!(latest_wide_load_observation(&first_name), Some(first));
-                assert_eq!(latest_wide_load_observation(&second_name), Some(second));
+                assert_eq!(latest_wide_load_read(&first_name), Some(first));
+                assert_eq!(latest_wide_load_read(&second_name), Some(second));
             }
         }
     }
@@ -10800,12 +10762,12 @@ mod tests {
     fn minted_load_fact_carries_exact_producer_binding() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(12));
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = WrittenMachineRead::named(
             ProgramPoint::at(&memory),
-            pointer.clone(),
+            Box::new(pointer.clone()),
             crate::kernel::LoadKind::Int32,
         );
-        let (variable, canonical) = load_variable_for_term(&load).expect("load identity");
+        let (variable, canonical) = name_written_load(&load);
         let mut facts = crate::kernel::ExecutionFacts::new();
         record_load_variable_defining_fact(variable, canonical.clone(), &mut facts);
         assert_eq!(facts.len(), 1);
@@ -10821,7 +10783,7 @@ mod tests {
             }) if *recorded == variable
                 && *retained_state == MemoryStateIdentity::of(memory.memory())
                 && recorded_pointer == &pointer
-                && recorded_load.clone().into_word() == canonical
+                && recorded_load == &canonical
         ));
     }
 
@@ -10845,30 +10807,30 @@ mod tests {
                 },
                 AddressOffset::constant(0),
             );
-            OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32)
+            WrittenMachineRead::named(point.clone(), Box::new(pointer), LoadKind::Int32)
         });
         assert_eq!(reads[0], reads[1]);
-        let zero = OldMachineTerm::constant(0);
+        let zero = crate::kernel::test_terms::int32_literal(0);
         let comparisons = reads.each_ref().map(|read| {
-            StoredConditionTerm::written_machine_comparison(
+            let root = crate::kernel::KernelTerm::from_owned_machine_read(
                 MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [read, &zero].map(crate::kernel::MachineOperandView::Old),
-            )
+                read.clone(),
+            );
+            crate::kernel::test_terms::root_condition::signed_less_than(root, zero.clone())
         });
         for (comparison, (name, ty)) in comparisons.iter().zip(declarations) {
-            let Some((_, _, [OldMachineTerm::MemoryLoad(_, cell, _), _])) =
-                comparison.written_comparison_operands()
-            else {
-                panic!("expected the written comparison's read");
-            };
+            let (_, _, [left, _]) = comparison
+                .producer_view()
+                .comparison()
+                .expect("integer comparison");
+            let (_, cell, _) = left.written_read_parts().expect("the comparison's read");
             let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
                 panic!("expected the written local");
             };
             assert_eq!(binding.spelling(), Some(name));
             assert_eq!(binding.program_type(), Some(ty));
         }
-        let (variable, _) = load_variable_for_term(&reads[0]).unwrap();
+        let (variable, _) = name_written_load(&reads[0]);
         let facts = reads.map(|read| {
             let mut facts = ExecutionFacts::new();
             record_load_variable_defining_fact(variable, read, &mut facts);
@@ -10891,19 +10853,22 @@ mod tests {
         assert_eq!(facts[0][0].proposition(), facts[1][0].proposition());
         for (facts, (name, ty)) in facts.iter().zip(declarations) {
             let proposition = facts[0].proposition();
-            let Some(
-                [
-                    written_name,
-                    OldMachineTerm::MemoryLoad(written_point, address, LoadKind::Int32),
-                ],
-            ) = proposition.written_machine_equality()
+            let Some((
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [written_name, value],
+                true,
+            )) = proposition.machine_comparison_operands()
             else {
                 panic!("expected a named read equation");
             };
+            let (written_point, address, kind) =
+                value.written_read_parts().expect("selected local read");
+            assert_eq!(kind, LoadKind::Int32);
             let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
                 panic!("expected the written local");
             };
-            assert_eq!(written_name.written_variable(), Some(&variable));
+            assert_eq!(written_name.variable(), Some(&variable));
             assert_eq!(written_point.read_version_id(), point.read_version_id());
             assert_eq!(binding.spelling(), Some(name));
             assert_eq!(binding.program_type(), Some(ty));
@@ -10926,12 +10891,12 @@ mod tests {
             (LoadKind::Int128, MachineIntegerType::Int128),
             (LoadKind::UInt128, MachineIntegerType::UInt128),
         ] {
-            let raw = crate::kernel::OldMachineTerm::read_named(
+            let raw = WrittenMachineRead::named(
                 ProgramPoint::at(&memory),
-                pointer.clone(),
+                Box::new(pointer.clone()),
                 kind,
             );
-            let (variable, descriptor) = load_variable_for_term(&raw).unwrap();
+            let (variable, descriptor) = name_written_load(&raw);
             let mut facts = ExecutionFacts::new();
             record_load_variable_defining_fact(variable, descriptor.clone(), &mut facts);
             let proposition = facts[0].proposition();
@@ -10943,14 +10908,13 @@ mod tests {
             assert!(is_load_variable_defining_fact(proposition));
             assert!(is_verified_load_variable_defining_fact(proposition));
             assert!(!root.has_cached_machine_leaf());
+            let name = crate::kernel::test_terms::machine_variable(format, variable);
+            let operand = crate::kernel::KernelTerm::from_owned_machine_read(format, descriptor);
             let expected = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                crate::kernel::test_terms::root_condition::written_comparison(
                     format,
                     CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                        crate::kernel::MachineOperandView::Old(&descriptor),
-                    ],
+                    [&name, &operand],
                 ),
                 true,
             );
@@ -10974,10 +10938,9 @@ mod tests {
         let memory = intern_memory(SymbolicMemory::new());
         let address = Address::symbolic(Variable(299_201));
         let raw = |pointer, kind| {
-            crate::kernel::OldMachineTerm::read_named(ProgramPoint::at(&memory), pointer, kind)
+            WrittenMachineRead::named(ProgramPoint::at(&memory), Box::new(pointer), kind)
         };
-        let (variable, definition) =
-            load_variable_for_term(&raw(address.clone(), LoadKind::Int32)).unwrap();
+        let (variable, definition) = name_written_load(&raw(address.clone(), LoadKind::Int32));
         let mut facts = ExecutionFacts::new();
         record_load_variable_defining_fact(variable, definition, &mut facts);
         let fact = &facts[0];
@@ -10992,11 +10955,11 @@ mod tests {
             (address.clone(), LoadKind::Bits64),
             (address.offset_by_bytes(4), LoadKind::Int32),
         ] {
-            let other = load_variable_for_term(&raw(pointer, kind)).unwrap().0;
+            let other = name_written_load(&raw(pointer, kind)).0;
             let changed = Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(variable),
-                    OldMachineTerm::var(other),
+                crate::kernel::test_terms::root_condition::int32_equal(
+                    crate::kernel::test_terms::int32_var(variable),
+                    crate::kernel::test_terms::int32_var(other),
                 ),
                 true,
             );
@@ -11014,12 +10977,11 @@ mod tests {
         // Keeping the old handle still names the old descriptor. Replacing
         // it with an equal-content descriptor from this new arena does not.
         let replacement = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(variable),
-                crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
+            crate::kernel::test_terms::root_condition::int32_equal(
+                crate::kernel::test_terms::int32_var(variable),
+                crate::kernel::test_terms::int32_read(
+                    ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
                     Address::symbolic(Variable(299_201)),
-                    LoadKind::Int32,
                 ),
             ),
             true,
@@ -11036,12 +10998,12 @@ mod tests {
     fn repeated_mint_keeps_each_exact_source_observation_on_one_fact() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(12));
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = WrittenMachineRead::named(
             ProgramPoint::at(&memory),
-            pointer,
+            Box::new(pointer),
             crate::kernel::LoadKind::Int32,
         );
-        let (variable, canonical) = load_variable_for_term(&load).expect("load identity");
+        let (variable, canonical) = name_written_load(&load);
         let mut facts = crate::kernel::ExecutionFacts::new();
         let first = test_load_source(0);
         let second = test_load_source(1);
@@ -11066,22 +11028,23 @@ mod tests {
 
     #[test]
     fn transported_equal_equation_from_a_new_epoch_drops_producer_source_events() {
+        use crate::kernel::test_terms::{int32_read, int32_var, root_condition};
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(20));
-        let first_memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let first_load = crate::kernel::OldMachineTerm::read_named(
+        let first_memory = intern_memory(SymbolicMemory::new());
+        let first_load = WrittenMachineRead::named(
             ProgramPoint::at(&first_memory),
-            pointer.clone(),
+            Box::new(pointer.clone()),
             crate::kernel::LoadKind::Int32,
         );
-        let mut facts = crate::kernel::ExecutionFacts::new();
+        let mut facts = ExecutionFacts::new();
         let source = test_load_source(0);
-        let variable = mint_load_variable(
-            &first_load,
+        let (variable, definition) = name_written_load(&first_load);
+        record_load_variable_defining_fact_with_source(
+            variable,
+            definition,
             &mut facts,
-            &PureFactContext::new(),
             Some(&source),
-        )
-        .expect("load identity");
+        );
         assert_eq!(facts.len(), 1);
         let produced = &facts[0];
         assert!(produced.generated_load_binding().is_some());
@@ -11089,7 +11052,13 @@ mod tests {
         // Exercise the raw descriptor form too: a proposition carried into a
         // new epoch must not carry producer authority.
         let fact = ExecutionPureFact::certified(Proposition::condition_is(
-            StoredConditionTerm::int32_equal(OldMachineTerm::var(variable), first_load),
+            root_condition::int32_equal(
+                int32_var(variable),
+                crate::kernel::KernelTerm::from_owned_machine_read(
+                    MachineIntegerType::Int32,
+                    first_load,
+                ),
+            ),
             true,
         ))
         .with_generated_load_binding(produced.generated_load_binding().unwrap().clone())
@@ -11101,20 +11070,9 @@ mod tests {
         // cell in the new epoch is another term.
         crate::kernel::primitives::start_fresh_memory_arena();
         let second_memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let second_load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&second_memory),
-            pointer,
-            crate::kernel::LoadKind::Int32,
-        );
+        let second_load = int32_read(ProgramPoint::at(&second_memory), pointer);
         let replacement = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                    crate::kernel::MachineOperandView::Old(&second_load),
-                ],
-            ),
+            root_condition::int32_equal(int32_var(variable), second_load),
             true,
         );
         assert_ne!(fact.proposition(), &replacement);
@@ -12218,12 +12176,12 @@ mod tests {
         else {
             unreachable!()
         };
-        let source_word = crate::kernel::OldMachineTerm::read_named(
+        let source_word = WrittenMachineRead::named(
             ProgramPoint::at(&(crate::kernel::intern_memory(base.clone()))),
-            source.clone(),
+            Box::new(source.clone()),
             crate::kernel::LoadKind::Int32,
         );
-        let (variable, _) = load_variable_for_term(&source_word).unwrap();
+        let (variable, _) = name_written_load(&source_word);
         let cached = base.store(destination.clone(), ProgramValue::int32_variable(variable));
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
@@ -12367,12 +12325,12 @@ mod tests {
         let memory = SymbolicMemory::new();
         let source = Address::symbolic(Variable(989_910));
         let destination = Address::symbolic(Variable(989_911));
-        let read = crate::kernel::OldMachineTerm::read_named(
+        let read = WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory_ref(&memory))),
-            source.clone(),
+            Box::new(source.clone()),
             LoadKind::Int32,
         );
-        let variable = load_variable_for_term(&read).unwrap().0;
+        let variable = name_written_load(&read).0;
         let value = ProgramValue::int32_variable(variable);
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
@@ -12505,12 +12463,12 @@ mod tests {
         let slot = Address::symbolic(Variable(92_330));
         let write = Address::symbolic(Variable(92_331));
         let before = ExecutionState::new().begin_function_entry_memory();
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = WrittenMachineRead::named(
             before.program_point(),
-            slot.clone(),
+            Box::new(slot.clone()),
             LoadKind::Int32,
         );
-        let (variable, _) = load_variable_for_term(&load).unwrap();
+        let (variable, _) = name_written_load(&load);
         for (owned_bytes, overlap, later_stores, expected) in [
             (0, false, 0, false),
             (4, false, 0, false),
@@ -12663,12 +12621,12 @@ mod tests {
         let address = Address::symbolic(Variable(92_310));
         let state = ExecutionState::new().begin_function_entry_memory();
         let site = state.program_point();
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = WrittenMachineRead::named(
             site.clone(),
-            address.clone(),
+            Box::new(address.clone()),
             crate::kernel::LoadKind::Int32,
         );
-        let (variable, _) = load_variable_for_term(&load).expect("load identity");
+        let (variable, _) = name_written_load(&load);
         let mut facts = crate::kernel::ExecutionFacts::new();
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
@@ -12729,12 +12687,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(92_312));
         let before = ExecutionState::new().begin_function_entry_memory();
-        let (variable, _) = load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
+        let (variable, _) = name_written_load(&WrittenMachineRead::named(
             before.program_point(),
-            address.clone(),
+            Box::new(address.clone()),
             LoadKind::Int32,
-        ))
-        .unwrap();
+        ));
         let cached = ProgramValue::int32_variable(variable);
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
@@ -12815,12 +12772,12 @@ mod tests {
         let context = PureFactContext::new();
         let address = Address::symbolic(Variable(92_311));
         let retained_state = intern_memory(SymbolicMemory::new());
-        let load = crate::kernel::OldMachineTerm::read_named(
+        let load = WrittenMachineRead::named(
             ProgramPoint::at(&retained_state),
-            address.clone(),
+            Box::new(address.clone()),
             crate::kernel::LoadKind::Int32,
         );
-        let (variable, _) = load_variable_for_term(&load).expect("load identity");
+        let (variable, _) = name_written_load(&load);
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
