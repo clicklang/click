@@ -53,11 +53,13 @@ pub(super) struct LibraryInput {
 pub(super) struct Plan {
     pub manifests: BTreeSet<String>,
     pub libraries: Vec<LibraryInput>,
+    pub registry: BTreeSet<String>,
+    pub exports: BTreeMap<String, String>,
 }
 
 impl Plan {
     pub fn has_library(&self, name: &str) -> bool {
-        self.libraries.iter().any(|lib| lib.name == name)
+        self.registry.contains(name) || self.libraries.iter().any(|lib| lib.name == name)
     }
 }
 
@@ -145,6 +147,12 @@ pub(super) fn plan(
     files: &SourceFiles,
 ) -> Result<Plan, String> {
     let mut plan = Plan::default();
+    if let Some(resolution) = &config.registry {
+        plan.manifests = resolution.inputs(files)?;
+        plan.registry = resolution.names();
+        plan.exports = resolution.exports();
+        return Ok(plan);
+    }
     let Some(manifest) = Path::new(source)
         .ancestors()
         .skip(1)

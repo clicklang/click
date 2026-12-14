@@ -13,6 +13,8 @@ pub(crate) struct CrateConfig {
     pub features: Vec<String>,
     pub roots: Vec<String>,
     pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) registry: Option<super::registry::Resolution>,
 }
 impl CrateConfig {
     pub fn validate(&self, source: &str) -> Result<(), String> {

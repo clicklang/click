@@ -238,6 +238,56 @@ dependencies, workspace inheritance, procedural macros and target-specific
 dependencies are outside this subset. Click reads the listed manifests
 directly and does not use Cargo's resolver or `Cargo.lock`.
 
+### Cargo registry dependencies
+
+For a standalone library with a `Cargo.lock`, let Cargo resolve the graph.
+The [registry example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-registry)
+depends on `memchr` and verifies a search on an empty slice. Its
+`click.project.json` contains the library manifest and the functions to check.
+
+```json
+{
+  "units": {
+    "app": {
+      "language": "rust",
+      "manifest": "Cargo.toml",
+      "roots": ["search::find"]
+    }
+  }
+}
+```
+
+The manifest path is relative to the unit root. Cargo supplies the library
+name, edition, default feature selection and resolved dependencies. Click
+uses rustc's dependency information to discover local modules and included
+files. Keep the usual `verifying "src/lib.rs";` in the sidecar and import
+`"memchr.interface.click"` explicitly. The contract names
+`memchr::memchr`. Click recognizes simple unconditional
+`pub use crate::module::item` exports at the crate root. Otherwise use the
+compiler's qualified declaration path. A missing contract names the item.
+
+1. Generate and commit `Cargo.lock`. Run `click capture search.click` with
+   Cargo on `PATH` and the Click Rust frontend installed. Capture runs
+   `cargo metadata --locked` for the verification target. Cargo may fetch
+   registry packages. Set `CARGO_NET_OFFLINE=true` to require cached packages.
+2. Commit the sidecar, interfaces and `.click/captures` alongside the
+   project's sources and manifests. Click checks package archive checksums
+   against `Cargo.lock` and uses its pinned compiler to build dependencies
+   privately. The capture records the resolved packages, features and
+   checksums. It excludes dependency binaries and source trees.
+3. Run `click verify --locked search.click` on a fresh checkout with Click
+   alone. Changing the manifest, lockfile or a captured local input requires
+   a new capture. Review trusted contracts after dependency updates. A
+   matching signature alone cannot establish that the behavior is unchanged.
+
+The caller needs contracts for the dependency functions it reaches.
+Dependencies used only inside a trusted library require no additional
+contracts. The same signature limits as for local path dependencies apply.
+This mode supports ordinary crates.io libraries, including transitive
+dependencies, with unique library names. It excludes build scripts,
+procedural macros, renamed dependencies, workspace selection and custom
+registries. For local dependencies use the explicit path configuration above.
+
 ## Signatures in Rust syntax
 
 A sidecar for a Rust source states a function's signature as Rust does,
@@ -1481,7 +1531,7 @@ methods.
 
 Single-file units exclude modules and imports; crate units support
 the locked module closure described above. Macros, semantic attributes,
-dependencies beyond the direct path subset, unsafe code, heap allocation beyond
+dependencies beyond the path and registry subsets, unsafe code, heap allocation beyond
 [boxes](#boxes), nested aggregate parameters,
 reference returns other than slices, and other integer widths are outside this slice. Trait
 dispatch and type parameters are limited to the forms described under

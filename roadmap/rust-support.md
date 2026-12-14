@@ -1,6 +1,6 @@
 # Rust support on the launch hosts and for crates with dependencies
 
-Soundness: incomplete. Click supports direct local library dependencies. Registry and transitive dependencies remain open.
+Soundness: incomplete. Click supports direct path dependencies and a subset of the crates.io ecosystem.
 No false acceptance is known.
 
 ## Ruling and scope
@@ -50,8 +50,13 @@ for constraints on unsafe Rust.
   A sidecar imports a project-local `.interface.click` contract for each
   dependency function it reaches. The two-crate regression in
   `tests/fixtures/rust-path-dependency/` replays offline with the locked
-  manifests and sources present. Cargo resolution and registry packages
-  remain open.
+  manifests and sources present.
+- **Registry packages.** [Manifest units](../docs/reference/rust.md#cargo-registry-dependencies)
+  use the user's Cargo at capture to resolve the locked graph. Click builds
+  checksum-checked ordinary libraries with its pinned rustc and records
+  resolved versions and features. Verification replays without dependency
+  sources, Cargo or the frontend. A project imports its own contracts
+  explicitly and reviews their applicability on upgrades.
 - **Release.** No tagged Click release exists yet. A first tagged release
   whose assets carry both front ends, installed clean-room on each launch
   host, is part of launch for this item and for
@@ -72,17 +77,14 @@ for constraints on unsafe Rust.
    library, and the docs say that a crate is verified as that target on
    every host, so `cfg` code for another target is not what is checked.
 2. **Crates with dependencies.** The remaining work:
-   - **Cargo resolution and locking.** A project unit describes a crate by
-     its Cargo manifest and lockfile. `click capture` lets Cargo resolve the
-     dependencies, and the Click lock pins and hashes every dependency input
-     the compiler reads, so offline verification on a fresh clone needs
-     neither the network nor a registry.
+   - **Cargo coverage.** Extend the standalone library workflow to
+     workspace packages, explicit feature selection, renamed dependencies
+     and multiple versions of the same library.
    - **Dependency interfaces.** Extend explicit free-function contracts to
      dependency types, trait implementations and generics. Decide how to
      associate distributed interfaces with resolved package versions.
-   - **Cargo itself.** Decide whether the front-end bundle carries `cargo`
-     at the pinned toolchain or capture uses the user's, and how crate
-     features are selected and recorded.
+   - **Generated code.** Capture currently rejects procedural macros and
+     build scripts. Define the execution and trust policy before enabling them.
    - **Refusal diagnostics.** A dependency function or type without an
      interface is refused with a diagnostic naming the crate and the item,
      only when the selected roots reach it. An unsupported construct in
@@ -102,17 +104,12 @@ for constraints on unsafe Rust.
   (The adler2 project is captured and verified only by
   `tests/rust_import/frontend.rs::installed_rust_frontend_extracts_and_verifies_without_rustup`,
   against a source-built front end; no adler2 lock is committed or compared.)
-- **Dependencies.** A small fixture crate with one real third-party
-  dependency from a pinned source, and one verified function that calls into
-  it through a Click interface the fixture supplies. The proposed dependency
-  is `memchr`: widely used, and its `memchr::memchr(needle: u8, haystack:
-  &[u8]) -> Option<usize>` uses only types Click already supports, so the
-  demonstration tests the dependency route rather than language coverage.
-  Language coverage a dependency needs is
-  [rust-language-baseline.md](rust-language-baseline.md). The test locks it, verifies it offline with the
-  dependency source and the front end removed, and checks three refusals: a
-  changed dependency source, a dependency missing from the lock, and a call
-  into a dependency item that has no interface.
+- **Dependencies.** `tests/fixtures/rust-registry` locks `memchr` and
+  verifies a call to `memchr::memchr` using a local interface. The tests in
+  `tests/rust_import/frontend.rs` replay it without Cargo or dependency
+  sources and exercise missing contracts, stale inputs and build scripts.
+  The local path fixture also exercises changed dependency source and a
+  dependency input removed from the lock.
 
 ## Violated invariant
 

@@ -7,6 +7,8 @@ mod import;
 pub(crate) mod lowering;
 pub mod names;
 mod profile;
+mod registry;
+pub(crate) use registry::manifest_source;
 mod runtime;
 pub mod schema;
 pub(crate) mod source_statements;

@@ -119,9 +119,13 @@ requires no layout or file names in it, and never writes into it.
   [Optimization level](#optimization-level). A unit argument that names
   another level, or defines `__OPTIMIZE__`, is refused.
 
-A Rust unit is one crate or one single-file program; it takes no `compiler`,
-`env`, `option_profile` or `args`, and `sources` lists exactly one
-source with no arguments. Without a `crate` object the source is a lone Rust
+A Rust unit is one crate or one single-file program. It takes no `compiler`,
+`env`, `option_profile` or `args`. A [Cargo manifest unit](../rust.md#cargo-registry-dependencies)
+uses `manifest` and `roots` to infer the library and its inputs. Capture
+requires the user's Cargo and the pinned Rust frontend. Use the sidecar
+path so Click can load the project's interfaces.
+
+For an explicit unit, `sources` lists exactly one source with no arguments. Without a `crate` object the source is a lone Rust
 2024 file read from its own directory, as `examples/basic-rust` does. With
 one, the source is the crate root and `crate` gives the crate description (see
 the [Rust reference](../rust.md#locked-crates-and-qualified-declarations)):
