@@ -382,11 +382,27 @@ fn matcher_reports_exhaustion_once_instead_of_a_structural_miss() {
         panic!()
     };
     crate::instrumentation::with_run_work_limit(0, || {
-        let mut outcomes = theorem_conclusion_matches(theorem, 0, goal, &[]);
+        let mut outcomes = theorem_conclusion_matches(theorem, goal, goal, &[]);
         assert!(matches!(
             outcomes.next(),
             Some(TheoremConclusionMatch::Exhausted)
         ));
         assert!(outcomes.next().is_none());
     });
+}
+
+#[test]
+fn conjunction_index_keeps_whole_goals_and_respects_other_connectives() {
+    let file = parser::parse("theorem law(x: Integer) { ensures (x == 1 or x == 2) and (x == 3 implies x == 4); } theorem probe(x: Integer) { ensures x == 4; }").unwrap();
+    let law = &file.theorem_definitions()[0];
+    let Ensure::Proposition(whole) = law.ensures()[0].ensure() else {
+        panic!()
+    };
+    let Ensure::Proposition(hidden) = file.theorem_definitions()[1].ensures()[0].ensure() else {
+        panic!()
+    };
+    let mut index = TheoremConclusionIndex::default();
+    index.insert(law, 0);
+    assert_eq!(index.candidates(whole, 1).count(), 1);
+    assert_eq!(index.candidates(hidden, 1).count(), 0);
 }

@@ -120,7 +120,30 @@ fn conclusion_head(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct TheoremCandidate {
     pub name: String,
-    pub ensure: usize,
+    conclusion: IndexedConclusion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum IndexedConclusion {
+    Clause(usize),
+    // Only disjoint leaves are copied. Sharing them keeps persistent index
+    // updates cheap and avoids walking the conjunction again at lookup.
+    Conjunct(std::sync::Arc<SyntaxProposition>),
+}
+
+impl TheoremCandidate {
+    pub(in crate::surface) fn conclusion<'a>(
+        &'a self,
+        theorem: &'a TheoremDefinition,
+    ) -> &'a SyntaxProposition {
+        match &self.conclusion {
+            IndexedConclusion::Clause(index) => match theorem.ensures()[*index].ensure() {
+                Ensure::Proposition(p) => p,
+                _ => unreachable!("only proposition conclusions are indexed"),
+            },
+            IndexedConclusion::Conjunct(p) => p,
+        }
+    }
 }
 
 /// Persistent indexes keep insertion and sharing proportional to one theorem.
@@ -145,23 +168,41 @@ impl TheoremConclusionIndex {
             .iter()
             .map(FunctionParameter::name)
             .collect();
+        let mut position = 0;
         for (ensure, clause) in theorem.ensures().iter().enumerate() {
-            let Ensure::Proposition(conclusion) = clause.ensure() else {
+            let Ensure::Proposition(root) = clause.ensure() else {
                 continue;
             };
-            let Some(key) = conclusion_head(conclusion, &parameters) else {
-                continue;
-            };
-            crate::instrumentation::record_deterministic_work(1);
-            let mut bucket = self.buckets.get(&key).cloned().unwrap_or_default();
-            bucket.insert(
-                (ordinal, ensure),
-                TheoremCandidate {
-                    name: theorem.name().into(),
-                    ensure,
-                },
-            );
-            self.buckets.insert(key, bucket);
+            // Preserve whole-clause matches. Descend only through top-level
+            // conjunctions, never through implications or other connectives.
+            let mut pending = vec![(root, true)];
+            while let Some((conclusion, whole)) = pending.pop() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let SyntaxProposition::And(left, right) = conclusion {
+                    pending.push((right, false));
+                    pending.push((left, false));
+                    if !whole {
+                        continue;
+                    }
+                }
+                let Some(key) = conclusion_head(conclusion, &parameters) else {
+                    continue;
+                };
+                let mut bucket = self.buckets.get(&key).cloned().unwrap_or_default();
+                bucket.insert(
+                    (ordinal, position),
+                    TheoremCandidate {
+                        name: theorem.name().into(),
+                        conclusion: if whole {
+                            IndexedConclusion::Clause(ensure)
+                        } else {
+                            IndexedConclusion::Conjunct(std::sync::Arc::new(conclusion.clone()))
+                        },
+                    },
+                );
+                self.buckets.insert(key, bucket);
+                position += 1;
+            }
         }
     }
 
@@ -234,7 +275,10 @@ pub(in crate::surface) fn match_theorem_conclusion<'a>(
     ensure: usize,
     goal: &'a SyntaxProposition,
 ) -> impl Iterator<Item = TheoremApplication> + 'a {
-    theorem_conclusion_matches(theorem, ensure, goal, &[]).filter_map(|outcome| match outcome {
+    let Ensure::Proposition(conclusion) = theorem.ensures()[ensure].ensure() else {
+        panic!()
+    };
+    theorem_conclusion_matches(theorem, conclusion, goal, &[]).filter_map(|outcome| match outcome {
         TheoremConclusionMatch::Application(application) => Some(application),
         _ => None,
     })
@@ -245,7 +289,7 @@ pub(in crate::surface) fn match_theorem_conclusion<'a>(
 /// prerequisites can disambiguate the argument assignment.
 pub(in crate::surface) fn theorem_conclusion_matches<'a>(
     theorem: &'a TheoremDefinition,
-    ensure: usize,
+    conclusion: &'a SyntaxProposition,
     goal: &'a SyntaxProposition,
     premises: &'a [SyntaxProposition],
 ) -> impl Iterator<Item = TheoremConclusionMatch<'a>> + 'a {
@@ -264,27 +308,15 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
         },
         RequireBinding(&'a str),
     }
-    let conclusion = theorem
-        .ensures()
-        .get(ensure)
-        .and_then(|clause| match clause.ensure() {
-            Ensure::Proposition(conclusion) => Some(conclusion),
-            _ => None,
-        });
     let parameters = theorem
         .parameters()
         .iter()
         .map(FunctionParameter::name)
         .collect::<BTreeSet<_>>();
-    let mut alternatives = conclusion
-        .into_iter()
-        .map(|conclusion| {
-            (
-                BTreeMap::<&str, &SyntaxTerm>::new(),
-                vec![Pair::Proposition(conclusion, goal)],
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut alternatives = vec![(
+        BTreeMap::<&str, &SyntaxTerm>::new(),
+        vec![Pair::Proposition(conclusion, goal)],
+    )];
     let mut missing_argument = None;
     let mut found_application = false;
     std::iter::from_fn(move || {

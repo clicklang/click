@@ -13593,7 +13593,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let definition = environment.get(&candidate.name)?;
             for outcome in crate::surface::planning::theorems::theorem_conclusion_matches(
                 definition,
-                candidate.ensure,
+                candidate.conclusion(definition),
                 goal,
                 surfaces,
             ) {

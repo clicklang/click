@@ -1657,7 +1657,13 @@ unsigned operation is used this way only when those bounds prove it does not wra
 
 Available verified theorems are reasoning rules, not extra hypotheses. If the
 existing strategies miss, `deduce` searches for one theorem application
-whose conclusion structurally matches the goal. The goal supplies arguments
+whose conclusion structurally matches the goal. A single `ensures P and Q;`
+can supply either conjunct, just like separate `ensures P;` and `ensures Q;`
+clauses. This works through nested conjunctions. Expansion applies the
+whole theorem and closes the selected goal. See the
+[checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_conjuncts.md).
+
+The goal supplies arguments
 that appear in the conclusion. For a remaining
 argument, the matcher can match a theorem requirement against a listed premise.
 For example, given a theorem from `P(x, k)` to `Q(x)`, the goal `Q(a)` and
