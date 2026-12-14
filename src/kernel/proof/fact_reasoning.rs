@@ -16,8 +16,6 @@ pub(in crate::kernel) use known_bridges::{
 };
 
 use crate::kernel::CompareRelation;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::*;
 
@@ -1463,141 +1461,77 @@ pub(crate) fn propositions_equal_modulo_proven_states(
     }
 }
 
-/// Proves that one already-selected structural candidate is the same fact as
-/// `required` across certified memory states. Candidate selection remains
-/// the caller's responsibility; this operation never searches a context.
-/// Resolves load variables in comparison term positions only:
-/// condition terms and pointer offsets, never descending into embedded
-/// memory states. The full resolver walks whole states and is far too
-/// expensive for per-candidate comparison paths.
-fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
-    match bits {
-        OldMachineTerm::RetainedVariable(variable)
-            if crate::kernel::is_load_variable(variable.variable()) =>
-        {
-            let variable = variable.variable();
-            crate::kernel::registered_load_read_for_variable(variable)
-                .map(WrittenMachineRead::into_word)
-                .unwrap_or_else(|| bits.clone())
-        }
-        binary_term!(Bits32 @ format32, Add, left, right) => binary_node!(
-                @ *format32,
-                Add,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        binary_term!(Bits32 @ format32, Subtract, left, right) => binary_node!(
-                @ *format32,
-                Subtract,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        binary_term!(Bits32 @ format32, Multiply, left, right) => binary_node!(
-                @ *format32,
-                Multiply,
-            expand_load_variables_shallow(left),
-            expand_load_variables_shallow(right),
-        ),
-        _ => bits.clone(),
-    }
-}
-
-fn expand_index_load_variables_shallow(
-    value: &SharedMachineIntegerTerm,
-    admits_leaf: impl Fn(&KernelTerm) -> bool,
-) -> Option<SharedMachineIntegerTerm> {
-    crate::kernel::memory_history::map_shared_pointer_index_with_borrowed_leaves(
-        value,
-        |leaf| Some(expand_load_variables_shallow(leaf)),
-        |node| {
-            if !admits_leaf(node) {
-                return Err(());
+/// A separation comparison may name a registered load through sums,
+/// differences and products of 32-bit indices. Keep every other operand
+/// opaque, including the memory carried by a read.
+fn expand_load_variables_shallow(root: &KernelTerm) -> Option<KernelTerm> {
+    let arithmetic = |node: &KernelTerm| {
+        matches!(
+            node.node(),
+            KernelTermNode::MachineBinary {
+                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                operator: MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply,
+                ..
             }
-            let resolve = || {
-                let KernelType::Program(ty) = node.ty() else {
-                    return None;
-                };
-                let format = MachineIntegerType::from_program_type(*ty)?;
-                let name = MachineOperandView::Shared(node).variable()?;
-                let read = registered_load_read_for_variable(name)?;
-                Some(KernelTerm::from_owned_machine_read(format, read))
-            };
-            Ok(resolve().unwrap_or_else(|| node.clone()))
-        },
+        )
+    };
+    crate::kernel::memory_history::map_machine_root(
+        root,
+        |_| None,
         crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
+        arithmetic,
         |node| {
-            matches!(
-                node.node(),
-                KernelTermNode::MachineBinary {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    operator: MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::Multiply,
-                    ..
-                }
-            )
+            if arithmetic(node) {
+                return Ok(None);
+            }
+            let view = crate::kernel::MachineOperandView::Shared(node);
+            let Some(read) = view.variable().and_then(registered_load_read_for_variable) else {
+                return Ok(Some(node.clone()));
+            };
+            let KernelType::Program(ty) = node.ty() else {
+                return Err(());
+            };
+            let format = MachineIntegerType::from_program_type(*ty).ok_or(())?;
+            Ok(Some(KernelTerm::from_owned_machine_read(format, read)))
         },
+        |_| None,
+        &mut std::collections::HashMap::new(),
     )
 }
 
-fn expand_offset_load_variables_shallow(value: &AddressOffset) -> AddressOffset {
-    match value.view() {
+fn expand_offset_load_variables_shallow(value: &AddressOffset) -> Option<AddressOffset> {
+    Some(match value.view() {
         OffsetView::Int32Scaled { index, byte_width } => {
-            let expanded = expand_index_load_variables_shallow(&index, |_| true).unwrap_or(index);
-            AddressOffset::int32_scaled(expanded, byte_width)
+            let expanded = expand_load_variables_shallow(&index.producer_root())?;
+            AddressOffset::int32_scaled(
+                SharedMachineIntegerTerm::from_shared(index.ty(), expanded)?,
+                byte_width,
+            )
         }
         OffsetView::Add(left, right) => AddressOffset::raw_add(
-            expand_offset_load_variables_shallow(left),
-            expand_offset_load_variables_shallow(right),
+            expand_offset_load_variables_shallow(left)?,
+            expand_offset_load_variables_shallow(right)?,
         ),
         _ => value.clone(),
-    }
+    })
 }
 
-fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTerm {
-    let format = MachineIntegerType::Int32;
-    if let MachineOperandView::Shared(root) = bound.operand_view()
-        && let Some(index) = SharedMachineIntegerTerm::from_shared(format, root.clone())
-        && let Some(expanded) = expand_index_load_variables_shallow(&index, |node| {
-            // Written wrappers may conceal an operation that the native
-            // branch expands. Only explicit leaves and operators can use
-            // the retained traversal here.
-            !matches!(
-                node.node(),
-                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
-            )
-        })
-    {
-        let zero = KernelTerm::int32_literal(0);
-        return StoredConditionTerm::written_machine_comparison_with_raw_reads(
-            format,
+fn separation_endpoint_condition(bound: &StoredMachineTerm) -> Option<StoredConditionTerm> {
+    let expanded = expand_load_variables_shallow(bound.operand_root())?;
+    let zero = KernelTerm::int32_literal(0);
+    Some(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
             CompareRelation::Equal,
-            [expanded.operand_view(), MachineOperandView::Shared(&zero)],
-        );
-    }
-    // TODO(M5-delete): bounds holding written wrappers (`WrittenMachine`, observation
-    // inputs) still expand through their written form until those nodes go.
-    StoredConditionTerm::from_written_machine_comparison(
-        format,
-        CompareRelation::Equal,
-        [
-            crate::kernel::MachineOperandView::Old(&expand_load_variables_shallow(
-                bound.old_form(),
-            )),
-            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-        ],
+            [&expanded, &zero].map(crate::kernel::MachineOperandView::Shared),
+        ),
     )
 }
 
-/// Bridged availability for a separation, reasoning in the assumption
-/// context the caller supplies.
-///
-/// Candidates still come only from `available`, so widening the assumptions
-/// cannot make an unlisted fact available — the wider context only decides
-/// whether two forms denote one fact.
-/// A separation required at one state is available when an available
-/// separation names the same regions modulo the certified frame. Condition
-/// facts use [`condition_bridged_fact_is_available`] for the same purpose.
+/// Proves that one already selected structural candidate is the same fact as
+/// `required` across certified memory states. The caller selects the candidate.
 pub(crate) fn separation_bridged_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
@@ -3950,24 +3884,31 @@ fn separations_equal_modulo_proven_states(
         return false;
     };
     let ranges_equal = |left: &MemoryRange, right: &MemoryRange| {
-        // The state transport below proves signed 32-bit equalities only.
-        left == right
-            || (left.kind() == RangeIndexKind::Int32
-                && right.kind() == RangeIndexKind::Int32
-                && left.element_width() == right.element_width()
-                && left.base().base == right.base().base
-                && assumptions.offsets_equal_modulo_proven_states(
-                    &expand_offset_load_variables_shallow(&left.base().offset),
-                    &expand_offset_load_variables_shallow(&right.base().offset),
-                )
-                && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &separation_endpoint_condition(left.retained_bounds().0),
-                    &separation_endpoint_condition(right.retained_bounds().0),
-                )
-                && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &separation_endpoint_condition(left.retained_bounds().1),
-                    &separation_endpoint_condition(right.retained_bounds().1),
-                ))
+        if left == right {
+            return true;
+        }
+        if left.kind() != RangeIndexKind::Int32
+            || right.kind() != RangeIndexKind::Int32
+            || left.element_width() != right.element_width()
+            || left.base().base != right.base().base
+        {
+            return false;
+        }
+        let compare = || {
+            Some(
+                assumptions.offsets_equal_modulo_proven_states(
+                    &expand_offset_load_variables_shallow(&left.base().offset)?,
+                    &expand_offset_load_variables_shallow(&right.base().offset)?,
+                ) && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &separation_endpoint_condition(left.retained_bounds().0)?,
+                    &separation_endpoint_condition(right.retained_bounds().0)?,
+                ) && assumptions.stored_conditions_equal_modulo_proven_states(
+                    &separation_endpoint_condition(left.retained_bounds().1)?,
+                    &separation_endpoint_condition(right.retained_bounds().1)?,
+                ),
+            )
+        };
+        compare() == Some(true)
     };
     ranges_equal(left_a, right_a) && ranges_equal(left_b, right_b)
         || ranges_equal(left_a, right_b) && ranges_equal(left_b, right_a)
@@ -4771,6 +4712,13 @@ mod range_width_state_tests {
         let (name, registered) = crate::kernel::eval::name_written_load(&selected);
         let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
         let one = KernelTerm::int32_literal(1);
+        // The same name under a non-arithmetic operator stays opaque.
+        let masked = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::BitwiseAnd,
+            [name.clone(), one.clone()],
+        );
+        assert_eq!(expand_load_variables_shallow(&masked), Some(masked));
         let index = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Subtract,
@@ -4783,7 +4731,7 @@ mod range_width_state_tests {
         );
 
         let exports = KernelTermExport::machine_export_count();
-        let expanded = expand_offset_load_variables_shallow(&offset);
+        let expanded = expand_offset_load_variables_shallow(&offset).unwrap();
         let OffsetView::Int32Scaled {
             index,
             byte_width: 4,
@@ -4804,7 +4752,7 @@ mod range_width_state_tests {
         assert_eq!(read.identity(), registered.identity());
         assert_eq!(read.written_read_parts(), registered.written_read_parts());
         assert!(!left.has_cached_machine_leaf());
-        let endpoint = separation_endpoint_condition(&bound);
+        let endpoint = separation_endpoint_condition(&bound).unwrap();
         let Some((MachineIntegerType::Int32, CompareRelation::Equal, [term, zero])) =
             endpoint.producer_view().comparison()
         else {

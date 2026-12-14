@@ -3733,15 +3733,10 @@ fn pointer_offset_by_elements_paths(
     // byte offset to element `i` at stride `K` (`byte_product_offsets`).
     // The term is the same either way.
     let mut facts = facts;
-    let defined = match offset {
-        _ if literally_zero => None,
-        MachineOperandView::Old(offset) => {
-            byte_product_defined(offset, byte_width, unsigned, wide, &facts, assumptions)
-        }
-        MachineOperandView::Shared(_) if wide || unsigned => None,
-        MachineOperandView::Shared(_) => {
-            byte_product_defined_view(offset, byte_width, &facts, assumptions)
-        }
+    let defined = if literally_zero || wide || unsigned {
+        None
+    } else {
+        byte_product_defined(offset, byte_width, &facts, assumptions)
     };
     if let Some(defined) = defined {
         // Only a path whose facts are already contradictory can refuse it,
@@ -3911,48 +3906,6 @@ fn pointer_offset_by_elements_paths(
 /// operands, the ones the equality graph rebuilds the product from. One
 /// decision on the operation's operands; no fact is scanned.
 fn byte_product_defined(
-    offset: &OldMachineTerm,
-    byte_width: u32,
-    unsigned: bool,
-    wide: bool,
-    facts: &(impl ExecutionFactSource + ?Sized),
-    assumptions: &PureFactContext,
-) -> Option<Proposition> {
-    if byte_width != 1 || unsigned || wide {
-        return None;
-    }
-    let binary_term!(Int32, Multiply, left, right) = offset else {
-        return None;
-    };
-    let stride = match (left.as_const(), right.as_const()) {
-        (None, Some(stride)) | (Some(stride), None) => stride,
-        _ => return None,
-    };
-    if !(2..=i32::MAX as u32).contains(&stride) {
-        return None;
-    }
-    // Decided as the multiplication stated it, with exact loads normalized.
-    let decided = StoredConditionTerm::signed_multiply_overflows(
-        &normalize_exact_memory_loads_in_bitvector(left, assumptions),
-        &normalize_exact_memory_loads_in_bitvector(right, assumptions),
-    );
-    if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
-        return None;
-    }
-    let query = crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
-        MachineIntegerType::Int32,
-        crate::kernel::machine_integer::Operation::Multiply,
-        [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-    )?;
-    let [upper, lower] = query.bounds();
-    Some(Proposition::And(Box::new(upper), Box::new(lower)))
-}
-
-/// [`byte_product_defined`] for an `int32` index root: `i * K` with a
-/// constant stride `K` in `2..=INT_MAX`, decided not to overflow, yields the
-/// bounds of its exact value. The decision reads the multiplication's own
-/// operands; facts only decide it.
-fn byte_product_defined_view(
     offset: MachineOperandView<'_>,
     byte_width: u32,
     facts: &(impl ExecutionFactSource + ?Sized),
@@ -3972,10 +3925,24 @@ fn byte_product_defined_view(
     if !(2..=i32::MAX as u32).contains(&stride) {
         return None;
     }
+    // Written products use their resolved reads for the overflow query.
+    // A selected product already names its operands. In either case the
+    // path fact below refers to the two operands of the original product.
+    let resolved;
+    let inputs = if matches!(offset, MachineOperandView::Old(_)) {
+        resolved = [left, right].map(|view| {
+            let input = view.retain(MachineIntegerType::Int32);
+            crate::kernel::memory_history::normalize_exact_machine_operand(&input, assumptions)
+                .unwrap_or(input)
+        });
+        resolved.each_ref().map(|value| value.operand_view())
+    } else {
+        [left, right]
+    };
     let decided = StoredConditionTerm::machine_overflows_views(
         MachineIntegerType::Int32,
         OverflowOperation::Multiply,
-        [left, right],
+        inputs,
     );
     if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
         return None;

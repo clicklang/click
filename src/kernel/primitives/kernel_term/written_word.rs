@@ -565,7 +565,7 @@ impl KernelWrittenMachine {
 }
 
 impl KernelTerm {
-    /// Transform the selected bit patterns of an opaque floating input.
+    /// Transform the selected numeric inputs of an opaque word.
     /// A pure application has no argument signature. Keep the declarations
     /// on its individual operands, including reads of a different width.
     pub(in crate::kernel) fn map_word_slot_roots(
@@ -582,11 +582,15 @@ impl KernelTerm {
             Finish(&'a WrittenWordCall),
         }
 
-        let mut pending = vec![match self.node().written_word_input()? {
-            WrittenWordInput::Word(slot) => Step::Slot(slot),
-            WrittenWordInput::Call(call) => Step::Call(call),
+        let mut pending = vec![match self.node() {
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                Step::Slot(observation.written_call_slot()?)
+            }
+            node => match node.written_word_input()? {
+                WrittenWordInput::Word(slot) => Step::Slot(slot),
+                WrittenWordInput::Call(call) => Step::Call(call),
+            },
         }];
-        // None keeps an unmodified slot and its original producer.
         let mut changed = false;
         let mut values: Vec<WrittenWordSlot> = Vec::new();
         while let Some(step) = pending.pop() {

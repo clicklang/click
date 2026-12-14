@@ -200,15 +200,15 @@ impl KernelFold {
             let index = KernelTerm::int32_literal(index as u32);
             let step = substitute(body, &item, &index)?;
             let result = substitute(&step, &accumulator, &value)?;
-            let retained =
-                SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, result)?;
-            value = crate::kernel::memory_history::map_shared_pointer_index(
-                &retained,
-                |leaf| Some(leaf.clone()),
+            value = crate::kernel::memory_history::map_machine_root(
+                &result,
+                |node| Some(node.clone()),
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
-            )?
-            .shared_operand()?
-            .clone();
+                |node| !matches!(node.node(), KernelTermNode::Fold(_)),
+                |_| Ok(None),
+                |guard| Some(guard.clone()),
+                &mut std::collections::HashMap::new(),
+            )?;
         }
         Some(value)
     }

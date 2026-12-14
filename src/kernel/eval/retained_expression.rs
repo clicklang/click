@@ -1174,15 +1174,7 @@ pub(super) fn retained_operator_result_paths(
                         &term,
                         assumptions,
                     )
-                    .unwrap_or_else(|| {
-                        crate::kernel::SharedMachineIntegerTerm::intern(
-                            format,
-                            crate::kernel::memory_history::normalize_exact_memory_loads_in_bitvector(
-                                term.value(),
-                                assumptions,
-                            ),
-                        )
-                    })
+                    .unwrap_or(term)
                 });
                 StoredConditionTerm::machine_overflows_views(
                     format,
