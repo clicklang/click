@@ -1128,6 +1128,22 @@ impl KernelTermImport {
 
 #[cfg(test)]
 impl KernelMatch {
+    /// The single variant declared by `test_scrutinee`. Accept a variable
+    /// or a constructor so tests can change only the selected scrutinee.
+    pub(crate) fn test_arm(
+        scrutinee: KernelTerm,
+        bindings: Vec<KernelTerm>,
+        binding_names: BindingNames,
+        body: KernelTerm,
+    ) -> Self {
+        let arm = KernelMatchArm {
+            variant: "Arm".into(),
+            bindings,
+            binding_names,
+        };
+        Self::new(body.ty().clone(), scrutinee, vec![(arm, body)]).unwrap()
+    }
+
     pub(crate) fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {
         let key = AlgebraicValueType::Algebraic {
             name: "MatchScope".into(),

@@ -1,3 +1,7 @@
+use crate::kernel::test_terms::{
+    int32_add, int32_literal, int32_variable, integer_to_machine, machine_variable, uint64_literal,
+};
+
 #[test]
 fn shared_comparison_growing_prefixes_scale_linearly() {
     let measure = |count| {
@@ -43,13 +47,9 @@ fn comparison_read_prefixes_retain_conversions_without_exports() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let value = OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Variable(Variable(992202)).into(),
-            destination: format,
-        };
-        let (load, _) = comparison_read_fixture(value.clone());
-        let mut root = imported(format, OldMachineTerm::var(load));
-        let mut expected = imported(format, value);
+        let mut expected = integer_to_machine(format, IntegerTerm::Variable(Variable(992202)));
+        let (load, _) = comparison_read_fixture(expected.clone());
+        let mut root = crate::kernel::eval::registered_scalar_read_term(&load, format).unwrap();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -94,10 +94,10 @@ fn quantified_variable_substitution_visits_shared_nodes_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let source = OldMachineTerm::var(Variable(993101));
-        let replacement = OldMachineTerm::var(Variable(993102));
-        let mut root = imported(format, source.clone());
-        let mut expected = imported(format, replacement.clone());
+        let source = int32_variable(993101);
+        let replacement = int32_variable(993102);
+        let mut root = source.clone();
+        let mut expected = replacement.clone();
         for _ in 0..size {
             root = KernelTerm::machine_binary_shared(
                 format,
@@ -116,10 +116,7 @@ fn quantified_variable_substitution_visits_shared_nodes_once() {
         let input = observed(root);
         let exports = KernelTermExport::machine_export_count();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            TermRewrite::for_bits_checked(&source_root, &replacement_replacement).integer(&input)
+            TermRewrite::for_bits_checked(&source, &replacement).integer(&input)
         });
         assert_eq!(result, observed(expected));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -138,15 +135,7 @@ fn exact_integer_machine_rewrites_preserve_shared_dag_work() {
         let format = MachineIntegerType::Int32;
         let source: SharedIntegerTerm = IntegerTerm::Variable(Variable(993201)).into();
         let replacement: SharedIntegerTerm = IntegerTerm::constant_i64(7).into();
-        let leaf = |value| {
-            imported(
-                format,
-                OldMachineTerm::IntegerToMachine {
-                    value,
-                    destination: format,
-                },
-            )
-        };
+        let leaf = |value| integer_to_machine(format, value);
         let mut input = leaf(source.clone());
         let mut expected = leaf(replacement.clone());
         for _ in 0..size {
@@ -184,13 +173,13 @@ fn compound_source_rewrites_import_the_selected_source_once() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let mut source = OldMachineTerm::var(Variable(993202));
+        let mut source = int32_variable(993202);
         for n in 0..size {
-            source = OldMachineTerm::add(source, OldMachineTerm::var(Variable(994000 + n)));
+            source = int32_add(source, int32_variable(994000 + n));
         }
-        let replacement = OldMachineTerm::add(source.clone(), 1u32.into());
-        let mut input = imported(format, source.clone());
-        let mut expected = imported(format, replacement.clone());
+        let replacement = int32_add(source.clone(), int32_literal(1));
+        let mut input = source.clone();
+        let mut expected = replacement.clone();
         for _ in 0..size {
             input = KernelTerm::machine_binary_shared(
                 format,
@@ -205,10 +194,7 @@ fn compound_source_rewrites_import_the_selected_source_once() {
         }
         let exports = KernelTermExport::machine_export_count();
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
+            TermRewrite::for_bits_checked(&source, &replacement)
                 .shared_machine_operand(&input)
                 .unwrap()
         });
@@ -229,7 +215,7 @@ fn conditional_remainder_queries_skip_unchanged_shared_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let mut root = imported(ty, OldMachineTerm::var(Variable(985101)));
+        let mut root = machine_variable(ty, Variable(985101));
         let one = constant(ty, 1);
         let five = constant(ty, 5);
         let mut selected = PureFactContext::new();
@@ -286,13 +272,13 @@ fn wide_checking_syntax_growing_prefixes_retain_shared_work() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let mut root = imported(format, OldMachineTerm::var(Variable(989621)));
-        let mask = imported(format, OldMachineTerm::uint64_constant(7));
-        let zero = imported(format, OldMachineTerm::uint64_constant(0));
+        let mut root = machine_variable(format, Variable(989621));
+        let mask = uint64_literal(7);
+        let zero = uint64_literal(0);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                let fresh = imported(format, OldMachineTerm::var(Variable(989622 + index)));
+                let fresh = machine_variable(format, Variable(989622 + index));
                 root = KernelTerm::machine_binary_shared(
                     format,
                     MachineBinaryOp::Multiply,
@@ -329,27 +315,24 @@ fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
     let samples = [4, 16, 64].map(|size| {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let source = OldMachineTerm::var(Variable(994600));
+        let source = int32_variable(994600);
         let replacement = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Subtract,
-            [
-                imported(format, OldMachineTerm::var(Variable(994601))),
-                imported(format, OldMachineTerm::constant(1)),
-            ],
+            [machine_variable(format, Variable(994601)), int32_literal(1)],
         );
-        let one = imported(format, OldMachineTerm::constant(1));
-        let zero = imported(format, OldMachineTerm::constant(0));
+        let one = int32_literal(1);
+        let zero = int32_literal(0);
         let mut root = zero.clone();
         let mut expected = zero.clone();
         for index in 0..size {
-            let bound = OldMachineTerm::constant(index);
+            let bound = int32_literal(index);
             let guard = crate::kernel::StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&source),
-                    crate::kernel::MachineOperandView::Old(&bound),
+                    crate::kernel::MachineOperandView::Shared(&source),
+                    crate::kernel::MachineOperandView::Shared(&bound),
                 ],
             );
             let original = KernelTerm::machine_if_shared(
@@ -361,7 +344,7 @@ fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
                 CompareRelation::Equal,
                 [
                     MachineOperandView::Shared(&replacement),
-                    MachineOperandView::Old(&bound),
+                    MachineOperandView::Shared(&bound),
                 ],
                 true,
             );
@@ -378,8 +361,7 @@ fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
             );
         }
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            TermRewrite::for_bits_checked(&source_root, &replacement)
+            TermRewrite::for_bits_checked(&source, &replacement)
                 .shared_machine_operand(&root)
                 .unwrap()
         });
