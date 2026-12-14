@@ -1704,12 +1704,16 @@ fn deferred_region_with_bindings(
                 else_branch,
                 continuation,
             } => {
-                if let Some(join) = return_cases_fact_join(
-                    disjunction,
-                    ensuring.as_deref(),
-                    then_branch,
-                    else_branch,
-                ) {
+                // Keep the synthetic left spine of a resource-changing split
+                // intact until the outcome checker has all the written arms.
+                if (!in_open_scope || *source_index < SYNTHETIC_CASES_SOURCE_INDEX_BASE)
+                    && let Some(join) = return_cases_fact_join(
+                        disjunction,
+                        ensuring.as_deref(),
+                        then_branch,
+                        else_branch,
+                    )
+                {
                     let assertions = ensuring.as_deref().unwrap_or_default();
                     push_deferred_return_interface(
                         &mut deferred,
@@ -7141,17 +7145,7 @@ fn advance_execution_cases<'a>(
         bodies.len(),
     )
     .ok_or_else(|| proof.step_error("expected a checked disjunction covering every case"))?;
-    let mut conditions = Vec::with_capacity(bodies.len());
-    let mut remaining = disjunction;
-    while conditions.len() + 1 < bodies.len() {
-        let SyntaxProposition::Or(left, right) = remaining else {
-            return Err(proof.step_error("missing case assumption"));
-        };
-        conditions.push((**right).clone());
-        remaining = left;
-    }
-    conditions.push(remaining.clone());
-    conditions.reverse();
+    let conditions = proof.case_conditions(disjunction, bodies.len())?;
     advance_dispatch_arms(
         proof,
         None,
