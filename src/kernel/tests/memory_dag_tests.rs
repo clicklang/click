@@ -17,8 +17,7 @@ fn a_new_load_origin_epoch_retires_cached_origins() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("arg-memory", 32));
     let load = int32_read(ProgramPoint::at(&memory), pointer.clone());
     crate::kernel::eval::begin_load_origin_epoch();
-    let (variable, _) = crate::kernel::eval::load_variable_for_term(&old_word(&load))
-        .expect("a load term has a name");
+    let (variable, _) = name_integer_read(&load);
     assert_eq!(
         crate::kernel::eval::registered_load_origin_for_variable(&variable),
         Some((memory.clone(), pointer.clone()))
@@ -29,8 +28,7 @@ fn a_new_load_origin_epoch_retires_cached_origins() {
         None,
         "an origin minted by an earlier function must not answer in this one"
     );
-    let (renamed, _) = crate::kernel::eval::load_variable_for_term(&old_word(&load))
-        .expect("a load term has a name");
+    let (renamed, _) = name_integer_read(&load);
     assert_eq!(renamed, variable, "ids stay session-wide");
     assert_eq!(
         crate::kernel::eval::registered_load_origin_for_variable(&variable),

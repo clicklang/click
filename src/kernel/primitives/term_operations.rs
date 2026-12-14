@@ -3321,12 +3321,12 @@ mod index_order_guard_tests {
         use MachineOperandView::Old;
 
         let _session = crate::kernel::VerificationSession::enter();
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::read_word(
             ProgramPoint::starting_at(&SymbolicMemory::new()),
             Address::symbolic(Variable(1_007_023)),
             LoadKind::Bits64,
         );
-        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let (name, _) = crate::kernel::test_terms::name_integer_read(&read);
         let low = OldMachineTerm::cast_node(
             MachineCastSpelling::UInt32From64,
             UInt64,

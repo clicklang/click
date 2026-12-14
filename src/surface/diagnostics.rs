@@ -10940,12 +10940,12 @@ mod wide_pointer_description_tests {
 
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(710));
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::read_word(
             ProgramPoint::starting_at(&SymbolicMemory::new()),
             address.clone(),
             LoadKind::Int32,
         );
-        let (load, _) = crate::kernel::load_variable_for_term(&read).unwrap();
+        let (load, _) = crate::kernel::test_terms::name_integer_read(&read);
         let field = Variable(711);
         // The described state's path minted `field` as a contract entry model.
         let mut state = ExecutionState::new();

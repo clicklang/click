@@ -736,12 +736,13 @@ mod tests {
     fn registered_read_handle_imports_as_its_owned_read_descriptor() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993120)),
+            Box::new(Address::symbolic(Variable(993120))),
             LoadKind::Int32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
+        let descriptor = definition.into_word();
         let term = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
         assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
         assert_eq!(
@@ -755,12 +756,13 @@ mod tests {
     fn named_read_import_and_arithmetic_storage_retain_the_same_descriptor() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993126)),
+            Box::new(Address::symbolic(Variable(993126))),
             LoadKind::UInt32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
+        let descriptor = definition.into_word();
         let named = OldMachineTerm::var(name);
         let arithmetic = KernelTermImport::default()
             .machine_arithmetic(format, &named)
@@ -780,12 +782,13 @@ mod tests {
     fn registered_read_cache_follows_registry_capture_and_restore() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let raw = crate::kernel::OldMachineTerm::read_named(
+        let raw = crate::kernel::WrittenMachineRead::named(
             ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-            Address::symbolic(Variable(993125)),
+            Box::new(Address::symbolic(Variable(993125))),
             LoadKind::Int32,
         );
-        let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+        let (name, definition) = crate::kernel::eval::name_written_load(&raw);
+        let descriptor = definition.into_word();
         let term = crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap();
         let registry = crate::kernel::eval::capture_load_variable_registry();
         crate::kernel::eval::clear_load_variable_registry();
@@ -852,12 +855,13 @@ mod tests {
             (MachineIntegerType::Int32, LoadKind::Int32, false),
             (MachineIntegerType::Int64, LoadKind::Bits64, true),
         ] {
-            let read = crate::kernel::OldMachineTerm::read_named(
+            let read = crate::kernel::WrittenMachineRead::named(
                 ProgramPoint::at(&(intern_memory(SymbolicMemory::new()))),
-                Address::symbolic(Variable(993160)),
+                Box::new(Address::symbolic(Variable(993160))),
                 kind,
             );
-            let (name, descriptor) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+            let (name, definition) = crate::kernel::eval::name_written_load(&read);
+            let descriptor = definition.into_word();
             let written = SharedMachineIntegerTerm::intern(format, OldMachineTerm::var(name));
             assert_eq!(written.value().written_variable(), Some(&name));
             let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);

@@ -6069,8 +6069,12 @@ mod operand_equality_view_tests {
                 .with_block("cells", 64)
                 .store(pointer.clone(), crate::kernel::int32(7)),
         );
-        let read = OldMachineTerm::memory_read(stored, pointer, LoadKind::Int32);
-        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let root = crate::kernel::test_terms::int32_read(
+            crate::kernel::ProgramPoint::at(&stored),
+            pointer,
+        );
+        let (name, _) = crate::kernel::test_terms::name_integer_read(&root);
+        let read = crate::kernel::test_terms::old_word(&root);
         let import = |word: &OldMachineTerm| KernelTermImport::default().machine(Ty::Int32, word);
         let promotion = KernelTerm::machine_cast_shared(
             MachineCastSpelling::Generic,

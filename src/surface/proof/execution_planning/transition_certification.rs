@@ -1294,11 +1294,8 @@ mod condition_transition_tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let load = |pointer: Address| {
-            OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&memory),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
-            )
+            crate::kernel::KernelMemoryRead::at(crate::kernel::ProgramPoint::at(&memory), &pointer)
+                .written_read(crate::kernel::LoadKind::Int32)
         };
         let variable = Variable(0xfeed);
         let producer_fact = |pointer: Address| {

@@ -227,14 +227,16 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let base = SymbolicMemory::new()
             .with_block("shared-counter", 4)
             .with_block("private-cell", 4);
+        use crate::kernel::test_terms::{
+            int32_literal, int32_read, int32_var, name_integer_read, root_condition, view,
+        };
         let load_in = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-                Box::new(shared.clone()),
-                crate::kernel::LoadKind::Int32,
+            int32_read(
+                crate::kernel::ProgramPoint::at(&intern_memory_ref(memory)),
+                shared.clone(),
             )
         };
-        let (old_name, _) = crate::kernel::eval::load_variable_for_term(&load_in(&base)).unwrap();
+        let (old_name, _) = name_integer_read(&load_in(&base));
         let before = base
             .store(
                 shared.clone(),
@@ -245,10 +247,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             )
             .store(private.clone(), int32(7));
         let assumptions = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(old_name),
-                OldMachineTerm::constant(0),
-            ),
+            root_condition::int32_equal(int32_var(old_name), int32_literal(0)),
             true,
         );
         let kept = call_kept_ownership(&residual, &[population, wrapper].into(), &assumptions);
@@ -291,22 +290,19 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
             !same_load(&shared),
             "membership cannot certify shared-body load equality across a call (wrapper {wrapper_kind})"
         );
-        let (new_name, _) = crate::kernel::eval::load_variable_for_term(&load_in(&after)).unwrap();
+        let (new_name, _) = name_integer_read(&load_in(&after));
         assert_ne!(
             new_name, old_name,
             "a population mutation must get a fresh load identity"
         );
         let post_facts = assumptions.assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::var(new_name),
-                OldMachineTerm::constant(1),
-            ),
+            root_condition::int32_equal(int32_var(new_name), int32_literal(1)),
             true,
         );
         assert!(
             !post_facts
                 .equality_graph
-                .are_int32_equal(&OldMachineTerm::constant(0), &OldMachineTerm::constant(1),),
+                .are_int32_equal(view(&int32_literal(0)), view(&int32_literal(1))),
             "the old and new invariants must not imply zero equals one"
         );
     }

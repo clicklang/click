@@ -5,8 +5,7 @@
 use super::*;
 use crate::kernel::binary_node;
 
-// TODO(M5-delete): these regressions measure written inputs: filing written
-// arithmetic, written reads, and `load_variable_for_term` (eval lane).
+// TODO(M5-delete): move the remaining arithmetic fixtures to retained inputs.
 fn word(index: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(index))
 }
@@ -330,58 +329,33 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
     for size in [4, 16, 64] {
         let memory = intern_memory(SymbolicMemory::new().with_block("buffer", 4096));
         let mut context = PureFactContext::new();
+        use crate::kernel::test_terms::{
+            int32_add, int32_literal, int32_read, int32_var, name_integer_read, root_condition,
+        };
         let mut reads = Vec::new();
         for index in 0..size {
-            let read = OldMachineTerm::read_named(
+            let read = int32_read(
                 ProgramPoint::at(&memory),
-                Box::new(Address::new(
-                    "buffer".into(),
-                    AddressOffset::constant(index * 4),
-                )),
-                LoadKind::Int32,
+                Address::new("buffer".into(), AddressOffset::constant(index * 4)),
             );
-            let (variable, load) = load_variable_for_term(&read).unwrap();
+            let (variable, load) = name_integer_read(&read);
+            let name = int32_var(variable);
             context = context.assume_condition_field(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int32,
-                    CompareRelation::Equal,
-                    [
-                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                        crate::kernel::MachineOperandView::Old(&load),
-                    ],
-                ),
+                root_condition::int32_equal(name.clone(), load.clone()),
                 true,
             );
-            reads.push((variable, load));
+            reads.push((name, load));
         }
-        // An equation between different reads is useful, even when its left
-        // operand is a reserved load name. It must remain a candidate.
         let alias = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(reads[0].0)),
-                    crate::kernel::MachineOperandView::Old(&reads[1].1.clone()),
-                ],
-            ),
+            root_condition::int32_equal(reads[0].0.clone(), reads[1].1.clone()),
             true,
         );
         context = context.assume_proposition(alias.clone());
-        let sum = reads.iter().fold(0.into(), |sum, (variable, _)| {
-            binary_node!(Int32, Add, sum, OldMachineTerm::var(*variable),)
+        let sum = reads.iter().fold(int32_literal(0), |sum, (name, _)| {
+            int32_add(sum, name.clone())
         });
-        let goal = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&sum),
-                    crate::kernel::MachineOperandView::Old(&7.into()),
-                ],
-            ),
-            true,
-        );
+        let goal =
+            Proposition::condition_is(root_condition::int32_equal(sum, int32_literal(7)), true);
         let ((equalities, premises), work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 (
