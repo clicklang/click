@@ -4416,25 +4416,25 @@ fn range_fold_substitution_renames_a_captured_binder() {
     );
     let term = int32_sum(int32_var(source), fold);
 
-    let substituted = substitute_bitvector_variable(&old_word(&term), source, &int32_var(item));
-    let binary_term!(Int32, Add, left, fold) = &substituted else {
+    use crate::kernel::{KernelTermNode, MachineBinaryOp};
+    let substituted = crate::kernel::test_terms::substitute_word(&term, source, &int32_var(item));
+    let KernelTermNode::MachineBinary {
+        operator: MachineBinaryOp::Add,
+        arguments: [left, fold],
+        ..
+    } = substituted.node()
+    else {
         panic!("substitution should preserve the outer addition");
     };
-    let OldMachineTerm::RangeFold {
-        accumulator: renamed_accumulator,
-        item: renamed_item,
-        body,
-        ..
-    } = fold.as_ref()
-    else {
+    let KernelTermNode::Fold(fold) = fold.node() else {
         panic!("substitution should preserve the symbolic range fold");
     };
-    assert_eq!(left.as_ref(), &old_word(&int32_var(item)));
-    assert_ne!(*renamed_item, item);
-    assert_eq!(*renamed_accumulator, accumulator);
+    assert_eq!(left, &int32_var(item));
+    assert_ne!(fold.item, item);
+    assert_eq!(fold.accumulator, accumulator);
     assert_eq!(
-        body.as_ref(),
-        &old_word(&int32_sum(int32_var(accumulator), int32_var(*renamed_item),))
+        fold.arguments[3],
+        int32_sum(int32_var(accumulator), int32_var(fold.item))
     );
 }
 
@@ -5862,12 +5862,8 @@ fn range_fold_alpha_identity_keeps_renamed_binders_and_shared_free_variables_equ
     );
 
     // A different free variable in the same position is a different fold.
-    let other_free = summed(Variable(193), Variable(194));
-    let other_free = crate::kernel::reasoning::substitute_bitvector_variable(
-        &old_word(&other_free),
-        free,
-        &int32_var(Variable(197)),
-    );
+    let other_free =
+        crate::kernel::test_terms::substitute_word(&left, free, &int32_var(Variable(197)));
     assert!(!assumptions.range_fold_terms_alpha_equivalent(&left, &other_free));
 }
 

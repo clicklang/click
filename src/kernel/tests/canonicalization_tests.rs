@@ -827,39 +827,27 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
 
 #[test]
 fn substitution_reaches_through_a_load_variable_with_a_bound_index() {
-    // A universal's body contains `p[k]` with the bound `k` inside
-    // the load variable's address. Instantiating `k := 0` must reach through
-    // the load variable and produce the load variable used by a direct read
-    // of `p[0]`.
-    let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("p", 12));
+    let memory = intern_memory(SymbolicMemory::new().with_block("p", 12));
     let bound = Variable(3_000_000);
     let cell = |offset: AddressOffset| {
-        int32_read(ProgramPoint::at(&memory), Address::new("p".into(), offset))
+        crate::kernel::eval::canonical_root(&int32_read(
+            ProgramPoint::at(&memory),
+            Address::new("p".into(), offset),
+        ))
     };
-    let indexed_load_variable = crate::kernel::eval::canonical_term(&old_word(&cell(
-        scaled_int32_node(int32_var(bound), 4),
-    )));
+    let indexed = cell(scaled_int32_node(int32_var(bound), 4));
     assert!(matches!(
-        indexed_load_variable,
-        OldMachineTerm::MemoryLoad(..)
+        indexed.node(),
+        crate::kernel::KernelTermNode::MemoryLoad { .. }
     ));
-    let instantiated = crate::kernel::reasoning::substitute_bitvector_variable(
-        &indexed_load_variable,
-        bound,
-        &int32_literal(0),
+    let zero = int32_literal(0);
+    assert_eq!(
+        substitute_word(&indexed, bound, &zero),
+        cell(AddressOffset::constant(0))
     );
     assert_eq!(
-        instantiated,
-        crate::kernel::eval::canonical_term(&old_word(&cell(AddressOffset::constant(0))))
-    );
-    // Substituting an unrelated variable leaves the load variable untouched.
-    assert_eq!(
-        crate::kernel::reasoning::substitute_bitvector_variable(
-            &indexed_load_variable,
-            Variable(3_000_001),
-            &int32_literal(0),
-        ),
-        indexed_load_variable
+        substitute_word(&indexed, Variable(3_000_001), &zero),
+        indexed
     );
 }
 

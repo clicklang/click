@@ -6,8 +6,8 @@ use crate::kernel::test_terms::{
 };
 
 #[test]
-fn algebraic_read_substitution_matches_legacy_selection_and_work() {
-    let rewrite = |legacy, replace| {
+fn algebraic_read_substitution_preserves_the_site_and_ignores_unrelated_cells() {
+    let rewrite = |unrelated, replace| {
         let _session = crate::kernel::VerificationSession::enter();
         let binder = Variable(44);
         let ty = crate::kernel::AlgebraicType::parameter("substitution::ReadModel".into());
@@ -15,8 +15,12 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         let base = SymbolicMemory::global_pointer("algebraic_substitution");
         let source = base.with_offset(scaled_int32_root(int32_var(binder), 8));
         let target = base.with_offset(AddressOffset::constant(24));
-        let state = ExecutionState::new()
-            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 32));
+        let other = Address::symbolic(Variable(46));
+        let memory = (0..unrelated).fold(
+            SymbolicMemory::new().with_block(base.base.clone(), 32),
+            |memory, i| memory.store(other.offset_by_bytes(i * 4), int32_value(int32_var(binder))),
+        );
+        let state = ExecutionState::new().with_memory(memory);
         let point = state.program_point().for_exact_read();
         let cell = crate::kernel::eval::select_exact_scalar_cell(&point, &source, kind, 8);
         let read = cell.written_read(kind);
@@ -31,18 +35,8 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         let replacement = KernelTerm::int32_literal(3);
         let from = if replace { binder } else { Variable(45) };
         let substitution = BitvectorSubstitution::from_operand(from, &replacement);
-        let (node, work) = measure_deterministic_work(|| {
-            if legacy {
-                let carrier = AlgebraicTermNode::memory_load_carrier(&point, &source, &ty);
-                let value = substitution.bitvector(&carrier);
-                let read = crate::kernel::WrittenMachineRead::from_word(value)
-                    .expect("legacy written read");
-                AlgebraicTermNode::from_written_memory_read(&read, &ty)
-                    .expect("legacy algebraic read result")
-            } else {
-                substitution.algebraic_read(&point, &source, &ty)
-            }
-        });
+        let (node, work) =
+            measure_deterministic_work(|| substitution.algebraic_read(&point, &source, &ty));
         assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
         let AlgebraicTermNode::MemoryLoad {
             point: selected,
@@ -65,7 +59,15 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
         work
     };
     for replace in [false, true] {
-        assert_eq!(rewrite(false, replace), rewrite(true, replace));
+        let work = rewrite(0, replace);
+        assert!(work > 0);
+        for size in [16, 64, 256] {
+            assert_eq!(
+                rewrite(size, replace),
+                work,
+                "replace={replace}, size={size}"
+            );
+        }
     }
 }
 

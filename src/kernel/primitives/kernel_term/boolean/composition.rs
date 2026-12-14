@@ -24,6 +24,22 @@ impl KernelTermImport {
 }
 
 impl KernelTerm {
+    /// Read a program byte as a logical condition. A cast keeps its source
+    /// condition, while a raw byte is true for every nonzero pattern.
+    pub(in crate::kernel) fn bool_word_truth(&self) -> Self {
+        if let KernelTermNode::BoolCast { operand, .. } = self.node() {
+            return operand.clone();
+        }
+        let byte = MachineIntegerType::UInt8;
+        if let Some(value) = self
+            .machine_literal()
+            .and_then(|literal| literal.constant_at(byte))
+        {
+            return Self::boolean_literal(value.bits() != 0);
+        }
+        Self::nonzero_byte(self.with_machine_observation_type(byte))
+    }
+
     pub(in crate::kernel) fn nonzero_byte(word: Self) -> Self {
         let byte = MachineIntegerType::UInt8;
         let zero = KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(

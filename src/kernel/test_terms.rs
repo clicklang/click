@@ -60,6 +60,13 @@ pub(crate) fn stored(root: KernelTerm) -> StoredMachineTerm {
     StoredMachineTerm::from_root(root).expect("a machine integer producer")
 }
 
+/// Substitute a machine variable in the selected producer.
+pub(crate) fn substitute_word(root: &KernelTerm, from: Variable, to: &KernelTerm) -> KernelTerm {
+    crate::kernel::reasoning::substitute_bitvector_variable_in_word(&stored(root.clone()), from, to)
+        .operand_root()
+        .clone()
+}
+
 /// The four-byte-element range `base[start..end)` with `int32` bounds, the
 /// range `MemoryRange::new` builds.
 pub(crate) fn int32_range(base: Address, start: KernelTerm, end: KernelTerm) -> MemoryRange {

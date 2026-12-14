@@ -1123,18 +1123,18 @@ mod pointer_observation_tests {
             assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
             assert_eq!(import.machine(format, &recast), machine);
         }
-        let replacement = OldMachineTerm::constant(7);
-        let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
-            word.old_form(),
+        let replacement = crate::kernel::test_terms::int32_literal(7);
+        let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
+            &ProgramValue::Bool(word.clone()),
             variable,
-            &crate::kernel::test_terms::int32_literal(7),
+            &replacement,
         );
-        let root = mapped.bool_cast_operand().unwrap().root().unwrap();
-        let expected = KernelTerm::fixture_call(
-            KernelType::Bool,
-            "cast_payload".into(),
-            vec![import.machine(MachineIntegerType::Int32, &replacement)],
-        );
+        let ProgramValue::Bool(mapped) = mapped else {
+            panic!("Boolean call result")
+        };
+        let (_, root) = mapped.cast_operand().expect("logical cast");
+        let expected =
+            KernelTerm::fixture_call(KernelType::Bool, "cast_payload".into(), vec![replacement]);
         assert_eq!(root, &expected);
     }
 

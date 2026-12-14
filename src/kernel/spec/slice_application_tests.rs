@@ -240,22 +240,27 @@ fn rewriting_a_count_rewrites_its_application() {
             Some(MachineOperandView::Shared(_))
         ));
     }
-    let count = |id| OldMachineTerm::PureApplicationCount(application(id));
-    assert_eq!(
-        crate::kernel::reasoning::substitute_bitvector_variable(
-            &count(967_010),
-            x,
-            &crate::kernel::test_terms::int32_variable(967_011)
-        ),
-        count(967_011)
-    );
+    let count = |id| crate::kernel::KernelTerm::application_count(&application(id));
+    let result = crate::kernel::test_terms::substitute_word(&count(source_id), x, &replacement);
+    assert_eq!(result.ty(), count(source_id).ty());
+    let mapped = crate::kernel::MachineOperandView::Shared(&result)
+        .counted_application()
+        .expect("rewritten application count");
+    let target = application(target_id);
+    // A count holds its own argument descriptors. Compare the producer
+    // and all of its arguments independently of this allocation.
+    assert_eq!(mapped, &target);
+    assert_eq!(mapped.arguments(), target.arguments());
+    assert_ne!(mapped, &application(source_id));
     let fact = |id| {
         Proposition::condition_is(
-            StoredConditionTerm::uint64_equal(count(id), OldMachineTerm::uint64_constant(7)),
+            crate::kernel::test_terms::conditions::uint64_equal(
+                count(id),
+                crate::kernel::test_terms::uint64_literal(7),
+            ),
             true,
         )
     };
-
     let closed = crate::kernel::quantifiers::close_forall(
         BinderName::default(),
         x,
