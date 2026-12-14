@@ -244,6 +244,7 @@ impl Metadata<'_> {
             }
             CppExpression::RuntimeConstantEvaluation { span, .. }
             | CppExpression::IntegerLiteral { span, .. }
+            | CppExpression::StringLiteral { span, .. }
             | CppExpression::NullPointer { span, .. }
             | CppExpression::CompilerConstant { span, .. } => span,
             CppExpression::ConstantReference { constant, span, .. } => {

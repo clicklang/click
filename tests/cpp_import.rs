@@ -7314,8 +7314,45 @@ uint8 probe(struct Bytes& bytes, uint8 value) {
 }
 
 #[test]
+fn cpp_ordinary_string_literal_reads_signed_char_and_terminator_offline() {
+    for (flag, expected) in [("-fsigned-char", 96), ("-funsigned-char", 352)] {
+        let project = Project::with_fixture(
+            "literal.cpp",
+            "probe",
+            r#"int probe() noexcept { const char* p = "a\0" "\xff"; return p[0] + p[1] + p[2] + p[3]; }"#,
+        );
+        let mut args = project.compilation_arguments();
+        *args
+            .iter_mut()
+            .find(|arg| *arg == "-funsigned-char")
+            .unwrap() = flag.to_owned();
+        project.write_compilation_database_commands(&[args]);
+        refresh_import(&project.config()).unwrap();
+        fs::remove_file(&project.exporter).unwrap();
+        let import = load_import(&project.config()).unwrap();
+        check_selected_claim_certificate(
+            &project,
+            &import,
+            &format!(
+                r#"verifying "literal.cpp"; int32 probe() {{ ensures result == {expected}; }}"#
+            ),
+        );
+    }
+}
+
+#[test]
+fn cpp_string_literal_profile_refuses_wide_and_prefixed_arrays() {
+    for prefix in ["L", "u", "U", "u8"] {
+        let source = format!(r#"int probe() noexcept {{ return {prefix}"x"[0]; }}"#);
+        let project = Project::with_fixture("literal.cpp", "probe", &source);
+        assert!(refresh_import(&project.config()).is_err(), "{prefix}");
+        assert!(!project.artifact().exists());
+    }
+}
+
+#[test]
 fn cpp_unsigned_byte_admission_keeps_other_character_types_outside_profile() {
-    for ty in ["signed char", "char", "char8_t", "char16_t"] {
+    for ty in ["signed char", "char8_t", "char16_t"] {
         let source = format!("{ty} probe({ty} value) noexcept {{ return value; }}");
         let project = Project::with_fixture("bytes.cpp", "probe", &source);
         assert!(refresh_import(&project.config()).is_err());
@@ -19734,7 +19771,6 @@ fn cpp_native_byte_field_address_uses_one_byte_storage_offline() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn cpp_native_pointer_profile_refuses_generic_enums_and_other_character_types() {
     for ty in [
-        "char",
         "signed char",
         "char8_t",
         "char16_t",
@@ -22768,7 +22804,7 @@ fn cpp_const_pointer_refuses_removal_stores_and_forged_qualification() {
         "int probe(const int* p) noexcept { *p = 1; return *p; }",
         "int probe(const int* p) noexcept { int* q = const_cast<int*>(p); return *q; }",
         "int probe(const volatile int* p) noexcept { return *p; }",
-        "unsigned char probe(const char* p) noexcept { return *p; }",
+        "unsigned char probe(const signed char* p) noexcept { return *p; }",
     ] {
         let project = Project::with_fixture("refused.cpp", "probe", cpp);
         assert!(refresh_import(&project.config()).is_err(), "admitted {cpp}");
