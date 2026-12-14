@@ -1211,9 +1211,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                     Children::MatchBodies(matched.arms.iter()),
                 ));
             }
-            KernelTermNode::Match(matched)
-                if term.is_shared_machine_operand() && variables.pointer_terms.is_some() =>
-            {
+            KernelTermNode::Match(matched) if variables.pointer_terms.is_some() => {
                 // Pointer occurrences keep the order and Integer deduplication
                 // of the stored match: one set spans the scrutinee and every
                 // arm's declarations, and each body is walked after its arm's.
@@ -1287,11 +1285,14 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 }
             }
             _ => {
-                if let Some(float) = FloatOperandView::from_shared(term) {
-                    collect_bitvector_carriers(
-                        float.written_operand().expect("written float operand"),
-                        variables,
-                    );
+                if let KernelTermNode::ImportedScalar(input) = term.node()
+                    && FloatOperandView::from_shared(term).is_some()
+                {
+                    collect_bitvector_carriers(input.value(), variables);
+                } else if FloatOperandView::from_shared(term).is_some() {
+                    let producer =
+                        FloatOperandView::argument_root(term).expect("selected floating argument");
+                    pending.push((std::slice::from_ref(producer).iter(), Children::Numeric));
                 } else if let Some((_, arguments)) = term.node().written_word_slots() {
                     for argument in arguments {
                         collect_written_word_carriers(argument, variables);
@@ -10118,27 +10119,82 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
-    /// Rewrites a shared float literal or variable as `bits()` rewrites its
-    /// leaves; `None` for any other node.
-    fn float_shared_leaf(
-        &mut self,
-        root: &KernelTerm,
-        written: &OldMachineTerm,
-    ) -> Option<OldMachineTerm> {
-        let variable = match root.node() {
-            KernelTermNode::FloatLiteral { .. } => None,
-            KernelTermNode::Variable(variable) => Some(*variable),
-            _ => return None,
-        };
-        match variable {
-            Some(variable) => self.reserve_machine_variable_once(variable),
-            None => self.reserve_source_variables(self.new_carrier_variables()),
+    /// A machine equality may name the variable directly or select
+    /// the registered read it denotes. Use the source's own width.
+    fn variable_source_replacement(&mut self, variable: Variable) -> Option<&'a KernelTerm> {
+        let (from, to) = self.bitvector?;
+        if self.source_disabled {
+            return None;
         }
-        Some(match self.rewrite_leaf(written) {
-            Some(word) => word,
-            None if self.checked_work_exhausted() => OldMachineTerm::constant(0),
-            None => written.clone(),
-        })
+        let matches = match (from.node(), from.ty()) {
+            (KernelTermNode::MemoryLoad { .. }, KernelType::Program(ty)) => {
+                let source = MachineIntegerType::from_program_type(*ty)?;
+                crate::kernel::eval::registered_scalar_read_term(&variable, source).as_ref()
+                    == Some(from)
+            }
+            _ => MachineOperandView::Shared(from).variable() == Some(&variable),
+        };
+        self.changed |= matches;
+        matches.then_some(to)
+    }
+
+    fn float_atom(&mut self, term: &KernelTerm, format: KernelFloatType) -> Option<KernelTerm> {
+        use TypedProgramValueReplacement as Replacement;
+        let variable = |name| KernelTerm::variable(term.ty().clone(), name);
+        let from_word = |source: MachineOperandView<'_>| match source.written_leaf()? {
+            WrittenMachineLeaf::Variable(name) => Some(variable(name)),
+            WrittenMachineLeaf::Literal(carrier, bits) => {
+                Some(format.written_literal(carrier, bits))
+            }
+            WrittenMachineLeaf::ThreadHandle(_) => None,
+        };
+        match term.node() {
+            KernelTermNode::FloatLiteral { carrier, bits } => {
+                if let Some((from, to)) = self.bitvector
+                    && !self.source_disabled
+                    && MachineOperandView::Shared(from).written_literal_bits()
+                        == Some((*carrier, *bits))
+                {
+                    self.changed = true;
+                    return from_word(MachineOperandView::Shared(to));
+                }
+            }
+            KernelTermNode::Variable(name) => {
+                if let Some(replacement) = self.bound_word(*name) {
+                    return match replacement {
+                        Replacement::Variable(mapped) => Some(variable(mapped)),
+                        Replacement::Root(root)
+                            if FloatOperandView::from_shared(&root).is_some() =>
+                        {
+                            (root.ty() == term.ty()).then_some(root)
+                        }
+                        Replacement::Root(root) => from_word(MachineOperandView::Shared(&root)),
+                        Replacement::Machine(value) => from_word(value.operand_view()),
+                        Replacement::Pointer(_) => unreachable!("scalar binding"),
+                    };
+                }
+                if let Some(to) = self.variable_source_replacement(*name) {
+                    return from_word(MachineOperandView::Shared(to));
+                }
+                if let Some((rewritten, cell)) = self.resolved_word(*name) {
+                    if let Some(value) = cell {
+                        return from_word(value.operand_view());
+                    }
+                    if self.comparison_arithmetic
+                        && let Some(read) =
+                            crate::kernel::registered_load_read_for_variable(&rewritten)
+                    {
+                        let (point, address, kind) = read.written_read_parts();
+                        return (kind == format.load_kind()).then(|| {
+                            KernelTerm::float_read(format, point.clone(), address.shared().clone())
+                        });
+                    }
+                    return Some(variable(rewritten));
+                }
+            }
+            _ => unreachable!("float atom"),
+        }
+        Some(term.clone())
     }
 
     /// A conditional selects before either arm is opened. Preserve both
@@ -10154,6 +10210,7 @@ impl<'a> TermRewrite<'a> {
         enum Step<'a> {
             Enter,
             Arithmetic(&'a [KernelTerm]),
+            Argument(&'a KernelTerm),
             Call,
             Select(&'a KernelTerm),
             Conditional(KernelTerm, &'a [KernelTerm; 3], bool),
@@ -10278,14 +10335,28 @@ impl<'a> TermRewrite<'a> {
                             mapped.insert(term.id(), converted);
                             continue;
                         }
-                        _ => {
-                            // TODO(M5-delete): scalar leaf substitution and malformed
-                            // imported inputs still take a written atom.
-                            let source = view.written_operand().expect("float leaf");
-                            let rewritten = match self.float_shared_leaf(term, source) {
-                                Some(word) => word,
-                                None => self.bits(source),
+                        KernelTermNode::ObservedArgument(_)
+                        | KernelTermNode::CallArgument(_)
+                        | KernelTermNode::NativeDescriptor(_) => {
+                            let child = FloatOperandView::argument_root(term)
+                                .expect("floating argument producer");
+                            pending.push((term, Step::Argument(child)));
+                            pending.push((child, Step::Enter));
+                            continue;
+                        }
+                        KernelTermNode::Variable(_) | KernelTermNode::FloatLiteral { .. } => {
+                            let Some(value) = self.float_atom(term, format) else {
+                                self.unsupported_integer_scope = true;
+                                return root;
                             };
+                            mapped.insert(term.id(), value);
+                            continue;
+                        }
+                        KernelTermNode::ImportedScalar(input) => {
+                            // TODO(M5-delete): raw inputs with unrecognized signatures
+                            // still carry their original payload for exact refusals.
+                            let source = input.value();
+                            let rewritten = self.bits(source);
                             if self.checked_work_exhausted() {
                                 return root;
                             }
@@ -10297,6 +10368,7 @@ impl<'a> TermRewrite<'a> {
                             mapped.insert(term.id(), value);
                             continue;
                         }
+                        _ => unreachable!("float producer"),
                     };
                     pending.push((term, Step::Arithmetic(children)));
                     pending.extend(children.iter().rev().map(|child| (child, Step::Enter)));
@@ -10334,6 +10406,14 @@ impl<'a> TermRewrite<'a> {
                         arguments.push(argument);
                     }
                     KernelTerm::float_call(format, call.name.clone(), arguments)
+                }
+                Step::Argument(child) => {
+                    let value = &mapped[&child.id()];
+                    if value == child {
+                        term.clone()
+                    } else {
+                        value.clone()
+                    }
                 }
                 Step::Select(child) => mapped[&child.id()].clone(),
                 Step::Conditional(guard, arguments, preserve) => {
@@ -10545,16 +10625,27 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(value.clone());
         }
-        let slice = variable.counted_slice()?;
-        if let Some(mapped) = self.scope.program_values.get(&slice) {
-            return Some(Replacement::Variable(mapped.element_count()));
+        if let Some(slice) = variable.counted_slice() {
+            if let Some(mapped) = self.scope.program_values.get(&slice) {
+                return Some(Replacement::Variable(mapped.element_count()));
+            }
+            if let Some(Replacement::Pointer(pointer)) =
+                values.and_then(|values| values.get(&slice))
+                && let Some(count) = pointer.element_count()
+            {
+                self.changed = true;
+                return Some(Replacement::Root(count.clone()));
+            }
         }
-        let Replacement::Pointer(pointer) = values?.get(&slice)? else {
-            return None;
-        };
-        let count = pointer.element_count()?;
-        self.changed = true;
-        Some(Replacement::Root(count.clone()))
+        if let Some(reads) = self.comparison_reads
+            && let Some(coordinate) = registered_variable_read_coordinate(&variable)
+            && let Some((replacement, dependencies)) = reads.get(&coordinate)
+            && !dependencies.is_bound_in(&self.scope)
+        {
+            self.changed = true;
+            return Some(Replacement::Machine(replacement.clone()));
+        }
+        None
     }
 
     /// Rewrite only the registered address. Substituting a binder can
@@ -14266,6 +14357,8 @@ mod tests {
             let [a, b] =
                 [1_007_590, 1_007_591].map(|id| KernelTerm::variable(ty.clone(), Variable(id)));
             let literal = format.literal_from_bits(0x3f80_0000);
+            let before = crate::omt_census::bits_conversion_count();
+            let exports = KernelTermExport::float_export_count();
             let program_values = BTreeMap::from([(
                 Variable(1_007_590),
                 TypedProgramValueReplacement::Root(b.clone()),
@@ -14282,6 +14375,77 @@ mod tests {
                 assert_eq!(unchanged.float_root(FloatOperandView::Shared(root)), *root);
             }
             assert!(!unchanged.replaced_anything());
+            let slot = KernelTerm::observed_written_argument_for_test(PureFunctionArgument::Value(
+                format.retain(a.clone()),
+            ));
+            let mut exact = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+            assert_eq!(exact.float_root(FloatOperandView::Shared(&slot)), b);
+            assert_eq!(exact.refusal(), None);
+            assert!(exact.reserved_variables.contains(&Variable(1_007_590)));
+            for leaf in [&a, &b, &literal, &slot] {
+                assert!(!leaf.has_cached_machine_leaf());
+            }
+            assert_eq!(crate::omt_census::bits_conversion_count(), before);
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn typed_float_replacement_requires_a_matching_use() {
+        let _session = VerificationSession::enter();
+        let variable = Variable(1_007_599);
+        let float = KernelFloatType::Float64.literal_from_bits(0x8000_0000_0000_0000);
+        let replacements =
+            BTreeMap::from([(variable, TypedProgramValueReplacement::Root(float.clone()))]);
+        let (integers, algebraic) = (BTreeMap::new(), BTreeMap::new());
+        let rewrite = || TermRewrite::for_typed_variables(&replacements, &integers, &algebraic);
+        let machine = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        let narrow = KernelTerm::variable(KernelType::Program(ProgramType::Float32), variable);
+        let mut integer_use = rewrite();
+        assert!(integer_use.shared_machine_operand(&machine).is_none());
+        assert_eq!(
+            integer_use.refusal(),
+            Some(RewriteRefusal::UnsupportedScope)
+        );
+        let mut float_use = rewrite();
+        let _ = float_use.float_root(FloatOperandView::Shared(&narrow));
+        assert_eq!(float_use.refusal(), Some(RewriteRefusal::UnsupportedScope));
+        assert!(!float.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn rewritten_float_literals_keep_the_supplied_carrier_and_bits() {
+        let _session = VerificationSession::enter();
+        use MachineIntegerType as M;
+        for (format, from, to, nan, zero) in [
+            (
+                KernelFloatType::Float32,
+                M::Int32,
+                M::UInt32,
+                0x7fc0_0041,
+                0x8000_0000,
+            ),
+            (
+                KernelFloatType::Float64,
+                M::UInt64,
+                M::UInt64,
+                0x7ff8_0000_0000_0041,
+                0x8000_0000_0000_0000,
+            ),
+        ] {
+            let source = format.literal_at(from, nan).unwrap();
+            let word = KernelTerm::written_machine_literal(from, nan);
+            let replacement = KernelTerm::written_machine_literal(to, zero);
+            let mut rewrite = TermRewrite::for_bits_checked(&word, &replacement);
+            let result = rewrite.float_root(FloatOperandView::Shared(&source));
+            assert!(rewrite.replaced_anything());
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(
+                FloatOperandView::Shared(&result).literal(),
+                Some((to, zero))
+            );
+            assert!(!source.has_cached_machine_leaf());
+            assert!(!result.has_cached_machine_leaf());
         }
     }
 

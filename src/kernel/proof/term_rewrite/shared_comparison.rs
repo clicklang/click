@@ -42,37 +42,22 @@ impl TermRewrite<'_> {
                 Replacement::Variable(name) => {
                     KernelTerm::variable(KernelType::Program(format.program_type()), name)
                 }
-                Replacement::Root(root) => root.with_machine_observation_type(format),
+                Replacement::Root(root) => {
+                    // Reading a machine word with different signedness keeps
+                    // its syntax. A float needs an explicit conversion.
+                    if FloatOperandView::from_shared(&root).is_some() {
+                        self.unsupported_integer_scope = true;
+                        return None;
+                    }
+                    root.with_machine_observation_type(format)
+                }
                 Replacement::Machine(value) => {
                     KernelTerm::retained_machine_operand(format, value.operand_view())
                 }
                 Replacement::Pointer(_) => unreachable!("only scalar replacements"),
             });
         }
-        if let Some(value) = self.comparison_read_replacement(MachineOperandView::Shared(term)) {
-            self.changed = true;
-            return Some(KernelTerm::retained_machine_operand(
-                format,
-                value.operand_view(),
-            ));
-        }
-        // The exact source check ran before descent. A registered name can
-        // also designate that source's read at the source's own format.
-        if let Some((from, to)) = self.bitvector
-            && !self.source_disabled
-            && match (from.node(), from.ty()) {
-                (KernelTermNode::MemoryLoad { .. }, KernelType::Program(ty)) => {
-                    MachineIntegerType::from_program_type(*ty)
-                        .and_then(|source| {
-                            crate::kernel::eval::registered_scalar_read_term(&variable, source)
-                        })
-                        .as_ref()
-                        == Some(from)
-                }
-                _ => MachineOperandView::Shared(from).variable() == Some(&variable),
-            }
-        {
-            self.changed = true;
+        if let Some(to) = self.variable_source_replacement(variable) {
             return Some(self.bit_replacement_operand(format, to));
         }
         if let Some((rewritten, cell)) = self.resolved_word(variable) {

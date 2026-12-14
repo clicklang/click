@@ -104,6 +104,19 @@ impl KernelFloatType {
             _ => None,
         }
     }
+    /// Retain the supplied carrier even for a malformed literal. Decoding
+    /// its bits checks the width and carrier independently.
+    pub(in crate::kernel) fn written_literal(
+        self,
+        carrier: MachineIntegerType,
+        bits: u128,
+    ) -> KernelTerm {
+        KernelTerm::intern(
+            KernelType::Program(self.program_type()),
+            KernelTermNode::FloatLiteral { carrier, bits },
+        )
+    }
+
     pub(crate) fn value(self, term: OldMachineTerm) -> ProgramValue {
         match self {
             Self::Float32 => ProgramValue::Float32(RetainedFloat::from_written_word(term)),
@@ -164,6 +177,22 @@ impl<'a> FloatOperandView<'a> {
         root.written_scalar_slot()?.value().float()
     }
 
+    /// The selected floating producer of a retained argument slot.
+    pub(in crate::kernel) fn argument_root(root: &'a KernelTerm) -> Option<&'a KernelTerm> {
+        let selected = if let Some(slot) = root.written_scalar_slot() {
+            slot.value().float()?
+        } else {
+            let PureFunctionArgument::Value(value) = root.written_argument()? else {
+                return None;
+            };
+            Self::from_value(value)?
+        };
+        let Self::Shared(root) = selected else {
+            unreachable!("stored float values have retained roots")
+        };
+        Some(root)
+    }
+
     pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
             Self::Native(_, word) => word.written_literal_bits(),
@@ -173,14 +202,7 @@ impl<'a> FloatOperandView<'a> {
                     Self::Native(self.format(), input.value()).literal()
                 }
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
-                    if let Some(producer) = Self::selected_operand(root) {
-                        return producer.literal();
-                    }
-                    Self::from_value(match root.written_argument()? {
-                        PureFunctionArgument::Value(value) => value,
-                        _ => return None,
-                    })?
-                    .literal()
+                    Self::Shared(Self::argument_root(root)?).literal()
                 }
                 _ => None,
             },
@@ -256,7 +278,7 @@ impl KernelTermImport {
         let view = FloatOperandView::Native(format, term);
         let ty = KernelType::Program(format.program_type());
         if let Some((carrier, bits)) = view.literal() {
-            KernelTerm::intern(ty, KernelTermNode::FloatLiteral { carrier, bits })
+            format.written_literal(carrier, bits)
         } else if let Some(variable) = view.variable() {
             KernelTerm::variable(ty, variable)
         } else {
