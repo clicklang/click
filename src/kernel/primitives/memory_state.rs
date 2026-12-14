@@ -3,8 +3,6 @@ use super::kernel_term::StoredFloatArithmetic;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::population_authority::storage_creation::is_external_population_anchor;
 use crate::kernel::{CheckedPopulationAuthorityExchange, ExecutionValue};
 use crate::kernel::{CompareRelation, OverflowOperation};
@@ -14848,7 +14846,7 @@ mod aggregate_element_tests {
     // nothing.
     #[test]
     fn a_local_aggregate_cell_is_placed_by_its_address() {
-        let block = |name: &str| AddressBase::Concrete(format!("local:{name}").into());
+        let block = |name: &str| AddressBase::Concrete(format!("local:{name}"));
         let at =
             |name: &str, offset: i64| Address::new(block(name), AddressOffset::constant(offset));
         let layout = AggregateLayout::new(

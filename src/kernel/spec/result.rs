@@ -1608,7 +1608,7 @@ mod condition_output_tests {
                         relation,
                         [
                             crate::kernel::MachineOperandView::Old(&written_left),
-                            crate::kernel::MachineOperandView::Old(&written_right),
+                            crate::kernel::MachineOperandView::Old(written_right),
                         ],
                     ),
                     value,

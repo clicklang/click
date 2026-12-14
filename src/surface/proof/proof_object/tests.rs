@@ -1,4 +1,3 @@
-use crate::kernel::binary_node;
 #[cfg(not(feature = "fast-gate"))]
 use crate::surface::planning::solve::{SolveEvidence, plan_solve_certificate};
 use crate::surface::tests::raw_root_comparison;

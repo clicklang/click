@@ -670,7 +670,7 @@ mod tests {
         use crate::kernel::{OverflowOperation, VerificationSession};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let operands = [8_758_301, 8_758_302].map(|id| int32_variable(id));
+        let operands = [8_758_301, 8_758_302].map(int32_variable);
         let written =
             KernelTerm::boolean_overflow_raw(format, OverflowOperation::Subtract, operands.clone());
         let reversed = KernelTerm::boolean_overflow_raw(

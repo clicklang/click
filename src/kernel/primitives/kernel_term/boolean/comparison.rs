@@ -480,8 +480,8 @@ mod tests {
                             format,
                             relation,
                             [
-                                crate::kernel::MachineOperandView::Old(&left),
-                                crate::kernel::MachineOperandView::Old(&right),
+                                crate::kernel::MachineOperandView::Old(left),
+                                crate::kernel::MachineOperandView::Old(right),
                             ],
                         );
                         if format.format().bits() == 64
@@ -649,8 +649,8 @@ mod tests {
                             format,
                             relation,
                             [
-                                crate::kernel::MachineOperandView::Old(&left),
-                                crate::kernel::MachineOperandView::Old(&right),
+                                crate::kernel::MachineOperandView::Old(left),
+                                crate::kernel::MachineOperandView::Old(right),
                             ],
                         );
                         let mut import = KernelTermImport::default();

@@ -518,7 +518,7 @@ pub(crate) fn machine_arithmetic(
     right: KernelTerm,
 ) -> KernelTerm {
     use crate::kernel::MachineBinaryOp as Op;
-    let bits = format.format().bits() as u32;
+    let bits = format.format().bits();
     let mask = if bits == 128 {
         u128::MAX
     } else {

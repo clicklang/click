@@ -643,7 +643,7 @@ fn opaque_numeric_batch_composes_with_units_without_fabricating_custody() {
     let empty = PureFactContext::new().assume_condition_field(
         count_compare(
             CompareRelation::Equal,
-            &initial.written_entry_count(),
+            initial.written_entry_count(),
             &count_word(0),
         ),
         true,
@@ -1667,7 +1667,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
         PureFactContext::new().assume_proposition(Proposition::condition_is(
             count_compare(
                 CompareRelation::Equal,
-                &spent
+                spent
                     .observe_symbolic(&description)
                     .unwrap()
                     .written_entry_count(),
@@ -3298,7 +3298,7 @@ mod wildcard_scope_tests {
         assert_eq!(count.entry_owned_members, 0);
         assert!(!entry.owns_imported_population_member(&member));
         let bounded = PureFactContext::new().assume_condition_field(
-            count_add_overflows(&count.written_entry_count(), &count_word(1)),
+            count_add_overflows(count.written_entry_count(), &count_word(1)),
             false,
         );
         let birth = |events: &CreationEvents,
@@ -3328,7 +3328,7 @@ mod wildcard_scope_tests {
         let equal_counter = counter_bound.assume_condition_field(
             count_compare(
                 CompareRelation::Equal,
-                &count.written_entry_count(),
+                count.written_entry_count(),
                 &counter,
             ),
             true,
@@ -3337,7 +3337,7 @@ mod wildcard_scope_tests {
         let at_max = PureFactContext::new().assume_condition_field(
             count_compare(
                 CompareRelation::Equal,
-                &count.written_entry_count(),
+                count.written_entry_count(),
                 &count_word(i32::MAX as u32),
             ),
             true,

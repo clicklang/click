@@ -508,7 +508,7 @@ mod scaling_tests {
 
 #[test]
 fn a_store_after_a_forgotten_observation_refuses_load_equality() {
-    use crate::kernel::{LoadKind, ProgramType};
+    use crate::kernel::ProgramType;
     crate::kernel::memory_history::with_extended_dag_bridging(|| {
         let pointer = at(block("global:g"), 0);
         let source = intern_memory(entry_memory());

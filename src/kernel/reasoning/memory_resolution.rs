@@ -6137,8 +6137,8 @@ mod operand_equality_view_tests {
                 Ty::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&left),
-                    crate::kernel::MachineOperandView::Old(&right),
+                    crate::kernel::MachineOperandView::Old(left),
+                    crate::kernel::MachineOperandView::Old(right),
                 ],
             )
         };

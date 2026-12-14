@@ -1931,17 +1931,6 @@ pub(in crate::surface) fn lower_resource_clause(
     )
 }
 
-#[cfg(test)]
-pub(in crate::surface) fn lower_resource_clause_facts(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    memory: &SymbolicMemory,
-) -> Result<Vec<ResourceFact>, ClickError> {
-    let values = resource_clause_parameter_values(resource, parameter_binding)?;
-    let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(memory));
-    lower_resource_clause_facts_with_values(resource, parameter_binding, &values, &state)
-}
-
 pub(in crate::surface) fn lower_resource_clause_at_state(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,

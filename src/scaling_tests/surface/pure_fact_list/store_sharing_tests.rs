@@ -68,9 +68,7 @@ fn statement_store_views_only_index_their_delta() {
 /// without walking a retained fact's memory again.
 #[test]
 fn restricted_facts_keep_ambient_memory_reservations() {
-    use crate::kernel::{
-        Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory, Variable,
-    };
+    use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory, Variable};
     for size in [32, 128, 512] {
         let pointer = |index| {
             Address::new(

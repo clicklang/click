@@ -2930,6 +2930,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_subtract_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,
@@ -2953,18 +2954,6 @@ impl StoredConditionTerm {
     }
 
     #[cfg(test)]
-    pub(crate) fn signed_divide_overflows<'a>(
-        left: impl Into<MachineOperandView<'a>>,
-        right: impl Into<MachineOperandView<'a>>,
-    ) -> Self {
-        Self::machine_overflows(
-            MachineIntegerType::Int32,
-            OverflowOperation::Divide,
-            [left.into(), right.into()],
-        )
-    }
-
-    #[cfg(test)]
     pub(crate) fn signed_shift_left_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,
@@ -2976,6 +2965,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_add_overflows<'a>(
         left: impl Into<MachineOperandView<'a>>,
         right: impl Into<MachineOperandView<'a>>,
@@ -3024,6 +3014,7 @@ impl StoredConditionTerm {
 
     /// A signed count bound folds two literal words and keeps the written
     /// direction for exact fact lookup otherwise.
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_int32_at_least(
         left: &OldMachineTerm,
         right: &OldMachineTerm,
@@ -3142,8 +3133,8 @@ impl StoredConditionTerm {
                 format,
                 relation,
                 [
-                    crate::kernel::MachineOperandView::Old(&left.term(format).into_owned()),
-                    crate::kernel::MachineOperandView::Old(&right.term(format).into_owned()),
+                    crate::kernel::MachineOperandView::Old(&left.term(format)),
+                    crate::kernel::MachineOperandView::Old(&right.term(format)),
                 ],
             )
         })

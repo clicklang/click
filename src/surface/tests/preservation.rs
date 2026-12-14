@@ -86,10 +86,11 @@ fn preserve_checks_pointer_read() {
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     let scalar_source = source.replace("source->data", "source->len");
     without_implicit_solve(|| verify_c_sources(&scalar_source, &sources)).unwrap();
-    for (from, to) in [(
-        "at(statement(0).entry, source->data)",
-        "at(statement(1).entry, source->data)",
-    )] {
+    {
+        let (from, to) = (
+            "at(statement(0).entry, source->data)",
+            "at(statement(1).entry, source->data)",
+        );
         let invalid = source.replace(from, to);
         assert_ne!(invalid, source);
         assert!(verify_c_sources(&invalid, &sources).is_err(), "{invalid}");

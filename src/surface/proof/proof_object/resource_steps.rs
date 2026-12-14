@@ -3417,7 +3417,7 @@ impl<'a> Proof<'a> {
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
             Some((context.function, &before)),
-            &resource,
+            resource,
             source_resource,
             context.parameter_binding(),
             (*before).clone(),
@@ -3817,10 +3817,10 @@ fn bound_function_body(
             arguments.iter().map(|(parameter, _)| *parameter),
         ),
     )?;
-    while select_arms {
-        let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected else {
+    while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected {
+        if !select_arms {
             break;
-        };
+        }
         crate::instrumentation::record_deterministic_work(1);
         let known = lets
             .iter()

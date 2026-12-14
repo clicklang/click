@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::test_terms::int32_literal_value;
-use crate::kernel::test_terms::int32_value;
 use crate::kernel::{
     AggregateField, AggregateLayout, program_function, program_function_entry_state,
     program_parameter_with_aggregate_layout, program_return, program_void_value,

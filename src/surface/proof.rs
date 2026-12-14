@@ -2022,7 +2022,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
                         parsed_function.parameters(),
                         &parsed_function.global_declarations(),
                         &declared,
-                        &authority_definitions,
+                        authority_definitions,
                         spec_definitions,
                     )
                 },
@@ -2492,7 +2492,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         )?;
     let publication = crate::kernel::publish_instance_arms(
         state.resources(),
-        &composite_definitions,
+        composite_definitions,
         &state,
         &requirement_pure_facts.context(),
     );
@@ -2864,7 +2864,7 @@ fn evaluate_entry_resource_context(
     let quantity_assumptions = match crate::kernel::quantified_resource_requirement_assumptions(
         &evaluation_state,
         &resource_specs,
-        &definitions,
+        definitions,
         &assumptions,
         &mut budget,
     ) {
@@ -2900,7 +2900,7 @@ fn evaluate_entry_resource_context(
         match crate::kernel::evaluate_function_resource_context_with_metadata(
             &evaluation_state,
             &resource_specs,
-            &definitions,
+            definitions,
             &assumptions.clone().assume_entry_clause_spans(),
             &mut budget,
         ) {
@@ -2954,7 +2954,7 @@ fn evaluate_entry_resource_context(
         evaluated,
         &entry_clauses,
         &evaluation_state,
-        &definitions,
+        definitions,
         &assumptions,
     )
     .map_err(|error| {

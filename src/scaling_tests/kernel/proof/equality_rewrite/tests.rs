@@ -643,7 +643,7 @@ fn pointer_view_rewrite_preserves_state_span_and_ambient_scaling() {
         base: source,
         bytes: crate::kernel::StoredMachineTerm::from_written_word(
             crate::kernel::MachineIntegerType::Int32,
-            (span.clone()),
+            span.clone(),
         ),
         wide: false,
     };

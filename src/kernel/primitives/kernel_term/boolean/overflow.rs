@@ -212,8 +212,8 @@ mod tests {
                             format,
                             operation,
                             [
-                                crate::kernel::MachineOperandView::Old(&a),
-                                crate::kernel::MachineOperandView::Old(&b),
+                                crate::kernel::MachineOperandView::Old(a),
+                                crate::kernel::MachineOperandView::Old(b),
                             ],
                         );
                         assert_eq!(

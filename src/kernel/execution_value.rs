@@ -2587,7 +2587,7 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn registered_read_value(&self) -> Option<ProgramValue> {
         let (carrier, read) = self.written_machine_read()?;
-        registered_read_output(carrier, &*read)
+        registered_read_output(carrier, &read)
     }
 
     pub(in crate::kernel) fn from_machine_read(

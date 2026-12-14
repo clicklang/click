@@ -12,8 +12,6 @@ use super::{PersistentOrderedSet, PersistentSequence, PureFactStore, SharedValue
 use crate::kernel::LoadKind;
 #[cfg(test)]
 use crate::kernel::MemoryRange;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
 };

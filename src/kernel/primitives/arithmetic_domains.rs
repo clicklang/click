@@ -102,7 +102,7 @@ impl Proposition {
                     format,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Old(right),
                         crate::kernel::MachineOperandView::Old(&zero),
                     ],
                 ),
@@ -132,6 +132,7 @@ impl Proposition {
         Self::And(Box::new(upper), Box::new(lower))
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_arithmetic_domain(
         format: MachineIntegerType,
         op: MachineBinaryOp,

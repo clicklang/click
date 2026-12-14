@@ -630,7 +630,7 @@ pub(in crate::kernel) struct IntegerRangeFacts {
 /// there is, which is how `e219bbc8`, `a98a05e4` and the commits beside them
 /// each admitted a false theorem. A rule that wants a number rather than a
 /// bit pattern asks here, or asks
-/// [`exact_signed_constant`](crate::kernel::assumptions::exact_signed_constant)
+/// [`exact_signed_constant_view`](crate::kernel::assumptions::exact_signed_constant_view)
 /// where a recorded exact equality may name the value instead. See
 /// "Index and offset arithmetic" in `docs/internals/kernel.md`.
 ///
@@ -1473,8 +1473,7 @@ mod retained_cycle_tests {
 mod retained_fold_endpoint_tests {
     use super::*;
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineBinaryOp as Op,
-        VerificationSession,
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp as Op, VerificationSession,
     };
 
     fn raw(op: Op, left: KernelTerm, right: KernelTerm) -> KernelTerm {

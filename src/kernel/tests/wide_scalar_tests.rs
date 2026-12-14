@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_node;
 use crate::kernel::test_terms::*;
 
 use num_bigint::BigInt;

@@ -541,7 +541,7 @@ fn wide_heap_range(identity: u64, count: &KernelTerm) -> MemoryRange {
     MemoryRange::new_wide(
         heap_cell(identity, 0),
         crate::kernel::MachineOperandView::Shared(&uint64_literal(0)),
-        crate::kernel::MachineOperandView::Shared(&count),
+        crate::kernel::MachineOperandView::Shared(count),
         4,
     )
 }

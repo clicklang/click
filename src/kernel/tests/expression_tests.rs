@@ -2,7 +2,6 @@ use crate::kernel::assumptions::PointerDomain;
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
 use crate::kernel::test_terms::*;
 

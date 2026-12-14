@@ -2,7 +2,7 @@ use super::*;
 use crate::instrumentation::measure_deterministic_work;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::test_terms::{
-    int32_literal, int32_value, int32_var, read_root, scaled_int32_root, stored,
+    int32_literal, int32_value, int32_var, read_root, scaled_int32_root,
 };
 
 #[test]

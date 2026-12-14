@@ -4318,7 +4318,7 @@ fn shown_cell_value(
         |stored| {
             let carrier = narrow?;
             let read = stored.written_machine_read()?;
-            if stored.byte_width() != bytes || stored.narrow_read_carrier(&*read) != Some(carrier) {
+            if stored.byte_width() != bytes || stored.narrow_read_carrier(&read) != Some(carrier) {
                 return None;
             }
             let (load, kind) = read.identity();
@@ -5043,7 +5043,7 @@ fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryV
 
     let (stored, charge) = without_charging(|| {
         let input = value.written_machine_read()?;
-        value.narrow_read_carrier(&*input)?;
+        value.narrow_read_carrier(&input)?;
         let (point, address, kind) = input.written_read_parts();
         let (load, _) = input.identity();
         let key = canonical_read_key(point, address, kind, &load);
@@ -8078,7 +8078,7 @@ fn transport_framed_atomic_pointer(
             .integer_address_operand()
             .and_then(RetainedProgramValue::written_machine_read)
     {
-        let read = transport_framed_read(&*read, after, assumptions)?;
+        let read = transport_framed_read(&read, after, assumptions)?;
         Address::from_registered_word_address(RetainedUInt64::from_read(read).ok()?)
             .base
             .clone()

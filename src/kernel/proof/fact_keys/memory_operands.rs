@@ -351,8 +351,8 @@ mod tests {
         binary, int32_literal, int32_var, machine_variable, read_root, read_word, root_condition,
     };
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, KernelType,
-        MachineBinaryOp, MachineOperandView as V, ProgramPoint,
+        KernelTerm, KernelTermExport, KernelTermNode, KernelType, MachineBinaryOp,
+        MachineOperandView as V, ProgramPoint,
     };
 
     #[test]

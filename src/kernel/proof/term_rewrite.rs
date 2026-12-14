@@ -13274,7 +13274,7 @@ mod tests {
         let pointers = [&a, &b].map(|word| {
             base.clone()
                 .with_address(
-                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
+                    Address::from_integer_address(crate::kernel::MachineOperandView::Old(word))
                         .expect("test value reconstructs a numeric address"),
                 )
                 .into_shared()
@@ -16028,7 +16028,7 @@ mod tests {
                 TypedProgramValueReplacement::Root(
                     crate::kernel::proof::term_rewrite::machine_literal_root(
                         MachineIntegerType::Int32,
-                        (0) as u128,
+                        0_u128,
                     ),
                 ),
             ),

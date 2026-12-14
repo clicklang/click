@@ -1372,9 +1372,8 @@ pub(in crate::surface::proof) fn frontier_premise_anchor(
                 .presentation
                 .recorded_states
                 .keys_newest_first()
-                .find_map(|selector| match selector {
-                    ProgramPointSelector::ProgramPoint(point) => Some(point.clone()),
-                })
+                .next()
+                .map(|ProgramPointSelector::ProgramPoint(point)| point.clone())
         })?;
     // A loop's exit state is the state the loop rule's paths are stated
     // over: the head's fresh identities for everything the body writes. Its

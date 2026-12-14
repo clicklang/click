@@ -774,7 +774,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Some(endpoint) = literal(endpoint) else {
                         continue;
                     };
-                    if same_reading(&operand, &value)
+                    if same_reading(operand, value)
                         && slot.is_none_or(|old| {
                             if lower {
                                 endpoint > old

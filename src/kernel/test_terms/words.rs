@@ -3,13 +3,8 @@
 //! the same name retained (`OldMachineTerm::var` is an `int32` variable,
 //! `OldMachineTerm::constant` an `int32` literal, and so on).
 
-use super::{machine_literal, machine_variable};
+use super::machine_variable;
 use crate::kernel::{KernelTerm, MachineIntegerType, Variable};
-
-/// An `int32` variable producer, the root `OldMachineTerm::var` retained.
-pub(crate) fn int32_var(variable: Variable) -> KernelTerm {
-    machine_variable(MachineIntegerType::Int32, variable)
-}
 
 /// A `uint32` variable producer.
 pub(crate) fn uint32_var(variable: Variable) -> KernelTerm {
@@ -19,21 +14,6 @@ pub(crate) fn uint32_var(variable: Variable) -> KernelTerm {
 /// An `int64` variable producer.
 pub(crate) fn int64_var(variable: Variable) -> KernelTerm {
     machine_variable(MachineIntegerType::Int64, variable)
-}
-
-/// A `uint64` variable producer.
-pub(crate) fn uint64_var(variable: Variable) -> KernelTerm {
-    machine_variable(MachineIntegerType::UInt64, variable)
-}
-
-/// A `uint32` literal producer.
-pub(crate) fn uint32_literal(bits: u32) -> KernelTerm {
-    machine_literal(MachineIntegerType::UInt32, bits.into())
-}
-
-/// An `int64` literal producer.
-pub(crate) fn int64_literal(value: i64) -> KernelTerm {
-    machine_literal(MachineIntegerType::Int64, u128::from(value as u64))
 }
 
 /// The root of a read of `kind` at `address` in `point`'s memory, observed
@@ -171,20 +151,6 @@ pub(crate) fn machine_if(
             else_term.with_machine_observation_type(format),
         ],
     )
-}
-
-/// The integral conversion of `value` from `source` to `destination`, the
-/// root `OldMachineTerm::machine_integer_cast` (and `sign_cast32`) builds: a
-/// literal folds, a 32-to-64-bit extension has its typed spelling, and a
-/// narrowing chain of 32-bit conversions collapses.
-pub(crate) fn machine_cast(
-    source: MachineIntegerType,
-    destination: MachineIntegerType,
-    value: KernelTerm,
-) -> KernelTerm {
-    value
-        .with_machine_observation_type(source)
-        .checking_machine_cast(source, destination)
 }
 
 /// The conversion node of `value` with a legacy per-pair `spelling`, unfolded:

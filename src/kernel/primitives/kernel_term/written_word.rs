@@ -285,11 +285,6 @@ impl WrittenWordSlot {
         Some(scrutinee)
     }
 
-    #[cfg(test)]
-    pub(crate) fn match_has_native_output(&self) -> bool {
-        matches!(self, Self::Compound(word) if word.has_native_output())
-    }
-
     /// Supply a retained call for an argument whose result has no known carrier.
     pub(in crate::kernel) fn untyped_call(
         name: String,

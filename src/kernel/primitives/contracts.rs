@@ -4034,12 +4034,6 @@ pub(crate) fn memory_range_element_count_limit(element_width: u32) -> u32 {
 
 /// A range's element count as a term: the same difference
 /// [`memory_range_byte_count`] scales, unscaled.
-pub(crate) fn memory_range_element_count(range: &MemoryRange) -> OldMachineTerm {
-    canonical_subtract(range.end().clone(), range.start().clone())
-}
-
-/// [`memory_range_element_count`] built from the range's stored bounds, with
-/// the same cancellations.
 pub(in crate::kernel) fn memory_range_element_count_view(range: &MemoryRange) -> KernelTerm {
     canonical_span_difference(range.end_operand(), range.start_operand())
 }
@@ -4468,11 +4462,11 @@ pub(crate) fn range_element_address(
         MachineOperandView::Old(input) => {
             return match kind {
                 RangeIndexKind::Int32 => base.offset_by_elements(
-                    crate::kernel::MachineOperandView::Old(&input),
+                    crate::kernel::MachineOperandView::Old(input),
                     element_width,
                 ),
                 RangeIndexKind::UInt64 => base.offset_by_typed_elements(
-                    crate::kernel::MachineOperandView::Old(&input),
+                    crate::kernel::MachineOperandView::Old(input),
                     element_width,
                     true,
                     true,
@@ -5512,7 +5506,7 @@ mod guarded_quantified_cell_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
                     crate::kernel::MachineOperandView::Old(&length),
                 ],
             ),
@@ -5622,8 +5616,8 @@ mod guarded_quantified_cell_tests {
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&length.as_ref()),
+                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(length.as_ref()),
                 ],
             ),
         );
@@ -5637,7 +5631,7 @@ mod guarded_quantified_cell_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
                     crate::kernel::MachineOperandView::Old(&OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,
@@ -5657,8 +5651,8 @@ mod guarded_quantified_cell_tests {
                 MachineIntegerType::UInt64,
                 CompareRelation::LessThan,
                 [
-                    crate::kernel::MachineOperandView::Old(&variable(index()).as_ref()),
-                    crate::kernel::MachineOperandView::Old(&length.as_ref()),
+                    crate::kernel::MachineOperandView::Old(variable(index()).as_ref()),
+                    crate::kernel::MachineOperandView::Old(length.as_ref()),
                 ],
             ),
         );

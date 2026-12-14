@@ -14,7 +14,6 @@ use super::{
 use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
-use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
 use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::*;
@@ -3939,13 +3938,12 @@ fn collect_owned_atomic_conjuncts(fact: &Proposition, output: &mut Vec<Propositi
 mod integer_equality_fact_index_tests {
     use super::*;
     use crate::kernel::test_terms::{
-        int32_literal, int32_range, int32_var, int32_width_range, read_root, read_word,
-        root_condition, scaled_int32_node, shared_machine,
+        int32_literal, int32_range, int32_var, read_root, read_word, root_condition,
+        scaled_int32_node, shared_machine,
     };
     use crate::kernel::{
         Address, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-        SharedIntegerRangeEndpoint, SharedIntegerTerm, Sort, StoredMachineTerm, SymbolicMemory,
-        Variable,
+        SharedIntegerRangeEndpoint, SharedIntegerTerm, Sort, SymbolicMemory, Variable,
     };
 
     #[test]

@@ -1,5 +1,4 @@
 use crate::kernel::test_terms::int32_literal_value;
-use crate::kernel::test_terms::int32_value;
 #[test]
 fn selected_local_environment_handoffs_ignore_unrelated_values_and_dag_depth() {
     let mut baseline = None;

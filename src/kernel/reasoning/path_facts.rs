@@ -562,9 +562,6 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
 /// the index would have to be got right independently at each of the dozen
 /// consumers and at every certificate that re-checks them, while refusing
 /// costs an answer none of them can use.
-
-/// The same residue extraction retaining shared index operands. Native-output
-/// callers keep `element_index_from_offset`; evidence checking uses this view.
 pub(in crate::kernel) fn shared_element_index_from_offset(
     offset: &AddressOffset,
     element_width: u32,
@@ -630,7 +627,6 @@ pub(in crate::kernel) fn shared_element_index_from_offset(
 /// unsigned symbolic values require their native upper bound. Checked scalar
 /// aliases preserve that bound, including a constant subtraction whose bound
 /// the proof establishes explicitly. No low-word fact establishes high bits.
-
 pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
     offset: &AddressOffset,
     element_width: u32,
@@ -1088,8 +1084,6 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
-
-/// Retain the exact element count of a checked unsigned allocation size.
 pub(in crate::kernel) fn uint64_element_count_from_byte_operand(
     bytes: crate::kernel::MachineOperandView<'_>,
     element_width: u32,
@@ -3237,9 +3231,7 @@ mod native_observation_guard_tests {
             capture_implicit_consulted_premises, collect_consulted_premises,
         };
         use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-        use crate::kernel::{
-            KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView,
-        };
+        use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [
             MachineIntegerType::Int32,

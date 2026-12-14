@@ -96,7 +96,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
     let facts = PureFactContext::new().assume_condition_field(
         count_compare(
             CompareRelation::Equal,
-            &entry
+            entry
                 .observe_symbolic(&description)
                 .unwrap()
                 .written_entry_count(),
@@ -784,7 +784,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             .unwrap();
         for quantity in [&first_quantity, &second_quantity] {
             facts = facts.assume_condition_field(
-                count_compare(CompareRelation::GreaterEqual, &quantity, &count_word(0)),
+                count_compare(CompareRelation::GreaterEqual, quantity, &count_word(0)),
                 true,
             );
         }

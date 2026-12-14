@@ -131,7 +131,7 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
         pointer
             .clone()
             .with_address(
-                Address::from_integer_address(view(&word))
+                Address::from_integer_address(view(word))
                     .expect("test value reconstructs a numeric address"),
             )
             .into_shared()

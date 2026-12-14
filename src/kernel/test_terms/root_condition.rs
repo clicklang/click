@@ -124,7 +124,6 @@ int32_overflows! {
     signed_subtract_overflows => Subtract;
     signed_multiply_overflows => Multiply;
     signed_divide_overflows => Divide;
-    signed_shift_left_overflows => ShiftLeft;
 }
 
 /// `left relation right` at `format`, through the view constructor the old

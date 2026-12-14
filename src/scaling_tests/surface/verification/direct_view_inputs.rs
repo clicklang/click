@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::kernel::test_terms::int32_literal_value;
-use crate::kernel::test_terms::int32_value;
 
 #[test]
 fn direct_view_source_index_builds_once_and_queries_without_scanning() {

@@ -758,11 +758,11 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         for (word, root) in words.iter().zip(&roots) {
             assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
-            let predicate = PredicateWord::Root(*root);
+            let predicate = PredicateWord::Root(root);
             assert_eq!(hash_writes(word), hash_writes(&predicate));
             for (right, other_root) in words.iter().zip(&roots) {
                 assert_eq!(
-                    predicate.cmp(&PredicateWord::Root(*other_root)),
+                    predicate.cmp(&PredicateWord::Root(other_root)),
                     word.cmp(right)
                 );
             }

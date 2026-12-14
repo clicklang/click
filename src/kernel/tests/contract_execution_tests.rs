@@ -1,7 +1,6 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
 use crate::kernel::BorrowRefusalCategory;
-use crate::kernel::binary_node;
 use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
@@ -3449,7 +3448,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [view(&left), view(&right)],
+                [view(left), view(right)],
             ),
             value,
         )

@@ -232,6 +232,7 @@ impl PureFactContext {
             })
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn memory_loads_proven_equal(
         &self,
         left: &OldMachineTerm,
@@ -607,6 +608,32 @@ impl PureFactContext {
     }
 }
 
+/// A resolved integer cell's root: canonical when the operand names a load,
+/// and none when it is that load itself or the operand already.
+fn resolved_root(
+    root: &KernelTerm,
+    named: Option<&crate::kernel::WrittenMachineRead>,
+    operand: MachineOperandView<'_>,
+) -> Option<ResolvedMemoryLoad> {
+    let root = match named {
+        Some(read) => {
+            let canonical = crate::kernel::eval::canonical_root(root);
+            if MachineOperandView::Shared(&canonical)
+                .held_read_identity()
+                .as_ref()
+                .map(|(load, kind)| (load, *kind))
+                == Some(read.borrowed_identity())
+            {
+                return None;
+            }
+            canonical
+        }
+        None => root.clone(),
+    };
+    (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
+        .then_some(ResolvedMemoryLoad::Retained(root))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,30 +804,4 @@ mod tests {
             );
         }
     }
-}
-
-/// A resolved integer cell's root: canonical when the operand names a load,
-/// and none when it is that load itself or the operand already.
-fn resolved_root(
-    root: &KernelTerm,
-    named: Option<&crate::kernel::WrittenMachineRead>,
-    operand: MachineOperandView<'_>,
-) -> Option<ResolvedMemoryLoad> {
-    let root = match named {
-        Some(read) => {
-            let canonical = crate::kernel::eval::canonical_root(root);
-            if MachineOperandView::Shared(&canonical)
-                .held_read_identity()
-                .as_ref()
-                .map(|(load, kind)| (load, *kind))
-                == Some(read.borrowed_identity())
-            {
-                return None;
-            }
-            canonical
-        }
-        None => root.clone(),
-    };
-    (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
-        .then_some(ResolvedMemoryLoad::Retained(root))
 }

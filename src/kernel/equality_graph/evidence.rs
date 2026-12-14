@@ -139,17 +139,6 @@ impl EqualityGraph {
             })
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn scalar_evidence_class(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Vec<OldMachineTerm> {
-        self.scalar_evidence_class_view(MachineOperandView::Old(term))
-            .into_iter()
-            .map(|term| term.value().clone())
-            .collect()
-    }
-
     pub(in crate::kernel) fn scalar_evidence_class_view(
         &self,
         term: MachineOperandView<'_>,

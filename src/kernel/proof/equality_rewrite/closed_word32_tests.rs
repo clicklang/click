@@ -31,7 +31,7 @@ fn rewrite_observation(
             format,
             CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&variable),
+                crate::kernel::MachineOperandView::Old(variable),
                 crate::kernel::MachineOperandView::Old(&replacement),
             ],
         ),
