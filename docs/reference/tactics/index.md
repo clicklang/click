@@ -57,8 +57,9 @@ remains supported.
 - `loop { ... }`: prove a C loop from its invariants, which the back edge
   closes member by member with `close()`. See [Execution](#execution) and
   [Resources and transport](#resources-and-transport).
-- `close()`: close the first open goal. Use `deduce(...)` to
-  close it from the listed premises. See [Automation and search](#automation-and-search)
+- `close()`: close the first open goal. Use [`deduce(...)`](#simplification-with-selected-premises)
+  when you know which facts should imply the goal in one step, even if you
+  don't remember the theorem's name. See [Automation and search](#automation-and-search)
   for the different proof-clause forms and their defaults.
 - `have P by ...`: prove an intermediate fact and add it to the context. See
   [Proposition reasoning](#proposition-reasoning).
@@ -1626,7 +1627,18 @@ search plus leaves.
 
 **Form:** `deduce(P, ...)`
 
-Each argument cites an available proposition. `deduce()` uses zero ambient premises.
+Use `deduce` when you have a particular logical step in mind. In a large
+library you may remember that two facts together imply the goal without
+remembering the theorem's name, argument order, or exact statement. Write
+`deduce(A, B)` to give Click the premises. The current goal supplies the
+conclusion. For example, in the [checked example](https://github.com/clicklang/click/blob/master/mdtests/deduce_discovers_one_theorem.md),
+`deduce(bounded_by(a, b), 0 <= a)` proves `in_range(a)` even though
+`range_from_bound` groups the premises into one conjunction in the other order.
+
+Use `apply` when you know the theorem and `close()` when you want Click to
+choose the relevant facts. Each argument to `deduce` cites an available
+proposition. `deduce()` uses zero ambient premises.
+
 The design goal is to find a single visible theorem application when its conclusion
 and premises directly match the goal and the cited facts. The supported matching
 fragment and search budget are described below.
@@ -1643,8 +1655,8 @@ The listed premises must supply the branch condition. The rejection fixture
 `mdtests/deduce_rejects_ambient_condition.md` shows a condition held in
 the surrounding proof and omitted from the list.
 
-**Specialized.** Write it when `close()` picks the wrong premises or searches too
-long, to restrict it to the named facts. On a proposition goal, including a
+**Specialized.** Selecting premises can also help when `close()` picks the
+wrong facts or searches too long. On a proposition goal, including a
 contract claim after function exit, search using exactly the listed proposition
 facts. A preceding `have` is available on each outcome where it was proved;
 grouped proposition and ownership claims retain their checked resource
