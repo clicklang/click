@@ -8334,6 +8334,52 @@ fn existential_derivation_keeps_witness_conditions_local() {
     assert!(!proof.check(&PureFactContext::new()));
 }
 
+#[test]
+fn existential_replay_checks_free_variables_in_the_whole_machine_witness() {
+    use crate::kernel::assumptions::proposition_derivation;
+    use crate::kernel::{KernelTerm, KernelTermExport, PropositionDerivationRule, test_terms as t};
+    let _session = crate::kernel::VerificationSession::enter();
+    let fresh = Variable(9_916_000);
+    let reflexive = |root| {
+        let term = Term::Bitvector32(t::stored(root));
+        Proposition::Equal(term.clone(), term)
+    };
+    let goal = crate::kernel::quantifiers::test_exists(
+        "index".into(),
+        fresh,
+        Sort::ProgramInt32,
+        reflexive(t::int32_var(fresh)),
+    );
+    let Proposition::Exists { var, .. } = &goal else {
+        unreachable!()
+    };
+    let bound = t::int32_var(**var);
+    let available = PureFactContext::new();
+    let free = t::int32_variable(9_916_001);
+    let one = t::int32_literal(1);
+    let check = |witness: KernelTerm| {
+        let body = proposition_derivation(
+            &reflexive(witness.clone()),
+            PropositionDerivationRule::ContextFree,
+        );
+        proposition_derivation(
+            &goal,
+            PropositionDerivationRule::ExistsFromWitness {
+                witness,
+                body: Box::new(body),
+            },
+        )
+        .check(&available)
+    };
+    let exports = KernelTermExport::machine_export_count();
+    assert!(check(one.clone()));
+    assert!(check(free.clone()));
+    assert!(check(t::int32_sum(free.clone(), one)));
+    assert!(!check(bound.clone()));
+    assert!(!check(t::int32_sum(free, bound)));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 /// A state-equivalent offset fact is read from the facts filed under the
 /// query's offset shape, and an alpha-equal existential from the goal's
 /// identity bucket. Both once scanned every fact, so a miss grew with
