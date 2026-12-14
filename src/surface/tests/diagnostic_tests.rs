@@ -906,15 +906,12 @@ fn concise_reason_keeps_list_entries_and_definitions_whole() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_05")]
 fn click_addition_cancels_a_negated_pointer_base() {
-    let base = OldMachineTerm::var(Variable(90));
-    let index = OldMachineTerm::var(Variable(91));
-    let negative_base = binary_node!(Int32, Subtract, OldMachineTerm::constant(0), base.clone(),);
-
+    use crate::kernel::test_terms::{int32_add, int32_literal, int32_subtract, int32_variable};
+    let base = int32_variable(90);
+    let index = int32_variable(91);
+    let negative_base = int32_subtract(int32_literal(0), base.clone());
     assert_eq!(
-        super::lowering::bitvector32_add(
-            negative_base,
-            binary_node!(Int32, Add, base, index.clone()),
-        ),
+        super::lowering::root32_add(negative_base, int32_add(base, index.clone())),
         index
     );
 }
@@ -989,7 +986,7 @@ fn exact_struct_field_offsets_remain_resolvable_after_deadline() {
         super::checking::pointer_element_index_from_base(&field, &base, &PureFactContext::new())
     });
 
-    assert_eq!(index, Some(OldMachineTerm::constant(1)));
+    assert_eq!(index, Some(crate::kernel::test_terms::int32_literal(1)));
 }
 
 #[test]
