@@ -1581,83 +1581,23 @@ impl<'a> Proof<'a> {
         Ok(locals)
     }
 
-    pub(in crate::surface::proof) fn named_range_fold_candidates(
+    /// Plan one of the two fold identities for a call already revealed by
+    /// close(). The certificate uses ordinary library applications only.
+    pub(in crate::surface::proof) fn plan_range_fold_law(
         &self,
         application: &ClickFunctionApplication,
-    ) -> Vec<TheoremApplication> {
+        index: &crate::kernel::IntegerRangeFoldIndex,
+        last: bool,
+    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
+        let ClickFunctionApplication { name, arguments } = application;
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,
             ProofContext::Execution(context) => context.spec_definitions,
         };
         let Some(definition) = definitions.functions.get(&application.name) else {
-            return Vec::new();
-        };
-        let make = |law: &str, arguments: Vec<SyntaxTerm>| TheoremApplication {
-            name: format!("integer_range_fold_{law}"),
-            arguments: vec![SyntaxTerm::Call {
-                name: application.name.clone(),
-                arguments,
-            }],
-        };
-        let mut candidates = vec![make("empty", application.arguments.clone())];
-        if let Ok(position) = self.function_range_fold_endpoint_position(definition)
-            && position < application.arguments.len()
-        {
-            let mut arguments = application.arguments.clone();
-            let one = SyntaxTerm::IntegerLiteral("1".into());
-            let int32_one = crate::kernel::program_expression::int32_literal(1);
-            let uint64_one = crate::kernel::program_expression::uint64_literal(1);
-            let signed_one = SyntaxTerm::ProgramExpression(int32_one.clone());
-            let unsigned_one = SyntaxTerm::ProgramExpression(uint64_one.clone());
-            // Match the kernel's predecessor normalization so the written
-            // `integer_range_fold_append` argument and the recorded surface
-            // spelling agree with the normalized predecessor fact on cold replay.
-            arguments[position] = match &arguments[position] {
-                SyntaxTerm::Add(original, offset)
-                    if **offset == one || **offset == signed_one || **offset == unsigned_one =>
-                {
-                    original.as_ref().clone()
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(original, offset))
-                    if **offset == int32_one || **offset == uint64_one =>
-                {
-                    SyntaxTerm::ProgramExpression(original.as_ref().clone())
-                }
-                endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
-            };
-            candidates.push(make("append", arguments));
-        }
-        candidates
-    }
-
-    pub(in crate::surface::proof) fn named_range_fold_steps(
-        &self,
-        application: &TheoremApplication,
-    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
-        let append = match application.name.as_str() {
-            "integer_range_fold_empty" => false,
-            "integer_range_fold_append" => true,
-            _ => return Ok(None),
-        };
-        let [SyntaxTerm::Call { name, arguments }] = application.arguments.as_slice() else {
             return Ok(None);
         };
-        let definitions = match self.context.as_ref() {
-            ProofContext::Pure(context) => context.spec_definitions,
-            ProofContext::FixedState(context) => context.spec_definitions,
-            ProofContext::Execution(context) => context.spec_definitions,
-        };
-        let Some(definition) = definitions.functions.get(name) else {
-            return Ok(None);
-        };
-        if arguments.len() != definition.parameters().len() {
-            return Err(self.step_error(format!(
-                "function `{name}` expects {} argument(s), got {}",
-                definition.parameters().len(),
-                arguments.len()
-            )));
-        }
         let body = definition.body().ok_or_else(|| {
             self.step_error(format!("range-fold laws require a definition for `{name}`"))
         })?;
@@ -1675,58 +1615,84 @@ impl<'a> Proof<'a> {
         let fold = substitute_contract_expression(body, &substitutions)
             .and_then(|body| lambdas::reduce_head_fully(&body).map(|body| body.into_owned()))
             .map_err(|error| self.step_error(error))?;
-        if !matches!(fold, SyntaxTerm::RangeFold { .. }) {
-            return Err(self.step_error(format!(
-                "range-fold laws require an Integer range-fold definition for `{name}`"
-            )));
-        }
-
-        let mut whole_arguments = arguments.clone();
-        if append {
-            let position = self.function_range_fold_endpoint_position(definition)?;
-            let endpoint = &mut whole_arguments[position];
-            let one = SyntaxTerm::IntegerLiteral("1".to_string());
-            let unsigned_one =
-                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
-            *endpoint = match &*endpoint {
-                SyntaxTerm::Subtract(original, offset)
-                    if **offset == one || **offset == unsigned_one =>
-                {
-                    original.as_ref().clone()
-                }
-                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
-            };
-        }
-        let reveal = |arguments| {
-            ProofStep::Reveal(SyntaxProposition::PredicateCall {
-                name: name.clone(),
-                arguments,
-            })
+        let (prefix, item_type, one) = match index {
+            crate::kernel::IntegerRangeFoldIndex::Int32 { .. } => (
+                "int32",
+                ClickType::Program(InterfaceType::Int32),
+                SyntaxTerm::IntegerLiteral("1".into()),
+            ),
+            crate::kernel::IntegerRangeFoldIndex::UInt64 { .. } => (
+                "uint64",
+                ClickType::Program(InterfaceType::UInt64(LongRank::Long)),
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1)),
+            ),
+            crate::kernel::IntegerRangeFoldIndex::Integer { .. } => (
+                "integer",
+                ClickType::Integer,
+                SyntaxTerm::IntegerLiteral("1".into()),
+            ),
         };
-        let mut steps = vec![reveal(arguments.clone())];
-        if append {
-            steps.push(reveal(whole_arguments.clone()));
+        let SyntaxTerm::RangeFold {
+            start,
+            end,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = &fold
+        else {
+            return Ok(None);
+        };
+        // Range lowering promotes nonnegative int32 literals when the other
+        // endpoint is uint64. Preserve that type outside the range syntax.
+        let bound = |term: &SyntaxTerm| {
+            if matches!(index, crate::kernel::IntegerRangeFoldIndex::UInt64 { .. })
+                && let SyntaxTerm::IntegerLiteral(text) = term
+                && let Ok(value) = text.parse::<u64>()
+                && value <= i32::MAX as u64
+            {
+                return SyntaxTerm::ProgramExpression(
+                    crate::kernel::program_expression::uint64_literal(value),
+                );
+            }
+            term.clone()
+        };
+        let step = lambdas::range_fold_step(&fold)
+            .cloned()
+            .unwrap_or_else(|| SyntaxTerm::Lambda {
+                parameters: vec![
+                    (accumulator.clone(), ClickType::Integer),
+                    (item.clone(), item_type),
+                ],
+                result: ClickType::Integer,
+                body: body.clone(),
+            });
+        let mut steps = Vec::new();
+        let mut prefix_call = application.clone();
+        if last {
+            let Ok(position) = self.function_range_fold_endpoint_position(definition) else {
+                return Ok(None);
+            };
+            let endpoint = &mut prefix_call.arguments[position];
+            *endpoint = match &*endpoint {
+                SyntaxTerm::Add(original, offset) if **offset == one => original.as_ref().clone(),
+                endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
+            };
+            steps.push(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                name: name.clone(),
+                arguments: prefix_call.arguments.clone(),
+            }));
         }
+        let law = if last { "last" } else { "empty" };
         steps.push(ProofStep::ApplyTheorem(TheoremApplication {
-            name: application.name.clone(),
-            arguments: vec![crate::surface::lowering::pure_function_result_value(
-                definition, fold,
-            )],
+            name: format!("click::fold::{prefix}_{law}"),
+            arguments: vec![bound(start), bound(end), *initial.clone(), step],
         }));
-        let conclusion = self
-            .named_range_fold_equation_surface(
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: whole_arguments,
-                },
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                },
-                definition,
-                append,
-            )?
-            .ok_or_else(|| self.step_error("range-fold law has no source equation"))?;
+        let Some(conclusion) =
+            self.named_range_fold_equation_surface(application, &prefix_call, definition, last)?
+        else {
+            return Ok(None);
+        };
         steps.push(ProofStep::Have {
             name: None,
             proposition: conclusion,

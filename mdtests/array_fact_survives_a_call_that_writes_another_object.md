@@ -38,10 +38,7 @@ int32 keep_h() {
     ensures result == 5;
 } by {
     have 0 <= 0;
-    have icount(h, 0, 0) == 0 by {
-        apply(integer_range_fold_empty(icount(h, 0, 0)));
-        close();
-    }
+    have icount(h, 0, 0) == 0;
     step_until(function.exit);
     have icount(h, 0, 0) == 0;
     close();

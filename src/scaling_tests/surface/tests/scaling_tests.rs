@@ -467,7 +467,7 @@ theorem count_step(n: uint64{parameters}) {{
     requires full_width_count(n - 1u64) == to_integer(n - 1u64);
     requires to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
     ensures full_width_count(n) == to_integer(n) by {{
-        apply(integer_range_fold_append(full_width_count(n - 1u64)));
+        have full_width_count(n) == full_width_count(n - 1u64) + 1;
         rewrite(full_width_count(n), full_width_count(n - 1u64) + 1);
         rewrite(full_width_count(n - 1u64), to_integer(n - 1u64));
         rewrite(to_integer(n - 1u64), to_integer(n) - to_integer(1u64));
@@ -4155,7 +4155,7 @@ fn array_fact_across_local_stores(statement_count: usize, observe_each: bool) ->
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     // One use of the fact after every step: the walk is asked from a fresh
     // state each time, which is the shape that goes quadratic when an
@@ -4183,7 +4183,7 @@ fn array_fact_across_declarations(statement_count: usize) -> (String, String) {
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -4205,7 +4205,7 @@ fn array_fact_across_calls(statement_count: usize) -> (String, String) {
     c_source.push_str("    return h[0];\n}\n");
 
     let mut click_source = String::from(
-        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(h, 0, 0)));\n        close();\n    }\n",
+        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -12517,44 +12517,47 @@ fn nested_call_results_scale_with_the_statements_that_read_them() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.6s selected-guard context scaling audit"]
-fn ordinary_fold_unfold_checks_only_selected_guards() {
-    let mut samples = Vec::new();
-    for size in [4, 16, 64, 256] {
-        let facts = (0..size)
-            .map(|index| format!("requires unrelated({index});\n"))
-            .collect::<String>();
-        let source = format!(
-            r#"
-predicate unrelated(n: int32) {{ n >= 0 }}
+fn fold_last_checks_only_selected_guards() {
+    for subject in ["unrelated", "hi"] {
+        let mut samples = Vec::new();
+        for size in [4, 16, 64, 256] {
+            let facts = (1..=size)
+                .map(|index| format!("requires {subject} != -{index};\n"))
+                .collect::<String>();
+            let source = format!(
+                r#"
 function tally(lo: int32, hi: int32) -> Integer {{
     (lo..hi).fold(0, |acc, k| {{ acc + 1 }})
 }}
-theorem append_tally(lo: int32, hi: int32) {{
+theorem append_tally(lo: int32, hi: int32, unrelated: int32) {{
     {facts}
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {{
-        apply(integer_range_fold_append(tally(lo, hi - 1)));
+        reveal(tally(lo, hi - 1));
+        reveal(tally(lo, hi));
+        apply(click::fold::int32_last(lo, hi, 0, |a: Integer, i: int32| -> Integer {{ a + 1 }}));
         close();
     }}
 }}
 "#
+            );
+            let (result, work) =
+                crate::instrumentation::collect_tactic_work(|| verify_click_theorems(&source));
+            result.unwrap();
+            let apply = work
+                .iter()
+                .find(|sample| sample.tactic.tactic_name == "apply")
+                .expect("the selected law ran")
+                .work;
+            samples.push((size, apply));
+        }
+        let baseline = samples[0].1;
+        assert!(
+            samples.iter().all(|(_, work)| *work <= baseline * 2 + 64),
+            "facts about {subject} grew selected fold checking: {samples:?}"
         );
-        let (result, work) =
-            crate::instrumentation::collect_tactic_work(|| verify_click_theorems(&source));
-        result.unwrap();
-        let unfold = work
-            .iter()
-            .find(|sample| sample.tactic.tactic_name == "apply")
-            .expect("the selected unfolding ran")
-            .work;
-        samples.push((size, unfold));
     }
-    let baseline = samples[0].1;
-    assert!(
-        samples.iter().all(|(_, work)| *work <= baseline * 2 + 64),
-        "unrelated facts grew selected fold checking: {samples:?}"
-    );
 }
 
 /// A throwing call returns its selected memory input without walking the

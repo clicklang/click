@@ -17,7 +17,6 @@ function upto(hi: uint64) -> Integer {
 theorem empty(n: uint64) {
     ensures total(n, n) == 0 by {
         have n <= n;
-        apply(integer_range_fold_empty(total(n, n)));
         close();
     }
 }
@@ -26,7 +25,9 @@ theorem step(lo: uint64, hi: uint64) {
     requires lo <= hi;
     requires hi < 18446744073709551615u64;
     ensures total(lo, hi + 1u64) == total(lo, hi) + to_integer(hi) by {
-        apply(integer_range_fold_append(total(lo, hi)));
+        reveal(total(lo, hi));
+        reveal(total(lo, hi + 1u64));
+        apply(click::fold::uint64_append(lo, hi, 0, |a: Integer, i: uint64| -> Integer { a + to_integer(i) }));
         close();
     }
 }
@@ -34,7 +35,9 @@ theorem step(lo: uint64, hi: uint64) {
 theorem step_from_zero(hi: uint64) {
     requires hi < 18446744073709551615u64;
     ensures upto(hi + 1u64) == upto(hi) + to_integer(hi) by {
-        apply(integer_range_fold_append(upto(hi)));
+        reveal(upto(hi));
+        reveal(upto(hi + 1u64));
+        apply(click::fold::uint64_append(0u64, hi, 0, |a: Integer, i: uint64| -> Integer { a + to_integer(i) }));
         close();
     }
 }

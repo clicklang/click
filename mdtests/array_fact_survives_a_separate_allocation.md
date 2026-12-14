@@ -36,10 +36,7 @@ int32 scratch(int32 a[], int32 n) {
     views a[0..n];
 } by {
     have 0 <= 0;
-    have icount(a, 0, 0) == 0 by {
-        apply(integer_range_fold_empty(icount(a, 0, 0)));
-        close();
-    }
+    have icount(a, 0, 0) == 0;
     step();
     step();
     branch {

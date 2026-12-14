@@ -2779,15 +2779,14 @@ scope before revealing an application. To use a universal premise at a
 particular value, start with `instantiate`. Use `rewrite` for an explicit
 equality substitution in the goal.
 
-For a named Integer range fold, use
-`apply(integer_range_fold_empty(f(args)))` for the initial-value law or
-`apply(integer_range_fold_append(f(args)))` for the one-element extension
-of that prefix. Both also accept raw range-fold expressions. The append
-form over a named function requires the endpoint to be a parameter used only
-as the fold end. Expansion reveals the named calls, applies the same law
-to the raw fold expression, and records the equation over the named calls
-with `have`. Argument evaluation and range guards are ordinary proof
-obligations.
+For a named range fold with an Integer accumulator, state the equation you
+need with `have`. The closer can reveal the definition and apply a
+[range fold theorem](../library/index.md#clickfold). To do this explicitly,
+reveal the calls on each side of the equation, then apply the theorem
+to the bounds, initial value and step function. See the
+[checked uint64 example](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_uint64_uses_ordinary_obligations.md).
+The primitive laws `integer_range_fold_empty` and `integer_range_fold_append`
+take raw fold expressions and justify the library proofs.
 
 **Checked examples:** [Predicate reveal](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md),
 [reveal at function entry](https://github.com/clicklang/click/blob/master/mdtests/unfold_at_a_point_opens_a_pure_function_there.md),

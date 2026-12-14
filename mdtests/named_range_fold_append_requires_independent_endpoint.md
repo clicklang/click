@@ -1,7 +1,7 @@
-# A named range-fold append keeps the initializer fixed
+# A change of initial value invalidates a prefix equation
 
-Changing a call's endpoint would change this fold's initializer as well. The
-ordinary raw append law still uses one initializer for both sides.
+The one-element range starts at one while the empty range starts at
+zero. The append law keeps the initial value fixed.
 
 ```click
 function seeded(hi: int32) -> Integer {
@@ -10,12 +10,11 @@ function seeded(hi: int32) -> Integer {
 
 theorem reject_changed_seed() {
     ensures seeded(1) == seeded(0) by {
-        apply(integer_range_fold_append(seeded(0)));
         close();
     }
 }
 ```
 
 ```expect
-fail: the fold's initial value also reads endpoint parameter
+fail: could not establish `seeded
 ```

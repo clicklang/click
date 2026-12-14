@@ -165,7 +165,7 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_at	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_then_close	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_ordinary_transport_steps	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	16
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_with_origin_inner	driver	15
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	apply_arithmetic_using	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping_after_wide	driver	3

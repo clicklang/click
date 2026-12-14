@@ -12,12 +12,14 @@ function total(lo: uint64, hi: uint64) -> Integer {
 theorem step(lo: uint64, hi: uint64) {
     requires lo <= hi;
     ensures total(lo, hi + 1u64) == total(lo, hi) + to_integer(hi) by {
-        apply(integer_range_fold_append(total(lo, hi)));
+        reveal(total(lo, hi));
+        reveal(total(lo, hi + 1u64));
+        apply(click::fold::uint64_append(lo, hi, 0, |a: Integer, i: uint64| -> Integer { a + to_integer(i) }));
         close();
     }
 }
 ```
 
 ```expect
-fail: theorem `integer_range_fold_append` has an unproved obligation
+fail: theorem `click::fold::uint64_append` has an unproved obligation
 ```

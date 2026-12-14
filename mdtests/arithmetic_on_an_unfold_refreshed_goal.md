@@ -19,7 +19,7 @@ theorem refreshed_goal(lo: int32, hi: int32) {
         have to_integer(hi - 1) < 2147483647 by {
             deduce(0 <= lo, lo < hi, hi < 2147483647);
         }
-        apply(integer_range_fold_append(total(lo, hi - 1)));
+        have total(lo, hi) == total(lo, hi - 1) + to_integer(hi - 1);
         rewrite(total(lo, hi), total(lo, hi - 1) + to_integer(hi - 1));
         deduce(to_integer(lo) <= to_integer(hi - 1));
     }

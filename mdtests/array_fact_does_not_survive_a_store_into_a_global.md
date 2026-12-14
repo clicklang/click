@@ -38,13 +38,10 @@ void f(int32 a[], int32 n) {
     views a[0..n];
 } by {
     have 0 <= 0;
-    have icount(a, 0, 0) == 0 by {
-        apply(integer_range_fold_empty(icount(a, 0, 0)));
-        close();
-    }
+    have icount(a, 0, 0) == 0;
     have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
-        apply(integer_range_fold_append(icount(a, 0, 0)));
+        have icount(a, 0, 1) == icount(a, 0, 0) + to_integer(a[0]);
         rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
         deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
