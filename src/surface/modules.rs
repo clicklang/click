@@ -473,6 +473,7 @@ fn merge_modules(
         imports: Vec::new(),
         library_imports: Vec::new(),
         verifying_sources: Vec::new(),
+        verify_interfaces: BTreeSet::new(),
         c_library_values: BTreeMap::new(),
         c_target: None,
         thread_runtime: Default::default(),
@@ -510,6 +511,7 @@ fn merge_modules(
             .map(|file| file.source_spans.clone())
             .unwrap_or_default(),
     };
+    let requested = &locals[entry].verify_interfaces;
     for identity in identities {
         let local = locals
             .get(&identity)
@@ -578,9 +580,19 @@ fn merge_modules(
         merged
             .contract_definitions
             .extend(local.contract_definitions.iter().cloned());
-        merged
-            .function_blocks
-            .extend(local.function_blocks.iter().cloned());
+        // A selection belongs to this entry only. Retain the declaration's
+        // origin and check the imported clauses as an ordinary body proof.
+        for mut block in local.function_blocks.iter().cloned() {
+            let name = block.signature().name();
+            if block.is_external()
+                && identity.ends_with(".interface.click")
+                && requested.contains(name)
+            {
+                merged.verify_interfaces.insert(name.to_owned());
+                block.external = false;
+            }
+            merged.function_blocks.push(block);
+        }
         for (contract, block) in &local.binding_contracts.written {
             if merged
                 .binding_contracts
@@ -638,6 +650,12 @@ fn merge_modules(
                 .iter()
                 .map(clone_theorem_definition_iteratively),
         );
+    }
+    if let Some(missing) = requested.difference(&merged.verify_interfaces).next() {
+        return Err(ClickError::new(format!(
+            "`verify {missing};` requires an imported .interface.click function"
+        ))
+        .with_kind(ClickErrorKind::Type));
     }
     Ok(merged)
 }

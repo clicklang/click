@@ -1001,6 +1001,19 @@ impl ImportedFunction {
         self.return_pointee_constant
     }
 
+    /// Preserve the compiler's signature and ABI, but expose no executable
+    /// statements or call edges past a local interface boundary.
+    pub(crate) fn assume_interface(&mut self) {
+        self.body = CStatement::Skip;
+        self.inline_body = false;
+        self.receiver_calls.clear();
+        self.opaque_exception_constructor = None;
+        if let Some(function) = self.prelowered_kernel_function.take() {
+            self.prelowered_kernel_function =
+                Some(function.with_body(crate::kernel::api::program_skip()));
+        }
+    }
+
     /// A bodiless declaration of the method, used to lower its virtual interface.
     pub(crate) fn cpp_virtual_declaration(&self) -> Self {
         let mut alias =

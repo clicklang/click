@@ -131,10 +131,11 @@ target with the `target` directive described in
 [Supported C](../language/c.md#selecting-a-target), and that selection also
 separates incremental verification markers.
 
-Successful file or location verification reports every
-[library interface](../../concepts/trust.md#library-interfaces) the result relied on
-in one place: one `assumptions:` line for each verified function whose
-transitive call closure uses one, listing the models by family:
+For [project-local function contracts](../../concepts/library-interfaces.md#checking-a-local-function-incrementally),
+successful verification prints one count such as `trusts 2 interface files`.
+It counts distinct files reached by the verified functions and omits the
+line at zero. Other [library models](../../concepts/trust.md#library-interfaces)
+are listed by family for each verified function whose call closure uses one.
 
 ```text
 assumptions: every function -> runtime: modeled-pthread v11: pthread create/join, ...

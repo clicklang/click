@@ -701,14 +701,6 @@ pub(super) fn link_c_units(
         })?;
     }
 
-    for (name, _) in external_functions {
-        if parsed.contains_key(*name) {
-            return Err(ClickError::new(format!(
-                "external function `{name}` is also defined by a `verifying` source"
-            )));
-        }
-    }
-
     if parsed.contains_key("main") {
         let mut storage_functions = if build_storage {
             parsed

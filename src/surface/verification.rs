@@ -3420,6 +3420,8 @@ pub struct ProjectVerificationSummary {
     pub assumptions: BTreeMap<String, Vec<ModelAssumption>>,
     /// Theorem assumptions made available by the loaded library interfaces.
     pub interface_theorem_assumptions: BTreeSet<String>,
+    /// The project interface supplying each assumed function contract.
+    pub interface_files: BTreeMap<String, String>,
     /// Selected function proofs plus selected theorems. An external block,
     /// such as a library interface's contract, is assumed rather than proved,
     /// so it is not counted.
@@ -3446,6 +3448,15 @@ fn project_verification_summary_file(
         parse_verified_sources_context_with_entry(file, sources, ProgramEntryStorage::Skip)?;
     Ok(ProjectVerificationSummary {
         assumptions: program_assumptions_parsed(file, &parsed_sources, sources.library_models())?,
+        interface_files: file
+            .function_blocks()
+            .iter()
+            .filter(|block| block.is_external())
+            .filter_map(|block| {
+                let name = block.signature().name();
+                Some((name.to_owned(), file.interface_owner(name)?.to_owned()))
+            })
+            .collect(),
         interface_theorem_assumptions: file
             .theorem_definitions()
             .iter()
@@ -3712,9 +3723,19 @@ fn program_assumptions_parsed(
         let mut assumed = required
             .iter()
             .filter_map(|name| {
+                let name = parsed_sources
+                    .get(name)
+                    .map_or(name.as_str(), |(_, function)| {
+                        let source = function.source_name();
+                        if source != name && file.interface_owner(source).is_some() {
+                            source
+                        } else {
+                            name
+                        }
+                    });
                 external_families.get(name).map(|family| ModelAssumption {
                     family: *family,
-                    name: name.clone(),
+                    name: name.to_owned(),
                 })
             })
             .chain(virtual_methods.into_iter().map(|name| ModelAssumption {
@@ -5199,6 +5220,39 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
     entry_storage: ProgramEntryStorage,
 ) -> Result<BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>, ClickError> {
     let mut functions = import_verified_sources(file, c_sources, entry_storage)?;
+    let mut interfaces = BTreeSet::new();
+    for block in file
+        .function_blocks()
+        .iter()
+        .filter(|block| block.is_external())
+    {
+        let name = block.signature().name();
+        if file.interface_owner(name).is_some() {
+            interfaces.insert(name);
+        } else if file.source_language() == crate::languages::SourceLanguage::C
+            && functions.contains_key(name)
+        {
+            return Err(ClickError::new(format!(
+                "external function `{name}` is also defined by a `verifying` source"
+            )));
+        }
+    }
+    if !interfaces.is_empty() {
+        // A static C definition executes under a file-qualified key. Resolve
+        // its source spelling once and refuse ambiguous local definitions.
+        let mut bound = BTreeSet::new();
+        for (_, function) in functions.values_mut() {
+            if let Some(&name) = interfaces.get(function.source_name()) {
+                if !bound.insert(name) {
+                    return Err(ClickError::new(format!(
+                        "interface function `{name}` has multiple definitions"
+                    ))
+                    .with_kind(ClickErrorKind::Type));
+                }
+                function.assume_interface();
+            }
+        }
+    }
     if entry_storage == ProgramEntryStorage::Build {
         attach_callee_static_storage(&mut functions);
     }

@@ -543,10 +543,18 @@ impl ProgramLayouts {
 /// C layouts. Anything this scan does not recognize (including a source that
 /// does not tokenize) counts as an entry, so a module is never skipped by
 /// mistake for a file that owns a proof.
-pub(super) fn declares_only_definitions(source: &str) -> bool {
+pub(super) fn declares_only_definitions(source: &str, interface: bool) -> bool {
     let Ok((tokens, _)) = tokenizer::tokenize(source, None) else {
         return false;
     };
+    if interface {
+        // A theorem with a proof still owns a claim. Keep invalid body
+        // selections visible to the parser even without an importer.
+        return !tokens.iter().any(|token| {
+            matches!(token, Token::Ident(word)
+            if matches!(word.as_str(), "by" | "verify" | "verifying" | "termination" | "tactic"))
+        });
+    }
     let mut depth = 0_usize;
     let mut item_start = true;
     for token in &tokens {
@@ -2662,6 +2670,7 @@ impl Parser {
         self.index_algebraic_variant_fields();
         let mut imports = Vec::new();
         let mut verifying_sources = Vec::new();
+        let mut verify_interfaces = BTreeSet::new();
         let mut c_library_values = BTreeMap::new();
         let mut c_target_name = None;
         let mut c_mode = None;
@@ -2695,7 +2704,10 @@ impl Parser {
             // no name here at all.
             self.names.ended_instance_names.clear();
             if self.in_interface_file()
-                && matches!(self.peek_ident(), Some("verifying" | "termination"))
+                && matches!(
+                    self.peek_ident(),
+                    Some("verifying" | "verify" | "termination")
+                )
             {
                 return Err(self.error(
                     "an interface file cannot select a program body or prove its termination",
@@ -2721,6 +2733,24 @@ impl Parser {
                 termination_span = Some((start, self.positions[self.position - 1].clone()));
             } else if self.peek_ident() == Some("verifying") {
                 verifying_sources.push(self.parse_verifying_source()?);
+            } else if self.peek_ident() == Some("verify") {
+                self.position += 1;
+                let name = if self.verifies_rust() {
+                    self.expect_rust_path_name("imported function name")?
+                } else if self.verifies_cpp() {
+                    let mut path = vec![self.expect_ident("imported function name")?];
+                    while self.peek() == Some(&Token::ColonColon) {
+                        self.position += 1;
+                        path.push(self.expect_ident("function path component")?);
+                    }
+                    crate::languages::cpp::names::path_name(&path)
+                } else {
+                    self.expect_c_declaration_ident("imported function name")?
+                };
+                self.expect(Token::Semicolon)?;
+                if !verify_interfaces.insert(name.clone()) {
+                    return Err(self.error(format!("duplicate `verify {name};`")));
+                }
             } else if let Some(directive @ ("target" | "mode")) =
                 self.peek_ident().map(str::to_owned).as_deref()
                 && matches!(self.peek_next(), Some(Token::String(_)))
@@ -3127,6 +3157,7 @@ impl Parser {
             imports,
             library_imports,
             verifying_sources,
+            verify_interfaces,
             c_library_values,
             c_target,
             thread_runtime: thread_runtime.unwrap_or_default(),
