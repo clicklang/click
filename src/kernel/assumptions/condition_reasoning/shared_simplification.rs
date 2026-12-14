@@ -1,7 +1,6 @@
 //! Checking-only simplification of retained machine operands. No lowering
 //! path uses these fact-dependent readings.
 use super::*;
-use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::{
     KernelTerm, KernelTermNode, KernelType, MachineOperandView as V, SharedMachineIntegerTerm as S,
 };
@@ -79,14 +78,8 @@ impl PureFactContext {
                 retain(root.clone())
             } else if let Some(native) = root.machine_conversion_leaf() {
                 S::intern(format, facts.simplify_bitvector_under_assumptions(native))
-            } else if let Some(carrier) = facts.narrowed_cast_carrier_view(operand) {
-                walk(
-                    facts,
-                    carrier.operand_view(),
-                    format,
-                    preserve_written,
-                    memo,
-                )
+            } else if let Some(carrier) = facts.decided_narrowed_cast_carrier(operand) {
+                walk(facts, V::Shared(&carrier), format, preserve_written, memo)
             } else {
                 match root.node() {
                     KernelTermNode::Match(_) => retain(root.clone()),
@@ -237,83 +230,6 @@ impl PureFactContext {
             result
         }
         walk(self, operand, format, false, &mut BTreeMap::new())
-    }
-
-    /// The same widened-narrowing rule as `narrowed_cast_carrier`, retaining
-    /// the selected carrier and expressing its existing bounds as views.
-    fn narrowed_cast_carrier_view(&self, term: V<'_>) -> Option<S> {
-        let (_, narrowed) = term.narrow_widening32_operand()?;
-        let (MachineCastSpelling::Generic, source, destination, value) = narrowed.cast()? else {
-            return None;
-        };
-        let bits = destination.format().bits();
-        let source_bits = source.format().bits();
-        if !matches!(bits, 8 | 16)
-            || destination.format().contains(source.format())
-            || source_bits > 64
-        {
-            return None;
-        }
-        let (lo, hi) = if destination.format().is_signed() {
-            (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1)
-        } else {
-            (0, (1i64 << bits) - 1)
-        };
-        let source_signed = source.format().is_signed();
-        let needs_lower = source_signed && -(1i128 << (source_bits - 1)) < i128::from(lo);
-        let source_max = if source_signed {
-            (1i128 << (source_bits - 1)) - 1
-        } else {
-            (1i128 << source_bits) - 1
-        };
-        let needs_upper = source_max > i128::from(hi);
-        let original = KernelTerm::retained_machine_operand(source, value);
-        let carrier = if source_bits < 32 {
-            original.checking_machine_cast(source, MachineIntegerType::Int32)
-        } else {
-            original
-        };
-        let bound = |format: MachineIntegerType, relation, n: i64| {
-            let literal = if matches!(
-                format,
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64
-            ) {
-                KernelTerm::machine_word(format, u128::from(n as u64))
-            } else {
-                KernelTerm::machine_word(format, u128::from(n as u32))
-            };
-            self.decide_boolean_operand(
-                condition_for_operand_views(
-                    format,
-                    relation,
-                    [V::Shared(&carrier), V::Shared(&literal)],
-                )
-                .producer_view(),
-            ) == Some(true)
-        };
-        let format = if source_bits < 32 {
-            MachineIntegerType::Int32
-        } else {
-            source
-        };
-        if needs_lower && !bound(format, CompareRelation::GreaterEqual, lo) {
-            return None;
-        }
-        if needs_upper
-            && !(bound(format, CompareRelation::LessEqual, hi)
-                || (matches!(
-                    source,
-                    MachineIntegerType::UInt8 | MachineIntegerType::UInt16
-                ) && bound(MachineIntegerType::UInt32, CompareRelation::LessEqual, hi)))
-        {
-            return None;
-        }
-        let carrier = if source_bits == 64 {
-            carrier.checking_legacy_machine_conversion(source, MachineIntegerType::UInt32)
-        } else {
-            carrier
-        };
-        Some(V::Shared(&carrier).retain(MachineIntegerType::Int32))
     }
 }
 

@@ -611,7 +611,7 @@ mod tests {
             .with_block("resolved-typed-alias", 8)
             .store_retained(cell.clone(), value.into());
         let point = ProgramPoint::starting_at(&memory).for_exact_read();
-        let read = OldMachineTerm::read_named(point.clone(), alias.clone(), LoadKind::Int32);
+        let read = crate::kernel::test_terms::int32_read(point.clone(), alias.clone());
         let empty = PureFactContext::new();
         assert!(empty.resolve_memory_load_operand((&read).into()).is_none());
         let facts =
@@ -625,7 +625,7 @@ mod tests {
         )
         .unwrap();
         for operand in [
-            MachineOperandView::Old(&read),
+            MachineOperandView::Shared(&read),
             MachineOperandView::Shared(&shared),
         ] {
             let Some(ResolvedMemoryLoad::Integer(resolved)) =
@@ -641,11 +641,11 @@ mod tests {
         assert!(!shared.has_cached_machine_leaf());
         let expected = crate::kernel::test_terms::int32_literal(u32::MAX);
         assert!(facts.memory_load_operands_proven_equal(
-            MachineOperandView::Old(&read),
+            MachineOperandView::Shared(&read),
             MachineOperandView::Shared(&expected)
         ));
-        let held = WrittenMachineRead::from_word(read.clone())
-            .expect("selected read")
+        let held = crate::kernel::KernelMemoryRead::at(point.clone(), &alias)
+            .written_read(LoadKind::Int32)
             .integer_operand()
             .expect("integer read");
         assert!(facts.memory_load_operands_proven_equal(
@@ -657,15 +657,13 @@ mod tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
-        assert!(
-            facts
-                .resolve_memory_load_operand(MachineOperandView::Old(&OldMachineTerm::read_named(
-                    point,
-                    alias,
-                    LoadKind::UInt16,
-                )))
-                .is_none()
+        let short = crate::kernel::test_terms::machine_read(
+            MachineIntegerType::UInt16,
+            point,
+            alias,
+            LoadKind::UInt16,
         );
+        assert!(facts.resolve_memory_load_operand((&short).into()).is_none());
     }
 
     #[test]
@@ -759,20 +757,24 @@ mod tests {
         .for_exact_read();
         let read = |block: &str| {
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
-            let raw = OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32);
-            let (variable, _) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
-            (OldMachineTerm::var(variable), raw)
+            let raw = crate::kernel::KernelMemoryRead::at(point.clone(), &pointer)
+                .written_read(LoadKind::Int32);
+            let (variable, _) = crate::kernel::eval::name_written_load(&raw);
+            (
+                crate::kernel::test_terms::int32_var(variable),
+                raw.integer_operand().expect("int32 read"),
+            )
         };
         let (left_name, left_raw) = read("held-read-left");
         let (right_name, right_raw) = read("held-read-right");
         let empty = PureFactContext::new();
         let held = empty.clone().assume_condition_field(
-            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&left_name),
-                    crate::kernel::MachineOperandView::Old(&right_name),
+                    MachineOperandView::Shared(&left_name),
+                    MachineOperandView::Shared(&right_name),
                 ],
             ),
             true,
@@ -791,8 +793,8 @@ mod tests {
             );
             assert!(
                 held.int32_values_known_equal_views(
-                    crate::kernel::MachineOperandView::Old(left),
-                    crate::kernel::MachineOperandView::Old(right)
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right)
                 ),
                 "held graph authority missing for {label}",
             );

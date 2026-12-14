@@ -188,55 +188,7 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     Some((bounds, carrier))
 }
 
-// TODO(M5-delete): remove with PureFactContext::narrowed_cast_carrier.
-fn narrowed_cast_written_carrier(
-    value: &crate::kernel::OldMachineTerm,
-    source: Ty,
-) -> crate::kernel::OldMachineTerm {
-    use crate::kernel::OldMachineTerm as Word;
-    match source.format().bits() {
-        8 | 16 => Word::machine_integer_cast(source, Ty::Int32, value.clone()),
-        64 => Word::uint32_from_64(value.clone()),
-        _ => value.clone(),
-    }
-}
-
 impl PureFactContext {
-    /// The 32-bit word the widening of a narrowing conversion,
-    /// `widen(conv(v))` into `int32` or `uint32`, equals when the context
-    /// decides every range condition of [`narrowed_cast_identity`]: the
-    /// operand's own word. The narrowing itself is a value of its own width
-    /// and has no other carrier; its widening is where C reads it as a word.
-    // TODO(M5-delete): native callers in `simplify_bitvector_under_assumptions`
-    // and the assumed-condition path in assumptions.rs; the shared rule is
-    // `narrowed_cast_carrier_view`.
-    pub(in crate::kernel) fn narrowed_cast_carrier(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<OldMachineTerm> {
-        let (_, narrowed) = term.narrow_widening32_operand()?;
-        let OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            to: destination,
-        } = narrowed
-        else {
-            return None;
-        };
-        let (bounds, _) =
-            narrowed_cast_identity(MachineOperandView::Old(value), *source, *destination)?;
-        let carrier = narrowed_cast_written_carrier(value, *source);
-        bounds
-            .iter()
-            .all(|bound| {
-                bound.conditions.iter().any(|condition| {
-                    self.decide_boolean_operand(condition.producer_view()) == Some(true)
-                })
-            })
-            .then_some(carrier)
-    }
-
     /// The signed interval of a narrowing conversion of a source of at most
     /// 32 bits: the operand's interval moved by the multiple of 2^N that
     /// brings it into the destination range, when one multiple does for the

@@ -1,7 +1,5 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
 use crate::kernel::constant_u64;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -32,17 +30,14 @@ fn retained_folds_with_identical_outer_operands(
 /// displacement.
 fn scaled_int32_offset(value: MachineOperandView<'_>) -> Option<AddressOffset> {
     const BYTES: i64 = 4;
-    match value {
-        // TODO(M5-delete): X; a written index word scales as written.
-        MachineOperandView::Old(word) => Some(AddressOffset::scale_int32(word.clone(), BYTES)),
-        MachineOperandView::Shared(root) => Some(match value.written_word32() {
-            Some(bits) => AddressOffset::constant(i64::from(bits as i32) * BYTES),
-            None => <AddressOffset as crate::kernel::OffsetTree>::int32_scaled(
-                crate::kernel::eval::canonicalized_offset_index(root)?,
-                BYTES,
-            ),
-        }),
+    if let Some(bits) = value.written_word32() {
+        return Some(AddressOffset::constant(i64::from(bits as i32) * BYTES));
     }
+    let root = KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, value);
+    let index = crate::kernel::eval::canonicalized_offset_index(&root)?;
+    Some(<AddressOffset as crate::kernel::OffsetTree>::int32_scaled(
+        index, BYTES,
+    ))
 }
 
 impl PureFactContext {
@@ -3691,19 +3686,17 @@ mod annotated_alignment_premise_tests {
         // Address annotations share identity. Keep the written stronger
         // premise for exact citation, independently of a weaker alignment
         // premise.
-        let source = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        use crate::kernel::test_terms::{binary_root, uint64_literal, view};
+        let address = KernelTerm::rewritten_integer_address(
+            MachineIntegerType::UInt64,
+            &pointer,
+            Some(CAccessClass::Scalar(CScalarClass::Int)),
+        );
+        let masked = binary_root!(UInt64, BitwiseAnd, address, uint64_literal(7));
+        let source = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int64,
             CompareRelation::Equal,
-            [
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_bitwise_and(
-                    OldMachineTerm::object_pointer_address(
-                        pointer.clone(),
-                        Some(CAccessClass::Scalar(CScalarClass::Int)),
-                    ),
-                    OldMachineTerm::uint64_constant(7),
-                )),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            ],
+            [view(&masked), view(&uint64_literal(0))],
         );
         assert_eq!(
             source,

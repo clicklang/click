@@ -494,13 +494,9 @@ mod memory_condition_match_tests {
                     CompareRelation::LessThan,
                     [V::Shared(&left), V::Shared(&right)],
                 ),
-                // TODO(M5-delete): Y; offset canonicalization in eval/memory_loads.rs
-                // (`canonicalized_offset_index`) keys a root index's raw read and
-                // its named load variable apart, so this pair matches only as
-                // written words.
                 _ => StoredConditionTerm::address_offset_equal(
-                    &AddressOffset::scale_int32(crate::kernel::test_terms::old_word(&left), 4),
-                    &AddressOffset::scale_int32(crate::kernel::test_terms::old_word(&right), 4),
+                    &crate::kernel::eval::canonical_int32_offset(V::Shared(&left), 4),
+                    &crate::kernel::eval::canonical_int32_offset(V::Shared(&right), 4),
                 ),
             }
         };
@@ -521,7 +517,6 @@ mod memory_condition_match_tests {
                         value
                     )
                 );
-                if kind < 2 {}
             }
             let held = PureFactContext::new().assume_condition_field(source, true);
             if let Some((format, relation, [left, right])) = goal.producer_view().comparison() {
