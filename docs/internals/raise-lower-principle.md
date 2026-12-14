@@ -284,14 +284,17 @@ Review frontend and lowering changes against these checks.
   Surface form and its Surface form, in the same change.
 - **A Surface form lowers back to its fact.** The Surface form of a fact, lowered in
   the same context, is that fact.
-- **A refined goal keeps a Surface form.** A step that refines a goal carries the
-  goal's written Surface form forward where it can, as `rewrite` rewrites it, and
-  otherwise raises the new kernel goal (`Proof::raised_goal`). Smart search
-  also retains the refined goal's Surface form: it reconstructs from source names,
-  the current and entry states, and indexed recorded points, then checks the
-  exact structural lowering. It does not run premise-raising search or scan
-  alternative local aliases for this presentation. A named goal remains an
-  outstanding obligation; producing its Surface form grants no proof authority.
+- **A goal is its kernel term.** A step that refines a goal changes only the
+  kernel goal. The goal's Surface form, for expansion and diagnostics, is that
+  kernel goal raised, never a second copy that steps maintain beside it. The
+  author's spelling survives because raising reads what was retained when each
+  value was introduced (its written name, an `old(..)` or `at(..)`
+  observation, the written comparison constructor), not because each step
+  re-spells a written goal. Search chooses steps from kernel terms only. A
+  Surface form grants no proof authority and is never an input to choosing a
+  step. A named goal remains an outstanding obligation. The code does not
+  follow this rule yet: see
+  [Retiring carried goal forms](#retiring-carried-goal-forms).
 
 A fact that exists only inside one kernel step, and never becomes a proof
 state's fact or goal, needs no Surface form.
@@ -1047,6 +1050,45 @@ from the proof's own annotation, so a read on either side keeps its own name
 and the footprint relates them. The nightly audit lists the mdtests where the
 load equality crosses such a footprint, and fails when one stops reporting. Two writes of one stored value
 are two versions, related by the read-over-write authority.
+
+## Retiring carried goal forms
+
+Today a proposition goal carries a Surface copy beside its kernel term
+(`PropositionPresentation::surface` in `src/surface/proof/proof_object.rs`,
+read through `Proof::surface_goal`). Steps that refine a goal edit that copy
+by Surface substitution (witnesses and instantiation in
+`proof_object/fixed_state_steps.rs`, `rewrite`), and smart search builds and
+reads copies of its own (`smart_closures/search.rs` holds about a third of the
+roughly 570 `surface_goal` references). The copy is why expansion can print a
+goal the way the author wrote it while raising is incomplete. It also has
+these problems:
+
+- The kernel goal and its copy are two sources of truth that can drift, so
+  expansion can write a goal other than the one that was proved.
+- Every goal transformation is written twice, once per form.
+- Search code reads the copy to decide what to try, which is Surface input to
+  proof decisions.
+- Raising gaps stay hidden behind the copy instead of being fixed.
+
+The migration removes the copy one producer at a time:
+
+1. Add no new code that edits or reads a carried goal form.
+2. For a step that edits the copy: if the census
+   ([Measuring the gap](#measuring-the-gap)) shows the goal the step leaves
+   raises to a checked Surface form, delete the step's Surface edit and use
+   the raised goal. If it does not raise, fix raising at the value's
+   introduction ([When a fact has no Surface form](#when-a-fact-has-no-surface-form)),
+   then delete the edit. Do not keep the copy as a fallback.
+3. For search that reads the copy to choose a step, decide from the kernel
+   goal instead. Search may still produce Surface text for the steps it
+   expands to.
+4. When no producer writes the copy and no reader reads it, delete
+   `PropositionPresentation::surface` and `Proof::surface_goal`, and delete
+   this section.
+
+A user-written claim is spelled by its author, not raised, and its written
+form stays with the claim. What is retired is the copy that steps carry
+forward as they refine a goal.
 
 ## When a fact has no Surface form
 
