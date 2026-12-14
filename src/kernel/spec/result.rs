@@ -1192,7 +1192,8 @@ mod pointer_observation_tests {
             "opaque call arguments keep their exact native descriptor"
         );
         let other = SpecValue::Native(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(1024902))),
+            crate::kernel::RetainedUInt64::from_declared_variable(Variable(1024902))
+                .expect("declared variable"),
         ));
         assert_eq!(
             projected
@@ -1516,9 +1517,8 @@ mod condition_output_tests {
         let written = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
             OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
         ));
-        let peer = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
-            OldMachineTerm::var(Variable(1_099_398)),
-        ));
+        let peer =
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(Variable(1_099_398)));
         let other = SpecValue::Native(peer.clone());
         let exports = KernelTermExport::machine_export_count();
         for op in [ComparisonOperator::LessEqual, ComparisonOperator::NotEqual] {
@@ -1568,9 +1568,7 @@ mod condition_output_tests {
             (
                 MachineIntegerType::Int16,
                 ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(x.clone())),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                    OldMachineTerm::constant(7),
-                )),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::literal(7)),
                 OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 7),
             ),
         ];
@@ -1580,9 +1578,7 @@ mod condition_output_tests {
             ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
                 three.clone(),
             )),
-            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
-                OldMachineTerm::constant(7),
-            )),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::literal(7)),
             OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 7),
         );
         for (index, (format, left, right, written_right)) in

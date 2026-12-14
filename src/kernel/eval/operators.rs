@@ -5688,9 +5688,7 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         for (left, result_format) in [
             (ProgramValue::int64_literal(-8), T::Int64),
             (
-                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                    OldMachineTerm::narrow_constant(T::UInt8, 8),
-                )),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::literal(8)),
                 T::Int32,
             ),
         ] {
@@ -5783,9 +5781,10 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
     );
     let one = RetainedUInt64::from_operator_result(KernelTerm::machine_word(T::UInt64, 1)).unwrap();
     let one = ProgramValue::UInt64(one);
-    let mut left = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-        OldMachineTerm::var(Variable(997_650)),
-    ));
+    let mut left = ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_declared_variable(Variable(997_650))
+            .expect("declared variable"),
+    );
     for _ in 0..2 {
         let shifted = apply_spec_rust_shift(MachineBinaryOp::ShiftLeft, &left, &one, &facts, &[])
             .expect("Rust's unsigned intermediate stays within the shift");
@@ -7535,9 +7534,8 @@ mod wide_range_reader_tests {
         assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let wide = AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-            crate::kernel::MachineIntegerType::UInt64,
-            OldMachineTerm::uint64_constant(1_u64 << 35),
+        let wide = AllocationSize::uint64(crate::kernel::test_terms::stored(
+            crate::kernel::test_terms::uint64_literal(1_u64 << 35),
         ));
         let limit = wide_allocation_element_limit(&wide, 8, T::Int64);
         assert_eq!(V::Shared(&limit).int64_constant(), Some(1_i64 << 32));

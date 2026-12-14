@@ -208,7 +208,7 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
         element_type: Some(ProgramType::UInt32),
         node: std::sync::Arc::new(SequenceTermNode::Literal(
             vec![ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                crate::kernel::RetainedUInt32::variable(variable),
             )]
             .into(),
         )),

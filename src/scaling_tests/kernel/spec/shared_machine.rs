@@ -79,9 +79,11 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
                 Box::new(SpecExpression::value(ProgramValue::Int64(
                     crate::kernel::RetainedInt64::from_test_word(operand),
                 ))),
-                Box::new(SpecExpression::value(ProgramValue::Int64(
-                    crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
-                ))),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int64_value(
+                        crate::kernel::test_terms::int64_literal(1),
+                    ),
+                )),
             );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut execution = ExecutionBudget::new();
@@ -172,17 +174,17 @@ fn partial_division_production_retains_prefixes_and_debts() {
         let mut costs = Vec::new();
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut expression = SpecExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(991910))),
+            let mut expression = SpecExpression::value(crate::kernel::test_terms::int64_value(
+                crate::kernel::test_terms::int64_var(Variable(991910)),
             ));
             for _ in 0..size {
                 expression = SpecExpression::Divide(
                     Box::new(expression),
-                    Box::new(SpecExpression::value(ProgramValue::Int64(
-                        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(
-                            Variable(991911),
-                        )),
-                    ))),
+                    Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int64_value(
+                            crate::kernel::test_terms::int64_var(Variable(991911)),
+                        ),
+                    )),
                 );
             }
             let exports = KernelTermExport::machine_export_count();
@@ -209,10 +211,8 @@ fn signed_shift_production_retains_prefixes_and_debts() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let signed = |variable| {
-            SpecExpression::value(ProgramValue::Int64(
-                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(
-                    variable,
-                ))),
+            SpecExpression::value(crate::kernel::test_terms::int64_value(
+                crate::kernel::test_terms::int64_var(Variable(variable)),
             ))
         };
         let mut expression = signed(991920);

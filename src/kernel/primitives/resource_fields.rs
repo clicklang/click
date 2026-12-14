@@ -646,9 +646,7 @@ mod tests {
             }
         }
         let value = AlgebraicValue::Program(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
-                10993305,
-            ))),
+            crate::kernel::RetainedUInt32::variable(Variable(10993305)),
         ));
         let fields = ResourceFieldValues::from(vec![value.clone()]);
         let minted = ResourceFieldValues::from_minted(vec![value]);
@@ -660,9 +658,7 @@ mod tests {
     fn field_projection_retains_the_existing_program_producer() {
         let _session = VerificationSession::enter();
         let fields = ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(10993306)),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(Variable(10993306))),
         )]);
         let root = fields.program_value(0).unwrap().shared().unwrap().clone();
         let value = instance(fields, ProgramType::UInt32);
@@ -815,9 +811,7 @@ mod tests {
             (
                 "literal",
                 AlgebraicValue::Program(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(
-                        OldMachineTerm::uint32_constant(7),
-                    ),
+                    crate::kernel::RetainedUInt32::literal(7),
                 )),
             ),
             (
@@ -893,9 +887,7 @@ mod tests {
             (
                 "written call result",
                 PureFunctionArgument::Value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
-                        Variable(10993404),
-                    )),
+                    crate::kernel::RetainedUInt32::variable(Variable(10993404)),
                 )),
             ),
         ] {

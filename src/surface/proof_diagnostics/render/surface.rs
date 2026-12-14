@@ -4612,8 +4612,8 @@ mod tests {
     fn narrowed_wide_values_keep_the_signed_comparison_view() {
         let state = ExecutionState::new().with_local(
             "size",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(94)),
+            crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(
+                Variable(94),
             )),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);

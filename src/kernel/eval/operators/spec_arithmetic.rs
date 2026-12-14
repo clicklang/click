@@ -468,9 +468,7 @@ mod tests {
 
     #[test]
     fn rust_shift_carrier_discharges_only_established_count_domains() {
-        let left = ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-            OldMachineTerm::var(Variable(991_500)),
-        ));
+        let left = ProgramValue::Int8(crate::kernel::RetainedInt8::variable(Variable(991_500)));
         let count = OldMachineTerm::var(Variable(991_501));
         let right = uint32(count.clone());
         let bound =
@@ -564,17 +562,13 @@ mod tests {
     fn logical_shift_value_agrees_with_program_for_defined_mixed_width_operands() {
         let values = [
             crate::kernel::test_terms::int32_literal_value(8),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(8),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(8)),
             ProgramValue::int64_literal(8),
             ProgramValue::uint64_literal(8),
         ];
         let counts = [
             crate::kernel::test_terms::int32_literal_value(2),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::uint32_constant(2),
-            )),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(2)),
             ProgramValue::int64_literal(2),
             ProgramValue::uint64_literal(2),
         ];

@@ -6,12 +6,10 @@ fn division_paths(context: &PureFactContext) -> Vec<ExpressionPath> {
     apply_spec_arithmetic_with(
         crate::kernel::MachineBinaryOp::Divide,
         SpecDivision::CDefined,
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::uint32_constant(7),
-        )),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::var(Variable(690_000)),
-        )),
+        crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(7)),
+        crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(Variable(
+            690_000,
+        ))),
         ExecutionFacts::default(),
         Vec::new(),
         context,
@@ -226,8 +224,8 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
     let lower = |context: &PureFactContext| {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::ShiftRight,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(696_001)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(696_001),
             )),
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count.clone())),
             ExecutionFacts::default(),

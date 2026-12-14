@@ -162,9 +162,9 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         crate::kernel::RetainedUInt64::literal(8),
     ))));
     assert_ne!(key(&native), key(&different));
-    let different_sort = promote(call(PureFunctionArgument::Value(ProgramValue::Int64(
-        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(7)),
-    ))));
+    let different_sort = promote(call(PureFunctionArgument::Value(
+        crate::kernel::test_terms::int64_value(crate::kernel::test_terms::int64_literal(7)),
+    )));
     assert_ne!(key(&native), key(&different_sort));
     let different_cast = OldMachineTerm::machine_integer_cast(
         MachineIntegerType::Int8,

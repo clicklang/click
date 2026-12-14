@@ -130,7 +130,8 @@ fn a_value_tag_and_its_term_agree_on_the_carrier() {
     assert_eq!(value_width_mismatch(&crate::kernel::int8(5)), None);
     assert_eq!(
         value_width_mismatch(&ProgramValue::Int64(
-            crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(4)))
+            crate::kernel::RetainedInt64::from_declared_variable(Variable(4))
+                .expect("declared variable")
         )),
         None
     );

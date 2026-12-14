@@ -34,9 +34,8 @@ fn allocation_tokens_and_ranges_carry_the_allocation_size_kind() {
     for (size, value_is_wide, range_kind) in [
         (AllocationSize::int32(16), false, RangeIndexKind::Int32),
         (
-            AllocationSize::uint64(crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_constant(16),
+            AllocationSize::uint64(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::uint64_literal(16),
             )),
             true,
             RangeIndexKind::UInt64,

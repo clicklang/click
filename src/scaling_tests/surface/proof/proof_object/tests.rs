@@ -1765,8 +1765,8 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_510)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(8_179_510),
             )),
         );
     let state = entry
@@ -1779,8 +1779,8 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         ))
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                OldMachineTerm::var(Variable(8_179_511)),
+            crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_var(
+                Variable(8_179_511),
             )),
         );
     let fixture = crate::surface::parse("theorem mixed(p: uint32*, now: uint32) { requires now == old(p[0]) % 7u32; ensures true; }").unwrap();

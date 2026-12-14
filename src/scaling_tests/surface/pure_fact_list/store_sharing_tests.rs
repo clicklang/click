@@ -6,10 +6,7 @@ fn fact(index: u64, related: bool) -> Proposition {
             format!("fact_{index}")
         },
         arguments: vec![crate::kernel::Term::Bitvector32(
-            crate::kernel::StoredMachineTerm::from_written_word(
-                crate::kernel::MachineIntegerType::Int32,
-                crate::kernel::OldMachineTerm::constant(index as u32),
-            ),
+            crate::kernel::StoredMachineTerm::from(index as u32),
         )],
     }
 }

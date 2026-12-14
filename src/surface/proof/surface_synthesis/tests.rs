@@ -2795,8 +2795,8 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
     let bound = BTreeMap::new();
     let arguments = vec![
         PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-        PureFunctionArgument::Value(ProgramValue::UInt32(
-            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(8)),
+        PureFunctionArgument::Value(crate::kernel::test_terms::uint32_value(
+            crate::kernel::test_terms::uint32_literal(8),
         )),
         PureFunctionArgument::Value(int32(3)),
     ];
@@ -9187,9 +9187,7 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         MachineIntegerType::UInt16.symbolic_value(variable),
         ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
         int32(7),
-        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-            OldMachineTerm::uint32_constant(7),
-        )),
+        crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(7)),
         ProgramValue::uint64_literal(0),
         ProgramValue::bool_constant(true),
         ProgramValue::bool_constant(false),

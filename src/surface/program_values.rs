@@ -154,10 +154,8 @@ mod tests {
         let copy = values.clone();
         assert_eq!(
             copy.get("chosen"),
-            Some(&ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    996931
-                )))
+            Some(&crate::kernel::test_terms::uint64_value(
+                crate::kernel::test_terms::uint64_var(Variable(996931))
             ))
         );
         assert!(!other.has_cached_native_argument());
@@ -239,9 +237,9 @@ mod tests {
     fn recorded_values_keep_native_naming_and_replace_loop_count_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut states = RecordedStates::new();
-        let native = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(996933)),
-        ));
+        let native = crate::kernel::test_terms::uint64_value(
+            crate::kernel::test_terms::uint64_var(Variable(996933)),
+        );
         states.record_call_result(7, Some(native.clone()));
         assert_eq!(states.call_results.get(&7), Some(&native.into()));
         let old = crate::kernel::Variable(996934);

@@ -3340,9 +3340,9 @@ impl PureFactContext {
             return variables
                 .into_iter()
                 .map(|var| {
-                    crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(var),
+                        var,
                     )
                 })
                 .collect();
@@ -3656,9 +3656,9 @@ impl PureFactContext {
                 collect_bitvector_variables(operand, &mut variables);
             }
             candidates.extend(variables.into_iter().map(|var| {
-                crate::kernel::StoredMachineTerm::from_written_word(
+                crate::kernel::StoredMachineTerm::variable(
                     crate::kernel::MachineIntegerType::Int32,
-                    OldMachineTerm::var(var),
+                    var,
                 )
             }));
             if format != MachineIntegerType::Int32 {
@@ -3693,9 +3693,9 @@ impl PureFactContext {
                     collect_bitvector_variables(operand, &mut variables);
                 }
                 candidates.extend(variables.into_iter().map(|var| {
-                    crate::kernel::StoredMachineTerm::from_written_word(
+                    crate::kernel::StoredMachineTerm::variable(
                         crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(var),
+                        var,
                     )
                 }));
             }
@@ -3756,9 +3756,9 @@ impl PureFactContext {
         let mut variables = BTreeSet::new();
         collect_boolean_bitvector_variables(condition.operand_view(), &mut variables);
         candidates.extend(variables.into_iter().map(|var| {
-            crate::kernel::StoredMachineTerm::from_written_word(
+            crate::kernel::StoredMachineTerm::variable(
                 crate::kernel::MachineIntegerType::Int32,
-                OldMachineTerm::var(var),
+                var,
             )
         }));
         if matches!(

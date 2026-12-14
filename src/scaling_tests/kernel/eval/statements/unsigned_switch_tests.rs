@@ -65,8 +65,8 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
         let facts = PureFactContext::new();
         let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
             dispatch(
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    OldMachineTerm::uint32_constant(u32::MAX),
+                crate::kernel::test_terms::uint32_value(crate::kernel::test_terms::uint32_literal(
+                    u32::MAX,
                 )),
                 cases,
                 &facts,

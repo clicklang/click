@@ -3965,9 +3965,8 @@ mod root_bool_call_tests {
                             OldMachineTerm::constant(1),
                         ))),
                         AlgebraicValue::Program(ProgramValue::UInt64(
-                            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(
-                                Variable(at + 1),
-                            )),
+                            crate::kernel::RetainedUInt64::from_declared_variable(Variable(at + 1))
+                                .expect("declared variable"),
                         )),
                         AlgebraicValue::Integer(IntegerTerm::Variable(Variable(at + 2))),
                         AlgebraicValue::Algebraic(value),
@@ -4059,9 +4058,10 @@ mod root_bool_call_tests {
                     bindings: vec![
                         AlgebraicValue::Program(ProgramValue::int32_variable(Variable(base + 5))),
                         AlgebraicValue::Program(ProgramValue::UInt64(
-                            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(
-                                Variable(base + 6),
-                            )),
+                            crate::kernel::RetainedUInt64::from_declared_variable(Variable(
+                                base + 6,
+                            ))
+                            .expect("declared variable"),
                         )),
                         AlgebraicValue::Integer(IntegerTerm::Variable(Variable(base + 7))),
                         AlgebraicValue::Algebraic(variable(base + 8)),

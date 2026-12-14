@@ -84,8 +84,17 @@ pub(crate) fn shared_machine(
     .expect("a shared machine operand")
 }
 
-/// The program value of `format` holding `root` observed at that format: the
-/// value `format.value_from_term(word)` builds from the written word.
+/// The unsigned 32-bit program value of a machine producer.
+pub(crate) fn uint32_value(root: KernelTerm) -> ProgramValue {
+    machine_value(MachineIntegerType::UInt32, root)
+}
+
+/// The signed 64-bit program value of a machine producer.
+pub(crate) fn int64_value(root: KernelTerm) -> ProgramValue {
+    machine_value(MachineIntegerType::Int64, root)
+}
+
+/// The program value of a producer observed at `format`.
 pub(crate) fn machine_value(format: MachineIntegerType, root: KernelTerm) -> ProgramValue {
     use crate::kernel::{RetainedInt8, RetainedInt16, RetainedInt128, RetainedUInt8};
     use crate::kernel::{RetainedUInt16, RetainedUInt128};
