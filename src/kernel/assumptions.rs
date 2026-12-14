@@ -3970,47 +3970,6 @@ fn collect_integer_memory_loads_with_width(
     if !seen_integers.insert(term.id()) {
         return Ok(());
     }
-    if let crate::kernel::IntegerNode::Match(matched) = term.node() {
-        return retained_matches::collect_match_memory_loads(
-            matched,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        );
-    }
-    if let crate::kernel::IntegerNode::Fold(fold) = term.node() {
-        return retained_folds::collect_fold_memory_loads(
-            fold,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        );
-    }
-    collect_shared_integer_node_memory_loads(term, current_memory, loads, width, seen_integers)
-}
-
-/// The byte width of a machine Integer observation's loads.
-fn machine_load_width(ty: MachineIntegerType) -> u32 {
-    match ty {
-        MachineIntegerType::UInt8 | MachineIntegerType::Int8 => 1,
-        MachineIntegerType::Int16 | MachineIntegerType::UInt16 => 2,
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32 => 4,
-        MachineIntegerType::Int64 | MachineIntegerType::UInt64 => 8,
-        MachineIntegerType::Int128 | MachineIntegerType::UInt128 => 16,
-    }
-}
-
-/// [`collect_integer_node_memory_loads`] over a shared term's node, for the
-/// shapes other than matches and folds, which the caller reads first.
-fn collect_shared_integer_node_memory_loads(
-    term: &SharedIntegerTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
     use crate::kernel::IntegerNode;
     match term.node() {
         IntegerNode::Constant(_) | IntegerNode::Variable(_) => Ok(()),
@@ -4018,7 +3977,7 @@ fn collect_shared_integer_node_memory_loads(
             &value,
             current_memory,
             loads,
-            Some(machine_load_width(value.ty())),
+            Some(value.ty().format().byte_width()),
             seen_integers,
         ),
         IntegerNode::Negate(value) => collect_integer_memory_loads_with_width(
@@ -4075,9 +4034,20 @@ fn collect_shared_integer_node_memory_loads(
                 seen_integers,
             )
         }
-        IntegerNode::Match(_) | IntegerNode::Fold(_) => {
-            unreachable!("the caller reads Integer matches and folds first")
-        }
+        IntegerNode::Match(matched) => retained_matches::collect_match_memory_loads(
+            matched,
+            current_memory,
+            loads,
+            width,
+            seen_integers,
+        ),
+        IntegerNode::Fold(fold) => retained_folds::collect_fold_memory_loads(
+            fold,
+            current_memory,
+            loads,
+            width,
+            seen_integers,
+        ),
     }
 }
 
@@ -4210,7 +4180,7 @@ fn collect_integer_node_memory_loads(
             value,
             current_memory,
             loads,
-            Some(machine_load_width(value.ty())),
+            Some(value.ty().format().byte_width()),
             seen_integers,
         ),
         IntegerTerm::Negate(value) => collect_integer_memory_loads_with_width(
