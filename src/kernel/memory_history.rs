@@ -2251,15 +2251,6 @@ pub(crate) fn checked_recorded_atomic_load_equality(
 /// Select a finite equality witness for two loads at the states where the
 /// execution first observed them. This is the evidence-producing replacement
 /// for the former recursive origin fallback in `memory_loads_proven_equal`.
-#[cfg(test)]
-pub(crate) fn checked_origin_load_equality(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    checked_origin_load_equality_views(left.into(), right.into(), assumptions)
-}
-
 pub(in crate::kernel) fn checked_origin_load_equality_views(
     left: crate::kernel::MachineOperandView<'_>,
     right: crate::kernel::MachineOperandView<'_>,
@@ -10257,9 +10248,6 @@ mod direct_unchanged_scaling_tests {
     }
 }
 
-// TODO(M5-delete): the expected equation is the written comparison of the
-// canonical written read and the written stored word at each width; convert
-// when `canonical_form_of_load` and `wrap_exact_machine_value` take roots.
 #[test]
 fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
     use crate::kernel::{ExecutionFacts, ExecutionPureFact};
@@ -10272,28 +10260,18 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
     ] {
         let address = Address::symbolic(Variable(989_777));
         let before = SymbolicMemory::new();
-        let one = crate::kernel::machine_integer::range::constant_word(format, &1.into()).unwrap();
-        let term = OldMachineTerm::logical_machine_binary(
+        use crate::kernel::test_terms::{binary, machine_literal, machine_value, machine_variable};
+        let term = binary(
             format,
             crate::kernel::MachineBinaryOp::Add,
-            OldMachineTerm::var(Variable(989_778)),
-            one,
+            machine_variable(format, Variable(989_778)),
+            machine_literal(format, 1),
         );
-        let value = match format {
-            MachineIntegerType::Int32 => crate::kernel::int32(term.clone()),
-            MachineIntegerType::UInt32 => ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(term.clone()),
-            ),
-            MachineIntegerType::Int64 => {
-                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term.clone()))
-            }
-            MachineIntegerType::UInt64 => wrap_exact_machine_value(format, term.clone()).unwrap(),
-            _ => unreachable!(),
-        };
+        let value = machine_value(format, term.clone());
         let after = before.clone().store(address.clone(), value.clone());
-        let named = crate::kernel::canonical_form_of_load(
+        let named = crate::kernel::test_terms::canonical_load(
             crate::kernel::intern_memory_ref(&after),
-            address.clone(),
+            &address,
             LoadKind::of_value(&value).unwrap(),
         );
         let facts: ExecutionFacts = vec![ExecutionPureFact::certified_store(
@@ -10316,8 +10294,8 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
                     },
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&named),
-                        crate::kernel::MachineOperandView::Old(&term)
+                        crate::kernel::MachineOperandView::Shared(&named),
+                        crate::kernel::MachineOperandView::Shared(&term)
                     ]
                 ),
                 true

@@ -3,10 +3,11 @@ use crate::kernel::OldMachineTerm;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::test_terms::{
-    binary, float32_value, float64_value, folded_add, int32_literal, int32_literal_value,
-    int32_value, int32_var, int64_literal, integer_observation, old_root, old_word, read_word,
-    retained_int64, retained_uint32, retained_uint64, root_condition, scale_int32_root,
-    scaled_int32_root, scaled_int64_root, shared_machine, uint32_literal, uint64_literal,
+    binary, canonical_load, canonical_load_at, float32_value, float64_value, folded_add,
+    int32_literal, int32_literal_value, int32_value, int32_var, int64_literal, integer_observation,
+    old_root, old_word, read_word, retained_int64, retained_uint32, retained_uint64,
+    root_condition, scale_int32_root, scaled_int32_root, scaled_int64_root, shared_machine,
+    uint32_literal, uint64_literal,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 use crate::surface::tests::raw_machine_comparison;
@@ -934,7 +935,11 @@ fn recorded_qualified_cells(
     block: &str,
     name: &str,
     cells: i32,
-) -> (ExecutionState, SurfacePropositionMap, Vec<OldMachineTerm>) {
+) -> (
+    ExecutionState,
+    SurfacePropositionMap,
+    Vec<crate::kernel::KernelTerm>,
+) {
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(block, 4 * u32::try_from(cells).unwrap()));
     let base = ProgramValue::typed_pointer(
@@ -957,14 +962,16 @@ fn recorded_qualified_cells(
             sources
                 .record_lowering(&written, &lowered)
                 .expect("the comparison lowers to matching logical structure");
-            // The load term as lowering produced it: a registered load
-            // variable, one of the two forms an emitted requirement carries.
-            let Some((MachineIntegerType::Int32, CompareRelation::Equal, [load, _], _)) =
-                lowered.written_machine_comparison()
-            else {
-                panic!("a qualified cell comparison lowers to one load equality");
+            // Preserve the registered variable selected during lowering.
+            let Proposition::ConditionIs(condition, true) = &lowered else {
+                panic!("a qualified cell comparison lowers to a true condition");
             };
-            load.clone()
+            let Some((MachineIntegerType::Int32, CompareRelation::Equal, [load, _])) =
+                condition.producer_view().comparison()
+            else {
+                panic!("expected one load equality");
+            };
+            crate::kernel::KernelTerm::written_machine_operand_view(MachineIntegerType::Int32, load)
         })
         .collect();
     (state, sources, loads)
@@ -974,15 +981,14 @@ fn recorded_qualified_cells(
 /// `file_scope_static_arrays` call carries: each cell of the callee's own
 /// static array is strictly inside `(-1000, 1000)`, left-nested exactly as
 /// the contract's `and` chain lowers.
-fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
+fn cells_within_bounds(loads: &[crate::kernel::KernelTerm]) -> Proposition {
     let clauses = loads.iter().flat_map(|load| {
         [
             Proposition::condition_is(
                 root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterThan,
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    &old_root(MachineIntegerType::Int32, load),
+                    load,
                     &int32_literal((-1000i32) as u32),
                 ),
                 true,
@@ -991,8 +997,7 @@ fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
                 root_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    &old_root(MachineIntegerType::Int32, load),
+                    load,
                     &int32_literal(1000),
                 ),
                 true,
@@ -1271,13 +1276,13 @@ fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     let post = entry
         .clone()
         .with_memory(entry.memory().clone().store(address.clone(), int32(7)));
-    let current = crate::kernel::canonical_form_of_load(
+    let current = canonical_load(
         crate::kernel::intern_memory_ref(post.memory()),
-        address,
+        &address,
         crate::kernel::LoadKind::Int32,
     );
     let named = Proposition::condition_is(
-        raw_machine_comparison(
+        root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &current,
@@ -1288,19 +1293,9 @@ fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     let resolve = crate::kernel::resolve_load_variables_from_registry;
     let shared = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(
-            integer_observation(
-                MachineIntegerType::Int32,
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                old_root(MachineIntegerType::Int32, &current),
-            )
-            .unwrap(),
+            integer_observation(MachineIntegerType::Int32, current).unwrap(),
             crate::kernel::IntegerTerm::add(
-                integer_observation(
-                    MachineIntegerType::Int32,
-                    // TODO(M5-delete): bridge for a callee that still takes the old word
-                    old_root(MachineIntegerType::Int32, &loads[0].clone()),
-                )
-                .unwrap(),
+                integer_observation(MachineIntegerType::Int32, loads[0].clone()).unwrap(),
                 crate::kernel::IntegerTerm::constant_i64(1),
             ),
         ),
@@ -3185,21 +3180,13 @@ fn load_defining_equation_round_trips() {
         "p",
         ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
     );
-    let load = OldMachineTerm::read_named(
-        state.program_point(),
-        Box::new(pointer),
+    let defining_load = canonical_load(
+        state.program_point().seen_memory(),
+        &pointer,
         crate::kernel::LoadKind::Int32,
     );
-    let OldMachineTerm::MemoryLoad(memory, address, kind) = load else {
-        unreachable!()
-    };
-    let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory).seen_memory(),
-        address.into(),
-        kind,
-    );
     let requirement = Proposition::condition_is(
-        raw_machine_comparison(
+        root_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &defining_load,
@@ -7168,13 +7155,12 @@ fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
                 "p",
                 ProgramValue::Pointer(Pointer::new(pointer.clone(), ProgramType::UInt64Pointer)),
             );
-        let read = crate::kernel::canonical_form_of_load(
+        let read = canonical_load(
             crate::kernel::intern_memory(memory),
-            pointer,
+            &pointer,
             crate::kernel::LoadKind::Bits64,
         );
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        let value = integer_observation(format, old_root(format, &read)).unwrap();
+        let value = integer_observation(format, read).unwrap();
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::LessThan
                 .written(value.into(), IntegerTerm::constant_i64(1).into()),
@@ -9511,13 +9497,8 @@ fn check_equality_certificate(
                 // index read carries the local declaration.
                 // Admit the read selected for a load at this state. The state
                 // itself and the selected cell can have different read views.
-                let read = crate::kernel::canonical_form_of_load_at(
-                    &state.program_point(),
-                    local.clone(),
-                    LoadKind::Int32,
-                );
-                // TODO(M5-delete): bridge for a callee that still takes the old word
-                let index = scaled_int32_root(old_root(MachineIntegerType::Int32, &read), 4);
+                let read = canonical_load_at(&state.program_point(), local, LoadKind::Int32);
+                let index = scaled_int32_root(read, 4);
                 let limit = scaled_int32_root(int32_literal(9), 4);
                 let offsets = if i == 0 {
                     [index, limit]
@@ -14140,21 +14121,16 @@ fn an_unsigned_wide_offset_equality_raises_as_its_index_comparison() {
         AddressOffset::constant(0),
     );
     let state = ExecutionState::new().begin_function_entry_memory();
-    let read =
-        crate::kernel::canonical_form_of_load_at(&state.program_point(), local, LoadKind::UInt32);
-    let wide = OldMachineTerm::machine_integer_cast(
+    let read = canonical_load_at(&state.program_point(), &local, LoadKind::UInt32);
+    let wide = crate::kernel::test_terms::convert(
         MachineIntegerType::UInt32,
         MachineIntegerType::UInt64,
         read,
     );
-    // TODO(M5-delete): bridge for a callee that still takes the old word
-    let indices = [wide, old_word(&uint64_literal(9))];
-    let offsets = indices.clone().map(|index| {
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        scaled_int64_root(old_root(MachineIntegerType::Int64, &index), 4, true)
-            .shared()
-            .clone()
-    });
+    let indices = [wide, uint64_literal(9)];
+    let offsets = indices
+        .clone()
+        .map(|index| scaled_int64_root(index, 4, true).shared().clone());
     let proposition = Proposition::condition_is(
         StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets)).unwrap(),
         true,
@@ -14178,11 +14154,20 @@ fn an_unsigned_wide_offset_equality_raises_as_its_index_comparison() {
     };
     // The comparison lowers to the widened read and the literal it raised
     // from, in either order.
-    let mut lowered = lowered.map(|index| index.written_predicate_operand().into_owned());
-    if lowered[0] != indices[0] {
+    let mut lowered = lowered;
+    let indices = indices
+        .each_ref()
+        .map(crate::kernel::MachineOperandView::Shared);
+    if !lowered[0].same_predicate_operand(indices[0]) {
         lowered.swap(0, 1);
     }
-    assert_eq!(lowered, indices, "{relowered:?}");
+    assert!(
+        lowered
+            .into_iter()
+            .zip(indices)
+            .all(|(actual, expected)| actual.same_predicate_operand(expected)),
+        "{relowered:?}"
+    );
 }
 
 /// An offset equality raises as the comparison of its indices only when
@@ -14212,16 +14197,12 @@ fn an_offset_equality_of_two_strides_does_not_raise_as_its_index_comparison() {
             },
             AddressOffset::constant(0),
         );
-        crate::kernel::canonical_form_of_load_at(&state.program_point(), local, LoadKind::Int32)
+        canonical_load_at(&state.program_point(), &local, LoadKind::Int32)
     };
     let (i, j) = (index(0, "i"), index(1, "j"));
     let raise = |left: i64, right: i64| {
-        let offsets = [(i.clone(), left), (j.clone(), right)].map(|(index, width)| {
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            scaled_int32_root(old_root(MachineIntegerType::Int32, &index), width)
-                .shared()
-                .clone()
-        });
+        let offsets = [(i.clone(), left), (j.clone(), right)]
+            .map(|(index, width)| scaled_int32_root(index, width).shared().clone());
         let proposition = Proposition::condition_is(
             StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets)).unwrap(),
             true,

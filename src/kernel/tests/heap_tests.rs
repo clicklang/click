@@ -272,9 +272,9 @@ fn naming_an_uninitialized_heap_cell_does_not_initialize_it() {
     };
     let address = pointer.address().clone();
     let memory = allocated.memory().clone();
-    let name = canonical_form_of_load(
+    let name = canonical_load(
         intern_memory(memory.clone()),
-        address.clone(),
+        &address,
         crate::kernel::LoadKind::Int32,
     );
     let named = allocated.with_memory(memory.materialize_named_cell(address, int32_value(name)));
@@ -351,9 +351,9 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
     let havoc =
         stored.with_call_memory_havoc(Variable(902), &[range], &PureFactContext::new(), None);
     assert!(!havoc.has_known_cell_at(&address));
-    let name = canonical_form_of_load(
+    let name = canonical_load(
         intern_memory(havoc.clone()),
-        address.clone(),
+        &address,
         crate::kernel::LoadKind::Int32,
     );
     let named = havoc
@@ -2548,9 +2548,9 @@ fn read_validity_transports_field_offsets_through_equal_base_pointers() {
 fn naming_an_uninitialized_local_cell_does_not_initialize_it() {
     let address = Address::new("local:uninitialized".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("local:uninitialized", 4);
-    let name = canonical_form_of_load(
+    let name = canonical_load(
         intern_memory(memory.clone()),
-        address.clone(),
+        &address,
         crate::kernel::LoadKind::Int32,
     );
     let named = memory.materialize_named_cell(address.clone(), int32_value(name));

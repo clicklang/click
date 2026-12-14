@@ -134,13 +134,13 @@ fn shared_conditional_guard_reads_keep_state_identity_in_linear_work() {
         ));
         let pointer = at(block("global:g"), 0);
         // A typed four-byte guard read, as its producer builds it.
-        let guard = StoredConditionTerm::int32_equal(
-            crate::kernel::canonical_form_of_load_at(
+        let guard = crate::kernel::test_terms::conditions::int32_equal(
+            crate::kernel::test_terms::canonical_load_at(
                 &ProgramPoint::at(&memory),
-                pointer.clone(),
+                &pointer,
                 LoadKind::Int32,
             ),
-            OldMachineTerm::constant(0),
+            crate::kernel::test_terms::int32_literal(0),
         );
         let guard = guard.kernel_operand();
         let mut root =

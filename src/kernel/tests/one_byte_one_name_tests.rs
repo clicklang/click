@@ -63,8 +63,8 @@ fn a_signed_byte_read_is_its_own_load() {
     assert_eq!(signed.signed_byte_operand(), None);
     // Its canonical form is its own load's, and the read is named.
     assert_ne!(
-        crate::kernel::canonical_form_of_load(memory.clone(), byte(0), LoadKind::Int8),
-        crate::kernel::canonical_form_of_load(memory, byte(0), LoadKind::UInt8)
+        crate::kernel::test_terms::canonical_load(memory.clone(), &byte(0), LoadKind::Int8),
+        crate::kernel::test_terms::canonical_load(memory, &byte(0), LoadKind::UInt8)
     );
     assert!(crate::kernel::eval::load_variable_for_term(&signed).is_some());
     // The native sign cast still folds a constant: the byte 0xC8 is -56.

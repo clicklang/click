@@ -897,14 +897,12 @@ mod tests {
             SymbolicMemory::new()
                 .store(p.clone(), crate::kernel::test_terms::int32_literal_value(3)),
         );
-        let index = crate::kernel::eval::canonical_form_of_load(memory.clone(), p, LoadKind::Int32);
+        let index = crate::kernel::test_terms::canonical_load(memory.clone(), &p, LoadKind::Int32);
         let address = Address::new(
             AddressBase::Symbolic(Variable(993163)),
-            AddressOffset::scaled_int32_node(index, 4),
+            crate::kernel::test_terms::scale_int32(index, 4),
         );
-        let outer =
-            crate::kernel::eval::canonical_form_of_load(memory, address.clone(), LoadKind::Int32);
-        let shared = KernelTermImport::default().machine(MachineIntegerType::Int32, &outer);
+        let shared = crate::kernel::test_terms::canonical_load(memory, &address, LoadKind::Int32);
         let KernelTermNode::MemoryLoad {
             address: actual, ..
         } = shared.node()

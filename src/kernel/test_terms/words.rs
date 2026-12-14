@@ -122,8 +122,33 @@ pub(crate) fn read_word(
     read_root(format, point, address, kind)
 }
 
-/// The conversion of the Integer `value` to `destination`, the root
-/// `OldMachineTerm::IntegerToMachine` retained.
+/// Select an integer read from a memory state with no enclosing program point.
+pub(crate) fn canonical_load(
+    memory: crate::kernel::SharedMemory,
+    address: &crate::kernel::Address,
+    kind: crate::kernel::LoadKind,
+) -> KernelTerm {
+    let read = crate::kernel::eval::canonical_read_of_load(memory, address, kind);
+    KernelTerm::from_owned_machine_read(
+        kind.written_integer_format().expect("an integer read"),
+        read,
+    )
+}
+
+/// Select the version point of an integer read at a program point.
+pub(crate) fn canonical_load_at(
+    point: &crate::kernel::ProgramPoint,
+    address: &crate::kernel::Address,
+    kind: crate::kernel::LoadKind,
+) -> KernelTerm {
+    let read = crate::kernel::eval::canonical_read_at(point, address, kind);
+    KernelTerm::from_owned_machine_read(
+        kind.written_integer_format().expect("an integer read"),
+        read,
+    )
+}
+
+/// Convert an Integer producer at its declared destination.
 pub(crate) fn integer_to_machine(
     destination: MachineIntegerType,
     value: impl Into<crate::kernel::SharedIntegerTerm>,
