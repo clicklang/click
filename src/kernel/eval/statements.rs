@@ -3715,6 +3715,28 @@ fn execute_program_heap_free_paths(
     Ok(paths)
 }
 
+fn rebase_allocation_locals(state: &mut ExecutionState, base: &Address, resolved_base: &Address) {
+    // Snapshot the indexed names before insert_binding moves them to the new address.
+    let Some(names) = state.locals.pointer_objects_by_address.get(base).cloned() else {
+        return;
+    };
+    for (name, ()) in names.iter() {
+        let mut binding = state
+            .locals
+            .bindings
+            .get(name)
+            .expect("indexed pointer binding")
+            .clone();
+        let LocalBinding::Object { value, .. } = &mut binding else {
+            unreachable!("only pointer objects are indexed by address")
+        };
+        let pointer = value.pointer().expect("indexed pointer value");
+        *value =
+            ProgramValue::Pointer(rebase_resolved_allocation(pointer, base, resolved_base)).into();
+        state.locals.insert_binding(name.clone(), binding);
+    }
+}
+
 /// Resolve one path, letting its caller record or discharge any retirement
 /// prerequisites before the corresponding old allocation is retired.
 /// Resolves `state`'s pending heap allocations whose success `assumptions`
@@ -3729,11 +3751,11 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
         .memory()
         .heap
         .pending_allocations
-        .iter()
-        .map(|(base, bytes)| (base.clone(), bytes.clone()))
+        .keys()
+        .cloned()
         .collect::<Vec<_>>();
     let mut state = state.clone();
-    for (base, _) in pending {
+    for base in pending {
         let Some(is_null) = assumptions
             .decide_boolean_operand(pointer_is_null_condition(base.clone()).producer_view())
         else {
@@ -3762,34 +3784,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
                 .resolve_pending_heap_reallocation(&base, !is_null, assumptions)
                 .expect("collected pending reallocation should still exist");
             state.stage_memory(memory);
-            let rebound = state
-                .locals
-                .bindings
-                .iter()
-                .filter_map(|(name, binding)| {
-                    let mut binding = binding.clone();
-                    let LocalBinding::Object { value, .. } = &mut binding else {
-                        return None;
-                    };
-                    if value.pointer()?.address() != &base {
-                        return None;
-                    }
-                    let native = value.native();
-                    let ProgramValue::Pointer(pointer) = native.as_ref() else {
-                        unreachable!()
-                    };
-                    *value = ProgramValue::Pointer(rebase_resolved_allocation(
-                        pointer,
-                        &base,
-                        &resolved_base,
-                    ))
-                    .into();
-                    Some((name.clone(), binding))
-                })
-                .collect::<Vec<_>>();
-            for (name, binding) in rebound {
-                state.locals.insert_binding(name, binding);
-            }
+            rebase_allocation_locals(&mut state, &base, &resolved_base);
             if !is_null {
                 let old_memory = ResourceFact::own_memory(
                     heap_block_range(
@@ -3830,34 +3825,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
             &base.base,
             (!is_null).then(|| resolved_base.base.clone()),
         );
-        let rebound = state
-            .locals
-            .bindings
-            .iter()
-            .filter_map(|(name, binding)| {
-                let mut binding = binding.clone();
-                let LocalBinding::Object { value, .. } = &mut binding else {
-                    return None;
-                };
-                if value.pointer()?.address() != &base {
-                    return None;
-                }
-                let native = value.native();
-                let ProgramValue::Pointer(pointer) = native.as_ref() else {
-                    unreachable!()
-                };
-                *value = ProgramValue::Pointer(rebase_resolved_allocation(
-                    pointer,
-                    &base,
-                    &resolved_base,
-                ))
-                .into();
-                Some((name.clone(), binding))
-            })
-            .collect::<Vec<_>>();
-        for (name, binding) in rebound {
-            state.locals.insert_binding(name, binding);
-        }
+        rebase_allocation_locals(&mut state, &base, &resolved_base);
         if !is_null {
             state.resources = state
                 .resources
