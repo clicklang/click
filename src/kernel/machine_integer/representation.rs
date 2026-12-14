@@ -441,22 +441,41 @@ pub(crate) fn narrow_carrier_mask(ty: MachineIntegerType) -> Option<(u32, Option
 pub(crate) fn narrow_cast_word(
     source: MachineIntegerType,
     destination: MachineIntegerType,
-    value: OldMachineTerm,
-) -> Option<OldMachineTerm> {
+    value: crate::kernel::KernelTerm,
+) -> Option<crate::kernel::KernelTerm> {
+    use crate::kernel::{
+        KernelTerm, MachineBinaryOp as Op, MachineCastSpelling, MachineIntegerType as Ty,
+        MachineOperandView as V,
+        test_terms::{folded_subtract, int32_literal},
+    };
     let (mask, sign) = narrow_carrier_mask(destination)?;
     let word = match source.format().bits() {
-        8 | 16 => OldMachineTerm::machine_integer_cast(source, MachineIntegerType::Int32, value),
+        8 | 16 => KernelTerm::machine_cast_folded(
+            MachineCastSpelling::Generic,
+            source,
+            Ty::Int32,
+            V::Shared(&value),
+        ),
         32 => value,
-        64 => OldMachineTerm::uint32_from_64(value),
+        64 => KernelTerm::machine_cast_folded(
+            MachineCastSpelling::UInt32From64,
+            Ty::UInt64,
+            Ty::UInt32,
+            V::Shared(&value),
+        ),
         _ => return None,
     };
-    let low = OldMachineTerm::bitwise_and(word, OldMachineTerm::constant(mask));
+    let operation = |op, left: &KernelTerm, bits| {
+        KernelTerm::machine_binary_folded(
+            Ty::Int32,
+            op,
+            [V::Shared(left), V::Shared(&int32_literal(bits))],
+        )
+    };
+    let low = operation(Op::BitwiseAnd, &word, mask);
     Some(match sign {
         None => low,
-        Some(sign) => OldMachineTerm::subtract(
-            OldMachineTerm::bitwise_xor(low, OldMachineTerm::constant(sign)),
-            OldMachineTerm::constant(sign),
-        ),
+        Some(sign) => folded_subtract(operation(Op::BitwiseXor, &low, sign), int32_literal(sign)),
     })
 }
 

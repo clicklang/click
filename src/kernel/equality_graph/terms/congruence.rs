@@ -2213,7 +2213,7 @@ impl TermClasses {
     /// this adds at most five nodes and one merge whatever the operand's
     /// size, and a nested narrow cast is interned once. Its nodes are the
     /// ones the constructors' spelling of the word interns
-    /// (`OldMachineTerm::bitwise_and`, `bitwise_xor`, `subtract`), so the
+    /// (`BitwiseAnd`, `BitwiseXor`, `Subtract`), so the
     /// written `x & 255u32` meets the cast's class.
     pub(super) fn narrow_cast_node(
         &mut self,

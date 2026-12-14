@@ -889,6 +889,7 @@ fn carrier_bits(value: &BigInt) -> u32 {
 /// source's sign; sampled at 16 bits.
 #[test]
 fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
+    use crate::kernel::{KernelTerm, MachineOperandView as V, test_terms::machine_variable};
     const HIGH: [u128; 6] = [
         0,
         0x100,
@@ -914,15 +915,20 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
         for source in FORMATS {
             if source.format().bits() > 64 {
                 assert!(
-                    representation::narrow_cast_word(source, destination, value(source, 1))
-                        .is_none()
+                    representation::narrow_cast_word(
+                        source,
+                        destination,
+                        machine_variable(source, crate::kernel::Variable(1))
+                    )
+                    .is_none()
                 );
                 continue;
             }
             for high in HIGH {
                 for low in &low {
                     let n = reading(source, high | low);
-                    let operand = constant(source, &n);
+                    let operand =
+                        KernelTerm::machine_word(source, (high | low) & source.format().mask());
                     // `n mod 2^w` read in the destination, from `n` itself.
                     let n_bits = {
                         use num_traits::ToPrimitive;
@@ -936,16 +942,24 @@ fn a_narrow_cast_word_is_the_carrier_of_its_value_at_every_narrow_format() {
                         representation::narrow_cast_word(source, destination, operand.clone())
                             .expect("a narrow destination from at most 64 bits");
                     assert_eq!(
-                        word.as_const(),
+                        V::Shared(&word).word32_constant(),
                         Some(expected),
                         "{source:?} -> {destination:?}: {n}"
                     );
                     // The cast itself folds to the native constant of its
                     // destination, whose bits are the word's low bits.
-                    let cast = OldMachineTerm::machine_integer_cast(source, destination, operand);
+                    let cast = KernelTerm::machine_cast_folded(
+                        MachineCastSpelling::Generic,
+                        source,
+                        destination,
+                        V::Shared(&operand),
+                    );
                     let mask = (1u128 << destination.format().bits()) - 1;
                     assert_eq!(
-                        cast.narrow_constant_bits(destination),
+                        V::Shared(&cast)
+                            .written_literal_bits()
+                            .filter(|(format, _)| *format == destination)
+                            .map(|(_, bits)| bits),
                         Some(u128::from(expected) & mask),
                         "{source:?} -> {destination:?}: {n}"
                     );

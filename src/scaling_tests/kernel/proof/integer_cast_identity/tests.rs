@@ -3,7 +3,10 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
-use crate::kernel::OldMachineTerm;
+use crate::kernel::{
+    KernelTerm, MachineBinaryOp as Op, MachineCastSpelling, MachineOperandView as V,
+    test_terms::{int32_binary, int32_literal, int32_variable},
+};
 
 /// A narrow value's 32-bit widening is identified with the value in work
 /// independent of the ambient premises, when the certificate cites bounds on
@@ -12,7 +15,7 @@ use crate::kernel::OldMachineTerm;
 /// refused.
 #[test]
 fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
-    let word = OldMachineTerm::var(Variable(168_010));
+    let word = int32_variable(168_010);
     let observation = |ty, value: crate::kernel::MachineOperandView<'_>| {
         IntegerTerm::from_machine(ty, value).unwrap()
     };
@@ -23,11 +26,13 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
         )
     };
     for source in [Ty::UInt8, Ty::UInt16, Ty::Int8, Ty::Int16] {
-        let narrow = OldMachineTerm::machine_integer_cast(Ty::Int32, source, word.clone());
-        let original = observation(
+        let narrow = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            Ty::Int32,
             source,
-            crate::kernel::MachineOperandView::Old(&narrow.clone()),
+            word.clone(),
         );
+        let original = observation(source, V::Shared(&narrow));
         let bounds = |lo: num_bigint::BigInt, hi: num_bigint::BigInt| {
             vec![
                 le(IntegerTerm::constant(lo), original.clone()),
@@ -40,12 +45,14 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
             if !destination.format().contains(source.format()) {
                 continue;
             }
-            let widened = OldMachineTerm::machine_integer_cast(source, destination, narrow.clone());
+            let widened = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                narrow.clone(),
+            );
             let goal = equal(
-                observation(
-                    destination,
-                    crate::kernel::MachineOperandView::Old(&widened),
-                ),
+                observation(destination, V::Shared(&widened)),
                 original.clone(),
             );
             let mut premises = bounds(lo.clone(), hi.clone());
@@ -78,21 +85,18 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
             // A bare word, a mask of it by anything but the format's mask,
             // or a word built by 32-bit arithmetic is no widening of the
             // value, whatever bounds are cited.
+            let masked = |mask| int32_binary(Op::BitwiseAnd, word.clone(), int32_literal(mask));
+            let successor = |value| int32_binary(Op::Add, value, int32_literal(1));
             for carrier in [
                 word.clone(),
-                OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask)),
-                OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask + 1)),
-                OldMachineTerm::add(word.clone(), OldMachineTerm::constant(1)),
-                OldMachineTerm::add(
-                    OldMachineTerm::bitwise_and(word.clone(), OldMachineTerm::constant(mask)),
-                    OldMachineTerm::constant(1),
-                ),
+                masked(mask),
+                masked(mask + 1),
+                successor(word.clone()),
+                successor(masked(mask)),
             ] {
+                let carrier = carrier.with_machine_observation_type(destination);
                 let goal = equal(
-                    observation(
-                        destination,
-                        crate::kernel::MachineOperandView::Old(&carrier),
-                    ),
+                    observation(destination, V::Shared(&carrier)),
                     original.clone(),
                 );
                 assert!(
@@ -124,14 +128,9 @@ fn integer_conversion_identity_ignores_unrelated_premises_and_operand_size() {
             for step in 0..depth {
                 z = IntegerTerm::add(z, IntegerTerm::Variable(Variable(168_300 + step as u64)));
             }
-            let converted = IntegerTerm::from_machine(
-                destination,
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::IntegerToMachine {
-                    value: z.clone().into(),
-                    destination,
-                }),
-            )
-            .unwrap();
+            let input: crate::kernel::SharedIntegerTerm = z.clone().into();
+            let cast = KernelTerm::integer_to_machine(destination, input.root().clone()).unwrap();
+            let converted = IntegerTerm::from_machine(destination, V::Shared(&cast)).unwrap();
             let goal = equal(converted, z.clone());
             let mut premises = vec![
                 le(IntegerTerm::constant(lo.clone()), z.clone()),

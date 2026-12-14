@@ -3,10 +3,20 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::{RetainedUInt32, test_terms::uint32_literal};
+
+fn stored_word(bits: u32) -> ProgramValue {
+    ProgramValue::UInt32(RetainedUInt32::from_exact_root(&uint32_literal(bits)).unwrap())
+}
 
 #[test]
 fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
     use crate::kernel::eval::assemble_declared_uint32_after_byte_store as assemble;
+    use crate::kernel::{
+        KernelTerm, MachineBinaryOp as Op, MachineCastSpelling, MachineIntegerType as Ty,
+        RetainedUInt8,
+        test_terms::{int32_binary, int32_literal, machine_variable},
+    };
     let mut samples = Vec::new();
     for size in [0, 64, 128, 512] {
         let mut memory = SymbolicMemory::new().with_declared_scalar_block(
@@ -14,13 +24,10 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
             4,
             ProgramType::UInt32,
         );
-        for byte in 0..3 {
-            memory = memory.store(
-                word(byte),
-                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-                    OldMachineTerm::var(Variable(8000 + byte as u64)),
-                )),
-            );
+        let bytes = [8000, 8001, 8002, 8003].map(|id| machine_variable(Ty::UInt8, Variable(id)));
+        let byte_value = |byte| ProgramValue::UInt8(RetainedUInt8::from_exact_root(byte).unwrap());
+        for (i, byte) in bytes[..3].iter().enumerate() {
+            memory = memory.store(word(i as i64), byte_value(byte));
         }
         for index in 0..size {
             memory = memory.with_block(format!("global:other{index}"), 4).store(
@@ -28,39 +35,35 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
                     format!("global:other{index}").into(),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    index.into(),
-                )),
+                stored_word(index),
             );
         }
-        let incoming = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
-            OldMachineTerm::var(Variable(8003)),
-        ));
+        let incoming = byte_value(&bytes[3]);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             assemble(&memory, &word(3), &incoming, Some(ByteOrder::Little))
         });
-        let mut expected = OldMachineTerm::constant(0);
-        for byte in 0u32..4 {
-            expected = OldMachineTerm::bitwise_or(
-                expected,
-                // Each byte's word is its zero extension.
-                OldMachineTerm::unsigned_shift_left(
-                    OldMachineTerm::machine_integer_cast(
-                        crate::kernel::MachineIntegerType::UInt8,
-                        crate::kernel::MachineIntegerType::Int32,
-                        OldMachineTerm::var(Variable(8000 + u64::from(byte))),
-                    ),
-                    (8 * byte).into(),
-                ),
-            );
-        }
-        assert_eq!(
-            result,
-            Some((
-                word(0),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(expected))
-            ))
-        );
+        let [low, second, third, high] = bytes.map(|byte| {
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                Ty::UInt8,
+                Ty::Int32,
+                byte,
+            )
+        });
+        let expected =
+            [(second, 8), (third, 16), (high, 24)]
+                .into_iter()
+                .fold(low, |word, (byte, shift)| {
+                    int32_binary(
+                        Op::BitwiseOr,
+                        word,
+                        int32_binary(Op::ShiftLeft, byte, int32_literal(shift)),
+                    )
+                });
+        let result_word =
+            RetainedUInt32::from_exact_root(&expected.with_machine_observation_type(Ty::UInt32))
+                .unwrap();
+        assert_eq!(result, Some((word(0), ProgramValue::UInt32(result_word))));
         samples.push(work);
     }
     assert!(
@@ -81,17 +84,10 @@ fn containing_cell_lookup_work_is_independent_of_unrelated_cells() {
                     AddressBase::from(format!("global:unrelated{index}").as_str()),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    index.into(),
-                )),
+                stored_word(index),
             );
             // Cells after the access in the same block are outside the range.
-            memory = memory.store(
-                word(8 + 4 * i64::from(index)),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
-                    index.into(),
-                )),
-            );
+            memory = memory.store(word(8 + 4 * i64::from(index)), stored_word(index));
         }
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             containing_integer_cell(&memory, &word(6), Some(ByteOrder::Little))

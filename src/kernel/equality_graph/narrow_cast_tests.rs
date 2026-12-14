@@ -7,8 +7,8 @@
 use super::*;
 use crate::kernel::MachineIntegerType as Ty;
 use crate::kernel::VerificationSession;
-use crate::kernel::machine_integer::representation::narrow_carrier_mask;
-use crate::kernel::test_terms::{folded_subtract, int32_literal, machine_variable, uint32_literal};
+use crate::kernel::machine_integer::representation::narrow_cast_word;
+use crate::kernel::test_terms::{machine_variable, uint32_literal};
 use crate::kernel::{MachineBinaryOp as Op, MachineCastSpelling, MachineOperandView as V};
 
 fn var(format: Ty, id: u64) -> KernelTerm {
@@ -35,27 +35,6 @@ fn low_word(value: &KernelTerm) -> KernelTerm {
 /// `left op right` at `int32`, folded as `machine_binary` folds it.
 fn int32_op(op: Op, left: KernelTerm, right: KernelTerm) -> KernelTerm {
     KernelTerm::machine_binary_folded(Ty::Int32, op, [V::Shared(&left), V::Shared(&right)])
-}
-
-/// Rule K7''s word of a conversion of `value` from `source` into the narrow
-/// `destination`: `w & m`, or `((w & m) ^ s) - s` for a signed destination,
-/// of the operand's 32-bit word `w` (the word `narrow_cast_word` builds).
-fn narrow_cast_word(source: Ty, destination: Ty, value: KernelTerm) -> Option<KernelTerm> {
-    let (mask, sign) = narrow_carrier_mask(destination)?;
-    let word = match source.format().bits() {
-        8 | 16 => cast(source, Ty::Int32, value),
-        32 => value,
-        64 => low_word(&value),
-        _ => return None,
-    };
-    let low = int32_op(Op::BitwiseAnd, word, int32_literal(mask));
-    Some(match sign {
-        None => low,
-        Some(sign) => folded_subtract(
-            int32_op(Op::BitwiseXor, low, int32_literal(sign)),
-            int32_literal(sign),
-        ),
-    })
 }
 
 /// The `int32` and `uint32` widenings of the narrow `value` of `format`.
