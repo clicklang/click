@@ -25,9 +25,8 @@ const MAX_NODES: usize = 4096;
 const SIGNED_MIN: i64 = i32::MIN as i64;
 const SIGNED_MAX: i64 = i32::MAX as i64;
 
-// Interval certificate nodes still carry explicit native source terms. Bound
-// their selected syntax before exporting once at this public-payload boundary;
-// the kernel reads incoming shared claims directly when checking the evidence.
+// Bound the selected syntax before spelling an Integer comparison as
+// a native condition for the certificate.
 fn native_certificate_proposition(proposition: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison;
     let Proposition::ConditionIs(condition, truth) = proposition else {
@@ -1020,16 +1019,13 @@ fn int32_operands<'a>(term: Word<'a>, ops: &[Op]) -> Option<(Op, [Word<'a>; 2])>
     }
 }
 
-/// A planned term as the root a certificate node names. A supplied
-/// written word is imported at `int32`.
+/// Preserve the selected root (including unsigned order operands).
+/// A comparison can also supply a word from a written predicate slot.
 fn node_root(term: Word<'_>) -> crate::kernel::KernelTerm {
-    match term {
-        Word::Shared(root) => root.clone(),
-        // TODO(M5-delete): a supplied written word goes with `MachineOperandView::Old`.
-        Word::Old(word) => {
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, word)
-        }
+    if let Word::Shared(root) = term {
+        return root.clone();
     }
+    crate::kernel::KernelTerm::retained_machine_operand(MachineIntegerType::Int32, term)
 }
 
 #[derive(Default)]
@@ -2949,23 +2945,24 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::binary_node;
-    use crate::kernel::{CompareRelation, MachineOperandView, OldMachineTerm, Variable};
-    use crate::surface::tests::raw_machine_comparison;
+    use crate::kernel::test_terms::{
+        int32_binary, int32_literal, int32_read, int32_variable, machine_variable, root_condition,
+    };
+    use crate::kernel::{CompareRelation, KernelTerm, MachineOperandView, Variable};
 
     #[test]
     fn planner_reads_stored_word_polarity_without_exporting_the_predicate() {
         let _session = crate::kernel::VerificationSession::enter();
-        let left = OldMachineTerm::var(Variable(188_551));
-        let right = OldMachineTerm::var(Variable(188_552));
         for (format, signed) in [
             (MachineIntegerType::Int32, true),
             (MachineIntegerType::UInt32, false),
         ] {
+            let left = machine_variable(format, Variable(188_551));
+            let right = machine_variable(format, Variable(188_552));
             let condition = StoredConditionTerm::written_machine_comparison(
                 format,
                 CompareRelation::LessEqual,
-                [&left, &right].map(MachineOperandView::Old),
+                [&left, &right].map(MachineOperandView::Shared),
             );
             let proposition = Proposition::condition_is(condition.clone(), false);
             if signed {
@@ -3051,20 +3048,19 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
-    fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn equal(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn plus(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        binary_node!(Int32, Add, left, right)
+    fn plus(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+        int32_binary(Op::Add, left, right)
     }
 
     fn checked_plan(goal: &Proposition, premises: &[Proposition]) {
@@ -3082,7 +3078,7 @@ mod tests {
             le(var(2), constant(500)),
         ];
         checked_plan(
-            &equal(binary_node!(Int32, Subtract, var(1), constant(1)), var(2)),
+            &equal(int32_binary(Op::Subtract, var(1), constant(1)), var(2)),
             &premises,
         );
     }
@@ -3099,7 +3095,7 @@ mod tests {
         ];
         checked_plan(&equal(var(3), plus(var(2), constant(2))), &premises);
         checked_plan(
-            &equal(binary_node!(Int32, Subtract, var(3), constant(2)), var(2)),
+            &equal(int32_binary(Op::Subtract, var(3), constant(2)), var(2)),
             &premises,
         );
         assert!(
@@ -3137,30 +3133,25 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let pointer = crate::kernel::Address::symbolic(Variable(71_201));
-        let read = OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer.clone()),
-            crate::kernel::LoadKind::Int32,
-        );
+        let read = int32_read(crate::kernel::ProgramPoint::at(&memory), pointer.clone());
         let goal = lt(
-            OldMachineTerm::subtract_at(MachineIntegerType::Int32, read.clone(), constant(1)),
+            int32_binary(Op::Subtract, read.clone(), constant(1)),
             read.clone(),
         );
         checked_plan(&goal, &[lt(constant(0), read)]);
-        let other = OldMachineTerm::read_named(
+        let other = int32_read(
             crate::kernel::ProgramPoint::at(&memory),
-            Box::new(pointer.offset_by_bytes(4)),
-            crate::kernel::LoadKind::Int32,
+            pointer.offset_by_bytes(4),
         );
         assert!(plan_signed_arithmetic(&goal, &[lt(constant(0), other)]).is_none());
     }
 
-    fn var(index: u64) -> OldMachineTerm {
-        OldMachineTerm::var(Variable(index))
+    fn var(index: u64) -> KernelTerm {
+        int32_variable(index)
     }
 
-    fn constant(value: i32) -> OldMachineTerm {
-        OldMachineTerm::constant(value as u32)
+    fn constant(value: i32) -> KernelTerm {
+        int32_literal(value as u32)
     }
 
     fn proposition(
@@ -3170,60 +3161,56 @@ mod tests {
         Proposition::condition_is(condition, value)
     }
 
-    fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn le(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn lt(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn ge(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn ge(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             true,
         )
     }
 
-    fn neq(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn neq(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &left,
-                &right,
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             false,
         )
     }
 
-    fn defined_add(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
+    fn defined_add(left: KernelTerm, right: KernelTerm) -> Proposition {
         proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Add,
-                [&left, &right].map(MachineOperandView::Old),
+                [&left, &right].map(MachineOperandView::Shared),
             ),
             false,
         )
@@ -3240,10 +3227,10 @@ mod tests {
     #[test]
     fn an_unsigned_order_goal_reads_its_operands_signed_intervals() {
         let (i, n) = (var(10), var(11));
-        let next = binary_node!(Int32, Add, i.clone(), constant(1));
+        let next = int32_binary(Op::Add, i.clone(), constant(1));
         let bound = |limit: i32| {
             proposition(
-                StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
+                root_condition::unsigned_less_equal(next.clone(), constant(limit)),
                 true,
             )
         };
@@ -3269,7 +3256,7 @@ mod tests {
     fn predecessor_is_less_than_nonnegative_operand() {
         let n = var(90);
         let goal = lt(
-            binary_node!(Int32, Subtract, n.clone(), constant(1)),
+            int32_binary(Op::Subtract, n.clone(), constant(1)),
             n.clone(),
         );
         let plan = check_plan(&goal, &[le(constant(0), n)]);
@@ -3289,7 +3276,7 @@ mod tests {
     fn contradictory_bounds_plan_no_interval() {
         let x = var(91);
         let y = var(92);
-        let goal = lt(y.clone(), binary_node!(Int32, Subtract, y, x.clone()));
+        let goal = lt(y.clone(), int32_binary(Op::Subtract, y, x.clone()));
         let premises = vec![lt(x.clone(), constant(0)), ge(x, constant(0))];
         assert!(
             plan_signed_arithmetic(&goal, &premises).is_none(),
@@ -3301,11 +3288,10 @@ mod tests {
     fn affine_equality_to_strict_bound_is_explicit() {
         let x = var(1);
         let equality = proposition(
-            raw_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &x,
-                &constant(1),
+                [&x, &constant(1)].map(MachineOperandView::Shared),
             ),
             true,
         );
@@ -3330,11 +3316,11 @@ mod tests {
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Subtract,
-                [left, right].map(MachineOperandView::Old),
+                [left, right].map(MachineOperandView::Shared),
             )
         };
         let stored = guard(&a, &b);
-        let term = binary_node!(Int32, Subtract, a.clone(), b.clone());
+        let term = int32_binary(Op::Subtract, a.clone(), b.clone());
         let premises = [
             proposition(stored.clone(), true),
             proposition(guard(&b, &a), false),
@@ -3343,7 +3329,7 @@ mod tests {
         ];
         let mut planner = Planner::new(&premises, &[], false);
         let node = planner
-            .defined(MachineOperandView::Old(&term))
+            .defined(MachineOperandView::Shared(&term))
             .expect("matching nonoverflow premise");
         assert!(matches!(
             planner.nodes[node],
@@ -3360,7 +3346,7 @@ mod tests {
         let lower_b = le(constant(0), b.clone());
         let upper_b = le(b.clone(), constant(20));
         let defined = defined_add(a.clone(), b.clone());
-        let sum = binary_node!(Int32, Add, a, b);
+        let sum = int32_binary(Op::Add, a, b);
         let goal = le(sum, constant(30));
         let premises = vec![lower_a, upper_a, lower_b, upper_b, defined];
         let plan = check_plan(&goal, &premises);
@@ -3392,13 +3378,13 @@ mod tests {
         let lower = le(constant(0), x.clone());
         let upper = le(x.clone(), constant(10));
 
-        let remainder = binary_node!(Int32, Remainder, x.clone(), constant(7));
+        let remainder = int32_binary(Op::Remainder, x.clone(), constant(7));
         let remainder_goal = le(remainder.clone(), constant(6));
         let remainder_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Divide,
-                [&x, &constant(7)].map(MachineOperandView::Old),
+                [&x, &constant(7)].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3413,13 +3399,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalRemainder { .. }))
         );
 
-        let shift = binary_node!(Int32, ShiftLeft, x.clone(), constant(2));
+        let shift = int32_binary(Op::ShiftLeft, x.clone(), constant(2));
         let shift_goal = le(shift.clone(), constant(40));
         let shift_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::ShiftLeft,
-                [&x, &constant(2)].map(MachineOperandView::Old),
+                [&x, &constant(2)].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3431,7 +3417,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalShiftLeft { .. }))
         );
 
-        let mask = binary_node!(Int32, BitwiseAnd, x.clone(), constant(255));
+        let mask = int32_binary(Op::BitwiseAnd, x.clone(), constant(255));
         let mask_goal = le(mask, constant(255));
         let mask_plan = check_plan(&mask_goal, &[]);
         assert!(
@@ -3441,13 +3427,13 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalBitwiseAnd { .. }))
         );
 
-        let product = binary_node!(Int32, Multiply, x.clone(), x.clone());
+        let product = int32_binary(Op::Multiply, x.clone(), x.clone());
         let product_goal = le(product.clone(), constant(100));
         let product_defined = proposition(
             StoredConditionTerm::written_overflow(
                 MachineIntegerType::Int32,
                 OverflowOperation::Multiply,
-                [&x, &x].map(MachineOperandView::Old),
+                [&x, &x].map(MachineOperandView::Shared),
             ),
             false,
         );
@@ -3470,7 +3456,7 @@ mod tests {
         let upper = le(x.clone(), constant(1));
         let mut term = x.clone();
         for _ in 0..127 {
-            term = binary_node!(Int32, Add, term, x.clone());
+            term = int32_binary(Op::Add, term, x.clone());
         }
         let goal = le(term, constant(128));
         let plan = check_plan(&goal, &[lower, upper]);
@@ -3489,8 +3475,8 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
         );
 
-        let overflowing_inner = binary_node!(Int32, Add, x.clone(), constant(1));
-        let final_in_range = binary_node!(Int32, Subtract, overflowing_inner, constant(1));
+        let overflowing_inner = int32_binary(Op::Add, x.clone(), constant(1));
+        let final_in_range = int32_binary(Op::Subtract, overflowing_inner, constant(1));
         let final_goal = le(final_in_range, constant(i32::MAX));
         let bounds = [le(constant(0), x.clone()), le(x, constant(i32::MAX))];
         assert!(plan_signed_arithmetic(&final_goal, &bounds).is_none());
@@ -3503,7 +3489,7 @@ mod tests {
             let x = var(72);
             let mut term = x.clone();
             for _ in 0..depth {
-                term = binary_node!(Int32, Add, term, x.clone());
+                term = int32_binary(Op::Add, term, x.clone());
             }
             let goal = le(term, constant(depth as i32 + 1));
             let mut premises = vec![le(constant(0), x.clone()), le(x, constant(1))];
@@ -3551,7 +3537,7 @@ mod tests {
     #[test]
     fn a_greater_equal_goal_over_a_subtraction_is_planned() {
         let n = var(43);
-        let predecessor = binary_node!(Int32, Subtract, n.clone(), constant(1));
+        let predecessor = int32_binary(Op::Subtract, n.clone(), constant(1));
         let goal = ge(predecessor, constant(0));
         let premises = [ge(n, constant(1))];
         check_plan(&goal, &premises);
