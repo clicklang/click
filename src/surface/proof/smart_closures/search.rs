@@ -5621,6 +5621,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if let Some(closed) = Self::apply_discovered_theorem(
                 search_input,
                 population_zero_application(member),
+                None,
                 SelectedTheoremPremises::Written(&[premise]),
             )? {
                 return Ok(Some(closed));
@@ -13637,14 +13638,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     fn apply_discovered_theorem(
         search_input: &Proof<'a>,
         application: TheoremApplication,
+        adaptation: Option<signed_order::Adaptation>,
         premises: SelectedTheoremPremises<'_>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_discovered_theorem");
         let applied = match premises {
-            SelectedTheoremPremises::Cited(cited) => search_input
-                .driver()
-                .apply_cited_planned_theorem(application, cited),
+            SelectedTheoremPremises::Cited(cited) => {
+                let apply = |proof: &Proof<'a>, law, facts: &[CitedPremise]| {
+                    proof.driver().apply_cited_planned_theorem(law, facts)
+                };
+                if let Some(plan) = adaptation {
+                    let (first, second) = if plan.before {
+                        (plan.law, application)
+                    } else {
+                        (application, plan.law)
+                    };
+                    let Some(proof) =
+                        attempt::candidate_outcome(apply(search_input, first, cited))?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(link) = attempt::candidate_outcome(
+                        proof.cite_premise(plan.intermediate, "deduce intermediate bound"),
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let mut evidence = cited.to_vec();
+                    evidence.push(link);
+                    apply(&proof, second, &evidence)
+                } else {
+                    apply(search_input, application, cited)
+                }
+            }
             SelectedTheoremPremises::Written(surfaces) => {
                 search_input
                     .driver()
@@ -13666,7 +13693,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         )
     }
 
-    /// Discover one application, never its premises or a chain of lemmas.
+    /// Discover one application, optionally bridged by one fixed order law.
     /// The plan checks only the selected list, including argument guards,
     /// and records a replayable bare application.
     /// With `cited`, the application cites those held facts; without, it
@@ -13700,6 +13727,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if let Some(closed) = Self::apply_discovered_theorem(
                 search_input,
                 population_zero_application(member),
+                None,
                 selected(),
             )
             .ok()?
@@ -13736,59 +13764,90 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .iter()
             .map(|p| search_input.fact_spelling(p))
             .collect::<Vec<_>>();
-        for candidate in environment.conclusion_candidates(goal) {
-            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                attempt::record_theorem_discovery_note(
-                    SearchFailureKind::Exhausted,
-                    "theorem discovery budget exhausted".into(),
-                );
-                return None;
+        // Complete the exact search before adapting any candidate. Only
+        // signed order citations or goals justify a second indexed pass.
+        let bounds = std::cell::LazyCell::new(|| {
+            signed_order::Bounds::new(search_input, cited, &premises, goal)
+        });
+        for adapting in [false, true] {
+            if adapting && !bounds.applicable(matched) {
+                break;
             }
-            if search_input.claim_label().owner() == candidate.name {
-                continue;
-            }
-            let definition = environment.get(&candidate.name)?;
-            // Keep one full rejection for the ordinary instantiated
-            // diagnostic. Later incompatible candidates need no matching.
-            if matched
-                && filter
-                    .as_ref()
-                    .is_some_and(|filter| filter.excludes(definition))
-            {
-                continue;
-            }
-            for outcome in crate::surface::planning::theorems::theorem_conclusion_matches(
-                definition,
-                candidate.conclusion(definition),
-                goal,
-                &premises,
-            ) {
-                matched = true;
-                let application = match outcome {
-                    TheoremConclusionMatch::Application(application) => application,
-                    TheoremConclusionMatch::UndeterminedArgument(name) => {
-                        attempt::record_theorem_discovery_note(
-                            SearchFailureKind::UndeterminedArgument,
-                            format!(
-                                "theorem `{}`: argument `{name}` cannot be inferred from the goal and listed premises; supply it with explicit apply(...)",
-                                candidate.name
-                            ),
-                        );
-                        continue;
-                    }
-                    TheoremConclusionMatch::Exhausted => {
-                        attempt::record_theorem_discovery_note(
-                            SearchFailureKind::Exhausted,
-                            "theorem discovery budget exhausted".into(),
-                        );
-                        return None;
-                    }
-                };
-                if let Some(closed) =
-                    Self::apply_discovered_theorem(search_input, application, selected()).ok()?
+            for candidate in environment.conclusion_candidates(goal) {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    attempt::record_theorem_discovery_note(
+                        SearchFailureKind::Exhausted,
+                        "theorem discovery budget exhausted".into(),
+                    );
+                    return None;
+                }
+                if search_input.claim_label().owner() == candidate.name {
+                    continue;
+                }
+                let definition = environment.get(&candidate.name)?;
+                // Keep one full rejection for the ordinary instantiated
+                // diagnostic. Later incompatible candidates need no matching.
+                if matched
+                    && filter
+                        .as_ref()
+                        .is_some_and(|filter| filter.excludes(definition))
                 {
-                    scope.succeed();
-                    return Some(closed);
+                    continue;
+                }
+                let conclusion = candidate.conclusion(definition);
+                let output = adapting.then(|| bounds.output(conclusion)).flatten();
+                if adapting && output.is_none() && !bounds.has_inputs() {
+                    continue;
+                }
+                let target = output.as_ref().map_or(goal, |plan| &plan.intermediate);
+                for outcome in crate::surface::planning::theorems::theorem_conclusion_matches(
+                    definition, conclusion, target, &premises,
+                ) {
+                    if !adapting {
+                        matched = true;
+                    }
+                    let application = match outcome {
+                        TheoremConclusionMatch::Application(application) => application,
+                        TheoremConclusionMatch::UndeterminedArgument(name) => {
+                            attempt::record_theorem_discovery_note(
+                                SearchFailureKind::UndeterminedArgument,
+                                format!(
+                                    "theorem `{}`: argument `{name}` cannot be inferred from the goal and listed premises; supply it with explicit apply(...)",
+                                    candidate.name
+                                ),
+                            );
+                            continue;
+                        }
+                        TheoremConclusionMatch::Exhausted => {
+                            attempt::record_theorem_discovery_note(
+                                SearchFailureKind::Exhausted,
+                                "theorem discovery budget exhausted".into(),
+                            );
+                            return None;
+                        }
+                    };
+                    let adaptation = if adapting {
+                        let Some(plan) = output
+                            .clone()
+                            .or_else(|| bounds.input(definition, &application))
+                        else {
+                            continue;
+                        };
+                        Some(plan)
+                    } else {
+                        None
+                    };
+                    if let Some(closed) = Self::apply_discovered_theorem(
+                        search_input,
+                        application,
+                        adaptation,
+                        selected(),
+                    )
+                    .ok()?
+                    {
+                        scope.succeed();
+                        return Some(closed);
+                    }
                 }
             }
         }
@@ -14398,6 +14457,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_deduce_before_arithmetic");
+        // Try the cited pointer rewrite before preparing other strategies.
+        // Reuse the already lowered citations instead of evaluating the
+        // pointer expressions again against the whole execution state.
+        if let Some(facts) = cited
+            && facts.iter().any(|fact| {
+                matches!(&fact.kernel,
+                Proposition::ConditionIs(condition, true) if condition.is_pointer_equality())
+            })
+            && facts.iter().all(|fact| {
+                search_input
+                    .facts()
+                    .listed_premise_available(&fact.kernel, &[], false)
+            })
+            && let Ok(Some(closed)) = Self::try_pointer_equality_rewrite_using(
+                search_input,
+                cited,
+                &facts.iter().map(|f| f.kernel.clone()).collect::<Vec<_>>(),
+            )
+        {
+            return Some(closed);
+        }
         if let Ok(Some(closed)) = Self::try_pointer_translation_using(search_input, surfaces) {
             return Some(closed);
         }
@@ -14700,13 +14780,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .filter(|(kernel, _)| !condition_polarity_forms(kernel).is_empty())
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
-            // A read through one side of a cited pointer equality may name a
-            // store through the other side. The checked `rewrite` decides.
-            if let Ok(Some(closed)) =
-                Self::try_pointer_equality_rewrite_using(&proof, cited, &restricted)
-            {
-                return Some(closed);
-            }
             // Use the selected-context reduction only to choose a checked strategy.
             if !conditions.is_empty()
                 && crate::kernel::proof::fact_reasoning::normalize_using_conditions(

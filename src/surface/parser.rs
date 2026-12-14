@@ -9980,8 +9980,10 @@ impl Parser {
     fn parse_apply_target(&mut self) -> Result<ProofTactic, ClickError> {
         // A whole call names a proof callable. A call inside a larger expression
         // belongs to the proposition, as in `apply(p(x) implies q(x))`.
+        // A whole `exact(x)` can name a theorem. The memory expression
+        // `exact(x)` alone cannot be an implication fact.
         if let Some(name) = self.peek_ident()
-            && !matches!(name, "at" | "old" | "exact" | "forall" | "exists")
+            && !matches!(name, "at" | "old" | "forall" | "exists")
             && self.peek_next() == Some(&Token::LParen)
             && self.matching_parentheses[self.position + 1]
                 .is_some_and(|end| self.tokens.get(end + 1) == Some(&Token::RParen))
