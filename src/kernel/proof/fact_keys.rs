@@ -4400,57 +4400,8 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
         )),
         Proposition::ForAll {
             var, sort, body, ..
-        } => {
-            let ordinal = *next_binder;
-            *next_binder = (*next_binder).checked_add(1)?;
-            let body = if *sort == Sort::Integer {
-                let prior = bindings.integer.insert(**var, ordinal);
-                let parent_scope = bindings.integer_scope;
-                let integer_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                bindings.integer_scope = integer_scope;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.integer_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.integer.insert(**var, prior);
-                } else {
-                    bindings.integer.remove(var);
-                }
-                body
-            } else if matches!(sort, Sort::Algebraic(_)) {
-                let prior = bindings.algebraic.insert(**var, ordinal);
-                let parent_scope = bindings.bitvector_scope;
-                bindings.bitvector_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.bitvector_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.algebraic.insert(**var, prior);
-                } else {
-                    bindings.algebraic.remove(var);
-                }
-                body
-            } else {
-                let prior = bindings.bitvector.insert(**var, ordinal);
-                let parent_scope = bindings.bitvector_scope;
-                let bitvector_scope = bindings.next_scope_id;
-                bindings.next_scope_id = bindings.next_scope_id.checked_add(1)?;
-                bindings.bitvector_scope = bitvector_scope;
-                let body =
-                    alpha_proposition_key_with_bindings::<ALLOW_LOADS>(body, bindings, next_binder);
-                bindings.bitvector_scope = parent_scope;
-                if let Some(prior) = prior {
-                    bindings.bitvector.insert(**var, prior);
-                } else {
-                    bindings.bitvector.remove(var);
-                }
-                body
-            };
-            AlphaPropositionKey::ForAll(sort.clone(), Box::new(body?))
         }
-        Proposition::Exists {
+        | Proposition::Exists {
             var, sort, body, ..
         } => {
             let ordinal = *next_binder;
@@ -4500,7 +4451,12 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                 }
                 body
             };
-            AlphaPropositionKey::Exists(sort.clone(), Box::new(body?))
+            let body = Box::new(body?);
+            if matches!(proposition, Proposition::ForAll { .. }) {
+                AlphaPropositionKey::ForAll(sort.clone(), body)
+            } else {
+                AlphaPropositionKey::Exists(sort.clone(), body)
+            }
         }
         _ => return None,
     })
