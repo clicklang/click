@@ -780,6 +780,22 @@ fn instantiate_integer_range_fold_theorem_application(
     Ok(vec![conclusion.as_ref().clone()])
 }
 
+pub(in crate::surface::proof) fn empty_population_premise(
+    member: &ResourceClause,
+) -> SyntaxProposition {
+    let mut population = member.clone();
+    if let ResourceClause::Declared { arguments, .. } = &mut population {
+        for argument in arguments.iter_mut().skip(1) {
+            *argument = SyntaxTerm::ResourceWildcard;
+        }
+    }
+    SyntaxProposition::Comparison {
+        left: SyntaxTerm::ResourceCount(Box::new(population)),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    }
+}
+
 /// The checked step a bare `apply(population_member_count_zero(count(R(a, k))))`
 /// stands for: its one premise is the written population count,
 /// `count(R(a, _)) == 0`. `None` for any other application.
@@ -790,19 +806,7 @@ pub(in crate::surface::proof) fn population_member_count_zero_step(
         return None;
     }
     let premises = match application.arguments.as_slice() {
-        [SyntaxTerm::ResourceCount(resource)] => {
-            let mut population = resource.as_ref().clone();
-            if let ResourceClause::Declared { arguments, .. } = &mut population {
-                for argument in arguments.iter_mut().skip(1) {
-                    *argument = SyntaxTerm::ResourceWildcard;
-                }
-            }
-            vec![SyntaxProposition::Comparison {
-                left: SyntaxTerm::ResourceCount(Box::new(population)),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::IntegerLiteral("0".to_string()),
-            }]
-        }
+        [SyntaxTerm::ResourceCount(resource)] => vec![empty_population_premise(resource)],
         // The checked application names the expected shape.
         _ => Vec::new(),
     };
@@ -899,17 +903,7 @@ fn instantiate_population_member_count_zero(
     };
     note_bare_replay_requirement(guard.as_ref().clone());
     if preparing_application() {
-        let mut population = resource.as_ref().clone();
-        if let ResourceClause::Declared { arguments, .. } = &mut population {
-            for argument in arguments.iter_mut().skip(1) {
-                *argument = SyntaxTerm::ResourceWildcard;
-            }
-        }
-        let surface = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ResourceCount(Box::new(population)),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::IntegerLiteral("0".into()),
-        };
+        let surface = empty_population_premise(resource);
         crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
             ClickError::new("population theorem has a premise obligation")
                 .with_spelled_requirement(
@@ -918,7 +912,9 @@ fn instantiate_population_member_count_zero(
                     "empty population".into(),
                 ),
         )?;
-    } else if !exact_fact_is_available(guard, available) {
+    } else if !crate::kernel::listed_premise_holds(guard, |premise| {
+        listed_comparison_fact_is_available(premise, available)
+    }) {
         return Err(error(format!(
             "required exact fact is unavailable: the population's count is zero ({})",
             describe_pure_fact(guard, ParameterBinding::default())
