@@ -6692,7 +6692,7 @@ fn raise_algebraic_read(
         (ty == &held.algebraic_type && memory == held_memory.seen_memory() && same_address(pointer))
             .then(|| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())))
     };
-    held_at(state).or_else(|| {
+    held_at(inputs.state).or_else(|| {
         SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let slot = slot.borrow();
             let points = slot.as_ref()?;
