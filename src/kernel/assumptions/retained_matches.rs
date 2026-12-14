@@ -3,36 +3,31 @@
 use super::*;
 use crate::kernel::{KernelMatch, KernelType};
 
-pub(super) fn collect_match_memory_loads(
-    matched: &KernelMatch,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let mut pending = Vec::new();
-    pending.push((&matched.arguments[0], None));
-    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
-        for binding in &arm.bindings {
-            let width = match binding.ty() {
-                KernelType::Program(ty) => Some(ty.byte_width()),
-                _ => None,
-            };
-            pending.push((binding, width));
+impl MemoryLoadCollector<'_> {
+    pub(super) fn matched(
+        &mut self,
+        matched: &KernelMatch,
+        width: Option<u32>,
+    ) -> Result<(), String> {
+        let mut pending = Vec::new();
+        pending.push((&matched.arguments[0], None));
+        for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+            for binding in &arm.bindings {
+                let width = match binding.ty() {
+                    KernelType::Program(ty) => Some(ty.byte_width()),
+                    _ => None,
+                };
+                pending.push((binding, width));
+            }
+            pending.push((body, width));
         }
-        pending.push((body, width));
+        pending.reverse();
+        self.common(pending)
     }
-    pending.reverse();
-    super::retained_folds::collect_common_memory_loads(
-        pending,
-        current_memory,
-        loads,
-        seen_integers,
-    )
 }
 
 // TODO(M5-delete): these tests compare the retained walks with the written
-// collectors in assumptions.rs (`collect_bitvector_memory_loads*`); they become
+// collectors in assumptions.rs (`MemoryLoadCollector::bitvector`); they become
 // direct assertions when those collectors are deleted with that file's PR.
 #[cfg(test)]
 mod tests {
@@ -76,21 +71,11 @@ mod tests {
                         .unwrap();
                 for width in [None, Some(4), Some(8)] {
                     let mut expected = Vec::new();
-                    let old = collect_bitvector_memory_loads_with_width(
-                        &native,
-                        &current,
-                        &mut expected,
-                        width,
-                        &mut BTreeSet::new(),
-                    );
+                    let old =
+                        MemoryLoadCollector::new(&current, &mut expected).bitvector(&native, width);
                     let mut actual = Vec::new();
-                    let new = collect_match_memory_loads(
-                        &common,
-                        &current,
-                        &mut actual,
-                        width,
-                        &mut BTreeSet::new(),
-                    );
+                    let new =
+                        MemoryLoadCollector::new(&current, &mut actual).matched(&common, width);
                     assert_eq!(new, old, "format={format:?}, width={width:?}");
                     assert_eq!(actual, expected, "format={format:?}, width={width:?}");
                 }

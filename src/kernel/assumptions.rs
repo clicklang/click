@@ -3212,7 +3212,7 @@ pub(crate) fn current_memory_loads_in_term(
     current_memory: &SymbolicMemory,
 ) -> Result<Vec<(Address, u32)>, String> {
     let mut loads = Vec::new();
-    collect_term_memory_loads(term, current_memory, &mut loads, &mut BTreeSet::new())?;
+    MemoryLoadCollector::new(current_memory, &mut loads).term(term)?;
     loads.sort();
     loads.dedup();
     Ok(loads)
@@ -3225,1098 +3225,596 @@ pub(crate) fn current_memory_loads_in_count(
     current_memory: &SymbolicMemory,
 ) -> Result<Vec<(Address, u32)>, String> {
     let mut loads = Vec::new();
-    collect_stored_machine_memory_loads(count, current_memory, &mut loads, &mut BTreeSet::new())?;
+    MemoryLoadCollector::new(current_memory, &mut loads).stored_machine(count)?;
     loads.sort();
     loads.dedup();
     Ok(loads)
 }
 
-fn collect_stored_machine_memory_loads(
-    value: &StoredMachineTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    if let Some(root) = value.root()
-        && root.is_shared_machine_operand()
-        && !root.has_machine_conversions()
-    {
-        return collect_shared_read_memory_loads(root, current_memory, loads, None, seen_integers);
-    }
-    collect_bitvector_memory_loads(value.old_form(), current_memory, loads, None, seen_integers)
+struct MemoryLoadCollector<'a> {
+    current_memory: &'a SymbolicMemory,
+    loads: &'a mut Vec<(Address, u32)>,
+    seen_integers: BTreeSet<u64>,
 }
 
-fn collect_condition_operand_memory_loads(
-    condition: crate::kernel::BooleanOperandView<'_>,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    condition.try_for_each_dependency_leaf(|leaf| {
-        if leaf.variable().is_some() || leaf.constant().is_some() {
-            return Ok(());
+impl<'a> MemoryLoadCollector<'a> {
+    fn new(current_memory: &'a SymbolicMemory, loads: &'a mut Vec<(Address, u32)>) -> Self {
+        Self {
+            current_memory,
+            loads,
+            seen_integers: BTreeSet::new(),
         }
-        if leaf.call_name().is_some() {
-            return Err("opaque Click function may hide a current memory load".into());
-        }
-        if let Some((_, operands)) =
-            super::machine_integer::comparison::written_integer_comparison(leaf)
+    }
+
+    fn stored_machine(&mut self, value: &StoredMachineTerm) -> Result<(), String> {
+        if let Some(root) = value.root()
+            && root.is_shared_machine_operand()
+            && !root.has_machine_conversions()
         {
-            for operand in operands {
-                collect_integer_memory_loads_with_width(
-                    &operand,
-                    current_memory,
-                    loads,
-                    None,
-                    seen_integers,
-                )?;
-            }
-            return Ok(());
+            return self.shared_read(root, None);
         }
-        if let Some((format, operands)) = leaf.machine_arguments() {
-            let width = Some(format.carrier_bytes());
-            if let [
-                MachineOperandView::Shared(left),
-                MachineOperandView::Shared(right),
-            ] = operands
-                && [left, right]
-                    .into_iter()
-                    .all(|root| root.is_shared_machine_operand() && !root.has_machine_conversions())
+        self.bitvector(value.old_form(), None)
+    }
+
+    fn condition_operand(
+        &mut self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> Result<(), String> {
+        condition.try_for_each_dependency_leaf(|leaf| {
+            if leaf.variable().is_some() || leaf.constant().is_some() {
+                return Ok(());
+            }
+            if leaf.call_name().is_some() {
+                return Err("opaque Click function may hide a current memory load".into());
+            }
+            if let Some((_, operands)) =
+                super::machine_integer::comparison::written_integer_comparison(leaf)
             {
-                for root in [left, right] {
-                    collect_shared_read_memory_loads(
-                        root,
-                        current_memory,
-                        loads,
-                        width,
-                        seen_integers,
+                for operand in operands {
+                    self.shared_integer(&operand, None)?;
+                }
+                return Ok(());
+            }
+            if let Some((format, operands)) = leaf.machine_arguments() {
+                let width = Some(format.carrier_bytes());
+                if let [
+                    MachineOperandView::Shared(left),
+                    MachineOperandView::Shared(right),
+                ] = operands
+                    && [left, right].into_iter().all(|root| {
+                        root.is_shared_machine_operand() && !root.has_machine_conversions()
+                    })
+                {
+                    for root in [left, right] {
+                        self.shared_read(root, width)?;
+                    }
+                    return Ok(());
+                }
+                for operand in operands {
+                    let written = operand.written_predicate_operand();
+                    self.bitvector(&written, width)?;
+                }
+                return Ok(());
+            }
+            if let Some(predicate) = leaf.float_predicate() {
+                for operand in predicate.operands() {
+                    self.bitvector(
+                        operand.written_operand().expect("float operand"),
+                        Some(operand.format().load_kind().byte_width()),
                     )?;
                 }
                 return Ok(());
             }
-            for operand in operands {
-                let written = operand.written_predicate_operand();
-                collect_bitvector_memory_loads(
-                    &written,
-                    current_memory,
-                    loads,
-                    width,
-                    seen_integers,
-                )?;
-            }
-            return Ok(());
-        }
-        if let Some(predicate) = leaf.float_predicate() {
-            for operand in predicate.operands() {
-                collect_bitvector_memory_loads(
-                    operand.written_operand().expect("float operand"),
-                    current_memory,
-                    loads,
-                    Some(operand.format().load_kind().byte_width()),
-                    seen_integers,
-                )?;
-            }
-            return Ok(());
-        }
-        if let Some(sides) = leaf.written_algebraic_equality() {
-            for side in sides {
-                collect_algebraic_memory_loads(side, current_memory, loads, seen_integers)?;
-            }
-            return Ok(());
-        }
-        if matches!(leaf.root().node(), KernelTermNode::PointerTermEqual { .. }) {
-            return retained_folds::collect_common_memory_loads(
-                vec![(leaf.root(), None)],
-                current_memory,
-                loads,
-                seen_integers,
-            );
-        }
-        collect_condition_atom_memory_loads(
-            &leaf.stored_field(),
-            current_memory,
-            loads,
-            seen_integers,
-        )
-    })
-}
-
-fn collect_term_memory_loads(
-    term: &Term,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match term {
-        Term::Condition(condition) => collect_condition_operand_memory_loads(
-            condition.operand_view(),
-            current_memory,
-            loads,
-            seen_integers,
-        ),
-        Term::Bitvector32(term) => {
-            collect_stored_machine_memory_loads(term, current_memory, loads, seen_integers)
-        }
-        Term::Integer(term) => {
-            collect_integer_memory_loads(term.old_form(), current_memory, loads, seen_integers)
-        }
-        Term::PointerOffset(offset) => {
-            let root = offset.root();
-            retained_folds::collect_offset_memory_loads(root, current_memory, loads, seen_integers)
-        }
-        Term::ProgramValue(value) => {
-            if let Some(root) = value.root()
-                && root.is_shared_machine_operand()
-                && !root.has_machine_conversions()
-                && let Some(format) =
-                    MachineIntegerType::from_program_type(value.value().program_type())
-            {
-                collect_shared_read_memory_loads(
-                    root,
-                    current_memory,
-                    loads,
-                    Some(format.format().byte_width()),
-                    seen_integers,
-                )
-            } else {
-                collect_cvalue_memory_loads(value.old_form(), current_memory, loads, seen_integers)
-            }
-        }
-        Term::Sequence(sequence) => {
-            collect_sequence_memory_loads(sequence, current_memory, loads, seen_integers)
-        }
-        Term::Algebraic(term) => {
-            collect_algebraic_memory_loads(term.old_form(), current_memory, loads, seen_integers)
-        }
-        Term::ArrayReadPoint(_) | Term::ExecutionState(_) => Ok(()),
-    }
-}
-
-fn collect_condition_atom_memory_loads(
-    condition: &StoredConditionTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    condition
-        .operand_view()
-        .pointer_equality()
-        .expect("pointer equality")
-        .with_written(|pair| match pair {
-            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
-                for pointer in left.pointers().chain(right.pointers()) {
-                    collect_pointer_offset_memory_loads(
-                        &pointer.offset,
-                        current_memory,
-                        loads,
-                        seen_integers,
-                    )?;
+            if let Some(sides) = leaf.written_algebraic_equality() {
+                for side in sides {
+                    self.algebraic(side)?;
                 }
-                for count in left.metadata().into_iter().chain(right.metadata()) {
-                    match count {
-                        PointerMetadata::ElementCount(count) => {
-                            let width = Some(MachineIntegerType::UInt64.carrier_bytes());
-                            collect_shared_machine_root_memory_loads(
-                                count,
-                                current_memory,
-                                loads,
-                                width,
-                                seen_integers,
-                            )?;
-                        }
-                        PointerMetadata::ApplicationCount(_) => {
-                            return Err(
-                                "opaque Click function may hide a current memory load".into()
-                            );
+                return Ok(());
+            }
+            if matches!(leaf.root().node(), KernelTermNode::PointerTermEqual { .. }) {
+                return self.common(vec![(leaf.root(), None)]);
+            }
+            self.condition_atom(&leaf.stored_field())
+        })
+    }
+
+    fn term(&mut self, term: &Term) -> Result<(), String> {
+        match term {
+            Term::Condition(condition) => self.condition_operand(condition.operand_view()),
+            Term::Bitvector32(term) => self.stored_machine(term),
+            Term::Integer(term) => self.integer(term.old_form()),
+            Term::PointerOffset(offset) => {
+                let root = offset.root();
+                self.offset(root)
+            }
+            Term::ProgramValue(value) => {
+                if let Some(root) = value.root()
+                    && root.is_shared_machine_operand()
+                    && !root.has_machine_conversions()
+                    && let Some(format) =
+                        MachineIntegerType::from_program_type(value.value().program_type())
+                {
+                    self.shared_read(root, Some(format.format().byte_width()))
+                } else {
+                    self.program_value(value.old_form())
+                }
+            }
+            Term::Sequence(sequence) => self.sequence(sequence),
+            Term::Algebraic(term) => self.algebraic(term.old_form()),
+            Term::ArrayReadPoint(_) | Term::ExecutionState(_) => Ok(()),
+        }
+    }
+
+    fn condition_atom(&mut self, condition: &StoredConditionTerm) -> Result<(), String> {
+        condition
+            .operand_view()
+            .pointer_equality()
+            .expect("pointer equality")
+            .with_written(|pair| match pair {
+                crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
+                    for pointer in left.pointers().chain(right.pointers()) {
+                        self.pointer_offset(&pointer.offset)?;
+                    }
+                    for count in left.metadata().into_iter().chain(right.metadata()) {
+                        match count {
+                            PointerMetadata::ElementCount(count) => {
+                                let width = Some(MachineIntegerType::UInt64.carrier_bytes());
+                                self.shared_machine_root(count, width)?;
+                            }
+                            PointerMetadata::ApplicationCount(_) => {
+                                return Err(
+                                    "opaque Click function may hide a current memory load".into()
+                                );
+                            }
                         }
                     }
+                    Ok(())
+                }
+
+                crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
+                    self.pointer_offset(left)?;
+                    self.pointer_offset(right)
+                }
+                crate::kernel::WrittenPointerEquality::Address([left, right]) => {
+                    self.pointer_offset(&left.offset)?;
+                    self.pointer_offset(&right.offset)
+                }
+            })
+    }
+
+    fn pointer_offset(&mut self, offset: &AddressOffset) -> Result<(), String> {
+        match offset.view() {
+            OffsetView::Constant(_) | OffsetView::Variable(_) => Ok(()),
+            OffsetView::Add(left, right) => {
+                self.pointer_offset(left)?;
+                self.pointer_offset(right)
+            }
+            OffsetView::Int32Scaled { index, .. } => self.shared_machine(&index, Some(4)),
+            OffsetView::Int64Scaled { index, .. } => self.shared_machine(&index, Some(8)),
+        }
+    }
+
+    fn memory_read_descriptor(
+        &mut self,
+        operand: MachineOperandView<'_>,
+        width: Option<u32>,
+    ) -> Result<(), String> {
+        let (point, pointer, kind) = operand.read_point().expect("read descriptor");
+        // Produced reads own an access width and observation point. Their numeric
+        // interpretation can be wider (byte promotion) without widening the read.
+        // Explicit unmaterialized descriptors retain their caller-supplied width.
+        let observation = crate::kernel::eval::is_selected_scalar_read(point, pointer, kind)
+            .then(|| crate::kernel::eval::scalar_read_observation(operand).expect("selected read"));
+        let memory = observation
+            .as_ref()
+            .map(|read| read.origin.as_ref().unwrap_or(&read.point).seen_memory())
+            .unwrap_or(point.seen_memory());
+        if MemoryStateIdentity::of(memory.memory()) == MemoryStateIdentity::of(self.current_memory)
+        {
+            // A point-named read can have a typed access width even when it did
+            // not go through legacy comparison selection. In particular, a
+            // byte read can occur inside a four-byte comparison carrier.
+            let width = observation
+                .as_ref()
+                .map(|read| read.bytes)
+                .or_else(|| {
+                    point.read_version_id()?;
+                    crate::kernel::eval::observed_scalar_read_width(point, pointer, kind)
+                        // A read named at a point reads its own kind's bytes; a
+                        // wider comparison carrier around it reads no more memory.
+                        .or(Some(kind.byte_width()))
+                })
+                .or(width)
+                .ok_or_else(|| {
+                    "current memory load has no statically known byte width".to_string()
+                })?;
+            self.loads.push((pointer.clone(), width));
+        }
+        self.pointer_offset(&pointer.offset)
+    }
+
+    fn bitvector(&mut self, term: &OldMachineTerm, width: Option<u32>) -> Result<(), String> {
+        match term {
+            OldMachineTerm::SharedLeaf(_) => Ok(()),
+            OldMachineTerm::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value,
+                from: source,
+                ..
+            } => self.bitvector(value, Some(source.format().byte_width())),
+
+            OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => Ok(()),
+            OldMachineTerm::MemoryLoad(..) => {
+                self.memory_read_descriptor(MachineOperandView::Old(term), width)
+            }
+            OldMachineTerm::IntegerAddress(pointer, _) => self.pointer_offset(&pointer.offset),
+            OldMachineTerm::FloatArithmetic(operation) => {
+                let child_width = match operation.format() {
+                    crate::kernel::KernelFloatType::Float32 => width,
+                    crate::kernel::KernelFloatType::Float64 => Some(8),
+                };
+                for operand in operation.written_operands() {
+                    self.bitvector(operand, child_width)?;
                 }
                 Ok(())
             }
-
-            crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
-                collect_pointer_offset_memory_loads(left, current_memory, loads, seen_integers)?;
-                collect_pointer_offset_memory_loads(right, current_memory, loads, seen_integers)
+            crate::kernel::binary_machine_term!(left, right) => {
+                let child_width = if matches!(term, crate::kernel::binary_wide_term!(..)) {
+                    Some(8)
+                } else {
+                    width
+                };
+                self.bitvector(left, child_width)?;
+                self.bitvector(right, child_width)
             }
-            crate::kernel::WrittenPointerEquality::Address([left, right]) => {
-                collect_pointer_offset_memory_loads(
-                    &left.offset,
-                    current_memory,
-                    loads,
-                    seen_integers,
-                )?;
-                collect_pointer_offset_memory_loads(
-                    &right.offset,
-                    current_memory,
-                    loads,
-                    seen_integers,
-                )
+            cast_term!(Int64From32, value)
+            | cast_term!(Int64FromUInt32, value)
+            | cast_term!(UInt64From32, value)
+            | cast_term!(UInt32From64, value)
+            | cast_term!(UInt64FromInt32, value)
+            | cast_term!(UInt64FromInt64, value) => {
+                let child_width = width;
+                self.bitvector(value, child_width)
             }
-        })
-}
-
-fn collect_pointer_offset_memory_loads(
-    offset: &AddressOffset,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match offset.view() {
-        OffsetView::Constant(_) | OffsetView::Variable(_) => Ok(()),
-        OffsetView::Add(left, right) => {
-            collect_pointer_offset_memory_loads(left, current_memory, loads, seen_integers)?;
-            collect_pointer_offset_memory_loads(right, current_memory, loads, seen_integers)
-        }
-        OffsetView::Int32Scaled { index, .. } => collect_shared_machine_memory_loads(
-            &index,
-            current_memory,
-            loads,
-            Some(4),
-            seen_integers,
-        ),
-        OffsetView::Int64Scaled { index, .. } => collect_shared_machine_memory_loads(
-            &index,
-            current_memory,
-            loads,
-            Some(8),
-            seen_integers,
-        ),
-    }
-}
-
-fn collect_bitvector_memory_loads(
-    term: &OldMachineTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    collect_bitvector_memory_loads_with_width(term, current_memory, loads, width, seen_integers)
-}
-
-fn collect_memory_read_descriptor(
-    operand: MachineOperandView<'_>,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let (point, pointer, kind) = operand.read_point().expect("read descriptor");
-    // Produced reads own an access width and observation point. Their numeric
-    // interpretation can be wider (byte promotion) without widening the read.
-    // Explicit unmaterialized descriptors retain their caller-supplied width.
-    let observation = crate::kernel::eval::is_selected_scalar_read(point, pointer, kind)
-        .then(|| crate::kernel::eval::scalar_read_observation(operand).expect("selected read"));
-    let memory = observation
-        .as_ref()
-        .map(|read| read.origin.as_ref().unwrap_or(&read.point).seen_memory())
-        .unwrap_or(point.seen_memory());
-    if MemoryStateIdentity::of(memory.memory()) == MemoryStateIdentity::of(current_memory) {
-        // A point-named read can have a typed access width even when it did
-        // not go through legacy comparison selection. In particular, a
-        // byte read can occur inside a four-byte comparison carrier.
-        let width = observation
-            .as_ref()
-            .map(|read| read.bytes)
-            .or_else(|| {
-                point.read_version_id()?;
-                crate::kernel::eval::observed_scalar_read_width(point, pointer, kind)
-                    // A read named at a point reads its own kind's bytes; a
-                    // wider comparison carrier around it reads no more memory.
-                    .or(Some(kind.byte_width()))
-            })
-            .or(width)
-            .ok_or_else(|| "current memory load has no statically known byte width".to_string())?;
-        loads.push((pointer.clone(), width));
-    }
-    collect_pointer_offset_memory_loads(&pointer.offset, current_memory, loads, seen_integers)
-}
-
-fn collect_bitvector_memory_loads_with_width(
-    term: &OldMachineTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => Ok(()),
-        OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            value,
-            from: source,
-            ..
-        } => collect_bitvector_memory_loads_with_width(
-            value,
-            current_memory,
-            loads,
-            Some(source.format().byte_width()),
-            seen_integers,
-        ),
-
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => Ok(()),
-        OldMachineTerm::MemoryLoad(..) => collect_memory_read_descriptor(
-            MachineOperandView::Old(term),
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        ),
-        OldMachineTerm::IntegerAddress(pointer, _) => collect_pointer_offset_memory_loads(
-            &pointer.offset,
-            current_memory,
-            loads,
-            seen_integers,
-        ),
-        OldMachineTerm::FloatArithmetic(operation) => {
-            let child_width = match operation.format() {
-                crate::kernel::KernelFloatType::Float32 => width,
-                crate::kernel::KernelFloatType::Float64 => Some(8),
-            };
-            for operand in operation.written_operands() {
-                collect_bitvector_memory_loads_with_width(
-                    operand,
-                    current_memory,
-                    loads,
-                    child_width,
-                    seen_integers,
-                )?;
+            OldMachineTerm::RetainedUnary(unary) => {
+                let value = unary.written_child();
+                let child_width = width;
+                self.bitvector(value, child_width)
             }
-            Ok(())
-        }
-        crate::kernel::binary_machine_term!(left, right) => {
-            let child_width = if matches!(term, crate::kernel::binary_wide_term!(..)) {
-                Some(8)
-            } else {
-                width
-            };
-            collect_bitvector_memory_loads_with_width(
-                left,
-                current_memory,
-                loads,
-                child_width,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
-                right,
-                current_memory,
-                loads,
-                child_width,
-                seen_integers,
-            )
-        }
-        cast_term!(Int64From32, value)
-        | cast_term!(Int64FromUInt32, value)
-        | cast_term!(UInt64From32, value)
-        | cast_term!(UInt32From64, value)
-        | cast_term!(UInt64FromInt32, value)
-        | cast_term!(UInt64FromInt64, value) => {
-            let child_width = width;
-            collect_bitvector_memory_loads_with_width(
-                value,
-                current_memory,
-                loads,
-                child_width,
-                seen_integers,
-            )
-        }
-        OldMachineTerm::RetainedUnary(unary) => {
-            let value = unary.written_child();
-            let child_width = width;
-            collect_bitvector_memory_loads_with_width(
-                value,
-                current_memory,
-                loads,
-                child_width,
-                seen_integers,
-            )
-        }
-        OldMachineTerm::IntegerToMachine { value, destination } => {
-            let width = Some(match destination {
-                MachineIntegerType::Int8 => 1,
-                MachineIntegerType::Int16 | MachineIntegerType::UInt16 => 2,
-                MachineIntegerType::UInt8 => 1,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => 4,
-                MachineIntegerType::Int64 | MachineIntegerType::UInt64 => 8,
-                MachineIntegerType::Int128 | MachineIntegerType::UInt128 => 16,
-            });
-            collect_integer_memory_loads_with_width(
-                value,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_operand_memory_loads(
-            value.producer_view(),
-            current_memory,
-            loads,
-            seen_integers,
-        ),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_memory_loads(
-                condition.producer_view(),
-                current_memory,
-                loads,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
+            OldMachineTerm::IntegerToMachine { value, destination } => {
+                let width = Some(match destination {
+                    MachineIntegerType::Int8 => 1,
+                    MachineIntegerType::Int16 | MachineIntegerType::UInt16 => 2,
+                    MachineIntegerType::UInt8 => 1,
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => 4,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64 => 8,
+                    MachineIntegerType::Int128 | MachineIntegerType::UInt128 => 16,
+                });
+                self.shared_integer(value, width)
+            }
+            OldMachineTerm::BoolCast { value, .. } => self.condition_operand(value.producer_view()),
+            OldMachineTerm::If {
+                condition,
                 then_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
                 else_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_bitvector_memory_loads_with_width(
+            } => {
+                self.condition_operand(condition.producer_view())?;
+                self.bitvector(then_term, width)?;
+                self.bitvector(else_term, width)
+            }
+            OldMachineTerm::RangeFold {
                 start,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
                 end,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
                 initial,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_bitvector_memory_loads_with_width(
                 body,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            let _ = (arguments, width, seen_integers);
-            Err("opaque pure function may hide a current memory load".into())
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_) => {
-            Err("opaque Click function may hide a current memory load".into())
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_algebraic_memory_loads(scrutinee, current_memory, loads, seen_integers)?;
-            for arm in arms {
-                for binding in &arm.bindings {
-                    collect_algebraic_value_memory_loads(
-                        binding,
-                        current_memory,
-                        loads,
-                        seen_integers,
-                    )?;
+                ..
+            } => {
+                self.bitvector(start, width)?;
+                self.bitvector(end, width)?;
+                self.bitvector(initial, width)?;
+                self.bitvector(body, width)
+            }
+            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                let _ = arguments;
+                Err("opaque pure function may hide a current memory load".into())
+            }
+            OldMachineTerm::ClickFunctionApplication { .. }
+            | OldMachineTerm::PureApplicationCount(_) => {
+                Err("opaque Click function may hide a current memory load".into())
+            }
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.algebraic(scrutinee)?;
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        self.algebraic_value(binding)?;
+                    }
+                    self.bitvector(&arm.body, width)?;
                 }
-                collect_bitvector_memory_loads_with_width(
-                    &arm.body,
-                    current_memory,
-                    loads,
-                    width,
-                    seen_integers,
-                )?;
+                Ok(())
             }
-            Ok(())
         }
     }
-}
 
-fn collect_cvalue_memory_loads(
-    value: &ProgramValue,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
-            let (_, MachineOperandView::Shared(root)) =
-                value.written_integer_operand().expect("wide integer")
-            else {
-                unreachable!("retained wide integer");
-            };
-            collect_shared_machine_root_memory_loads(
-                root,
-                current_memory,
-                loads,
-                Some(16),
-                seen_integers,
-            )
-        }
-
-        ProgramValue::Parameter(term) => {
-            collect_algebraic_memory_loads(term, current_memory, loads, seen_integers)
-        }
-        ProgramValue::Void => Ok(()),
-        ProgramValue::Bool(term) => collect_bitvector_memory_loads_with_width(
-            term.old_form(),
-            current_memory,
-            loads,
-            Some(1),
-            seen_integers,
-        ),
-        value @ (ProgramValue::Int8(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt16(_)) => {
-            let (_, MachineOperandView::Shared(root)) = value
-                .written_integer_operand()
-                .expect("retained 16-bit operand")
-            else {
-                unreachable!("retained 16-bit operand")
-            };
-            collect_shared_machine_root_memory_loads(
-                root,
-                current_memory,
-                loads,
-                Some(2),
-                seen_integers,
-            )
-        }
-        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
-            let (_, MachineOperandView::Shared(root)) = value
-                .written_integer_operand()
-                .expect("retained 32-bit operand")
-            else {
-                unreachable!("retained 32-bit operand");
-            };
-            collect_shared_machine_root_memory_loads(
-                root,
-                current_memory,
-                loads,
-                Some(4),
-                seen_integers,
-            )
-        }
-        ProgramValue::Float32(term) => collect_bitvector_memory_loads_with_width(
-            term.old_form(),
-            current_memory,
-            loads,
-            Some(4),
-            seen_integers,
-        ),
-        ProgramValue::Int64(word) => collect_shared_machine_root_memory_loads(
-            word.operand_root(),
-            current_memory,
-            loads,
-            Some(8),
-            seen_integers,
-        ),
-        ProgramValue::UInt64(word) => collect_shared_machine_root_memory_loads(
-            word.operand_root(),
-            current_memory,
-            loads,
-            Some(8),
-            seen_integers,
-        ),
-        ProgramValue::Float64(term) => collect_bitvector_memory_loads_with_width(
-            term.old_form(),
-            current_memory,
-            loads,
-            Some(8),
-            seen_integers,
-        ),
-        ProgramValue::Pointer(pointer) => collect_pointer_offset_memory_loads(
-            &pointer.address().offset,
-            current_memory,
-            loads,
-            seen_integers,
-        ),
-    }
-}
-
-fn collect_sequence_memory_loads(
-    sequence: &SequenceTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match sequence.node.as_ref() {
-        SequenceTermNode::Literal(values) => {
-            for value in values.iter() {
-                collect_cvalue_memory_loads(value, current_memory, loads, seen_integers)?;
+    fn program_value(&mut self, value: &ProgramValue) -> Result<(), String> {
+        match value.numeric_value() {
+            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+            value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+                let (_, MachineOperandView::Shared(root)) =
+                    value.written_integer_operand().expect("wide integer")
+                else {
+                    unreachable!("retained wide integer");
+                };
+                self.shared_machine_root(root, Some(16))
             }
-            Ok(())
-        }
-        SequenceTermNode::Concat(left, right) => {
-            collect_sequence_memory_loads(left, current_memory, loads, seen_integers)?;
-            collect_sequence_memory_loads(right, current_memory, loads, seen_integers)
-        }
-    }
-}
 
-fn collect_algebraic_value_memory_loads(
-    value: &AlgebraicValue,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match value {
-        AlgebraicValue::Program(value) => {
-            collect_cvalue_memory_loads(value, current_memory, loads, seen_integers)
-        }
-        AlgebraicValue::Integer(value) => {
-            collect_integer_memory_loads(value, current_memory, loads, seen_integers)
-        }
-        AlgebraicValue::Algebraic(value) => {
-            collect_algebraic_memory_loads(value, current_memory, loads, seen_integers)
-        }
-    }
-}
-
-fn collect_algebraic_memory_loads(
-    term: &AlgebraicTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match &term.node {
-        AlgebraicTermNode::Variable(_) => Ok(()),
-        AlgebraicTermNode::Constructor { fields, .. } => {
-            for field in fields {
-                collect_algebraic_value_memory_loads(field, current_memory, loads, seen_integers)?;
+            ProgramValue::Parameter(term) => self.algebraic(term),
+            ProgramValue::Void => Ok(()),
+            ProgramValue::Bool(term) => self.bitvector(term.old_form(), Some(1)),
+            value @ (ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)) => {
+                let (_, MachineOperandView::Shared(root)) = value
+                    .written_integer_operand()
+                    .expect("retained 16-bit operand")
+                else {
+                    unreachable!("retained 16-bit operand")
+                };
+                self.shared_machine_root(root, Some(2))
             }
-            Ok(())
+            value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
+                let (_, MachineOperandView::Shared(root)) = value
+                    .written_integer_operand()
+                    .expect("retained 32-bit operand")
+                else {
+                    unreachable!("retained 32-bit operand");
+                };
+                self.shared_machine_root(root, Some(4))
+            }
+            ProgramValue::Float32(term) => self.bitvector(term.old_form(), Some(4)),
+            ProgramValue::Int64(word) => self.shared_machine_root(word.operand_root(), Some(8)),
+            ProgramValue::UInt64(word) => self.shared_machine_root(word.operand_root(), Some(8)),
+            ProgramValue::Float64(term) => self.bitvector(term.old_form(), Some(8)),
+            ProgramValue::Pointer(pointer) => self.pointer_offset(&pointer.address().offset),
         }
-        AlgebraicTermNode::Match { scrutinee, arms } => {
-            collect_algebraic_memory_loads(scrutinee, current_memory, loads, seen_integers)?;
-            for arm in arms {
-                for binding in &arm.bindings {
-                    collect_algebraic_value_memory_loads(
-                        binding,
-                        current_memory,
-                        loads,
-                        seen_integers,
-                    )?;
+    }
+
+    fn sequence(&mut self, sequence: &SequenceTerm) -> Result<(), String> {
+        match sequence.node.as_ref() {
+            SequenceTermNode::Literal(values) => {
+                for value in values.iter() {
+                    self.program_value(value)?;
                 }
-                collect_algebraic_memory_loads(&arm.body, current_memory, loads, seen_integers)?;
+                Ok(())
             }
-            Ok(())
-        }
-        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
-            let _ = (arguments, current_memory, loads, seen_integers);
-            Err("opaque algebraic function may hide a current memory load".into())
-        }
-        AlgebraicTermNode::MemoryLoad {
-            point: memory,
-            pointer,
-        } => collect_bitvector_memory_loads_with_width(
-            &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
-            current_memory,
-            loads,
-            Some(crate::kernel::ABSTRACT_VALUE_WIDTH),
-            seen_integers,
-        ),
-        AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_memory_loads(
-                condition.producer_view(),
-                current_memory,
-                loads,
-                seen_integers,
-            )?;
-            collect_algebraic_memory_loads(then_term, current_memory, loads, seen_integers)?;
-            collect_algebraic_memory_loads(else_term, current_memory, loads, seen_integers)
+            SequenceTermNode::Concat(left, right) => {
+                self.sequence(left)?;
+                self.sequence(right)
+            }
         }
     }
-}
 
-fn collect_integer_memory_loads(
-    term: &IntegerTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    collect_integer_node_memory_loads(term, current_memory, loads, None, seen_integers)
-}
+    fn algebraic_value(&mut self, value: &AlgebraicValue) -> Result<(), String> {
+        match value {
+            AlgebraicValue::Program(value) => self.program_value(value),
+            AlgebraicValue::Integer(value) => self.integer(value),
+            AlgebraicValue::Algebraic(value) => self.algebraic(value),
+        }
+    }
 
-fn collect_integer_memory_loads_with_width(
-    term: &SharedIntegerTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    if !seen_integers.insert(term.id()) {
-        return Ok(());
-    }
-    use crate::kernel::IntegerNode;
-    match term.node() {
-        IntegerNode::Constant(_) | IntegerNode::Variable(_) => Ok(()),
-        IntegerNode::Machine(value) => collect_shared_machine_memory_loads(
-            &value,
-            current_memory,
-            loads,
-            Some(value.ty().format().byte_width()),
-            seen_integers,
-        ),
-        IntegerNode::Negate(value) => collect_integer_memory_loads_with_width(
-            &value,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        ),
-        IntegerNode::Binary(_, left, right) => {
-            collect_integer_memory_loads_with_width(
-                &left,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
-                &right,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        IntegerNode::Application(_) => {
-            Err("opaque integer function may hide a current memory load".into())
-        }
-        IntegerNode::If {
-            guard,
-            then_term,
-            else_term,
-        } => {
-            let condition =
-                StoredConditionTerm::from_root(guard.clone()).expect("Integer conditional guard");
-            collect_condition_operand_memory_loads(
-                condition.producer_view(),
-                current_memory,
-                loads,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
-                &then_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
-                &else_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        IntegerNode::Match(matched) => retained_matches::collect_match_memory_loads(
-            matched,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        ),
-        IntegerNode::Fold(fold) => retained_folds::collect_fold_memory_loads(
-            fold,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        ),
-    }
-}
-
-/// Shared arithmetic retains read nodes and Integer conversion carriers.
-/// Read their syntax summaries, then resolve each
-/// payload against this query's state; never cache memory-dependent results.
-fn collect_shared_machine_memory_loads(
-    value: &SharedMachineIntegerTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let Some(root) = value.shared_operand() else {
-        return collect_bitvector_memory_loads_with_width(
-            value.value(),
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        );
-    };
-    collect_shared_machine_root_memory_loads(root, current_memory, loads, width, seen_integers)
-}
-
-fn collect_shared_machine_root_memory_loads(
-    root: &KernelTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let operand = MachineOperandView::Shared(root);
-    // A selected root leaf has no shared arithmetic to summarize. Resolve it
-    // directly using the existing width/state/registry rules.
-    if let Some(leaf) = operand.read_source() {
-        return collect_bitvector_memory_loads_with_width(
-            &leaf,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        );
-    }
-    if operand.written_literal_bits().is_some() {
-        return Ok(());
-    }
-    collect_shared_read_memory_loads(root, current_memory, loads, width, seen_integers)?;
-    let interrupted = || "memory-load collection exceeded its checking budget".to_string();
-    let leaves = crate::kernel::shared_machine_conversion_leaves(root, || {
-        !crate::instrumentation::deadline_exceeded()
-    })
-    .ok_or_else(interrupted)?;
-    for (_, leaf) in leaves.iter() {
-        if crate::instrumentation::deadline_exceeded() {
-            return Err(interrupted());
-        }
-        if let KernelTermNode::Match(matched) = leaf.node() {
-            retained_matches::collect_match_memory_loads(
-                matched,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            continue;
-        }
-        if let KernelTermNode::Fold(fold) = leaf.node() {
-            retained_folds::collect_fold_memory_loads(
-                fold,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            continue;
-        }
-        if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
-            return Err("opaque pure function may hide a current memory load".into());
-        }
-        // A conversion establishes its own destination width before visiting
-        // the Integer payload, independently of surrounding arithmetic/casts.
-        collect_bitvector_memory_loads_with_width(
-            leaf.machine_conversion_leaf().expect("conversion leaf"),
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        )?;
-    }
-    Ok(())
-}
-
-fn collect_shared_read_memory_loads(
-    root: &KernelTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    let reads = crate::kernel::shared_machine_read_uses(root, width, || {
-        !crate::instrumentation::deadline_exceeded_with_work(1)
-    })
-    .ok_or_else(|| "memory-load collection exceeded its checking budget".to_string())?;
-    for ((_, width), read) in reads.iter() {
-        if matches!(read.node(), KernelTermNode::MachineWordCall { .. }) {
-            return Err("opaque pure function may hide a current memory load".into());
-        }
-        collect_memory_read_descriptor(
-            MachineOperandView::Shared(read),
-            current_memory,
-            loads,
-            *width,
-            seen_integers,
-        )?;
-    }
-    Ok(())
-}
-
-fn collect_integer_node_memory_loads(
-    term: &IntegerTerm,
-    current_memory: &SymbolicMemory,
-    loads: &mut Vec<(Address, u32)>,
-    width: Option<u32>,
-    seen_integers: &mut BTreeSet<u64>,
-) -> Result<(), String> {
-    match term {
-        IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => Ok(()),
-        IntegerTerm::Machine(value) => collect_shared_machine_memory_loads(
-            value,
-            current_memory,
-            loads,
-            Some(value.ty().format().byte_width()),
-            seen_integers,
-        ),
-        IntegerTerm::Negate(value) => collect_integer_memory_loads_with_width(
-            value,
-            current_memory,
-            loads,
-            width,
-            seen_integers,
-        ),
-        crate::kernel::binary_integer_term!(left, right) => {
-            collect_integer_memory_loads_with_width(
-                left,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
-                right,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        IntegerTerm::PureFunctionApplication(application) => {
-            let _ = (application, current_memory, loads, seen_integers);
-            Err("opaque integer function may hide a current memory load".into())
-        }
-        IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_algebraic_memory_loads(scrutinee, current_memory, loads, seen_integers)?;
-            for arm in arms {
-                for binding in &arm.bindings {
-                    collect_algebraic_value_memory_loads(
-                        binding,
-                        current_memory,
-                        loads,
-                        seen_integers,
-                    )?;
+    fn algebraic(&mut self, term: &AlgebraicTerm) -> Result<(), String> {
+        match &term.node {
+            AlgebraicTermNode::Variable(_) => Ok(()),
+            AlgebraicTermNode::Constructor { fields, .. } => {
+                for field in fields {
+                    self.algebraic_value(field)?;
                 }
-                collect_integer_memory_loads_with_width(
-                    &arm.body,
-                    current_memory,
-                    loads,
-                    width,
-                    seen_integers,
-                )?;
+                Ok(())
             }
-            Ok(())
-        }
-        IntegerTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_memory_loads(
-                condition.producer_view(),
-                current_memory,
-                loads,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
+            AlgebraicTermNode::Match { scrutinee, arms } => {
+                self.algebraic(scrutinee)?;
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        self.algebraic_value(binding)?;
+                    }
+                    self.algebraic(&arm.body)?;
+                }
+                Ok(())
+            }
+            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
+                let _ = arguments;
+                Err("opaque algebraic function may hide a current memory load".into())
+            }
+            AlgebraicTermNode::MemoryLoad {
+                point: memory,
+                pointer,
+            } => self.bitvector(
+                &AlgebraicTermNode::memory_load_carrier(memory, pointer, &term.algebraic_type),
+                Some(crate::kernel::ABSTRACT_VALUE_WIDTH),
+            ),
+            AlgebraicTermNode::If {
+                condition,
                 then_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )?;
-            collect_integer_memory_loads_with_width(
                 else_term,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
-        }
-        IntegerTerm::RangeFold {
-            index,
-            initial,
-            body,
-            ..
-        } => {
-            match index {
-                IntegerRangeFoldIndex::Int32 { start, end }
-                | IntegerRangeFoldIndex::UInt64 { start, end } => {
-                    let endpoint_width = if matches!(index, IntegerRangeFoldIndex::UInt64 { .. }) {
-                        8
-                    } else {
-                        4
-                    };
-                    collect_shared_machine_memory_loads(
-                        start.machine_operand(),
-                        current_memory,
-                        loads,
-                        Some(endpoint_width),
-                        seen_integers,
-                    )?;
-                    collect_shared_machine_memory_loads(
-                        end.machine_operand(),
-                        current_memory,
-                        loads,
-                        Some(endpoint_width),
-                        seen_integers,
-                    )?;
-                }
-                IntegerRangeFoldIndex::Integer { start, end } => {
-                    collect_integer_memory_loads_with_width(
-                        start,
-                        current_memory,
-                        loads,
-                        width,
-                        seen_integers,
-                    )?;
-                    collect_integer_memory_loads_with_width(
-                        end,
-                        current_memory,
-                        loads,
-                        width,
-                        seen_integers,
-                    )?;
-                }
+            } => {
+                self.condition_operand(condition.producer_view())?;
+                self.algebraic(then_term)?;
+                self.algebraic(else_term)
             }
-            collect_integer_memory_loads_with_width(
-                initial,
-                current_memory,
-                loads,
+        }
+    }
+
+    fn integer(&mut self, term: &IntegerTerm) -> Result<(), String> {
+        self.integer_node(term, None)
+    }
+
+    fn shared_integer(
+        &mut self,
+        term: &SharedIntegerTerm,
+        width: Option<u32>,
+    ) -> Result<(), String> {
+        if !self.seen_integers.insert(term.id()) {
+            return Ok(());
+        }
+        use crate::kernel::IntegerNode;
+        match term.node() {
+            IntegerNode::Constant(_) | IntegerNode::Variable(_) => Ok(()),
+            IntegerNode::Machine(value) => {
+                self.shared_machine(&value, Some(value.ty().format().byte_width()))
+            }
+            IntegerNode::Negate(value) => self.shared_integer(&value, width),
+            IntegerNode::Binary(_, left, right) => {
+                self.shared_integer(&left, width)?;
+                self.shared_integer(&right, width)
+            }
+            IntegerNode::Application(_) => {
+                Err("opaque integer function may hide a current memory load".into())
+            }
+            IntegerNode::If {
+                guard,
+                then_term,
+                else_term,
+            } => {
+                let condition = StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard");
+                self.condition_operand(condition.producer_view())?;
+                self.shared_integer(&then_term, width)?;
+                self.shared_integer(&else_term, width)
+            }
+            IntegerNode::Match(matched) => self.matched(matched, width),
+            IntegerNode::Fold(fold) => self.fold(fold, width),
+        }
+    }
+
+    /// Shared arithmetic retains read nodes and Integer conversion carriers.
+    /// Read their syntax summaries, then resolve each
+    /// payload against this query's state; never cache memory-dependent results.
+    fn shared_machine(
+        &mut self,
+        value: &SharedMachineIntegerTerm,
+        width: Option<u32>,
+    ) -> Result<(), String> {
+        let Some(root) = value.shared_operand() else {
+            return self.bitvector(value.value(), width);
+        };
+        self.shared_machine_root(root, width)
+    }
+
+    fn shared_machine_root(&mut self, root: &KernelTerm, width: Option<u32>) -> Result<(), String> {
+        let operand = MachineOperandView::Shared(root);
+        // A selected root leaf has no shared arithmetic to summarize. Resolve it
+        // directly using the existing width/state/registry rules.
+        if let Some(leaf) = operand.read_source() {
+            return self.bitvector(&leaf, width);
+        }
+        if operand.written_literal_bits().is_some() {
+            return Ok(());
+        }
+        self.shared_read(root, width)?;
+        let interrupted = || "memory-load collection exceeded its checking budget".to_string();
+        let leaves = crate::kernel::shared_machine_conversion_leaves(root, || {
+            !crate::instrumentation::deadline_exceeded()
+        })
+        .ok_or_else(interrupted)?;
+        for (_, leaf) in leaves.iter() {
+            if crate::instrumentation::deadline_exceeded() {
+                return Err(interrupted());
+            }
+            if let KernelTermNode::Match(matched) = leaf.node() {
+                self.matched(matched, width)?;
+                continue;
+            }
+            if let KernelTermNode::Fold(fold) = leaf.node() {
+                self.fold(fold, width)?;
+                continue;
+            }
+            if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
+                return Err("opaque pure function may hide a current memory load".into());
+            }
+            // A conversion establishes its own destination width before visiting
+            // the Integer payload, independently of surrounding arithmetic/casts.
+            self.bitvector(
+                leaf.machine_conversion_leaf().expect("conversion leaf"),
                 width,
-                seen_integers,
             )?;
-            collect_integer_memory_loads_with_width(
+        }
+        Ok(())
+    }
+
+    fn shared_read(&mut self, root: &KernelTerm, width: Option<u32>) -> Result<(), String> {
+        let reads = crate::kernel::shared_machine_read_uses(root, width, || {
+            !crate::instrumentation::deadline_exceeded_with_work(1)
+        })
+        .ok_or_else(|| "memory-load collection exceeded its checking budget".to_string())?;
+        for ((_, width), read) in reads.iter() {
+            if matches!(read.node(), KernelTermNode::MachineWordCall { .. }) {
+                return Err("opaque pure function may hide a current memory load".into());
+            }
+            self.memory_read_descriptor(MachineOperandView::Shared(read), *width)?;
+        }
+        Ok(())
+    }
+
+    fn integer_node(&mut self, term: &IntegerTerm, width: Option<u32>) -> Result<(), String> {
+        match term {
+            IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => Ok(()),
+            IntegerTerm::Machine(value) => {
+                self.shared_machine(value, Some(value.ty().format().byte_width()))
+            }
+            IntegerTerm::Negate(value) => self.shared_integer(value, width),
+            crate::kernel::binary_integer_term!(left, right) => {
+                self.shared_integer(left, width)?;
+                self.shared_integer(right, width)
+            }
+            IntegerTerm::PureFunctionApplication(application) => {
+                let _ = application;
+                Err("opaque integer function may hide a current memory load".into())
+            }
+            IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.algebraic(scrutinee)?;
+                for arm in arms {
+                    for binding in &arm.bindings {
+                        self.algebraic_value(binding)?;
+                    }
+                    self.shared_integer(&arm.body, width)?;
+                }
+                Ok(())
+            }
+            IntegerTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                self.condition_operand(condition.producer_view())?;
+                self.shared_integer(then_term, width)?;
+                self.shared_integer(else_term, width)
+            }
+            IntegerTerm::RangeFold {
+                index,
+                initial,
                 body,
-                current_memory,
-                loads,
-                width,
-                seen_integers,
-            )
+                ..
+            } => {
+                match index {
+                    IntegerRangeFoldIndex::Int32 { start, end }
+                    | IntegerRangeFoldIndex::UInt64 { start, end } => {
+                        let endpoint_width =
+                            if matches!(index, IntegerRangeFoldIndex::UInt64 { .. }) {
+                                8
+                            } else {
+                                4
+                            };
+                        self.shared_machine(start.machine_operand(), Some(endpoint_width))?;
+                        self.shared_machine(end.machine_operand(), Some(endpoint_width))?;
+                    }
+                    IntegerRangeFoldIndex::Integer { start, end } => {
+                        self.shared_integer(start, width)?;
+                        self.shared_integer(end, width)?;
+                    }
+                }
+                self.shared_integer(initial, width)?;
+                self.shared_integer(body, width)
+            }
         }
     }
 }
@@ -13232,14 +12730,9 @@ mod dynamic_current_load_tests {
             );
         }
         assert_eq!(
-            collect_bitvector_memory_loads(
-                &cast,
-                &memory,
-                &mut vec![],
-                Some(1),
-                &mut BTreeSet::new()
-            )
-            .unwrap_err(),
+            MemoryLoadCollector::new(&memory, &mut vec![])
+                .bitvector(&cast, Some(1))
+                .unwrap_err(),
             refusal
         );
     }
@@ -16633,22 +16126,12 @@ mod shared_read_memory_collection_tests {
             for current in [&memory, &changed] {
                 for width in [None, Some(2), Some(4), Some(8)] {
                     let mut expected = Vec::new();
-                    let native_result = collect_bitvector_memory_loads_with_width(
-                        &native,
-                        current,
-                        &mut expected,
-                        width,
-                        &mut BTreeSet::new(),
-                    );
+                    let native_result =
+                        MemoryLoadCollector::new(current, &mut expected).bitvector(&native, width);
                     let mut actual = Vec::new();
                     let exports = KernelTermExport::machine_export_count();
-                    let shared_result = collect_shared_read_memory_loads(
-                        &root,
-                        current,
-                        &mut actual,
-                        width,
-                        &mut BTreeSet::new(),
-                    );
+                    let shared_result =
+                        MemoryLoadCollector::new(current, &mut actual).shared_read(&root, width);
                     assert_eq!(shared_result, native_result);
                     expected.sort();
                     expected.dedup();
@@ -16763,19 +16246,9 @@ mod pointer_index_walk_tests {
                 ));
                 for current in [&memory, &changed] {
                     let (mut actual, mut expected) = (Vec::new(), Vec::new());
-                    let a = collect_pointer_offset_memory_loads(
-                        &shared,
-                        current,
-                        &mut actual,
-                        &mut BTreeSet::new(),
-                    );
-                    let b = collect_bitvector_memory_loads(
-                        &native,
-                        current,
-                        &mut expected,
-                        Some(ty.format().bits() / 8),
-                        &mut BTreeSet::new(),
-                    );
+                    let a = MemoryLoadCollector::new(current, &mut actual).pointer_offset(&shared);
+                    let b = MemoryLoadCollector::new(current, &mut expected)
+                        .bitvector(&native, Some(ty.format().bits() / 8));
                     assert_eq!(a, b);
                     assert_eq!(actual, expected);
                 }
