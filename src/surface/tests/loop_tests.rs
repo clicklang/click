@@ -3242,11 +3242,11 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
             .collect::<Vec<_>>()
     };
     for fact in [
-        "arena->data == old(arena->data)",
-        "arena->occupied == old(arena->occupied)",
+        "arena->data == old(region->arena->data)",
+        "arena->occupied == old(region->arena->occupied)",
     ] {
         let outcomes = records(fact);
-        assert!(!outcomes.is_empty(), "`{fact}` is raised: {lines:#?}");
+        assert!(!outcomes.is_empty(), "`{fact}` is raised");
         assert!(
             outcomes.iter().all(|outcome| outcome == "same"),
             "`{fact}` round-trips: {outcomes:?}"

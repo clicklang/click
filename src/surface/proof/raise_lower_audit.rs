@@ -4972,7 +4972,7 @@ int32 keep(int32* p) {
                 "    have *((round_up.static(0).storage() as (uint32 *)) + j) == *((round_up.static(0).storage() as (uint32 *)) + j) by { close(); }\n    if j == 0 ensuring",
             );
         let lines = raised_round_trips("a_static_array_read_at_a_loop_index_expands.md", &fixture);
-        let element = |raised: &str| raised.contains(".storage()") && raised.contains("+ j");
+        let element = |raised: &str| raised.contains("load<uint32>(&rounding[j])");
         assert!(
             lines.iter().any(|(_, raised)| element(raised)),
             "{lines:#?}"
