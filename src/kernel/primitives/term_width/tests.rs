@@ -10,6 +10,46 @@ fn boxed(term: OldMachineTerm) -> Box<OldMachineTerm> {
 }
 
 #[test]
+fn float_width_checks_preserve_malformed_literal_and_operation_diagnostics() {
+    let _session = crate::kernel::VerificationSession::enter();
+    use crate::kernel::KernelTermExport;
+    let exports = KernelTermExport::float_export_count();
+    for (format, carrier, expected, found, value_site, operator_site) in [
+        (
+            KernelFloatType::Float32,
+            MachineIntegerType::UInt64,
+            CarrierWidth::Bits32,
+            CarrierWidth::Bits64,
+            "ProgramValue::Float32",
+            "float32 operator",
+        ),
+        (
+            KernelFloatType::Float64,
+            MachineIntegerType::Int32,
+            CarrierWidth::Bits64,
+            CarrierWidth::Bits32,
+            "ProgramValue::Float64",
+            "float64 operator",
+        ),
+    ] {
+        let literal = format.written_literal(carrier, 1);
+        let operation = KernelTerm::float_negate(format, literal.clone()).unwrap();
+        for (site, root) in [(value_site, &literal), (operator_site, &operation)] {
+            assert_eq!(
+                value_width_mismatch(&format.retain(root.clone())),
+                Some(WidthMismatch {
+                    site,
+                    expected,
+                    found
+                })
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+}
+
+#[test]
 fn operator_families_imply_their_carrier() {
     let x = OldMachineTerm::var(Variable(1));
     assert_eq!(term_width(&x), Ok(None));

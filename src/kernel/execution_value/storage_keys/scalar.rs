@@ -978,6 +978,11 @@ impl ScalarStorageKey {
                 });
                 ScalarShape::Atom(ScalarAtom::Read(load, *kind))
             }
+            KernelTermNode::FloatRead(read) => {
+                let kind = float.expect("floating read").format().load_kind();
+                let (load, kind) = read.written_read(kind).identity();
+                ScalarShape::Atom(ScalarAtom::Read(load, kind))
+            }
             KernelTermNode::IntegerAddress { address, .. } => {
                 ScalarShape::Address(AddressKey::shared(address))
             }

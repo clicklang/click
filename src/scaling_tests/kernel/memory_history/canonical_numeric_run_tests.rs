@@ -85,3 +85,31 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
         }
     }
 }
+
+#[test]
+fn shared_float_expressions_are_canonicalized_once_per_node() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = KernelFloatType::Float64;
+    let exports = KernelTermExport::float_export_count();
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let mut root = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            crate::kernel::Variable(7_629_020 + size),
+        );
+        for _ in 0..size {
+            root = KernelTerm::float_binary(format, FloatBinaryOperator::Add, [root.clone(), root])
+                .unwrap();
+        }
+        let (canonical, work) =
+            crate::instrumentation::measure_deterministic_work(|| structural_root(&root));
+        assert_eq!(canonical, root);
+        assert!(!root.has_cached_machine_leaf());
+        costs.push(work);
+    }
+    assert!(
+        costs[0] > 0 && costs.windows(2).all(|pair| pair[1] <= 4 * pair[0] + 32),
+        "{costs:?}"
+    );
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+}

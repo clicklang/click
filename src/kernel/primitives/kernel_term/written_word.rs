@@ -565,6 +565,166 @@ impl KernelWrittenMachine {
 }
 
 impl KernelTerm {
+    /// Transform the selected bit patterns of an opaque floating input.
+    /// A pure application has no argument signature. Keep the declarations
+    /// on its individual operands, including reads of a different width.
+    pub(in crate::kernel) fn map_word_slot_roots(
+        &self,
+        mut map: impl FnMut(&KernelTerm) -> Option<KernelTerm>,
+    ) -> Option<Self> {
+        use WrittenWordSlot as Slot;
+        let KernelType::Program(ty) = self.ty() else {
+            return None;
+        };
+        enum Step<'a> {
+            Slot(&'a WrittenWordSlot),
+            Call(&'a WrittenWordCall),
+            Finish(&'a WrittenWordCall),
+        }
+
+        let mut pending = vec![match self.node().written_word_input()? {
+            WrittenWordInput::Word(slot) => Step::Slot(slot),
+            WrittenWordInput::Call(call) => Step::Call(call),
+        }];
+        // None keeps an unmodified slot and its original producer.
+        let mut changed = false;
+        let mut values: Vec<WrittenWordSlot> = Vec::new();
+        while let Some(step) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match step {
+                Step::Slot(Slot::Call(call)) | Step::Call(call) => {
+                    pending.push(Step::Finish(call));
+                    pending.extend(call.slots.iter().rev().map(Step::Slot));
+                }
+                Step::Finish(call) => {
+                    let args = values.split_off(values.len() - call.slots.len());
+                    if let [arg] = args.as_slice()
+                        && let Some(WrittenMachineLeaf::Literal(carrier, bits)) = arg.written_leaf()
+                        && let Some((carrier, bits)) =
+                            crate::kernel::primitives::float_conversion::folded_word_conversion(
+                                &call.name, carrier, bits,
+                            )
+                    {
+                        changed = true;
+                        values.push(Slot::rewritten_argument(
+                            KernelTerm::written_machine_literal(carrier, bits),
+                        )?);
+                    } else {
+                        values.push(Slot::untyped_call(call.name.clone(), args));
+                    }
+                }
+                Step::Slot(slot) => {
+                    let root = match slot {
+                        Slot::Produced(producer) => producer.operand_root().clone(),
+                        Slot::Compound(compound) => compound.argument_root(),
+                        Slot::Address(..) => slot.opened(MachineIntegerType::UInt64),
+                        Slot::Leaf(WrittenOperandLeaf::Variable(_), _) => {
+                            slot.opened(MachineIntegerType::Int32)
+                        }
+                        Slot::Float(root) => root.clone(),
+                        Slot::Read(read, _) => {
+                            let (at, address, kind) = read.written_read_parts();
+                            match kind {
+                                LoadKind::Float32 | LoadKind::Float64 => {
+                                    let width = if kind == LoadKind::Float32 {
+                                        KernelFloatType::Float32
+                                    } else {
+                                        KernelFloatType::Float64
+                                    };
+                                    KernelTerm::float_read(
+                                        width,
+                                        at.clone(),
+                                        address.shared().clone(),
+                                    )
+                                }
+                                LoadKind::Algebraic(_) => {
+                                    values.push(Slot::Read(read.clone(), OnceLock::new()));
+                                    continue;
+                                }
+                                _ => read.producer(kind.written_integer_format()?),
+                            }
+                        }
+                        Slot::Leaf(..)
+                        | Slot::IntegerConversion(..)
+                        | Slot::MixedCall(_)
+                        | Slot::BoolCast(..) => {
+                            values.push(slot.retained_input());
+                            continue;
+                        }
+                        Slot::Call(_) => unreachable!("handled above"),
+                    };
+                    let next = map(&root)?;
+                    if next == root {
+                        values.push(slot.retained_input());
+                        continue;
+                    }
+                    changed = true;
+                    values.push(if let KernelTermNode::FloatRead(read) = next.node() {
+                        let kind = FloatOperandView::from_shared(&next)?.format().load_kind();
+                        Slot::Read(read.written_read(kind), OnceLock::new())
+                    } else if FloatOperandView::from_shared(&next).is_some() {
+                        Slot::Float(next)
+                    } else {
+                        Slot::rewritten_argument(next)?
+                    });
+                }
+            }
+        }
+        Some(if changed {
+            values.pop()?.into_numeric_operand(*ty)
+        } else {
+            self.clone()
+        })
+    }
+}
+
+impl WrittenWordSlot {
+    // Keep the producer of an unchanged input when another argument changes.
+    // Calls are rebuilt by the worklist, so copying a sibling never traverses
+    // a nested word call or fills a native cache.
+    fn retained_input(&self) -> Self {
+        match self {
+            Self::Produced(producer) => Self::Produced(producer.clone()),
+            Self::Call(_) => unreachable!("built in postorder"),
+            Self::MixedCall(call) => {
+                crate::instrumentation::record_deterministic_work(call.slots.len());
+                Self::MixedCall(
+                    call.with_slots(
+                        call.slots
+                            .iter()
+                            .map(|arg| match arg {
+                                ApplicationSlot::Input(value) => {
+                                    ApplicationSlot::Input(value.clone())
+                                }
+                                ApplicationSlot::Scalar { producer, .. } => {
+                                    ApplicationSlot::Scalar {
+                                        producer: producer.clone(),
+                                        output: OnceLock::new(),
+                                    }
+                                }
+                            })
+                            .collect(),
+                    ),
+                )
+            }
+            Self::Leaf(leaf, _) => Self::Leaf(leaf.clone(), OnceLock::new()),
+            Self::Read(read, _) => Self::Read(read.clone(), OnceLock::new()),
+            Self::Address(address, class, _) => {
+                Self::Address(address.clone(), class.clone(), OnceLock::new())
+            }
+            Self::IntegerConversion(value, format, _) => {
+                Self::IntegerConversion(value.clone(), *format, OnceLock::new())
+            }
+            Self::Float(root) => Self::Float(root.clone()),
+            Self::Compound(compound) => Self::Compound(compound.clone()),
+            Self::BoolCast(format, guard, _) => {
+                Self::BoolCast(*format, guard.clone(), OnceLock::new())
+            }
+        }
+    }
+}
+
+impl KernelTerm {
     /// The structured root a written machine word denotes, built from the
     /// slot it retains. It is exactly the root that importing the word's
     /// written form would build, so a normalizer that continues on it sees

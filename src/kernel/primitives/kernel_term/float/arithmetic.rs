@@ -139,6 +139,32 @@ impl KernelTerm {
         ARITHMETIC_BITS.with(|bits| bits.borrow_mut().clear());
     }
 
+    /// Rebuild a numeric operation after a bottom-up walk. Use the declared
+    /// conversion signature even when the supplied bits have another carrier.
+    pub(in crate::kernel) fn rebuild_float_operation(
+        &self,
+        mut mapped: impl FnMut(&KernelTerm) -> KernelTerm,
+    ) -> Self {
+        match self.node() {
+            KernelTermNode::FloatConvert {
+                source,
+                destination,
+                operand,
+            } => Self::numeric_conversion_folded(*source, *destination, mapped(operand))
+                .expect("preserved conversion signature"),
+            KernelTermNode::FloatNegate { operand } => {
+                FloatOperandView::Shared(&mapped(operand)).evaluated_negate()
+            }
+            KernelTermNode::FloatBinary {
+                operator,
+                arguments: [left, right],
+            } => FloatOperandView::Shared(&mapped(left))
+                .evaluated_binary(*operator, FloatOperandView::Shared(&mapped(right)))
+                .expect("preserved arithmetic widths"),
+            _ => unreachable!("float operation"),
+        }
+    }
+
     pub(crate) fn float_negate(
         format: KernelFloatType,
         operand: Self,

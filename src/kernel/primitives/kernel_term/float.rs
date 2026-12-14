@@ -29,11 +29,6 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         KernelFloatType::Float32
     };
 
-    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
-        let root = KernelTermImport::for_exact_field_inputs().float(Self::FORMAT, &word);
-        Self::from_root(root)
-    }
-
     pub(in crate::kernel) fn variable(variable: Variable) -> Self {
         Self::from_root(KernelTerm::variable(
             KernelType::Program(Self::FORMAT.program_type()),
@@ -122,13 +117,6 @@ impl KernelFloatType {
             KernelType::Program(self.program_type()),
             KernelTermNode::FloatLiteral { carrier, bits },
         )
-    }
-
-    pub(crate) fn value(self, term: OldMachineTerm) -> ProgramValue {
-        match self {
-            Self::Float32 => ProgramValue::Float32(RetainedFloat::from_written_word(term)),
-            Self::Float64 => ProgramValue::Float64(RetainedFloat::from_written_word(term)),
-        }
     }
     pub(in crate::kernel) fn retain(self, root: KernelTerm) -> ProgramValue {
         match self {
