@@ -21,6 +21,14 @@ are longer-term work, after those priorities (maintainer, 2026-10-14 and
 For the separate question of executing project code, see
 [Running Click on untrusted projects](security.md).
 
+Rust manifest captures also trust Cargo, its configuration and cache, the
+pinned frontend and the code run during the build. The capture manifest
+lists the packages whose build scripts ran and the procedural macro crates
+Cargo built, including those used by dependencies. Verification reports
+counts. A macro crate can be built even if a particular macro is never
+invoked. The list records build assumptions and cannot authenticate the
+builder or establish that all external inputs were tracked.
+
 ## Summary
 
 | Component | Trusted | Approximate size | Where |

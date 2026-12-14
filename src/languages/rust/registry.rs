@@ -1,9 +1,10 @@
-//! Cargo resolves a locked registry graph at capture. The pinned compiler
-//! builds its ordinary libraries from checksum-verified package archives.
+//! Cargo resolves a locked registry graph at capture. Cargo also builds
+//! host plugins and target libraries with the pinned compiler.
 //! Replay reads only the capture and the caller's locked local inputs.
 use super::{
     crate_inputs::{self, CrateConfig, SourceFiles},
     runtime::Runtime,
+    schema::TARGET,
 };
 use crate::languages::{
     compiler_process::{CompilerLimits, run_compiler},
@@ -29,6 +30,12 @@ pub(crate) struct Resolution {
     manifest: String,
     packages: BTreeMap<String, Package>,
     direct: Vec<String>,
+    #[serde(default, skip_serializing_if = "BuildTrust::empty")]
+    pub(super) build_trust: BuildTrust,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    generated: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +92,49 @@ impl Resolution {
         if !files.contains_key(&self.manifest) {
             return Err("missing locked Cargo.toml".into());
         }
-        Ok(BTreeSet::from([self.manifest.clone(), lock]))
+        let mut tracked = BTreeSet::from([self.manifest.clone(), lock]);
+        tracked.extend(self.script.clone());
+        Ok(tracked)
+    }
+    // Cargo auto-discovers build.rs even if Cargo.toml did not change.
+    pub(super) fn check_script(&self, root: &Path, files: &SourceFiles) -> Result<(), String> {
+        if self.script.is_none()
+            && root
+                .join(&self.manifest)
+                .with_file_name("build.rs")
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            let manifest = files.get(&self.manifest).ok_or("missing Cargo.toml")?;
+            let doc: toml::Value =
+                toml::from_str(std::str::from_utf8(manifest).map_err(|_| "invalid Cargo.toml")?)
+                    .map_err(|e| e.to_string())?;
+            if doc
+                .get("package")
+                .and_then(|p| p.get("build"))
+                .and_then(|b| b.as_bool())
+                != Some(false)
+            {
+                return Err("new Cargo build.rs requires a new capture".into());
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn add_generated(&self, files: &mut SourceFiles) -> Result<(), String> {
+        for (name, text) in &self.generated {
+            let path = Path::new(name);
+            if !path.starts_with(".click-out")
+                || !path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                || files
+                    .insert(name.clone(), text.as_bytes().to_vec())
+                    .is_some()
+            {
+                return Err("invalid generated Cargo source".into());
+            }
+        }
+        Ok(())
     }
     pub(super) fn exports(&self) -> BTreeMap<String, String> {
         self.packages
@@ -172,24 +221,18 @@ struct Kind {
 
 impl MetadataPackage {
     fn library(&self) -> Result<&Target, String> {
-        if self.targets.iter().any(|t| {
-            t.kind
-                .iter()
-                .any(|k| matches!(k.as_str(), "custom-build" | "proc-macro"))
-        }) {
-            return Err(format!(
-                "Cargo package `{}` requires a build script or procedural macro, unsupported during capture",
-                self.name
-            ));
-        }
         self.targets
             .iter()
-            .find(|t| t.kind.iter().any(|k| matches!(k.as_str(), "lib" | "rlib")))
+            .find(|t| {
+                t.kind
+                    .iter()
+                    .any(|k| matches!(k.as_str(), "lib" | "rlib" | "proc-macro"))
+            })
             .ok_or_else(|| format!("Cargo package `{}` requires a library target", self.name))
     }
 }
-fn metadata(root: &Path, manifest: &str) -> Result<Metadata, String> {
-    let env = [
+fn cargo_environment() -> BTreeMap<String, String> {
+    [
         "PATH",
         "HOME",
         "RUSTUP_HOME",
@@ -202,14 +245,17 @@ fn metadata(root: &Path, manifest: &str) -> Result<Metadata, String> {
     ]
     .into_iter()
     .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_owned(), v)))
-    .collect();
+    .collect()
+}
+fn metadata(root: &Path, manifest: &str) -> Result<Metadata, String> {
+    let env = cargo_environment();
     let args = [
         "metadata",
         "--format-version",
         "1",
         "--locked",
         "--filter-platform",
-        "x86_64-unknown-linux-gnu",
+        TARGET,
         "--manifest-path",
         manifest,
     ]
@@ -255,6 +301,7 @@ impl Node {
 pub(super) struct Build {
     _temp: tempfile::TempDir,
     pub flags: Vec<String>,
+    pub has_out_dir: bool,
     pub manifest: Vec<u8>,
     pub lock: Vec<u8>,
 }
@@ -328,6 +375,154 @@ fn exports(name: &str, source: &Path) -> BTreeMap<String, String> {
     out
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BuildTrust {
+    scripts: BTreeSet<String>,
+    proc_macros: BTreeSet<String>,
+}
+impl BuildTrust {
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.scripts.len(), self.proc_macros.len())
+    }
+    pub(super) fn empty(&self) -> bool {
+        self.counts() == (0, 0)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+enum Message {
+    CompilerArtifact {
+        package_id: String,
+        target: Target,
+        filenames: Vec<PathBuf>,
+    },
+    BuildScriptExecuted {
+        package_id: String,
+        cfgs: Vec<String>,
+        out_dir: PathBuf,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Default)]
+struct Outputs {
+    libraries: BTreeMap<String, PathBuf>,
+    trust: BuildTrust,
+    cfgs: Vec<String>,
+    out_dir: Option<PathBuf>,
+}
+
+// Use the pinned compiler for host plugins as well as target libraries.
+// Cargo's JSON stream distinguishes host proc macros from target artifacts.
+fn compile(
+    runtime: &Runtime,
+    root: &Path,
+    manifest: &str,
+    temp: &Path,
+    meta: &Metadata,
+    root_id: &str,
+) -> Result<Outputs, String> {
+    let sysroot = runtime.run_rustc(&["--print=sysroot".into()], root, LIMITS)?;
+    let sysroot = Path::new(
+        std::str::from_utf8(&sysroot.stdout)
+            .map_err(|_| "invalid compiler sysroot")?
+            .trim(),
+    );
+    let mut env = cargo_environment();
+    env.insert(
+        "RUSTC".into(),
+        sysroot.join("bin/rustc").display().to_string(),
+    );
+    for key in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        if let Some(value) = runtime.environment.get(key) {
+            env.insert(key.into(), value.clone());
+        }
+    }
+    let mut flags: Vec<_> = super::profile::get()
+        .flags
+        .iter()
+        .filter(|f| !f.starts_with("--edition=") && !f.starts_with("--target="))
+        .cloned()
+        .collect();
+    for p in &meta.packages {
+        if p.id != root_id
+            && let Ok(lib) = p.library()
+        {
+            flags.push(format!(
+                "--remap-path-prefix={}=/click-registry/{}",
+                p.manifest_path
+                    .parent()
+                    .ok_or("missing package root")?
+                    .display(),
+                lib.name
+            ));
+        }
+    }
+    env.insert("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"));
+    let args = [
+        "build",
+        "--lib",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        manifest,
+        "--message-format=json-render-diagnostics",
+        "--target",
+        TARGET,
+        "--target-dir",
+        temp.to_str().ok_or("invalid build directory")?,
+    ]
+    .map(String::from);
+    let output = run_compiler(Path::new("cargo"), &args, root, &env, LIMITS)
+        .map_err(|e| format!("Cargo build failed: {e}"))?;
+    let label = |id: &str| {
+        meta.packages
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| format!("{}@{}", p.name, p.version))
+            .ok_or("unknown Cargo package")
+    };
+    let mut result = Outputs::default();
+    for message in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Message>() {
+        match message.map_err(|e| format!("invalid Cargo build message: {e}"))? {
+            Message::BuildScriptExecuted {
+                package_id,
+                cfgs,
+                out_dir,
+            } => {
+                result.trust.scripts.insert(label(&package_id)?);
+                if package_id == root_id {
+                    result.cfgs = cfgs;
+                    result.out_dir = Some(out_dir);
+                }
+            }
+            Message::CompilerArtifact {
+                package_id,
+                target,
+                filenames,
+            } => {
+                let proc_macro = target.kind.iter().any(|k| k == "proc-macro");
+                if proc_macro {
+                    result.trust.proc_macros.insert(label(&package_id)?);
+                }
+                for path in filenames {
+                    let ext = path.extension().and_then(|e| e.to_str());
+                    if (proc_macro && matches!(ext, Some("so" | "dylib")))
+                        || (ext == Some("rlib") && path.starts_with(temp.join(TARGET)))
+                    {
+                        result.libraries.insert(package_id.clone(), path);
+                    }
+                }
+            }
+            Message::Other => {}
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn capture(
     runtime: &Runtime,
     root: &Path,
@@ -378,50 +573,83 @@ pub(super) fn capture(
         names.insert(n.id.clone(), (p, lib));
     }
     runtime.check(&root, LIMITS)?;
+    let outputs = compile(runtime, &root, manifest, temp.path(), &meta, root_id)?;
     for n in nodes {
         let (p, lib) = names[&n.id];
-        let mut flags = vec![format!("-Ldependency={}", temp.path().display())];
+        let mut flags = vec![
+            format!("-Ldependency={}/{TARGET}/debug/deps", temp.path().display()),
+            format!("-Ldependency={}/debug/deps", temp.path().display()),
+        ];
         let mut dependencies = Vec::new();
         for edge in n.normal() {
             let dep = &names[&edge.pkg].1.name;
             if edge.name != *dep {
                 return Err("renamed Cargo dependencies are not supported".into());
             }
-            flags.push(format!(
-                "--extern={dep}={}/lib{dep}.rlib",
-                temp.path().display()
-            ));
+            if n.id == root_id {
+                let path = outputs
+                    .libraries
+                    .get(&edge.pkg)
+                    .ok_or_else(|| format!("missing Cargo artifact for {dep}"))?;
+                flags.push(format!("--extern={dep}={}", path.display()));
+            }
             dependencies.push(dep.clone());
         }
         dependencies.sort();
-        let mut args = vec![
-            format!("--crate-name={}", lib.name),
-            "--crate-type=rlib".into(),
-            format!("--edition={}", p.edition),
-        ];
-        args.extend(
-            super::profile::get()
-                .flags
-                .iter()
-                .filter(|f| !f.starts_with("--edition="))
-                .cloned(),
-        );
-        for feature in &n.features {
-            args.extend(["--cfg".into(), format!("feature=\"{feature}\"")]);
-        }
-        args.extend(flags.iter().cloned());
-        let dep = temp.path().join("inputs.d");
         if n.id == root_id {
             if lib.src_path != root.join(source) || p.manifest_path != root.join(manifest) {
                 return Err("Cargo selected a different crate root".into());
             }
+            let mut args = vec![
+                format!("--crate-name={}", lib.name),
+                "--crate-type=rlib".into(),
+                format!("--edition={}", p.edition),
+            ];
+            args.extend(
+                super::profile::get()
+                    .flags
+                    .iter()
+                    .filter(|f| !f.starts_with("--edition="))
+                    .cloned(),
+            );
+            for feature in &n.features {
+                args.extend(["--cfg".into(), format!("feature=\"{feature}\"")]);
+            }
+            for cfg in &outputs.cfgs {
+                flags.push(format!("--cfg={cfg}"));
+            }
+            args.extend(flags.iter().cloned());
+            let dep = temp.path().join("inputs.d");
             args.extend([
                 format!("--emit=dep-info={}", dep.display()),
                 lib.src_path.to_string_lossy().into_owned(),
             ]);
+            let script = p
+                .targets
+                .iter()
+                .find(|t| t.kind.iter().any(|k| k == "custom-build"))
+                .map(|t| {
+                    t.src_path
+                        .strip_prefix(&root)
+                        .map_err(|_| "build script outside project")
+                        .map(|p| p.display().to_string())
+                })
+                .transpose()?;
+            let mut runtime = runtime.clone();
+            if let Some(out) = &outputs.out_dir {
+                runtime
+                    .environment
+                    .insert("OUT_DIR".into(), out.display().to_string());
+            }
             runtime.run_rustc(&args, &root, LIMITS)?;
-            let mut files =
-                crate_inputs::dep_files(&std::fs::read(dep).map_err(|e| e.to_string())?, &root)?;
+            let mut generated = BTreeMap::new();
+            let mut files = crate_inputs::cargo_files(
+                &std::fs::read(dep).map_err(|e| e.to_string())?,
+                &root,
+                outputs.out_dir.as_deref(),
+                &mut generated,
+            )?;
+            files.extend(script.clone());
             files.extend([manifest.to_string(), lock]);
             let config = CrateConfig {
                 name: lib.name.clone(),
@@ -433,12 +661,16 @@ pub(super) fn capture(
                     manifest: manifest.into(),
                     packages,
                     direct: dependencies,
+                    build_trust: outputs.trust,
+                    script,
+                    generated,
                 }),
             };
             return Ok((
                 config,
                 Build {
                     _temp: temp,
+                    has_out_dir: outputs.out_dir.is_some(),
                     flags,
                     manifest: manifest_bytes,
                     lock: bytes,
@@ -451,24 +683,6 @@ pub(super) fn capture(
             .src_path
             .strip_prefix(p.manifest_path.parent().unwrap())
             .map_err(|_| "Cargo library outside its package")?;
-        args.extend([
-            format!(
-                "--remap-path-prefix={}=/click-registry/{}",
-                dir.display(),
-                lib.name
-            ),
-            format!(
-                "--emit=link={}/lib{}.rlib,dep-info={}",
-                temp.path().display(),
-                lib.name,
-                dep.display()
-            ),
-            dir.join(src).to_string_lossy().into_owned(),
-        ]);
-        runtime
-            .run_rustc(&args, &dir, LIMITS)
-            .map_err(|e| format!("building Cargo library `{}`: {e}", lib.name))?;
-        crate_inputs::dep_files(&std::fs::read(dep).map_err(|e| e.to_string())?, &dir)?;
         packages.insert(
             lib.name.clone(),
             Package {

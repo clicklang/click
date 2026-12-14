@@ -412,7 +412,7 @@ fn cargo_registry_replays_without_cargo_or_registry_sources() {
 
 #[test]
 #[ignore = "requires Cargo, cached memchr and the pinned Rust frontend"]
-fn cargo_registry_capture_is_relocatable_and_refuses_build_scripts() {
+fn cargo_registry_capture_is_relocatable_and_locks_script_outputs() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
     examples::committed_project(&root, REGISTRY_PROJECT);
@@ -430,16 +430,103 @@ fn cargo_registry_capture_is_relocatable_and_refuses_build_scripts() {
     assert_eq!(original, fs::read_to_string(&lock).unwrap());
     fs::write(
         root.join("build.rs"),
-        r#"fn main() { std::fs::write("ran", "").unwrap(); }"#,
+        r#"
+fn main() {
+    std::fs::write("ran","").unwrap();
+    println!("cargo:rustc-cfg=generated");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("needle.rs"),"42").unwrap();
+}
+"#,
     )
     .unwrap();
-    let output = capture();
-    let error = String::from_utf8_lossy(&output.stderr);
+    let stale = Command::new(env!("CARGO_BIN_EXE_click"))
+        .current_dir(&root)
+        .args(["verify", "--locked", "search.click"])
+        .output()
+        .unwrap();
     assert!(
-        !output.status.success() && error.contains("build script"),
-        "{error}"
+        !stale.status.success() && String::from_utf8_lossy(&stale.stderr).contains("build.rs"),
+        "{stale:?}"
     );
     assert!(!root.join("ran").exists());
+    let source = root.join("src/lib.rs");
+    let text = fs::read_to_string(&source)
+        .unwrap()
+        .replace("42", r#"include!(concat!(env!("OUT_DIR"), "/needle.rs"))"#);
+    fs::write(source, format!("#[cfg(generated)]\n{text}")).unwrap();
+    success(capture());
+    fs::remove_file(root.join("ran")).unwrap();
+    let verify = || {
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .args(["verify", "--locked", "search.click"])
+            .env("PATH", "")
+            .output()
+            .unwrap()
+    };
+    let output = verify();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("trusts 1 build script"),
+        "{output:?}"
+    );
+    success(output);
+    assert!(!root.join("ran").exists());
+    fs::write(root.join("build.rs"), "fn main() {}").unwrap();
+    assert!(!verify().status.success());
+}
+
+const SERDE_PROJECT: &str = "tests/fixtures/rust-serde";
+
+#[test]
+fn cargo_derive_replays_offline_and_checks_trust() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, SERDE_PROJECT);
+    let verify = || {
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .args(["verify", "--locked", "read.click"])
+            .env("PATH", "")
+            .env("CLICK_CHARON", "missing")
+            .env("CARGO_HOME", temp.path().join("empty"))
+            .output()
+            .unwrap()
+    };
+    let output = verify();
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("trusts 4 build scripts, 1 procedural macro crate"),
+        "{output:?}"
+    );
+    success(output);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read_to_string(&lock).unwrap();
+    assert!(original.contains("serde_derive@1.0.228"));
+    fs::write(
+        lock,
+        original.replace("serde_derive@1.0.228", "other@1.0.228"),
+    )
+    .unwrap();
+    assert!(!verify().status.success());
+}
+
+#[test]
+#[ignore = "requires Cargo, cached Serde dependencies and the pinned Rust frontend"]
+fn cargo_derive_recaptures_in_a_different_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, SERDE_PROJECT);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read_to_string(&lock).unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["click", "capture", "read.click"])
+            .output()
+            .unwrap(),
+    );
     assert_eq!(original, fs::read_to_string(lock).unwrap());
 }
 

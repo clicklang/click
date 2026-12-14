@@ -13,6 +13,7 @@ pub struct PreparedRustImport {
 }
 #[derive(Debug)]
 struct Inner {
+    trust_counts: (usize, usize),
     interfaces: std::collections::BTreeSet<String>,
     export: RustExport,
     function_index: std::collections::BTreeMap<String, Option<usize>>,
@@ -20,6 +21,10 @@ struct Inner {
     execution: crate::languages::ExecutionCache,
 }
 impl PreparedRustImport {
+    /// Build script packages and procedural macro crates trusted at capture.
+    pub fn build_trust_counts(&self) -> (usize, usize) {
+        self.inner.trust_counts
+    }
     /// Check a selected local-reference frontier against this immutable,
     /// locked compiler import. This evidence does not grant memory authority.
     pub fn certify_scalar_reference_end(
@@ -60,6 +65,7 @@ impl PreparedRustImport {
         export.logical_source = logical_source.to_string();
         Self {
             inner: Arc::new(Inner {
+                trust_counts: self.inner.trust_counts,
                 interfaces: self.inner.interfaces.clone(),
                 function_index: index_functions(&export),
                 export,
@@ -105,6 +111,7 @@ pub(super) fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport
     super::lowering::lower(&export)?;
     Ok(PreparedRustImport {
         inner: Arc::new(Inner {
+            trust_counts: (0, 0),
             interfaces: Default::default(),
             function_index: index_functions(&export),
             export,
@@ -142,6 +149,8 @@ struct Lock {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Section {
+    #[serde(default, skip_serializing_if = "super::registry::BuildTrust::empty")]
+    build_trust: super::registry::BuildTrust,
     schema: u32,
     /// The digest of the crate's source closure, which loading recomputes.
     source: String,
@@ -155,6 +164,12 @@ struct Section {
     /// extracted under, which loading compares with the current one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     semantic_profile: Option<String>,
+}
+
+fn build_trust(c: Option<&super::crate_inputs::CrateConfig>) -> super::registry::BuildTrust {
+    c.and_then(|c| c.registry.as_ref())
+        .map(|r| r.build_trust.clone())
+        .unwrap_or_default()
 }
 
 const LANGUAGE: &str = "rust";
@@ -189,6 +204,7 @@ fn lock_entry(
         ),
     };
     let section = Section {
+        build_trust: build_trust(unit.crate_config.as_ref()),
         schema: lock.schema,
         source: lock.source.clone(),
         frontend: lock.frontend.clone(),
@@ -223,6 +239,9 @@ fn lock_entry(
 fn entry_lock(unit: &UnitConfig, entry: &Entry) -> Result<(Lock, Option<String>), String> {
     let section = Section::deserialize(entry.section(LANGUAGE).expect("parsed for Rust"))
         .map_err(|error| format!("parse the Rust lock section: {error}"))?;
+    if section.build_trust != build_trust(unit.crate_config.as_ref()) {
+        return Err("Cargo build trust differs from the capture".into());
+    }
     let recorded = entry.sources.get(&unit.source).ok_or_else(|| {
         format!(
             "the project lock has no source `{}`; run `click capture`",
@@ -299,6 +318,10 @@ fn sources(c: &Config, root: &Path) -> Result<super::crate_inputs::SourceFiles, 
         }
         files.insert(name, bytes);
     }
+    if let Some(r) = c.crate_config.as_ref().and_then(|c| c.registry.as_ref()) {
+        r.check_script(root, &files)?;
+        r.add_generated(&mut files)?;
+    }
     Ok(files)
 }
 fn source_digest(c: &Config, files: &super::crate_inputs::SourceFiles) -> String {
@@ -364,8 +387,14 @@ fn extract(
         build.check(manifest, &source_files)?;
     }
     let driver = &runtime.driver;
+    // Generated sources live in the capture and have no checkout path.
     let crate_files = source_files
         .keys()
+        .filter(|name| {
+            c.crate_config
+                .as_ref()
+                .is_none_or(|config| config.files.contains(name))
+        })
         .map(|name| root.join(name))
         .collect::<Vec<_>>();
     crate::languages::inputs::reject_output_collisions(
@@ -458,6 +487,7 @@ fn load_locked(
     let export = decode(&artifact, c, &source_files)?;
     Ok(PreparedRustImport {
         inner: Arc::new(Inner {
+            trust_counts: build_trust(c.crate_config.as_ref()).counts(),
             interfaces: c.interfaces.clone(),
             function_index: index_functions(&export),
             export,
@@ -560,9 +590,15 @@ pub(crate) fn prepare_unit(
     })?;
     lock.source_files = sources(&config, &root)?
         .iter()
+        .filter(|(name, _)| {
+            config
+                .crate_config
+                .as_ref()
+                .is_none_or(|c| c.files.contains(name))
+        })
         .map(|(name, bytes)| (name.clone(), hex_digest(bytes)))
         .collect();
-    let entry = lock_entry(unit, &lock, artifact.len(), None)?;
+    let entry = lock_entry(&resolved, &lock, artifact.len(), None)?;
     let value = serde_json::to_value(entry).map_err(|e| e.to_string())?;
     Ok((value, vec![(unit.artifact.clone(), artifact)]))
 }
@@ -582,7 +618,7 @@ pub(crate) fn load_unit(
     }
     let (config, root, _) = resolved.config()?;
     let entry = Entry::parse(LANGUAGE, &unit.unit_name, lock)?;
-    let (lock, semantic_profile) = entry_lock(unit, &entry)?;
+    let (lock, semantic_profile) = entry_lock(&resolved, &entry)?;
     if lock.config != unit.unit_digest {
         return Err(format!(
             "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
