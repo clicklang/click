@@ -322,7 +322,7 @@ impl TermRewrite<'_> {
         // its arms are visited. That mode still compares the written word.
         if let KernelTermNode::Match(matched) = child.node()
             && (matches!(child.ty(), KernelType::Algebraic(_))
-                || self.bitvector.is_none()
+                || (self.bitvector.is_none() || renaming())
                     && matches!(
                         child.ty(),
                         KernelType::Program(

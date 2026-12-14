@@ -211,7 +211,8 @@ pub(crate) use memory_loads::{
     holds_by_read_over_write, literal_form,
 };
 pub(in crate::kernel) use memory_loads::{
-    cached_symbolic_storage_cell_value, symbolic_storage_cell_value,
+    cached_symbolic_storage_cell_value, canonical_written_read_at_width,
+    symbolic_storage_cell_value,
 };
 pub(crate) use memory_loads::{
     canonical_cell_value, canonical_form_of_load_at, canonical_form_of_load_at_width,

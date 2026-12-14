@@ -1271,7 +1271,14 @@ fn rewrite_through_load_variable(
     term: &OldMachineTerm,
     rewrite_pointer: &impl Fn(&Address) -> Address,
 ) -> Option<OldMachineTerm> {
-    let variable = term.written_variable()?;
+    rewrite_named_scalar_read(term.written_variable()?, rewrite_pointer)
+        .map(WrittenMachineRead::into_word)
+}
+
+fn rewrite_named_scalar_read(
+    variable: &Variable,
+    rewrite_pointer: &impl Fn(&Address) -> Address,
+) -> Option<WrittenMachineRead> {
     if !crate::kernel::is_load_variable(variable) {
         return None;
     }
@@ -1295,8 +1302,8 @@ fn rewrite_through_load_variable(
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
-    Some(crate::kernel::eval::canonical_form_of_load_at_width(
-        &point, rewritten, kind, bytes,
+    Some(crate::kernel::eval::canonical_written_read_at_width(
+        &point, &rewritten, kind, bytes,
     ))
 }
 
@@ -1508,6 +1515,57 @@ fn rewrite_shared_pointer_reads(
 
 /// A count is a child of the pointer, independent of its address and
 /// provenance. Keep its selected producer, including on a no-op rewrite.
+/// A Boolean cast or match is opaque to pointer equality. A raw read
+/// keeps its byte carrier even when the load kind has a different spelling.
+fn rewrite_boolean_pointer_reads(
+    word: &RetainedBool,
+    rewrite_pointer: &impl Fn(&Address) -> Address,
+    rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
+) -> Result<RetainedBool, AtomicRewriteRefusal> {
+    let root = word.operand_root();
+    let byte = MachineIntegerType::UInt8;
+    let next = if let Some(variable) = word.written_variable() {
+        let Some(read) = rewrite_named_scalar_read(variable, rewrite_pointer) else {
+            return Ok(word.clone());
+        };
+        KernelTerm::from_owned_machine_read(byte, read)
+    } else if word.operand_view().written_read_parts().is_some() {
+        let read = crate::kernel::eval::scalar_read_observation(word.operand_view())
+            .expect("selected Boolean read");
+        let address = rewrite_pointer(&read.pointer);
+        let cell = crate::kernel::eval::select_exact_scalar_cell(
+            &read.point,
+            &address,
+            read.kind,
+            read.bytes,
+        );
+        KernelTerm::from_owned_machine_read(byte, cell.written_read(read.kind))
+    } else {
+        match root.node() {
+            KernelTermNode::MachineBinary { .. }
+            | KernelTermNode::MachineUnary { .. }
+            | KernelTermNode::MachineCast { .. }
+            | KernelTermNode::MachineWordCall { .. }
+            | KernelTermNode::WrittenMachine(_)
+            | KernelTermNode::IntegerAddress { .. } => {
+                crate::kernel::memory_history::map_machine_root_with_written_reads(
+                    root,
+                    |leaf| Some(rewrite_leaf(leaf)),
+                    rebuild_transported_machine_node,
+                    |node| rewrite_pointer_read(node, rewrite_pointer),
+                )
+                .ok_or_else(|| {
+                    AtomicRewriteRefusal::Refused(
+                        "Boolean byte rewrite exceeded its supported scope".into(),
+                    )
+                })?
+            }
+            _ => return Ok(word.clone()),
+        }
+    };
+    Ok(word.rewritten(next))
+}
+
 fn rewrite_pointer_count(
     pointer: Pointer,
     rewrite_pointer: &impl Fn(&Address) -> Address,
@@ -2211,9 +2269,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 rewrite_shared,
             )?)),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => {
-                ProgramValue::from_written_bool(rewrite_term(term.old_form()))
-            }
+            ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_boolean_pointer_reads(
+                term,
+                rewrite_pointer,
+                rewrite_term,
+            )?),
             ProgramValue::Int8(term) => {
                 ProgramValue::Int8(rewrite_retained_integer(term, rewrite_shared))
             }
@@ -4023,6 +4083,49 @@ mod tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!index.has_boxed_operand());
         }
+    }
+
+    #[test]
+    fn pointer_rewrite_preserves_boolean_read_selection_and_opaque_match_arms() {
+        let _session = VerificationSession::enter();
+        let from = Address::symbolic(Variable(998_938));
+        let to = Address::symbolic(Variable(998_939));
+        let site = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let value = crate::kernel::test_terms::bool_byte_read(&site, &from);
+        let ProgramValue::Bool(word) = &value else {
+            unreachable!()
+        };
+        let kind = LoadKind::UInt8;
+        let (point, _, _) = word.operand_view().written_read_parts().unwrap();
+        let expected = crate::kernel::eval::select_exact_scalar_cell(point, &to, kind, 1);
+        let (_, matched) = KernelMatch::test_boolean(value.clone());
+        let ProgramValue::Bool(matched) = matched else {
+            unreachable!()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let output = KernelMatch::scalar_output_count();
+        let moved = rewrite_boolean_pointer_reads(
+            word,
+            &|address| {
+                assert_eq!(address, &from);
+                to.clone()
+            },
+            &|_| panic!("direct read must stay typed"),
+        )
+        .unwrap();
+        assert_eq!(moved.operand_view().written_cell(), Some((expected, kind)));
+        let unchanged =
+            rewrite_boolean_pointer_reads(&matched, &|_| panic!("opaque match address"), &|_| {
+                panic!("opaque match word")
+            })
+            .unwrap();
+        assert_eq!(unchanged.operand_root(), matched.operand_root());
+        assert!(!word.has_compatibility_word());
+        assert!(!moved.has_compatibility_word());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), output);
     }
 
     #[test]

@@ -57,38 +57,6 @@ fn export_value(
     }
 }
 
-impl KernelTermImport {
-    /// Nested C bool matches can mix logical Bool arms and raw word arms.
-    /// Consume completed children once, preserving the carrier of each leaf.
-    pub(crate) fn boolean_word_match(&mut self, source: &OldMachineTerm) -> KernelTerm {
-        let mut pending = vec![(source, false)];
-        let mut values = Vec::new();
-        while let Some((word, finish)) = pending.pop() {
-            let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
-                values.push(self.argument(&PureFunctionArgument::Value(
-                    ProgramValue::from_written_bool(word.clone()),
-                )));
-                continue;
-            };
-            if !finish {
-                pending.push((word, true));
-                pending.extend(arms.iter().rev().map(|arm| (&arm.body, false)));
-                continue;
-            }
-            let bodies = values.split_off(values.len() - arms.len());
-            let matched = KernelMatch::from_scalar_arm_bodies(
-                &mut Self::for_exact_field_inputs(),
-                ProgramType::Bool,
-                scrutinee,
-                arms,
-                bodies.into_iter(),
-            );
-            values.push(matched.into_term());
-        }
-        values.pop().expect("Boolean match")
-    }
-}
-
 impl KernelTerm {
     /// Reading the truth of a C bool match observes its written arms at UInt8.
     /// The scrutinee and declarations stay outside this change of carrier.

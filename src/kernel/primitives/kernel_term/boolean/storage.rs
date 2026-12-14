@@ -34,21 +34,6 @@ impl RetainedBool {
         )
     }
 
-    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
-        let root = match word {
-            OldMachineTerm::BoolCast { to, value } => return Self::cast(to, &value),
-            word @ OldMachineTerm::AlgebraicMatch { .. } => {
-                KernelTermImport::for_exact_field_inputs().boolean_word_match(&word)
-            }
-            word @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
-                MachineIntegerType::UInt8,
-                WrittenMachineRead::from_word(word).expect("written Boolean read"),
-            ),
-            word => KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, word),
-        };
-        Self::from_root(root)
-    }
-
     /// The Boolean word whose root is `root` exactly as given: a byte-sized
     /// machine root (an unselected read refused), a Boolean cast, or a
     /// Boolean match. Unlike [`Self::from_rewritten_root`], a literal keeps
@@ -79,10 +64,12 @@ impl RetainedBool {
         Self::from_root(root)
     }
 
-    /// The Boolean word a rewrite of this word's root produced: a literal
-    /// stays a literal and any other byte-sized root is kept as written.
-    pub(in crate::kernel) fn from_rewritten_root(root: KernelTerm) -> Self {
-        if let Some((_, bits)) = MachineOperandView::Shared(&root).written_literal_bits() {
+    /// Only a logical cast computes a truth value. A raw byte replacement
+    /// keeps its exact literal, even when that byte is neither zero nor one.
+    pub(in crate::kernel) fn rewritten(&self, root: KernelTerm) -> Self {
+        if self.cast_operand().is_some()
+            && let Some((_, bits)) = MachineOperandView::Shared(&root).written_literal_bits()
+        {
             return Self::literal(bits & 0xff != 0);
         }
         Self::from_root(root)
@@ -635,22 +622,41 @@ mod payload_tests {
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             OldMachineTerm::constant(2),
             OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition.clone()),
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
+            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition.clone()),
             OldMachineTerm::read_named(
                 point.clone().for_exact_read(),
                 address.clone(),
                 LoadKind::UInt8,
             ),
             OldMachineTerm::read_named(
-                point.for_indexed_cell_read(),
+                point.clone().for_indexed_cell_read(),
                 address.clone(),
                 LoadKind::UInt8,
             ),
         ];
         let exports = KernelTermExport::machine_export_count();
-        let retained = words
-            .each_ref()
-            .map(|word| RetainedBool::from_written_word(word.clone()));
+        let byte = MachineIntegerType::UInt8;
+        let literal = |format, bits| {
+            RetainedBool::from_root(
+                KernelTerm::written_machine_literal(format, bits)
+                    .with_machine_observation_type(byte),
+            )
+        };
+        let read = |point| {
+            RetainedBool::from_root(
+                KernelTerm::scalar_read_descriptor(byte, &point, &address, LoadKind::UInt8)
+                    .unwrap(),
+            )
+        };
+        let retained = [
+            RetainedBool::literal(false),
+            literal(byte, 2),
+            literal(MachineIntegerType::Int32, 2),
+            RetainedBool::cast(MachineIntegerType::Int32, &condition),
+            RetainedBool::cast(byte, &condition),
+            read(point.clone().for_exact_read()),
+            read(point.for_indexed_cell_read()),
+        ];
         for (index, (old, value)) in words.iter().zip(&retained).enumerate() {
             for (other_old, other) in words.iter().zip(&retained) {
                 assert_eq!(value.cmp(other), old.cmp(other_old));
