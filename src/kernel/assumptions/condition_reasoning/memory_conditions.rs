@@ -6,28 +6,26 @@ enum SelectedLoadCell {
     Unwritten,
 }
 
+/// A stored integer supplies a value. Boolean and algebraic cells can
+/// additionally point to an earlier read whose origin must be checked.
 pub(in crate::kernel) enum ResolvedMemoryLoad {
-    Retained(KernelTerm),
-    Native(OldMachineTerm),
+    Integer(KernelTerm),
+    BooleanOrAlgebraic(KernelTerm),
 }
 
 impl ResolvedMemoryLoad {
     pub(in crate::kernel) fn operand(&self) -> MachineOperandView<'_> {
         match self {
-            Self::Retained(root) => MachineOperandView::Shared(root),
-            Self::Native(word) => MachineOperandView::Old(word),
+            Self::Integer(root) | Self::BooleanOrAlgebraic(root) => {
+                MachineOperandView::Shared(root)
+            }
         }
     }
 
-    /// The resolved value as a written word, for written-word callers.
-    // TODO(M5-delete): X; written-word load normalization in memory_history.
-    pub(in crate::kernel) fn into_compatibility_word(self) -> Option<OldMachineTerm> {
+    fn origin_operand(&self) -> Option<MachineOperandView<'_>> {
         match self {
-            Self::Retained(root) => MachineOperandView::Shared(&root)
-                .try_written_predicate_operand()
-                .ok()
-                .map(std::borrow::Cow::into_owned),
-            Self::Native(word) => Some(word),
+            Self::Integer(_) => None,
+            Self::BooleanOrAlgebraic(root) => Some(MachineOperandView::Shared(root)),
         }
     }
 }
@@ -232,15 +230,6 @@ impl PureFactContext {
             })
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn memory_loads_proven_equal(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.memory_load_operands_proven_equal(left.into(), right.into())
-    }
-
     pub(in crate::kernel) fn memory_load_operands_proven_equal(
         &self,
         left: MachineOperandView<'_>,
@@ -297,11 +286,15 @@ impl PureFactContext {
             {
                 return true;
             }
-            return matches!(resolved_left, ResolvedMemoryLoad::Native(word) if checked_load_equality(MachineOperandView::Old(&word), right));
+            return resolved_left
+                .origin_operand()
+                .is_some_and(|origin| checked_load_equality(origin, right));
         }
         if let Some(resolved_right) = self.resolve_memory_load_operand(right) {
             return resolved_matches(right, &resolved_right, left)
-                || matches!(resolved_right, ResolvedMemoryLoad::Native(word) if checked_load_equality(left, MachineOperandView::Old(&word)));
+                || resolved_right
+                    .origin_operand()
+                    .is_some_and(|origin| checked_load_equality(left, origin));
         }
         false
     }
@@ -327,65 +320,32 @@ impl PureFactContext {
             SelectedLoadCell::Stored(stored) => {
                 if let Some(root) = kind.read_retained_integer_cell(&stored) {
                     return (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
-                        .then_some(ResolvedMemoryLoad::Retained(root));
+                        .then_some(ResolvedMemoryLoad::Integer(root));
                 }
                 kind.read_cell(&stored.into_native())?
             }
             SelectedLoadCell::Unwritten => Self::symbolic_memory_load_value(point, pointer, kind)?,
         };
-        let value = match value.numeric_value().clone() {
-            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-            // A read decoded at an algebraic type resolves to the same
-            // decoding at the state's own point.
-            ProgramValue::Parameter(value) => match value.node {
-                AlgebraicTermNode::MemoryLoad { point, pointer } => {
-                    crate::kernel::KernelMemoryRead::at(point, &pointer).written_scalar(kind)
-                }
-                _ => return None,
-            },
-            ProgramValue::Bool(value) => value.old_form().clone(),
-            // An integer cell resolves to its root, canonical when the
-            // operand names a load, so a resolution to an earlier state's load
-            // compares by canonical form without exporting the cell.
-            value @ (ProgramValue::Int32(_)
-            | ProgramValue::UInt32(_)
-            | ProgramValue::Int8(_)
-            | ProgramValue::UInt8(_)
-            | ProgramValue::Int16(_)
-            | ProgramValue::UInt16(_)
-            | ProgramValue::Int64(_)
-            | ProgramValue::UInt64(_)
-            | ProgramValue::Int128(_)
-            | ProgramValue::UInt128(_)) => {
-                let (_, MachineOperandView::Shared(root)) = value.written_integer_operand()? else {
+        let resolved = |root| resolved_root(root, named.as_ref(), operand);
+        match value.numeric_value() {
+            ProgramValue::Parameter(value) => {
+                let AlgebraicTermNode::MemoryLoad { point, pointer } = &value.node else {
                     return None;
                 };
-                return resolved_root(root, named.as_ref(), operand);
+                // Keep the algebraic decoding and the exact point. Use the
+                // same carrier as the defining fact of a named algebraic read.
+                let read = WrittenMachineRead::named(point.clone(), pointer.clone(), kind);
+                let root = KernelTerm::from_owned_machine_read(MachineIntegerType::Int64, read);
+                resolved(&root).map(ResolvedMemoryLoad::BooleanOrAlgebraic)
             }
-            ProgramValue::Void
-            | ProgramValue::Pointer(_)
-            | ProgramValue::Float32(_)
-            | ProgramValue::Float64(_) => {
-                return None;
+            ProgramValue::Bool(value) => {
+                resolved(value.operand_root()).map(ResolvedMemoryLoad::BooleanOrAlgebraic)
             }
-        };
-        let value = if let Some(read) = named {
-            // TODO(M5-delete): X; a written word is canonicalized as written.
-            let canonical = crate::kernel::eval::canonical_term(&value);
-            if MachineOperandView::Old(&canonical)
-                .held_read_identity()
-                .as_ref()
-                .map(|(load, kind)| (load, *kind))
-                == Some(read.borrowed_identity())
-            {
-                return None;
+            value => {
+                let (_, root) = value.written_integer_root()?;
+                resolved(root).map(ResolvedMemoryLoad::Integer)
             }
-            canonical
-        } else {
-            value
-        };
-        (!MachineOperandView::Old(&value).same_predicate_operand(operand))
-            .then_some(ResolvedMemoryLoad::Native(value))
+        }
     }
 
     /// The value a `kind` read at `pointer` returns in `memory`: the cell
@@ -614,7 +574,7 @@ fn resolved_root(
     root: &KernelTerm,
     named: Option<&crate::kernel::WrittenMachineRead>,
     operand: MachineOperandView<'_>,
-) -> Option<ResolvedMemoryLoad> {
+) -> Option<KernelTerm> {
     let root = match named {
         Some(read) => {
             let canonical = crate::kernel::eval::canonical_root(root);
@@ -630,8 +590,7 @@ fn resolved_root(
         }
         None => root.clone(),
     };
-    (!MachineOperandView::Shared(&root).same_predicate_operand(operand))
-        .then_some(ResolvedMemoryLoad::Retained(root))
+    (!MachineOperandView::Shared(&root).same_predicate_operand(operand)).then_some(root)
 }
 
 #[cfg(test)]
@@ -642,10 +601,11 @@ mod tests {
     fn selected_alias_keeps_resolved_word_in_the_retained_arena() {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::new("resolved-typed-alias".into(), AddressOffset::constant(0));
-        let alias = cell.with_offset(AddressOffset::scaled_int32_node(
-            OldMachineTerm::var(Variable(3_108_200)),
+        let alias = crate::kernel::test_terms::offset_by_int32_elements(
+            &cell,
+            crate::kernel::test_terms::int32_variable(3_108_200),
             4,
-        ));
+        );
         let value = KernelTerm::machine_word(MachineIntegerType::UInt32, u32::MAX.into());
         let memory = SymbolicMemory::new()
             .with_block("resolved-typed-alias", 8)
@@ -668,7 +628,7 @@ mod tests {
             MachineOperandView::Old(&read),
             MachineOperandView::Shared(&shared),
         ] {
-            let Some(ResolvedMemoryLoad::Retained(resolved)) =
+            let Some(ResolvedMemoryLoad::Integer(resolved)) =
                 facts.resolve_memory_load_operand(operand)
             else {
                 panic!("the exact alias should select a retained integer");
@@ -679,14 +639,18 @@ mod tests {
             );
         }
         assert!(!shared.has_cached_machine_leaf());
-        assert!(facts.memory_loads_proven_equal(&read, &OldMachineTerm::constant(u32::MAX)));
+        let expected = crate::kernel::test_terms::int32_literal(u32::MAX);
+        assert!(facts.memory_load_operands_proven_equal(
+            MachineOperandView::Old(&read),
+            MachineOperandView::Shared(&expected)
+        ));
         let held = WrittenMachineRead::from_word(read.clone())
             .expect("selected read")
             .integer_operand()
             .expect("integer read");
         assert!(facts.memory_load_operands_proven_equal(
             MachineOperandView::Shared(&held),
-            MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+            MachineOperandView::Shared(&expected),
         ));
         assert!(!held.has_cached_machine_leaf());
         assert_eq!(
@@ -701,6 +665,40 @@ mod tests {
                     LoadKind::UInt16,
                 )))
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn resolving_a_boolean_cell_keeps_the_original_byte_read() {
+        use crate::kernel::test_terms::{bool_byte_read, canonical_load_at, view};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |offset| Address::new("boolean-source".into(), AddressOffset::constant(offset));
+        let source = cell(0);
+        let target = cell(1);
+        let memory = SymbolicMemory::new().with_block("boolean-source", 2);
+        let before = ProgramPoint::starting_at(&memory).for_exact_read();
+        let value = bool_byte_read(&before, &source);
+        let ProgramValue::Bool(byte) = &value else {
+            unreachable!()
+        };
+        let after = memory.store(target.clone(), value.clone());
+        let point = ProgramPoint::starting_at(&after).for_exact_read();
+        let load = canonical_load_at(&point, &target, LoadKind::UInt8);
+        let facts = PureFactContext::new();
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let Some(ResolvedMemoryLoad::BooleanOrAlgebraic(root)) =
+            facts.resolve_memory_load_operand(view(&load))
+        else {
+            panic!("expected the stored Boolean source");
+        };
+        assert_eq!(&root, byte.operand_root());
+        assert!(facts.memory_load_operands_proven_equal(view(&load), view(&root)));
+        assert!(!byte.has_compatibility_word());
+        assert!(!load.has_cached_machine_leaf());
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
         );
     }
 
@@ -724,7 +722,7 @@ mod tests {
             let point = ProgramPoint::starting_at(&memory).for_exact_read();
             let read = KernelTerm::scalar_read_descriptor(target, &point, &cell, kind).unwrap();
             let exports = crate::kernel::KernelTermExport::machine_export_count();
-            let Some(ResolvedMemoryLoad::Retained(result)) =
+            let Some(ResolvedMemoryLoad::Integer(result)) =
                 facts.resolve_memory_load_operand(MachineOperandView::Shared(&read))
             else {
                 panic!("the paired signedness must decode the same cell");
