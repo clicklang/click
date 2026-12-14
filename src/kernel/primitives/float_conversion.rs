@@ -314,79 +314,47 @@ pub(crate) fn numeric_float_conversion_types(name: &str) -> Option<(ProgramType,
     Some((source, target))
 }
 
-/// Fold only a literal operand of an existing C numeric float conversion.
-/// Rebuilders already visit children: do not scan a symbolic subtree here.
-fn constant_conversion(name: &str, operand: &OldMachineTerm) -> Option<OldMachineTerm> {
-    crate::instrumentation::record_deterministic_work(1);
-    if !operand.written_literal_bits().is_some() || name.len() > "c_float64_to_float64".len() {
-        return None;
-    }
+/// An unsized conversion names its source format in the callee. Read
+/// only a literal payload. The enclosing call's result width has no bearing
+/// on the argument, including the bit pattern of a floating literal.
+pub(in crate::kernel) fn folded_word_conversion(
+    name: &str,
+    carrier: MachineIntegerType,
+    bits: u128,
+) -> Option<(MachineIntegerType, u128)> {
     let (source, target) = numeric_float_conversion_types(name)?;
-    fold_numeric_conversion(source, target, operand)
+    let operand = if let Some(float) = KernelFloatType::from_program_type(source) {
+        float.written_literal(carrier, bits)
+    } else {
+        let format = MachineIntegerType::from_program_type(source)?;
+        // A promoted 8- or 16-bit value and either spelling of a 32-bit
+        // value can arrive as a 32-bit word. Wider carriers are distinct.
+        if carrier != format && !(carrier.format().bits() == 32 && format.format().bits() <= 32) {
+            return None;
+        }
+        KernelTerm::machine_word(format, bits)
+    };
+    let result = folded_numeric_conversion(source, target, &operand)?;
+    match result.node() {
+        KernelTermNode::FloatLiteral { carrier, bits } => Some((*carrier, *bits)),
+        _ => MachineOperandView::Shared(&result).written_literal_bits(),
+    }
 }
 
-/// The written rebuild's fold of a retained call's literal operand
-/// ([`OldMachineTerm::rebuild_pure_application`]): the converted literal of a
-/// C numeric float conversion, or `None` to keep the call.
+/// Return the folded machine word of a retained conversion call. Symbols,
+/// unrecognized signatures and undefined conversions keep the call.
 pub(in crate::kernel) fn fold_literal_conversion_root(
     name: &str,
     operand: &KernelTerm,
 ) -> Option<KernelTerm> {
-    operand.machine_literal()?;
-    let written = MachineOperandView::Shared(operand).written_predicate_operand();
-    let (format, bits) = constant_conversion(name, &written)?.written_literal_bits()?;
+    let (carrier, bits) = operand.machine_literal()?.written_bits();
+    let (format, bits) = folded_word_conversion(name, carrier, bits)?;
     Some(KernelTerm::machine_word(format, bits))
 }
 
-/// Fold a literal argument after the producer's numeric signature is known.
-/// A symbolic or out-of-range argument keeps the written conversion.
-pub(in crate::kernel) fn fold_numeric_conversion(
-    source: ProgramType,
-    target: ProgramType,
-    operand: &OldMachineTerm,
-) -> Option<OldMachineTerm> {
-    if !operand.written_literal_bits().is_some() {
-        return None;
-    }
-    match (source, target) {
-        (ProgramType::Float32, ProgramType::Float64) => Some(OldMachineTerm::uint64_constant(
-            float32_to_float64_bits(operand.float32_as_const()?),
-        )),
-        (ProgramType::Float64, ProgramType::Float32) => Some(OldMachineTerm::constant(
-            float64_to_float32_bits(operand.float64_as_const()?),
-        )),
-        (source, ProgramType::Float32 | ProgramType::Float64) => {
-            let format = MachineIntegerType::from_program_type(source)?;
-            let value = format.value_from_term(operand.clone())?;
-            let (negative, magnitude) = integer_constant_as_sign_magnitude(&value)?;
-            Some(if target == ProgramType::Float32 {
-                OldMachineTerm::constant(integer_to_float32_bits(negative, magnitude))
-            } else {
-                OldMachineTerm::uint64_constant(integer_to_float64_bits(negative, magnitude))
-            })
-        }
-        (ProgramType::Float32 | ProgramType::Float64, target) => {
-            let value = if source == ProgramType::Float32 {
-                float32_to_integer_value(operand.float32_as_const()?, target)?
-            } else {
-                float64_to_integer_value(operand.float64_as_const()?, target)?
-            };
-            let (format, _) = value.written_integer_operand()?;
-            if format.format().bits() > 64 {
-                return None;
-            }
-            crate::kernel::spec::program_value_bitvector_term(&value)
-        }
-        _ => None,
-    }
-}
-
 impl KernelTerm {
-    /// The C numeric conversion of `operand` from `source` to `target`, at
-    /// least one of them a float format. A literal operand folds as the
-    /// conversion is built, as `fold_numeric_conversion` folds a written
-    /// literal; an undefined float-to-integer constant, and every other
-    /// operand, keeps the written conversion.
+    /// Fold defined literal conversions while constructing a C numeric
+    /// conversion. Symbolic inputs and undefined constants retain the node.
     pub(in crate::kernel) fn numeric_conversion_folded(
         source: ProgramType,
         target: ProgramType,
@@ -453,9 +421,10 @@ impl OldMachineTerm {
     /// manufactures or discharges the evaluator's finite/range obligations.
     pub(crate) fn rebuild_pure_application(name: String, arguments: Vec<Self>) -> Self {
         if let [operand] = arguments.as_slice()
-            && let Some(value) = constant_conversion(&name, operand)
+            && let Some((carrier, bits)) = operand.written_literal_bits()
+            && let Some((format, bits)) = folded_word_conversion(&name, carrier, bits)
         {
-            return value;
+            return Self::literal_word(format, bits);
         }
         Self::PureFunctionApplication { name, arguments }
     }
@@ -464,6 +433,59 @@ impl OldMachineTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsized_conversion_literals_use_the_source_carrier() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let exports = KernelTermExport::machine_export_count();
+        for (name, input, bits, expected) in [
+            (
+                "c_int8_to_float32",
+                Int32,
+                0xffff_ffff,
+                Some((Int32, 0xbf80_0000)),
+            ),
+            (
+                "c_uint16_to_float32",
+                UInt16,
+                0xffff,
+                Some((Int32, 0x477f_ff00)),
+            ),
+            (
+                "c_uint32_to_float64",
+                Int32,
+                0xffff_ffff,
+                Some((UInt64, 0x41ef_ffff_ffe0_0000)),
+            ),
+            (
+                "c_float32_to_int16",
+                UInt32,
+                0xbfc0_0000,
+                Some((Int16, 0xffff)),
+            ),
+            (
+                "c_float64_to_float32",
+                UInt64,
+                0x8000_0000_0000_0000,
+                Some((Int32, 0x8000_0000)),
+            ),
+            ("c_float64_to_int32", Int64, 0x4000_0000_0000_0000, None),
+            ("c_uint64_to_float32", Int64, 0, None),
+            ("c_float32_to_uint16", Int32, 0x7fc0_0001, None),
+            ("c_float32_to_uint8", UInt32, 0x4380_0000, None),
+        ] {
+            let operand = KernelTerm::written_machine_literal(input, bits);
+            let result = fold_literal_conversion_root(name, &operand);
+            assert_eq!(
+                result,
+                expected.map(|(format, bits)| KernelTerm::machine_word(format, bits)),
+                "{name}"
+            );
+            assert!(!operand.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn conversion_rebuild_preserves_unknown_calls_and_undefined_constants() {

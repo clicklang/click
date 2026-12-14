@@ -208,6 +208,43 @@ fn compound_source_rewrites_import_the_selected_source_once() {
 }
 
 #[test]
+fn exact_word_call_source_visits_each_unsized_prefix_once() {
+    let mut samples = Vec::new();
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let nested = |leaf, count| {
+            let mut slot = WrittenWordSlot::rewritten_argument(leaf).unwrap();
+            for _ in 1..count {
+                slot = WrittenWordSlot::untyped_call("step".into(), [slot]);
+            }
+            KernelTerm::written_word_call(format, "step".into(), [slot])
+        };
+        let source = nested(int32_variable(993204), depth);
+        let replacement = int32_literal(17);
+        let hit = nested(int32_variable(993204), 2 * depth);
+        let miss = nested(int32_variable(993205), 2 * depth);
+        let expected = nested(replacement.clone(), depth);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (input, output, changed) in [(&hit, &expected, true), (&miss, &miss, false)] {
+                let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+                let result = rewrite.shared_machine_operand(input).unwrap();
+                assert_eq!(rewrite.refusal(), None);
+                assert_eq!(&result, output);
+                assert_eq!(rewrite.replaced_anything(), changed);
+                assert!(!input.node().written_call_has_native_output());
+            }
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push((depth, work));
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1].1 <= pair[0].1 * 5, "{samples:?}");
+    }
+}
+
+#[test]
 fn conditional_remainder_queries_skip_unchanged_shared_prefixes() {
     use crate::kernel::MachineOperandView as V;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;

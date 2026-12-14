@@ -2831,6 +2831,18 @@ impl KernelTerm {
         )
     }
 
+    /// An exact bit replacement of an opaque float signature keeps the
+    /// written carrier of a literal and the producer of any opaque argument.
+    pub(in crate::kernel) fn opaque_float_replacement(
+        format: KernelFloatType,
+        replacement: &KernelTerm,
+    ) -> Option<Self> {
+        Some(
+            WrittenWordSlot::rewritten_argument(replacement.clone())?
+                .into_numeric_operand(format.program_type()),
+        )
+    }
+
     fn exact_scalar_input(ty: ProgramType, input: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(ty),
