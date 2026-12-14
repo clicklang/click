@@ -732,6 +732,7 @@ impl OldMachineTerm {
     /// The source format and operand of a 32-bit widening of an 8- or
     /// 16-bit value, if this term is one: a node of its own, whose word is
     /// its operand's (rule K8, a relation). One match on the root.
+    #[cfg(test)]
     pub(crate) fn narrow_widening32_operand(&self) -> Option<(MachineIntegerType, &Self)> {
         match self {
             Self::Cast {

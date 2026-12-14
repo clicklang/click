@@ -265,11 +265,6 @@ impl BitvectorBinaryOp {
 }
 
 impl BitvectorUnaryOp {
-    /// Whether the operator is a float negation.
-    pub(crate) fn is_float(self) -> bool {
-        matches!(self, Self::Float32Negate | Self::Float64Negate)
-    }
-
     /// Whether the operator converts an integer between C widths.
     pub(crate) fn is_width_conversion(self) -> bool {
         matches!(self, Self::Cast { .. })

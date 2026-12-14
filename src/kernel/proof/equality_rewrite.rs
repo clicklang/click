@@ -5356,26 +5356,6 @@ mod tests {
         }
     }
 
-    /// A chain of `size` exclusive-ors over a read of the 8-byte block
-    /// "canonical-scope" in `memory`.
-    fn xor_chain_over_a_read(memory: &SymbolicMemory, size: u64) -> KernelTerm {
-        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
-        let mut term = roots::read_word(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(pointer),
-            LoadKind::Bits64,
-        );
-        for index in 0..size {
-            term = roots::binary(
-                MachineIntegerType::UInt64,
-                MachineBinaryOp::BitwiseXor,
-                term,
-                roots::uint64_var(Variable(934_000 + index)),
-            );
-        }
-        term
-    }
-
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.5s in the parallel gate"]

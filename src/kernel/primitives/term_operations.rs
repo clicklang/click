@@ -1451,11 +1451,6 @@ impl OldMachineTerm {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn bitwise_or(left: Self, right: Self) -> Self {
-        Self::bitwise_or_at(MachineIntegerType::Int32, left, right)
-    }
-
     /// `left | right` at the 32-bit `format`, folded.
     pub(crate) fn bitwise_or_at(format: MachineIntegerType, left: Self, right: Self) -> Self {
         let (left, right) = (
@@ -1472,11 +1467,6 @@ impl OldMachineTerm {
         }
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn bitwise_xor(left: Self, right: Self) -> Self {
-        Self::bitwise_xor_at(MachineIntegerType::Int32, left, right)
-    }
-
     /// `left ^ right` at the 32-bit `format`, normalized: the operands of a
     /// chain of `format`'s `^` are sorted, pairs cancel, and the constants
     /// fold into one.
@@ -1491,10 +1481,6 @@ impl OldMachineTerm {
             machine_word_root(format, right),
         );
         KernelTermExport::machine(&root).expect("normalized written XOR")
-    }
-
-    pub(in crate::kernel) fn bitwise_not(value: Self) -> Self {
-        Self::bitwise_not_at(MachineIntegerType::Int32, value)
     }
 
     /// `~value` at the 32-bit `format`, folded.

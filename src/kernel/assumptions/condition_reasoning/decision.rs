@@ -756,13 +756,13 @@ impl PureFactContext {
                         return Some(true);
                     }
                 }
-                MachineIntegerType::Int64 => {
+                MachineIntegerType::Int64
                     if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
                         operands[0],
                         operands[1],
-                    ) {
-                        return Some(true);
-                    }
+                    ) =>
+                {
+                    return Some(true);
                 }
                 _ => {}
             }
@@ -2027,6 +2027,7 @@ impl PureFactContext {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn bitvector_constant_from_direct_equalities_view(
         &self,
         term: MachineOperandView<'_>,
@@ -3276,7 +3277,7 @@ fn retained_overflow_memo_keys_preserve_width_wrapping_order_and_read_versions()
 #[test]
 fn exact_stored_word_comparison_prefers_the_written_fact_to_its_mirror() {
     use crate::kernel::{
-        KernelTerm, VerificationSession,
+        KernelTerm,
         test_terms::{int32_literal, int32_variable, uint32_literal},
     };
     let _session = crate::kernel::VerificationSession::enter();
@@ -3472,7 +3473,7 @@ fn simplified_machine_order_checks_written_endpoints_without_export() {
 
 #[test]
 fn stored_narrow_comparison_reads_distinct_constant_classes() {
-    use crate::kernel::{KernelTerm, VerificationSession, test_terms::machine_variable};
+    use crate::kernel::{KernelTerm, test_terms::machine_variable};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt8;
     let [a, b] =
