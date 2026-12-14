@@ -34,6 +34,7 @@ and superseded proposals in Git.
 | [Aggregate construction](aggregate-construction.md) | Implemented | Return destinations, copies and cleanup |
 | [Effective types](effective-types.md) | Implemented | Aliasing checks and compiler assumptions |
 | [Pointer model](pointer-model.md) | Accepted | Address and provenance design |
+| [Pointer cleanup cases](pointer-cleanup.md) | Deferred | cJSON loop exits and read identity, rbtree rewrites and packed parents |
 | [Subobject bounds](pointer-subobject-bounds.md) | Implemented | Permitted arithmetic and pointer origins |
 | [Pointers in integers](pointer-integer-representations.md) | Implemented | Packed words and designation |
 | [Typed indices](typed-indices.md) | Implemented | Index widths and offsets |

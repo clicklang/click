@@ -89,6 +89,9 @@ intended obligation.
 
 ## Open work
 
+The [pointer cleanup cases](../design/pointer-cleanup.md#linux-rbtree) record
+proof obligations for null rewrites and packed parents during repair.
+
 ### Augmented
 
 The [writable callback checks](../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
