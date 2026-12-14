@@ -298,6 +298,7 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/bytes.click",
     "library/c/string.interface.click",
     "library/permutation.click",
+    "library/fold.click",
     "library/integer.click",
     "library/float_order.click",
     "library/c/stdio.click",

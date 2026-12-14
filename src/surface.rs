@@ -749,6 +749,7 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         "library/integer.click",
         include_str!("../library/integer.click"),
     ),
+    ("library/fold.click", include_str!("../library/fold.click")),
     (
         "library/float_order.click",
         include_str!("../library/float_order.click"),

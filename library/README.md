@@ -23,6 +23,7 @@ dependencies of its imports.
 | `c/stdio.click` | `import click::c::stdio;`, or with the projected `<stdio.h>` | `stream`, `write_requests` and decimal formatting functions and theorems |
 | `c/printf.interface.click`, `c/fprintf.interface.click`, `c/snprintf.interface.click` | with the corresponding C calls | Variadic contracts for formatted output using the functions in `c/stdio.click` |
 | `float_order.click` | `import click::float_order;` | Transitivity and rounded arithmetic bounds for ordered `float` and `double` comparisons |
+| `fold.click` | `import click::fold;` | Empty, append and last-element laws for Integer accumulators over int32, uint64 and Integer ranges |
 | `integer.click` | `import click::integer;` | `integer::` order, increment and definedness lemmas over native integer widths, `to_integer` bridges for native arithmetic, unsigned wrapping operations, and `Integer` division laws |
 | `rust/i8.click` ... `rust/usize.click` | `import click::rust::u32;`; the integer-method contracts of `rust/integers.interface.click` name them by path | One module per Rust integer type: `u32::min`, `u32::checked_add` and the other core methods the importer specifies, and the Rust names of the lemmas a Rust proof applies (`u32::multiply_to_integer`) |
 | `cpp/memcpy.interface.click` | C++ call to `memcpy` | Byte copy with native pointer types |
