@@ -1013,6 +1013,7 @@ pub(crate) fn is_sign_cast32(source: MachineIntegerType, destination: MachineInt
 mod tests {
 
     use super::*;
+    use crate::kernel::test_terms::{machine_literal, machine_value, machine_variable};
 
     /// An integer read's identity is its interned load and its kind
     /// (`design/loads.md`, step 3a): two reads of one cell at one read key
@@ -1402,9 +1403,7 @@ mod tests {
                     continue;
                 }
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source
-                        .value_from_term(OldMachineTerm::var(variable))
-                        .expect("test value admits its written operand"),
+                    machine_value(source, machine_variable(source, variable)),
                     destination,
                 )
                 .unwrap();
@@ -1414,9 +1413,7 @@ mod tests {
                     let actual = substitute_bitvector_variable_in_program_value(
                         &symbolic,
                         variable,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &source.constant_term(input).unwrap(),
-                        ),
+                        &machine_literal(source, input.bits()),
                     );
                     let literal = crate::kernel::machine_integer::conversion::convert_value(
                         source.constant_value(input).unwrap(),
@@ -1472,6 +1469,9 @@ mod tests {
                         crate::kernel::machine_integer::conversion::extension_encoding(from, to)
                             .is_some()
                     };
+                    let value = destination
+                        .value_from_term(term.clone())
+                        .expect("written test cast");
                     // A 32-to-64-bit extension is its typed node instead.
                     if source != intermediate
                         && intermediate != destination
@@ -1487,19 +1487,20 @@ mod tests {
                         } if *outer_source == intermediate && *outer_destination == destination
                             && matches!(value.as_ref(), OldMachineTerm::Cast { spelling: MachineCastSpelling::Generic, .. }))
                         );
+                        use crate::kernel::KernelTermNode::MachineCast;
+                        let (_, root) = value.written_integer_root().unwrap();
+                        let MachineCast { operand, .. } = root.node() else {
+                            panic!("missing outer cast: {root:?}");
+                        };
+                        assert!(matches!(operand.node(), MachineCast { .. }));
                     }
                     for input in [min.clone(), max.clone(), 0.into(), 1.into()] {
                         let constant =
                             MachineIntegerConstant::from_integer(source.format(), &input).unwrap();
-                        let value = destination
-                            .value_from_term(term.clone())
-                            .expect("written test cast");
                         let result = substitute_bitvector_variable_in_program_value(
                             &value,
                             variable,
-                            &crate::kernel::proof::term_rewrite::written_replacement_root(
-                                &source.constant_term(constant).unwrap(),
-                            ),
+                            &machine_literal(source, constant.bits()),
                         );
                         let expected = modulo(&modulo(&input, intermediate), destination);
                         assert_eq!(
@@ -1570,9 +1571,7 @@ mod tests {
             }
             for destination in types {
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source
-                        .value_from_term(OldMachineTerm::var(variable))
-                        .expect("test value admits its written operand"),
+                    machine_value(source, machine_variable(source, variable)),
                     destination,
                 )
                 .unwrap();
@@ -1582,9 +1581,7 @@ mod tests {
                     let substituted = substitute_bitvector_variable_in_term(
                         &Term::ProgramValue(symbolic.clone().into()),
                         variable,
-                        &crate::kernel::proof::term_rewrite::written_replacement_root(
-                            &source.constant_term(constant).unwrap(),
-                        ),
+                        &machine_literal(source, constant.bits()),
                     );
                     let Term::ProgramValue(actual) = substituted else {
                         unreachable!()

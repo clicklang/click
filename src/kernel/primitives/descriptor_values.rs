@@ -34,6 +34,17 @@ pub type RetainedUInt32 = RetainedWrittenInteger<false, 32>;
 pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
+// Wide exact inputs can carry a distinct constructor for the same literal
+// or a selected read. Only plain numeric leaves need no further spelling.
+fn cast_source(mut word: &OldMachineTerm) -> Option<(MachineIntegerType, &OldMachineTerm)> {
+    let mut source = None;
+    while let OldMachineTerm::Cast { value, from, .. } = word {
+        source = Some(*from);
+        word = value;
+    }
+    source.map(|source| (source, word))
+}
+
 impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
     pub(in crate::kernel) const FORMAT: MachineIntegerType = match (BITS, SIGNED) {
         (8, true) => MachineIntegerType::Int8,
@@ -79,6 +90,17 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             .into_term()
             .with_machine_observation_type(Self::FORMAT),
             word @ (OldMachineTerm::Cast { .. } | OldMachineTerm::If { .. }) if BITS <= 32 => {
+                crate::kernel::execution_value::machine_word_root(Self::FORMAT, word)
+            }
+            word @ OldMachineTerm::Cast { .. }
+                if matches!(
+                    cast_source(&word),
+                    Some((
+                        _,
+                        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
+                    ))
+                ) =>
+            {
                 crate::kernel::execution_value::machine_word_root(Self::FORMAT, word)
             }
             word @ OldMachineTerm::PureFunctionApplication { .. } if BITS <= 16 => {
@@ -792,13 +814,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         }
     }
 
-    fn accepts_exact_cast(word: &OldMachineTerm) -> bool {
-        let mut child = word;
-        let mut source = Self::FORMAT;
-        while let OldMachineTerm::Cast { value, from, .. } = child {
-            source = *from;
-            child = value;
-        }
+    fn accepts_exact_cast_source(source: MachineIntegerType, child: &OldMachineTerm) -> bool {
         if let OldMachineTerm::IntegerToMachine { destination, .. } = child {
             return *destination == source;
         }
@@ -913,21 +929,6 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             let root = KernelTerm::owned_written_machine_operand(format, word);
             return Some(Self::from_keyed_mixed_call(root, key));
         }
-        if let OldMachineTerm::Cast {
-            spelling,
-            from,
-            to,
-            value,
-        } = &word
-            && to.format().bits() == 64
-            && let Some(leaf @ (WrittenOperandLeaf::Variable(_) | WrittenOperandLeaf::Literal(_))) =
-                WrittenOperandLeaf::from_word(value)
-            && Self::accepts_exact_leaf(&leaf)
-        {
-            let operand = KernelTerm::owned_written_machine_operand(*from, value.as_ref().clone());
-            let root = KernelTerm::machine_cast_shared(*spelling, *from, *to, operand);
-            return Self::from_operator_result(root).ok();
-        }
         match &word {
             OldMachineTerm::RetainedBinary { format, .. } if format.format().bits() == 64 => {}
             OldMachineTerm::RetainedUnary(unary)
@@ -935,8 +936,19 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                     unary.root().ty(),
                     KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
                 ) => {}
-            OldMachineTerm::Cast { to, .. }
-                if to.format().bits() == 64 && Self::accepts_exact_cast(&word) => {}
+            OldMachineTerm::Cast { to, .. } if to.format().bits() == 64 => {
+                let (source, child) = cast_source(&word)?;
+                if !Self::accepts_exact_cast_source(source, child) {
+                    return None;
+                }
+                if matches!(
+                    child,
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
+                ) {
+                    let root = crate::kernel::execution_value::machine_word_root(format, word);
+                    return Self::from_operator_result(root).ok();
+                }
+            }
             OldMachineTerm::PureFunctionApplication { .. } => {}
             _ => return None,
         }
@@ -5177,6 +5189,35 @@ mod checked_uint64_constructor_tests {
         assert_eq!(actual_base.address(), &base);
         assert_eq!(round_trip, size);
         assert_eq!(round_trip.token_value(), Some(ProgramValue::UInt64(token)));
+    }
+
+    #[test]
+    fn wide_nested_casts_keep_distinct_literal_constructors() {
+        let _session = VerificationSession::enter();
+        use MachineIntegerType as Ty;
+        let literal = OldMachineTerm::uint32_constant(19);
+        let OldMachineTerm::RetainedLiteral(leaf) = &literal else {
+            panic!("unsigned literal");
+        };
+        let shared = OldMachineTerm::SharedLeaf(leaf.clone());
+        let cast = |from, to, operand| OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            value: Box::new(operand),
+            from,
+            to,
+        };
+        let [plain, selected] = [literal, shared].map(|value| {
+            let word = cast(Ty::Int16, Ty::UInt64, cast(Ty::UInt32, Ty::Int16, value));
+            let retained = RetainedUInt64::from_exact_word(word.clone()).unwrap();
+            assert_eq!(hash(&retained), hash(&word));
+            assert_eq!(retained.export_written_word(), Some(word));
+            retained
+        });
+        assert_ne!(plain, selected);
+        let KernelTermNode::MachineCast { operand, .. } = plain.operand_root().node() else {
+            panic!("expected the outer cast");
+        };
+        assert!(matches!(operand.node(), KernelTermNode::MachineCast { .. }));
     }
 
     #[test]
