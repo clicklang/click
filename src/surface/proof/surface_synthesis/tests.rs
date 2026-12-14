@@ -14860,27 +14860,14 @@ fn a_literal_root_raises_at_its_written_carrier() {
         (uint64_literal(9), MachineIntegerType::Int64),
     ];
     for (word, observed) in cases {
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        let root = crate::kernel::KernelTermImport::default().machine(observed, &old_word(&word));
-        assert!(
-            matches!(
-                root.node(),
-                crate::kernel::KernelTermNode::MachineLiteral(_)
-            ),
-            "{word:?}"
-        );
+        let root = word.with_machine_observation_type(observed);
         let raised =
             raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
                 .expect("a literal is spelled");
-        let written = raise_old_word(
-            None,
-            // TODO(M5-delete): bridge for a callee that still takes the old word
-            &old_word(&word),
-            ParameterBinding::default(),
-            &state,
-            &BTreeMap::new(),
-        )
-        .expect("the written literal is spelled");
+        let written = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            crate::kernel::ExecutionValue::Shared(word.clone()),
+        ));
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(raised, written, "{word:?} at {observed:?}");
     }
 }

@@ -12383,10 +12383,17 @@ fn string_literal_instance_constant(
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        ProgramType::Int64 => crate::kernel::wrap_exact_machine_value(
-            MachineIntegerType::Int64,
-            OldMachineTerm::uint64_constant(u64::from(value)),
-        )?,
+        // The string bound is written as an unsigned length even at a
+        // signed use. Preserve that literal's carrier.
+        ProgramType::Int64 => ProgramValue::Int64(
+            crate::kernel::RetainedInt64::from_operator_result(
+                crate::kernel::KernelTerm::written_machine_literal(
+                    MachineIntegerType::UInt64,
+                    u128::from(value),
+                ),
+            )
+            .ok()?,
+        ),
         ProgramType::UInt32 => crate::kernel::uint32(value),
         ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,

@@ -3,6 +3,7 @@ use super::*;
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::execution_value::machine_word_root;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
@@ -1506,8 +1507,8 @@ impl OldMachineTerm {
         );
         let root = KernelTerm::checked_word32_xor(
             format,
-            KernelTerm::owned_written_machine_operand(format, left),
-            KernelTerm::owned_written_machine_operand(format, right),
+            machine_word_root(format, left),
+            machine_word_root(format, right),
         );
         KernelTermExport::machine(&root).expect("normalized written XOR")
     }
@@ -2508,12 +2509,8 @@ impl OldMachineTerm {
         Self::RetainedBinary {
             format,
             op,
-            left: kernel_term::StoredBinaryOperand::new(KernelTerm::owned_written_machine_operand(
-                format, left,
-            )),
-            right: kernel_term::StoredBinaryOperand::new(
-                KernelTerm::owned_written_machine_operand(right_format, right),
-            ),
+            left: kernel_term::StoredBinaryOperand::new(machine_word_root(format, left)),
+            right: kernel_term::StoredBinaryOperand::new(machine_word_root(right_format, right)),
         }
     }
 
@@ -2580,7 +2577,7 @@ impl OldMachineTerm {
         op: MachineUnaryOp,
         operand: OldMachineTerm,
     ) -> Self {
-        let child = KernelTerm::owned_written_machine_operand(format, operand);
+        let child = machine_word_root(format, operand);
         let root = KernelTerm::machine_unary_shared(format, op, child);
         Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
     }
