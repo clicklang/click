@@ -1,4 +1,4 @@
-use super::memory_conditions::ResolvedMemoryLoad;
+use super::super::checked_order_bounds::indexed_endpoint;
 use super::*;
 use crate::kernel::MachineCastSpelling;
 
@@ -37,18 +37,9 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
         unsigned: bool,
     ) -> Option<(i64, i64)> {
-        match term {
-            MachineOperandView::Old(term) => {
-                // TODO(M5-delete): X; a written word is canonicalized as written.
-                let canonical = crate::kernel::eval::canonical_term(term);
-                self.checked_order_bounds
-                    .interval_view(MachineOperandView::Old(&canonical), unsigned)
-            }
-            // Shared arithmetic contains no atomic load payloads to replace.
-            MachineOperandView::Shared(_) => {
-                self.checked_order_bounds.interval_view(term, unsigned)
-            }
-        }
+        let root = indexed_endpoint(MachineIntegerType::Int32, term);
+        self.checked_order_bounds
+            .interval_view(MachineOperandView::Shared(&root), unsigned)
     }
 
     pub(in crate::kernel) fn indexed_signed_wide_constant_interval_view(
@@ -774,17 +765,10 @@ impl PureFactContext {
         let mut premises = Vec::new();
         for operand in operands.into_iter().flatten() {
             self.widened_unsigned_interval(operand, |term, unsigned| {
-                let sources = match term {
-                    MachineOperandView::Old(term) => {
-                        // TODO(M5-delete): X; a written word is canonicalized as written.
-                        let canonical = crate::kernel::eval::canonical_term(term);
-                        self.checked_order_bounds
-                            .interval_sources_view(MachineOperandView::Old(&canonical), unsigned)
-                    }
-                    MachineOperandView::Shared(_) => self
-                        .checked_order_bounds
-                        .interval_sources_view(term, unsigned),
-                };
+                let root = indexed_endpoint(MachineIntegerType::Int32, term);
+                let sources = self
+                    .checked_order_bounds
+                    .interval_sources_view(MachineOperandView::Shared(&root), unsigned);
                 premises.extend(sources.into_iter().flatten());
             });
         }
@@ -833,24 +817,9 @@ impl PureFactContext {
             return Some((value, value));
         }
         let (mut lower, mut upper) = term.int64_width_interval().unwrap_or((i64::MIN, i64::MAX));
-        let canonical = match term {
-            // TODO(M5-delete): X; a written word is canonicalized as written.
-            MachineOperandView::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
-            _ => None,
-        };
-        let mut keys = vec![term];
-        if let (MachineOperandView::Old(written), Some(canonical)) = (term, canonical.as_ref())
-            && written != canonical
-        {
-            keys.push(MachineOperandView::Old(canonical));
-        }
-        for key in keys {
-            if let Some((direct_lower, direct_upper)) =
-                self.checked_order_bounds.signed_wide_interval_view(key)
-            {
-                lower = lower.max(direct_lower);
-                upper = upper.min(direct_upper);
-            }
+        for (direct_lower, direct_upper) in self.checked_order_bounds.signed_wide_intervals(term) {
+            lower = lower.max(direct_lower);
+            upper = upper.min(direct_upper);
         }
         (lower <= upper && (lower != i64::MIN || upper != i64::MAX)).then_some((lower, upper))
     }
@@ -1013,15 +982,8 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
     ) -> Option<(i64, i64)> {
         let (lower, upper) = self.signed_interval_view(term)?;
-        let canonical;
-        let indexed = match term {
-            MachineOperandView::Old(term) => {
-                // TODO(M5-delete): X; a written word is canonicalized as written.
-                canonical = crate::kernel::eval::canonical_term(term);
-                MachineOperandView::Old(&canonical)
-            }
-            MachineOperandView::Shared(_) => term,
-        };
+        let root = indexed_endpoint(MachineIntegerType::Int32, term);
+        let indexed = MachineOperandView::Shared(&root);
         let (mut lower, mut upper) = self
             .checked_scalar_facts
             .past_exclusions(indexed, lower, upper);
@@ -1068,15 +1030,8 @@ impl PureFactContext {
         if lower != i64::from(i32::MIN) && upper != i64::from(i32::MAX) {
             return Some((lower, upper));
         }
-        let canonical;
-        let indexed = match term {
-            MachineOperandView::Old(term) => {
-                // TODO(M5-delete): X; a written word is canonicalized as written.
-                canonical = crate::kernel::eval::canonical_term(term);
-                MachineOperandView::Old(&canonical)
-            }
-            MachineOperandView::Shared(_) => term,
-        };
+        let root = indexed_endpoint(MachineIntegerType::Int32, term);
+        let indexed = MachineOperandView::Shared(&root);
         if let Some((lo, hi)) = self.checked_order_bounds.interval_with_strict_view(indexed) {
             lower = lower.max(lo);
             upper = upper.min(hi);
@@ -1139,17 +1094,9 @@ impl PureFactContext {
                 .written_read_parts()
                 .is_some_and(|(_, _, kind)| kind.is_word32()))
             && let Some(resolved) = self.resolve_memory_load_operand(term)
-            && let Some((lo, hi)) = match resolved {
-                ResolvedMemoryLoad::Retained(root) => self
-                    .checked_order_bounds
-                    .interval_with_strict_view(MachineOperandView::Shared(&root)),
-                ResolvedMemoryLoad::Native(word) => self
-                    .checked_order_bounds
-                    .interval_with_strict_view(MachineOperandView::Old(
-                        // TODO(M5-delete): X; a written word is canonicalized as written.
-                        &crate::kernel::eval::canonical_term(&word),
-                    )),
-            }
+            && let Some((lo, hi)) = self
+                .checked_order_bounds
+                .interval_with_strict_view(resolved.operand())
         {
             lower = lower.max(lo);
             upper = upper.min(hi);

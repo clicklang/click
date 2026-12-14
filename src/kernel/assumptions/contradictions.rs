@@ -169,8 +169,10 @@ impl Contradictions {
             normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone()),
             value,
         );
+        // Index the order directly on its cited operands. Exporting a
+        // selected read here would populate its compatibility leaf.
         if let Some((format, relation, operands)) = view.comparison()
-            && ((format.format().bits() == 64 && relation != CompareRelation::Equal)
+            && (relation != CompareRelation::Equal
                 || super::is_opaque_machine_match_comparison(format, relation, operands))
         {
             if let Some(view) =

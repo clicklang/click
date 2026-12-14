@@ -1299,6 +1299,21 @@ pub(in crate::kernel) fn structural_root(root: &KernelTerm) -> KernelTerm {
     canonicalize_root_at_stage(root, RootStage::Structural)
 }
 
+pub(in crate::kernel) fn structurally_equal_byte_counts(
+    left: &crate::kernel::StoredMachineTerm,
+    right: &crate::kernel::StoredMachineTerm,
+) -> bool {
+    structural_root(left.operand_root()) == structural_root(right.operand_root())
+}
+
+/// Compare the written operands after structural read resolution. A
+/// successful comparison alone does not certify the memory history.
+pub(in crate::kernel) fn structurally_equal_word32_operands(roots: [&KernelTerm; 2]) -> bool {
+    let [left, right] = roots.map(structural_root);
+    crate::kernel::MachineOperandView::Shared(&left)
+        .same_predicate_operand(crate::kernel::MachineOperandView::Shared(&right))
+}
+
 fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
     preserve_root_read: bool,
@@ -8530,9 +8545,14 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                                     .map(|word| word.into_owned())
                             })
                             .or_else(|| {
+                                // TODO(M5-delete): normalize_exact_memory_loads_in_bitvector
+                                // still returns written results to its leaf mapper.
                                 assumptions
                                     .resolve_memory_load_operand(MachineOperandView::Old(&load))?
-                                    .into_compatibility_word()
+                                    .operand()
+                                    .try_written_predicate_operand()
+                                    .ok()
+                                    .map(std::borrow::Cow::into_owned)
                             });
                         let Some(resolved) = resolved else {
                             active_loads.remove(&load);

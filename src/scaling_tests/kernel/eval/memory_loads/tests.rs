@@ -199,18 +199,18 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
 
 #[test]
 fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
+    use crate::kernel::test_terms::{
+        conditions, int32_literal, int32_literal_value, int32_variable, view,
+    };
     let field = Address::new("local:parent-guard".into(), AddressOffset::constant(8));
     let alias = Address::symbolic(Variable(944_019));
     let before = SymbolicMemory::new()
         .with_block(field.base.clone(), 16)
-        .store(
-            field.clone(),
-            crate::kernel::test_terms::int32_literal_value(1),
-        );
+        .store(field.clone(), int32_literal_value(1));
     let range = MemoryRange::new_with_element_width(
         field.clone(),
-        crate::kernel::MachineOperandView::Old(&0u32.into()),
-        crate::kernel::MachineOperandView::Old(&4u32.into()),
+        view(&int32_literal(0)),
+        view(&int32_literal(4)),
         1,
     );
     let memory =
@@ -253,10 +253,9 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
             .are_int32_equal(left.operand_view(), right.operand_view()),
         "projection identity does not supply an address alias"
     );
-    let left_native = left.export_written_word().unwrap();
-    let right_native = right.export_written_word().unwrap();
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
     let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-    assert!(facts.memory_loads_proven_equal(&left_native, &right_native));
+    assert!(facts.memory_load_operands_proven_equal(left.operand_view(), right.operand_view()));
     let evidence = capture.finish();
     assert!(!evidence.is_empty());
     assert!(evidence.iter().all(|proof| proof.checks(&facts)));
@@ -270,16 +269,17 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         let mut context = facts.clone();
         for index in 0..count {
             context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(960_000 + index)),
-                    OldMachineTerm::constant(index as u32),
+                conditions::int32_equal(
+                    int32_variable(960_000 + index),
+                    int32_literal(index as u32),
                 ),
                 true,
             );
         }
         let (valid, units) = crate::instrumentation::measure_deterministic_work(|| {
             let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-            let equal = context.memory_loads_proven_equal(&left_native, &right_native);
+            let equal = context
+                .memory_load_operands_proven_equal(left.operand_view(), right.operand_view());
             let evidence = capture.finish();
             equal && !evidence.is_empty() && evidence.iter().all(|proof| proof.checks(&context))
         });
@@ -290,14 +290,15 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         work[3] <= work[0] * 4 + 64,
         "ambient alias-equality scan: {work:?}"
     );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
     let retained = facts.clone().assume_condition_field(
-        StoredConditionTerm::int32_equal(right_native, 42u32.into()),
+        conditions::int32_equal(right.operand_root().clone(), int32_literal(42)),
         true,
     );
-    for value in [
-        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
-        crate::kernel::uint8(7u32),
-    ] {
+    for value in [int32_literal_value(7), crate::kernel::uint8(7u32)] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
             &changed,
@@ -316,10 +317,11 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
                 .are_int32_equal(right.operand_view(), after.operand_view()),
             "a whole or partial overwrite cannot share the old observation"
         );
-        assert!(retained.equality_graph.are_int32_equal(
-            right.operand_view(),
-            &crate::kernel::test_terms::int32_literal(42)
-        ));
+        assert!(
+            retained
+                .equality_graph
+                .are_int32_equal(right.operand_view(), &int32_literal(42))
+        );
     }
     let unrelated = read(alias, &PureFactContext::new());
     assert_ne!(

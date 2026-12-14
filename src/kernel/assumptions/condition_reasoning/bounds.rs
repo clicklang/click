@@ -518,22 +518,8 @@ impl PureFactContext {
         if term.word32_constant().is_some() {
             return Vec::new();
         }
-        let canonical = match term {
-            // TODO(M5-delete): X; a written word is canonicalized as written.
-            V::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
-            V::Shared(_) => None,
-        };
-        let mut keys = vec![term];
-        if let (V::Old(written), Some(canonical)) = (term, canonical.as_ref())
-            && written != canonical
-        {
-            keys.push(V::Old(canonical));
-        }
         let mut bounds = Vec::new();
-        for key in keys {
-            let Some(entries) = index.get_operand(key) else {
-                continue;
-            };
+        for entries in index.search_bounds(term) {
             for (_, other, strict, own_is_lower) in entries.operand_keys() {
                 crate::instrumentation::record_deterministic_work(1);
                 #[cfg(test)]
@@ -700,22 +686,8 @@ impl PureFactContext {
     }
 
     fn constant_bounds_for_search_view(&self, term: V<'_>, upper: bool) -> Vec<(u32, bool)> {
-        let canonical = match term {
-            // TODO(M5-delete): X; a written word is canonicalized as written.
-            V::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
-            V::Shared(_) => None,
-        };
-        let mut keys = vec![term];
-        if let (V::Old(written), Some(canonical)) = (term, canonical.as_ref())
-            && written != canonical
-        {
-            keys.push(V::Old(canonical));
-        }
         let mut bounds = Vec::new();
-        for key in keys {
-            let Some(entries) = self.signed_order_bounds.get_operand(key) else {
-                continue;
-            };
+        for entries in self.signed_order_bounds.search_bounds(term) {
             for (_, other, strict, own_is_lower) in entries.operand_keys() {
                 if own_is_lower == upper
                     && let Some(value) = other.word32_constant()

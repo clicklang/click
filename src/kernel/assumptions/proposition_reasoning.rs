@@ -547,31 +547,20 @@ impl PureFactContext {
         let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            [left, right],
-        )) = condition.producer_view().comparison()
+            roots,
+        )) = condition.producer_view().comparison_roots()
         else {
             return false;
         };
-        let atomic = crate::kernel::api::borrowed_atomic_load_equality(left, right);
-        if atomic == Some(true) {
-            return true;
-        }
-        if atomic.unwrap_or_else(|| {
+        let [left, right] = roots.map(MachineOperandView::Shared);
+        if crate::kernel::api::borrowed_atomic_load_equality(left, right).unwrap_or_else(|| {
             crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
         }) {
             return true;
         }
         // Deep canonicalization can discard stores the terms no longer record,
         // so equality by that route also needs the history check.
-        // TODO(M5-delete): read-over-write canonicalization has only the written
-        // form (#70, memory lane), so this comparison alone reads written words.
-        let Some((_, [written_left, written_right])) =
-            condition.written_machine_predicate_operands()
-        else {
-            return false;
-        };
-        crate::kernel::api::canonicalize_atomic_loads(written_left)
-            == crate::kernel::api::canonicalize_atomic_loads(written_right)
+        crate::kernel::memory_history::structurally_equal_word32_operands(roots)
             && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
@@ -677,9 +666,8 @@ impl PureFactContext {
                                     || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
                                         fact_base, base, self,
                                     );
-                            let bytes_match = crate::kernel::api::canonicalize_atomic_loads(fact_bytes.old_form())
-                                == crate::kernel::api::canonicalize_atomic_loads(bytes.old_form())
-                                || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                            let bytes_match = crate::kernel::memory_history::structurally_equal_byte_counts(fact_bytes, bytes)
+                                    || crate::kernel::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
                                     fact_bytes.operand_view(), bytes.operand_view(), self,
                                 );
                             base_match
