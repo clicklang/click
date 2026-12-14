@@ -24284,6 +24284,97 @@ pub(super) fn function_outcome_from_body(
     assumptions: &PureFactContext,
     return_resources: Option<&ResourceContext>,
 ) -> (FunctionOutcome, Vec<ProofObligation>) {
+    let restore_caller = |state: Box<ExecutionState>,
+                          returned: Option<&StoredExecutionValue>|
+     -> Result<ExecutionState, RuntimeError> {
+        let original_creation = caller_state.population_effects.creation.clone();
+        let incoming_memory = caller_state.memory();
+        let retirement = if function.has_inline_body() {
+            end_inline_frame_automatic_lifetimes(&state)
+        } else {
+            end_function_body_automatic_lifetimes(
+                &state,
+                function,
+                caller_state.memory(),
+                returned.and_then(|value| value.native_payload()),
+            )
+        };
+        let AutomaticLifetimeEnd {
+            memory,
+            retired_local_blocks,
+        } = retirement?;
+        let resources = return_resources
+            .cloned()
+            .unwrap_or_else(|| state.resources.clone());
+        let mut caller_state = caller_state
+            .clone()
+            .with_memory_and_resources_continuing(&state, memory, resources);
+        let retired_creation =
+            state.retired_population_creation_for_blocks(&retired_local_blocks)?;
+        // Throws restore thread and mutex state before inline local synchronization.
+        let restore_ledgers = |caller_state: &mut ExecutionState| {
+            caller_state.thread_ledger = state.thread_ledger.clone();
+            caller_state.mutex_ledger = state.mutex_ledger.clone();
+            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
+            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
+            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
+        };
+        if returned.is_none() {
+            restore_ledgers(&mut caller_state);
+        }
+        if function.has_inline_body() {
+            // Inline bodies execute with a parameter-only local
+            // environment, so pointer stores into caller locals cannot
+            // synchronize their named bindings during body execution.
+            // Reconcile those bindings from the shared caller memory
+            // before the caller resumes evaluating its next statement.
+            caller_state.sync_changed_scalar_locals(incoming_memory);
+        }
+        // The body ran on its entry ledger and may have projected viewed
+        // composite children into it (or, for an inline body, made calls
+        // on the caller's ledger); the return state carries the body's
+        // ledger. A modular call's recovery replaces it afterwards.
+        caller_state = caller_state
+            .with_borrow_ledger(state.borrow_ledger().cloned())
+            .with_borrow_participant(state.borrow_participant());
+        if returned.is_some() {
+            restore_ledgers(&mut caller_state);
+        }
+        if return_resources.is_none() {
+            caller_state.instance_field_scope = state.instance_field_scope;
+        }
+        for block in &retired_local_blocks {
+            let Some(bytes) = state
+                .at
+                .as_ref()
+                .expect("a returning state has memory")
+                .memory
+                .block_size(block)
+                .cloned()
+            else {
+                continue;
+            };
+            crate::kernel::eval::retire_automatic_storage_owner(
+                &mut caller_state,
+                &MemoryRange::new_with_element_width(
+                    Address::new(block.clone(), AddressOffset::constant(0)),
+                    crate::kernel::MachineOperandView::Old(&0.into()),
+                    crate::kernel::MachineOperandView::Old(&bytes),
+                    1,
+                ),
+            );
+        }
+        caller_state.population_access = state.population_access.clone();
+        caller_state.observed_population_families = state.observed_population_families;
+
+        caller_state.restore_population_creation_after_call(
+            original_creation.as_ref(),
+            retired_creation.as_ref(),
+        );
+        caller_state.next_local_frame = state.next_local_frame;
+        caller_state.next_local_lifetime = state.next_local_lifetime;
+        Ok(caller_state)
+    };
     match outcome {
         StatementOutcome::Return { value, mut state } => {
             if let Some(error) =
@@ -24343,89 +24434,10 @@ pub(super) fn function_outcome_from_body(
                 value
             };
 
-            let original_creation = caller_state.population_effects.creation.clone();
-            let incoming_memory = caller_state.memory();
-            let retirement = if function.has_inline_body() {
-                end_inline_frame_automatic_lifetimes(&state)
-            } else {
-                end_function_body_automatic_lifetimes(
-                    &state,
-                    function,
-                    caller_state.memory(),
-                    value.native_payload(),
-                )
-            };
-            let AutomaticLifetimeEnd {
-                memory,
-                retired_local_blocks,
-            } = match retirement {
-                Ok(retirement) => retirement,
+            let caller_state = match restore_caller(state, Some(&value)) {
+                Ok(state) => state,
                 Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
             };
-            let resources = return_resources
-                .cloned()
-                .unwrap_or_else(|| state.resources.clone());
-            let mut caller_state = caller_state
-                .clone()
-                .with_memory_and_resources_continuing(&state, memory, resources);
-            let retired_creation =
-                match state.retired_population_creation_for_blocks(&retired_local_blocks) {
-                    Ok(creation) => creation,
-                    Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
-                };
-            if function.has_inline_body() {
-                // Inline bodies execute with a parameter-only local
-                // environment, so pointer stores into caller locals cannot
-                // synchronize their named bindings during body execution.
-                // Reconcile those bindings from the shared caller memory
-                // before the caller resumes evaluating its next statement.
-                caller_state.sync_changed_scalar_locals(incoming_memory);
-            }
-            // The body ran on its entry ledger and may have projected viewed
-            // composite children into it (or, for an inline body, made calls
-            // on the caller's ledger); the return state carries the body's
-            // ledger. A modular call's recovery replaces it afterwards.
-            caller_state = caller_state
-                .with_borrow_ledger(state.borrow_ledger().cloned())
-                .with_borrow_participant(state.borrow_participant());
-            caller_state.thread_ledger = state.thread_ledger.clone();
-            caller_state.mutex_ledger = state.mutex_ledger.clone();
-            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
-            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
-            if return_resources.is_none() {
-                caller_state.instance_field_scope = state.instance_field_scope;
-            }
-            for block in &retired_local_blocks {
-                let Some(bytes) = state
-                    .at
-                    .as_ref()
-                    .expect("a returning state has memory")
-                    .memory
-                    .block_size(block)
-                    .cloned()
-                else {
-                    continue;
-                };
-                crate::kernel::eval::retire_automatic_storage_owner(
-                    &mut caller_state,
-                    &MemoryRange::new_with_element_width(
-                        Address::new(block.clone(), AddressOffset::constant(0)),
-                        crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes),
-                        1,
-                    ),
-                );
-            }
-            caller_state.population_access = state.population_access.clone();
-            caller_state.observed_population_families = state.observed_population_families;
-
-            caller_state.restore_population_creation_after_call(
-                original_creation.as_ref(),
-                retired_creation.as_ref(),
-            );
-            caller_state.next_local_frame = state.next_local_frame;
-            caller_state.next_local_lifetime = state.next_local_lifetime;
             (
                 FunctionOutcome::Return {
                     value,
@@ -24447,75 +24459,10 @@ pub(super) fn function_outcome_from_body(
                     obligations,
                 );
             }
-            let original_creation = caller_state.population_effects.creation.clone();
-            let incoming_memory = caller_state.memory();
-            let retirement = if function.has_inline_body() {
-                end_inline_frame_automatic_lifetimes(&state)
-            } else {
-                end_function_body_automatic_lifetimes(&state, function, caller_state.memory(), None)
-            };
-            let AutomaticLifetimeEnd {
-                memory,
-                retired_local_blocks,
-            } = match retirement {
-                Ok(retirement) => retirement,
+            let caller_state = match restore_caller(state, None) {
+                Ok(state) => state,
                 Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
             };
-            let resources = return_resources
-                .cloned()
-                .unwrap_or_else(|| state.resources.clone());
-            let mut caller_state = caller_state
-                .clone()
-                .with_memory_and_resources_continuing(&state, memory, resources);
-            let retired_creation =
-                match state.retired_population_creation_for_blocks(&retired_local_blocks) {
-                    Ok(creation) => creation,
-                    Err(error) => return (FunctionOutcome::RuntimeError(error), obligations),
-                };
-            caller_state.thread_ledger = state.thread_ledger.clone();
-            caller_state.mutex_ledger = state.mutex_ledger.clone();
-            caller_state.mutex_input_reservations = state.mutex_input_reservations.clone();
-            caller_state.opaque_mutex_acquisitions = state.opaque_mutex_acquisitions.clone();
-            caller_state.named_mutex_authorities = state.named_mutex_authorities.clone();
-            if function.has_inline_body() {
-                caller_state.sync_changed_scalar_locals(incoming_memory);
-            }
-            caller_state = caller_state
-                .with_borrow_ledger(state.borrow_ledger().cloned())
-                .with_borrow_participant(state.borrow_participant());
-            if return_resources.is_none() {
-                caller_state.instance_field_scope = state.instance_field_scope;
-            }
-            for block in &retired_local_blocks {
-                let Some(bytes) = state
-                    .at
-                    .as_ref()
-                    .expect("a returning state has memory")
-                    .memory
-                    .block_size(block)
-                    .cloned()
-                else {
-                    continue;
-                };
-                crate::kernel::eval::retire_automatic_storage_owner(
-                    &mut caller_state,
-                    &MemoryRange::new_with_element_width(
-                        Address::new(block.clone(), AddressOffset::constant(0)),
-                        crate::kernel::MachineOperandView::Old(&0.into()),
-                        crate::kernel::MachineOperandView::Old(&bytes),
-                        1,
-                    ),
-                );
-            }
-            caller_state.population_access = state.population_access.clone();
-            caller_state.observed_population_families = state.observed_population_families;
-
-            caller_state.restore_population_creation_after_call(
-                original_creation.as_ref(),
-                retired_creation.as_ref(),
-            );
-            caller_state.next_local_frame = state.next_local_frame;
-            caller_state.next_local_lifetime = state.next_local_lifetime;
             (
                 FunctionOutcome::Throw {
                     value,
