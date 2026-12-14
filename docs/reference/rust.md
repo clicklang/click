@@ -240,7 +240,7 @@ directly and does not use Cargo's resolver or `Cargo.lock`.
 
 ### Cargo registry dependencies
 
-For a standalone library with a `Cargo.lock`, let Cargo resolve the graph.
+For a standalone library or workspace member with a `Cargo.lock`, let Cargo resolve the graph.
 The [registry example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-registry)
 depends on `memchr` and verifies a search on an empty slice. Its
 `click.project.json` contains the library manifest and the functions to check.
@@ -297,8 +297,8 @@ Dependencies used only inside a trusted library require no additional
 contracts. The same signature limits as for local path dependencies apply.
 This mode supports crates.io libraries with unique library names, including
 transitive dependencies and procedural macros. It excludes renamed
-dependencies, workspace selection and custom registries. For local
-dependencies use the explicit path configuration above.
+dependencies and custom registries. For local libraries outside a workspace
+use the explicit path configuration above.
 
 The [Serde fixture](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-serde)
 uses `Serialize` and `Deserialize` derives. Its proof covers the selected
@@ -312,6 +312,26 @@ and macros can read additional files, environment variables or network data
 that Click cannot track. Recapture when these change. Review the
 `build_trust` package list in the capture manifest and the
 [build provenance](../concepts/security.md) before relying on the proof.
+
+### Cargo workspaces
+
+Set the Click unit root to the workspace directory. Select a library by
+pointing `manifest` at its member manifest, as in the
+[workspace example](https://github.com/clicklang/click/tree/master/tests/fixtures/rust-workspace).
+For example, `"manifest": "app/Cargo.toml"` selects the package in `app`.
+A virtual workspace manifest alone does not select a library. Use one Click
+unit per library you want to verify.
+
+Cargo builds the selected library and its dependencies. A sibling member
+used by that library still needs an imported interface for each function
+the proof reaches. The capture tracks the workspace manifest and shared
+`Cargo.lock`, the selected member's inputs, and manifests, build scripts
+and rustc-reported sources of local library dependencies. Keep these files
+inside the unit root. A sibling library that includes generated source from
+Cargo’s temporary output directory is unsupported. Editing a tracked file
+requires recapture. Unrelated
+members' source files are unnecessary for replay. The usual source count,
+size and environment restrictions apply to the combined local inputs.
 
 ## Signatures in Rust syntax
 

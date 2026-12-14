@@ -675,3 +675,72 @@ pub fn value() -> u32 { 3 }
         assert!(!capture().status.success());
     }
 }
+
+const WORKSPACE_PROJECT: &str = "tests/fixtures/rust-workspace";
+#[test]
+fn cargo_workspace_replays_only_with_locked_member_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    examples::committed_project(&root, WORKSPACE_PROJECT);
+    let verify = || {
+        cli(
+            Path::new(env!("CARGO_BIN_EXE_click")),
+            &temp.path().join("home"),
+            &root,
+            &["verify", "--locked", "value.click"],
+        )
+    };
+    success(verify());
+    for file in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "app/Cargo.toml",
+        "math/Cargo.toml",
+        "math/src/lib.rs",
+        "math/src/value.rs",
+    ] {
+        let path = root.join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{text}\n")).unwrap();
+        let out = verify();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(file),
+            "{file}: {out:?}"
+        );
+        fs::write(path, text).unwrap();
+    }
+    fs::write(root.join("math/build.rs"), "fn main() {}").unwrap();
+    assert!(!verify().status.success());
+    fs::remove_file(root.join("math/build.rs")).unwrap();
+    fs::remove_dir_all(root.join("other")).unwrap();
+    success(verify());
+}
+
+#[test]
+#[ignore = "requires Cargo and the pinned Rust frontend"]
+fn cargo_workspace_recaptures_one_member_with_shared_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    examples::committed_project(&root, WORKSPACE_PROJECT);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read_to_string(&lock).unwrap();
+    let capture = || {
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["click", "capture", "value.click"])
+            .output()
+            .unwrap()
+    };
+    success(capture());
+    assert_eq!(original, fs::read_to_string(&lock).unwrap());
+    let proof = root.join("value.click");
+    let text = fs::read_to_string(&proof).unwrap();
+    fs::write(&proof, text.lines().skip(1).collect::<Vec<_>>().join("\n")).unwrap();
+    let out = capture();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("math::answer"),
+        "{out:?}"
+    );
+    assert_eq!(original, fs::read_to_string(lock).unwrap());
+}

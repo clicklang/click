@@ -383,8 +383,7 @@ fn extract(
     let exporter = &runtime.executable;
     let source_files = sources(c, root)?;
     if let Some(build) = inputs.build {
-        let manifest = c.crate_config.as_ref().unwrap().registry.as_ref().unwrap();
-        build.check(manifest, &source_files)?;
+        build.check(&source_files)?;
     }
     let driver = &runtime.driver;
     // Generated sources live in the capture and have no checkout path.
