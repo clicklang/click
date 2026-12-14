@@ -7287,14 +7287,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(kernel) = revealed.checked_facts().first() else {
             return Ok(None);
         };
-        if matches!(kernel.written_integer_comparison(),
-            Some((Op::Equal, [_, definition], true))
-                if matches!(definition.node(), crate::kernel::IntegerNode::Fold(_)))
+        if let Some((Op::Equal, [_, definition], true)) = kernel.written_integer_comparison()
+            && let crate::kernel::IntegerNode::Fold(fold) = definition.node()
+            && let Ok(parts) = fold.integer_parts()
         {
-            for application in proof.named_range_fold_candidates(application) {
-                let candidate = revealed
-                    .driver()
-                    .apply_step(ProofStep::ApplyTheorem(application));
+            for last in [false, true] {
+                let Some(steps) = attempt::candidate_outcome(proof.plan_range_fold_law(
+                    application,
+                    &parts.index,
+                    last,
+                ))?
+                .flatten() else {
+                    continue;
+                };
+                let candidate = revealed.driver().apply_range_fold_steps(steps);
                 if let Some(applied) = attempt::candidate_outcome(candidate)? {
                     if let Some(rewritten) = Self::try_rewrite_revealed_equation(&applied)? {
                         return Ok(Some(rewritten));

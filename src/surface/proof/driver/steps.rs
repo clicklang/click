@@ -203,11 +203,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 false,
             );
         }
-        if let ProofStep::ApplyTheorem(application) = &step
-            && let Some(steps) = driver_proof.named_range_fold_steps(application)?
-        {
-            return driver_proof.driver().apply_range_fold_steps(steps);
-        }
         if !super::execution_statements::implicit_solve_disabled()
             && matches!(
                 &step,
