@@ -1740,14 +1740,17 @@ fn surface_upper_bound_direct_condition(
     }
 }
 
-fn surface_split_equality(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
+fn surface_split_comparison(
+    proposition: &SyntaxProposition,
+    operator: ComparisonOperator,
+) -> Option<SyntaxProposition> {
     match proposition {
         SyntaxProposition::At {
             selector,
             proposition,
         } => Some(SyntaxProposition::At {
             selector: selector.clone(),
-            proposition: Box::new(surface_split_equality(proposition)?),
+            proposition: Box::new(surface_split_comparison(proposition, operator)?),
         }),
         SyntaxProposition::Comparison {
             left,
@@ -1755,51 +1758,7 @@ fn surface_split_equality(proposition: &SyntaxProposition) -> Option<SyntaxPropo
             right,
         } => Some(SyntaxProposition::Comparison {
             left: left.clone(),
-            operator: ComparisonOperator::Equal,
-            right: right.clone(),
-        }),
-        _ => None,
-    }
-}
-
-fn surface_split_nonstrict_bound(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match proposition {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => Some(SyntaxProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(surface_split_nonstrict_bound(proposition)?),
-        }),
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::LessEqual,
-            right: right.clone(),
-        }),
-        _ => None,
-    }
-}
-
-fn surface_split_disequality(proposition: &SyntaxProposition) -> Option<SyntaxProposition> {
-    match proposition {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => Some(SyntaxProposition::At {
-            selector: selector.clone(),
-            proposition: Box::new(surface_split_disequality(proposition)?),
-        }),
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::NotEqual,
+            operator,
             right: right.clone(),
         }),
         _ => None,
