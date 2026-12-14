@@ -44,6 +44,7 @@ struct PreparedInner {
     logical_source: String,
     identity: String,
     export: CppExport,
+    interfaces: std::collections::BTreeSet<String>,
     execution: crate::languages::ExecutionCache,
 }
 
@@ -67,9 +68,14 @@ impl PreparedCppImport {
                 logical_source: logical_source.to_string(),
                 identity: self.inner.identity.clone(),
                 export: self.inner.export.clone(),
+                interfaces: self.inner.interfaces.clone(),
                 execution: Default::default(),
             }),
         }
+    }
+
+    pub(super) fn assumes(&self, path: &[String]) -> bool {
+        self.inner.interfaces.contains(&path.join("::"))
     }
 
     pub fn export(&self) -> &CppExport {
@@ -88,6 +94,8 @@ impl PreparedCppImport {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(skip)]
+    interfaces: std::collections::BTreeSet<String>,
     schema: u32,
     language: String,
     standard: String,
@@ -342,6 +350,9 @@ fn export(
     for function in &config.functions {
         arguments.extend(["--function".into(), function.clone()]);
     }
+    for name in &config.interfaces {
+        arguments.extend(["--interface".into(), name.clone()]);
+    }
     for template in &config.templates {
         arguments.extend(["--generic-template".into(), template.clone()]);
     }
@@ -591,6 +602,7 @@ fn load_locked(
             logical_source: config.logical_source.clone(),
             identity: String::new(),
             export,
+            interfaces: config.interfaces.clone(),
             execution: Default::default(),
         }),
     })
@@ -690,6 +702,11 @@ fn decode_artifact(
             if slot.is_some_and(|slot| slot.parse::<u32>().is_ok()) {
                 parameter.name.clear();
             }
+        }
+    }
+    for function in &export.functions {
+        if function.external && !config.interfaces.contains(&function.path.join("::")) {
+            return Err("the selected C++ function must be defined in its source".into());
         }
     }
     export.validate(
@@ -1312,6 +1329,7 @@ fn bounded_error(error: String) -> String {
 /// A C++ unit of a Click project, as `click.project.json` describes it.
 #[derive(Clone, Debug)]
 pub(crate) struct UnitConfig {
+    pub interfaces: std::collections::BTreeSet<String>,
     pub unit_name: String,
     /// The project root, absolute and canonical; artifact paths are
     /// relative to it.
@@ -1348,6 +1366,15 @@ pub(crate) struct UnitSource {
 }
 
 impl UnitConfig {
+    // A signature-only export must never satisfy a request for the body.
+    // Full captures remain usable by sidecars that need only a subset.
+    fn capture_digest(&self) -> String {
+        if self.interfaces.is_empty() {
+            return self.unit_digest.clone();
+        }
+        hex_digest(&serde_json::to_vec(&(&self.unit_digest, &self.interfaces)).unwrap())
+    }
+
     fn config(&self, source: &UnitSource) -> Result<Config, String> {
         validate_unit_args(&self.args, self.optimization)
             .map_err(|error| format!("unit `{}`: {error}", self.unit_name))?;
@@ -1358,6 +1385,7 @@ impl UnitConfig {
             )
         })?;
         let config = Config {
+            interfaces: self.interfaces.clone(),
             schema: CONFIG_SCHEMA,
             language: LANGUAGE.into(),
             standard: STANDARD.into(),
@@ -1614,7 +1642,7 @@ pub(crate) fn prepare_unit(
             let outputs = [artifact_path(&config)?, unit.lock_path.clone()];
             let (lock, artifact) = export(
                 &config,
-                unit.unit_digest.clone(),
+                unit.capture_digest(),
                 &ExportInputs {
                     exporter: &exporter,
                     compilation_database: &database,
@@ -1655,7 +1683,7 @@ pub(crate) fn load_unit(
     let config = unit.config(source)?;
     let entry = Entry::parse(LANGUAGE_NAME, &unit.unit_name, lock)?;
     let lock = entry_lock(&entry, &source.logical_source)?;
-    if lock.config_sha256 != unit.unit_digest {
+    if lock.config_sha256 != unit.unit_digest && lock.config_sha256 != unit.capture_digest() {
         return Err(format!(
             "the project lock for unit `{}` does not match its description in `click.project.json`; run `click capture` to prepare it again",
             unit.unit_name

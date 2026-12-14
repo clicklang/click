@@ -66,12 +66,38 @@ struct ExtractionArtifact {
     data: charon_lib::export::CrateData,
 }
 
+// Only pass concrete local paths to Charon. Its opaque option also accepts
+// patterns, which must never turn a single contract into a module exclusion.
+fn opaque_paths(
+    config: Option<&super::crate_inputs::CrateConfig>,
+    names: &BTreeSet<String>,
+) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| {
+            name.split("::").all(|part| {
+                !part.is_empty()
+                    && part != "_"
+                    && part
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            })
+        })
+        .filter_map(|name| match config {
+            Some(c) if name.starts_with(&format!("{}::", c.name)) => Some(name.clone()),
+            None if !name.contains("::") => Some(format!("click_charon_trial::{name}")),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn extract_crate(
     runtime: &super::runtime::Runtime,
     source: &Path,
     root: &Path,
     crate_config: Option<&super::crate_inputs::CrateConfig>,
     sources: Option<&super::crate_inputs::SourceFiles>,
+    interfaces: &BTreeSet<String>,
 ) -> Result<Vec<u8>, String> {
     let executable = &runtime.executable;
     let environment = &runtime.environment;
@@ -150,6 +176,9 @@ pub(super) fn extract_crate(
     .map(str::to_string)
     .collect();
     args.push(artifact.to_string_lossy().into_owned());
+    for name in opaque_paths(crate_config, interfaces) {
+        args.extend(["--opaque".into(), name]);
+    }
     if let Some(c) = crate_config {
         for root in &c.roots {
             args.extend(["--start-from".into(), root.clone()]);
@@ -316,7 +345,8 @@ impl Adapter<'_> {
     fn external_function(&self, name: &str, f: &a::FunDecl) -> Result<out::Function, String> {
         let scalar = |ty: &Type| ty.is_scalar();
         let return_type = self.ty(&f.signature.output)?;
-        if !scalar(&return_type) && return_type != Type::Unit {
+        let foreign = matches!(f.body, a::Body::Extern(_));
+        if foreign && !scalar(&return_type) && return_type != Type::Unit {
             return Err(unsupported(
                 "extern function result other than a scalar or ()",
             ));
@@ -328,7 +358,7 @@ impl Adapter<'_> {
             .enumerate()
             .map(|(index, ty)| {
                 let value_type = self.ty(ty)?;
-                if !scalar(&value_type) {
+                if foreign && !scalar(&value_type) {
                     return Err(unsupported("extern function parameter other than a scalar"));
                 }
                 Ok(out::Place {
@@ -3172,6 +3202,7 @@ impl BodyAdapter<'_, '_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn decode(
     bytes: &[u8],
     source: &str,
@@ -3180,12 +3211,31 @@ pub(super) fn decode(
     decode_crate(bytes, source, source_bytes, None, None)
 }
 
+#[cfg(test)]
 pub(super) fn decode_crate(
     bytes: &[u8],
     source: &str,
     source_bytes: &[u8],
     crate_config: Option<&super::crate_inputs::CrateConfig>,
     sources: Option<&super::crate_inputs::SourceFiles>,
+) -> Result<out::RustExport, String> {
+    decode_with_interfaces(
+        bytes,
+        source,
+        source_bytes,
+        crate_config,
+        sources,
+        &BTreeSet::new(),
+    )
+}
+
+pub(super) fn decode_with_interfaces(
+    bytes: &[u8],
+    source: &str,
+    source_bytes: &[u8],
+    crate_config: Option<&super::crate_inputs::CrateConfig>,
+    sources: Option<&super::crate_inputs::SourceFiles>,
+    interfaces: &BTreeSet<String>,
 ) -> Result<out::RustExport, String> {
     let artifact: ExtractionArtifact =
         serde_json::from_slice(bytes).map_err(|e| format!("Charon artifact: {e}"))?;
@@ -3206,7 +3256,7 @@ pub(super) fn decode_crate(
     }
     let krate = data.translated;
     let opts = &krate.options;
-    let expected = charon_lib::options::CliOpts {
+    let mut expected = charon_lib::options::CliOpts {
         ullbc: true,
         mir: Some(charon_lib::options::MirLevel::Optimized),
         precise_drops: true,
@@ -3220,6 +3270,12 @@ pub(super) fn decode_crate(
     };
     // The driver clears rustc_args after consuming them; the refresh-owned
     // envelope records those flags along with the checked compiler identity.
+    // A full capture can also serve a caller that assumes some bodies.
+    if opts.opaque != expected.opaque {
+        expected
+            .opaque
+            .extend(opaque_paths(crate_config, interfaces));
+    }
     if opts != &expected {
         return Err("Rust artifact differs from the pinned extraction profile".into());
     }
@@ -3736,7 +3792,12 @@ pub(super) fn decode_crate(
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;
         *adapter.copy_parameters.borrow_mut() = adapter.copy_type_parameters(&f.generics);
-        if let a::Body::Extern(_) = &f.body {
+        // Preserve the compiler signature but never adapt the CFG of a
+        // function covered by a project interface.
+        if matches!(&f.body, a::Body::Extern(_))
+            || (!interfaces.is_empty()
+                && interfaces.contains(crate::languages::display_source_names(name).as_ref()))
+        {
             functions.push(adapter.external_function(name, f)?);
             continue;
         }

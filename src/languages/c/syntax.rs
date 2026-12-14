@@ -5033,6 +5033,7 @@ pub(crate) fn parse_translation_unit_for_source(
         source_identity,
         line_map,
         super::target::CTarget::SUPPORTED,
+        &BTreeSet::new(),
     )
 }
 
@@ -5043,6 +5044,7 @@ pub(crate) fn parse_translation_unit_for_target(
     source_identity: &str,
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut unit = Parser::new_with_source_identity_and_line_map(
         source,
@@ -5050,6 +5052,7 @@ pub(crate) fn parse_translation_unit_for_target(
         Some(source_identity),
         line_map,
     )?
+    .with_interfaces(interfaces)
     .with_target(target)
     .parse_translation_unit()?;
     unit.builtin_pthread_declarations = unit
@@ -5082,6 +5085,7 @@ pub(crate) fn parse_translation_unit_for_import(
         map,
         promises,
         super::target::CTarget::SUPPORTED,
+        &BTreeSet::new(),
     )
 }
 
@@ -5093,9 +5097,11 @@ pub(crate) fn parse_translation_unit_for_import_target(
     map: &CSourceMap,
     promises: PromiseAttributes,
     target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
 ) -> Result<CTranslationUnit, CSyntaxError> {
     let mut parser =
         Parser::new_with_source_identity_and_map(source, target.abi(), Some(source_identity), map)?
+            .with_interfaces(interfaces)
             .with_target(target);
     parser.refuse_promises = promises == PromiseAttributes::Refuse;
     parser.parse_translation_unit()
@@ -5184,7 +5190,17 @@ pub fn validate_header_for_target(
     line_map: &ExpandedLineMap,
     target: super::target::CTarget,
 ) -> Result<(), CSyntaxError> {
+    validate_header_with_interfaces(source, line_map, target, &BTreeSet::new())
+}
+
+pub(crate) fn validate_header_with_interfaces(
+    source: &str,
+    line_map: &ExpandedLineMap,
+    target: super::target::CTarget,
+    interfaces: &BTreeSet<String>,
+) -> Result<(), CSyntaxError> {
     Parser::new_with_source_identity_and_line_map(source, target.abi(), None, line_map)?
+        .with_interfaces(interfaces)
         .with_target(target)
         .parse_header()
 }
@@ -7598,6 +7614,7 @@ struct Parser {
     static_aggregate_arrays: BTreeMap<BindingName, CStaticAggregateArray>,
     file_literals: Vec<CStringLiteral>,
     string_literals: Vec<CStringLiteral>,
+    interface_candidates: BTreeSet<String>,
     header_mode: bool,
     source_identity: Option<String>,
     current_function_source_name: Option<String>,
@@ -7933,6 +7950,11 @@ impl Parser {
         })
     }
 
+    fn with_interfaces(mut self, names: &BTreeSet<String>) -> Self {
+        self.interface_candidates.clone_from(names);
+        self
+    }
+
     /// Selects the target's plain `char` signedness. Every parser starts
     /// with the default target's, which the test-only entry points keep.
     fn with_target(mut self, target: super::target::CTarget) -> Self {
@@ -8085,6 +8107,7 @@ impl Parser {
             static_aggregate_arrays: BTreeMap::new(),
             file_literals: Vec::new(),
             string_literals: Vec::new(),
+            interface_candidates: BTreeSet::new(),
             header_mode: false,
             source_identity: source_identity.map(str::to_string),
             current_function_source_name: None,
@@ -9612,7 +9635,24 @@ impl Parser {
             std::mem::replace(&mut self.goto_scope_start, function_body_scope);
         let previous_bit_field_flag = std::mem::replace(&mut self.function_has_bit_fields, false);
         let parameter_scope = self.visible_bindings.clone();
-        let body_result = self.parse_block_statement_with_end_scope();
+        let interface_only = self.interface_candidates.contains(&header.source_name);
+        let body_result = if interface_only {
+            // Comments and literals are already single tokens. Keep the
+            // parameter scope and the actual definition's linkage and ABI.
+            self.expect(Token::LBrace)?;
+            let mut depth = 1;
+            while depth != 0 {
+                match self.next() {
+                    Some(Token::LBrace) => depth += 1,
+                    Some(Token::RBrace) => depth -= 1,
+                    Some(_) => {}
+                    None => return Err(self.error_here("unterminated interface function body")),
+                }
+            }
+            Ok((CStatement::Skip, self.visible_bindings.clone()))
+        } else {
+            self.parse_block_statement_with_end_scope()
+        };
         self.function_has_compound_literals = previous_literal_flag;
         self.function_has_goto = previous_goto_flag;
         self.goto_scope_start = previous_goto_scope_start;
@@ -9702,6 +9742,7 @@ impl Parser {
         let string_literals = std::mem::take(&mut self.string_literals);
         let inline_body = header.linkage_name() != header.source_name;
         Ok(ImportedFunction {
+            interface_only,
             source_sites: None,
             return_type: header.return_type,
             return_pointee_constant: header.return_pointee_constant,

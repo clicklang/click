@@ -120,6 +120,7 @@ pub(in crate::surface) struct ProgramSourceContext<'a> {
     source: ProgramSource<'a>,
     input_digest: [u8; 32],
     specification_digest: Option<[u8; 32]>,
+    interface_candidates: BTreeSet<String>,
     parsed_units: RefCell<BTreeMap<String, Arc<syntax::CTranslationUnit>>>,
     /// Bundle sources extracted from a larger file, from the Click project.
     /// Their locations are reported as lines of that file.
@@ -181,6 +182,7 @@ impl<'a> ProgramSourceContext<'a> {
             source: ProgramSource::Bundle(bundle),
             input_digest,
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: None,
@@ -242,6 +244,7 @@ impl<'a> ProgramSourceContext<'a> {
             },
             input_digest: digest_framed_parts(identity_parts),
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: None,
@@ -287,6 +290,7 @@ impl<'a> ProgramSourceContext<'a> {
             },
             input_digest,
             specification_digest: None,
+            interface_candidates: BTreeSet::new(),
             parsed_units: RefCell::new(BTreeMap::new()),
             c_source_containers: BTreeMap::new(),
             _model_accessors: model_accessors,
@@ -351,6 +355,7 @@ impl<'a> ProgramSourceContext<'a> {
     }
 
     pub(in crate::surface) fn with_click_project(mut self, project: &ClickProject) -> Self {
+        self.interface_candidates = project.interface_candidates();
         self.c_source_containers = project.c_source_containers().clone();
         let mut modules = project.modules().iter().collect::<Vec<_>>();
         modules.sort_by_key(|module| module.identity());
@@ -5237,7 +5242,7 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
             )));
         }
     }
-    if !interfaces.is_empty() {
+    {
         // A static C definition executes under a file-qualified key. Resolve
         // its source spelling once and refuse ambiguous local definitions.
         let mut bound = BTreeSet::new();
@@ -5250,6 +5255,12 @@ pub(in crate::surface) fn parse_verified_sources_context_with_entry(
                     .with_kind(ClickErrorKind::Type));
                 }
                 function.assume_interface();
+            } else if function.interface_only {
+                return Err(ClickError::new(format!(
+                    "skipped body of `{}` requires a matching imported interface",
+                    function.source_name()
+                ))
+                .with_kind(ClickErrorKind::Type));
             }
         }
     }

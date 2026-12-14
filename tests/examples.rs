@@ -3743,3 +3743,50 @@ fn local_interface_output_counts_only_reached_files_once() {
     );
     assert!(!stdout.contains("extern:"), "{stdout}");
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies three project interfaces and rejects missing bodies"]
+fn local_interface_skips_only_the_assumed_body() {
+    limits::spawn(
+        "signature-only interface imports",
+        "interface-import".into(),
+        || {
+            use click::surface::verify_project_with_summary;
+            for (language, name) in [("c", "g"), ("cpp", "g"), ("rust", "probe::g")] {
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/local-interface")
+                    .join(language)
+                    .join("main.click");
+                let source = fs::read_to_string(&path).unwrap();
+                let project = read_click_project(&path, &source).unwrap();
+                let inputs =
+                    read_verification_inputs_for_project(&path, &source, &project).unwrap();
+                let verify = |project| {
+                    verify_project_with_summary(project, &inputs.program_inputs())
+                        .and_then(|(_, result)| result)
+                };
+                assert_eq!(verify(&project).unwrap().len(), 1);
+                // Even a client reusing prepared inputs cannot prove the
+                // selected function by treating its missing body as empty.
+                let selected = format!("{source}\nverify {name};");
+                let checked = project.with_entry_source(selected.clone());
+                let error = verify(&checked).unwrap_err();
+                assert!(
+                    error.message().contains(match language {
+                        "c" => "expected expression",
+                        "rust" => "has no body to verify",
+                        _ => "skipped body",
+                    }),
+                    "{language}: {error:?}"
+                );
+                if language != "c" {
+                    assert!(
+                        read_verification_inputs_for_project(&path, &selected, &checked).is_err()
+                    );
+                }
+            }
+        },
+    )
+    .unwrap();
+}

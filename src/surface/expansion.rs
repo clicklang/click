@@ -5374,6 +5374,7 @@ fn find_claim_clause_offset(
     Ok(find_claim_proof_edit(tokens, function, function_block, claim)?.selector())
 }
 
+#[cfg(test)]
 pub(super) fn parse_source_with_c_layouts(
     click_source: &str,
     c_sources: &[(&str, &str)],

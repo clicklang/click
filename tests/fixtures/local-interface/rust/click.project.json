@@ -1,0 +1,21 @@
+{
+    "units": {
+        "probe": {
+            "language": "rust",
+            "sources": {
+                "main.rs": {}
+            },
+            "crate": {
+                "name": "probe",
+                "edition": "2024",
+                "features": [],
+                "roots": [
+                    "probe::f"
+                ],
+                "files": [
+                    "main.rs"
+                ]
+            }
+        }
+    }
+}

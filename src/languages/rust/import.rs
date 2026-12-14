@@ -13,6 +13,7 @@ pub struct PreparedRustImport {
 }
 #[derive(Debug)]
 struct Inner {
+    interfaces: std::collections::BTreeSet<String>,
     export: RustExport,
     function_index: std::collections::BTreeMap<String, Option<usize>>,
     identity: String,
@@ -59,12 +60,20 @@ impl PreparedRustImport {
         export.logical_source = logical_source.to_string();
         Self {
             inner: Arc::new(Inner {
+                interfaces: self.inner.interfaces.clone(),
                 function_index: index_functions(&export),
                 export,
                 identity: self.inner.identity.clone(),
                 execution: Default::default(),
             }),
         }
+    }
+    pub(super) fn assumes(&self, name: &str) -> bool {
+        !self.inner.interfaces.is_empty()
+            && self
+                .inner
+                .interfaces
+                .contains(crate::languages::display_source_names(name).as_ref())
     }
     pub fn identity(&self) -> &str {
         &self.inner.identity
@@ -96,6 +105,7 @@ pub(super) fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport
     super::lowering::lower(&export)?;
     Ok(PreparedRustImport {
         inner: Arc::new(Inner {
+            interfaces: Default::default(),
             function_index: index_functions(&export),
             export,
             identity: "charon-authority-test".into(),
@@ -105,6 +115,7 @@ pub(super) fn prepared_for_test(export: RustExport) -> Result<PreparedRustImport
 }
 /// A unit's extraction: its source and, for a crate, the crate description.
 struct Config {
+    interfaces: std::collections::BTreeSet<String>,
     source: String,
     crate_config: Option<super::crate_inputs::CrateConfig>,
 }
@@ -312,17 +323,14 @@ fn decode(
     c: &Config,
     files: &super::crate_inputs::SourceFiles,
 ) -> Result<RustExport, String> {
-    let export = if c.crate_config.is_some() {
-        super::charon::decode_crate(
-            bytes,
-            &c.source,
-            &files[&c.source],
-            c.crate_config.as_ref(),
-            Some(files),
-        )?
-    } else {
-        super::charon::decode(bytes, &c.source, &files[&c.source])?
-    };
+    let export = super::charon::decode_with_interfaces(
+        bytes,
+        &c.source,
+        &files[&c.source],
+        c.crate_config.as_ref(),
+        c.crate_config.as_ref().map(|_| files),
+        &c.interfaces,
+    )?;
     super::lowering::lower(&export)?;
     Ok(export)
 }
@@ -380,6 +388,7 @@ fn extract(
         root,
         c.crate_config.as_ref(),
         c.crate_config.as_ref().map(|_| &source_files),
+        &c.interfaces,
     )?;
     if driver_bytes != read(driver, 128 << 20)? {
         return Err("Charon driver changed during extraction".into());
@@ -443,6 +452,7 @@ fn load_locked(
     let export = decode(&artifact, c, &source_files)?;
     Ok(PreparedRustImport {
         inner: Arc::new(Inner {
+            interfaces: c.interfaces.clone(),
             function_index: index_functions(&export),
             export,
             identity: String::new(),
@@ -455,6 +465,7 @@ fn load_locked(
 /// it.
 #[derive(Clone, Debug)]
 pub(crate) struct UnitConfig {
+    pub interfaces: std::collections::BTreeSet<String>,
     pub unit_name: String,
     /// The project file, re-read to detect a change during extraction.
     pub project_file: PathBuf,
@@ -492,6 +503,7 @@ impl UnitConfig {
                 .to_string();
             let source = local_file(&root, &name)?;
             let config = Config {
+                interfaces: self.interfaces.clone(),
                 source: name,
                 crate_config: None,
             };
@@ -503,6 +515,7 @@ impl UnitConfig {
         }
         let source = super::crate_inputs::file(&unit_root, &self.source)?;
         let config = Config {
+            interfaces: self.interfaces.clone(),
             source: self.source.clone(),
             crate_config: Some(crate_config.clone()),
         };

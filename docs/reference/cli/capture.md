@@ -22,6 +22,13 @@ Ordinary `click verify` refreshes the missing or stale captures it needs.
 Use `click capture` to force a fresh capture or to produce files for later
 compiler-free verification with `click verify --locked`.
 
+For [project interfaces](../../concepts/library-interfaces.md), use
+`click capture caller.click` so the C++ or Rust frontend sees the imports
+and body selections. A project or source path alone gives it no sidecar
+and requests full bodies. A full capture can serve a caller that trusts
+a helper. If you add `verify g;` after capturing only its signature,
+refresh the capture before using `--locked`.
+
 ## Interface boundary
 
 Verification runs against interfaces that Click defines; it needs no compiler,
