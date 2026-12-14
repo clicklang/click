@@ -219,8 +219,13 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
     values[&key(root, policy)]
 }
 
+/// The load-time transport index covers floating reads. Integer reads
+/// already name a fixed version and use explicit frame or equality evidence.
+/// A mixed call, a match or a mathematical Integer can hide a read, but none
+/// of them supplies a candidate to this index.
 pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressBase, u64)>) {
-    let mut pending = vec![root];
+    use KernelTermNode as Node;
+    let mut pending = vec![root.clone()];
     let mut seen = std::collections::HashSet::new();
     while let Some(root) = pending.pop() {
         if !seen.insert(root.id()) {
@@ -228,142 +233,116 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
         }
         crate::instrumentation::record_deterministic_work(1);
         match root.node() {
-            // Calls and Integer comparisons are opaque to the transport index.
-            KernelTermNode::BoolLiteral(_)
-            | KernelTermNode::Variable(_)
-            | KernelTermNode::IntegerCompare { .. }
-            | KernelTermNode::Call { .. } => {}
+            Node::BoolLiteral(_)
+            | Node::Variable(_)
+            | Node::IntegerCompare { .. }
+            | Node::Call { .. }
+            | Node::FloatCall(_)
+            | Node::Match(_)
+            | Node::IntegerToMachine { .. }
+            | Node::ApplicationCount(_) => {}
             _ if let Some(value) = root.pointer_payload() => {
                 let value = value.export().expect("written pointer comparison operand");
                 for pointer in value.pointers() {
                     collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
                 }
                 if let Some(PointerMetadata::ElementCount(count)) = value.metadata() {
-                    collect_predicate_operand_load_keys(count, keys);
+                    pending.push(count.clone());
                 }
             }
-            KernelTermNode::PointerTermEqual { .. }
-            | KernelTermNode::If { .. }
-            | KernelTermNode::BoolEqual { .. }
-            | KernelTermNode::FloatClassify { .. }
-            | KernelTermNode::FloatIdentity { .. }
-            | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
-            KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
-                let (_, operands) = root
-                    .machine_predicate_roots()
-                    .expect("machine predicate operands");
-                for operand in operands {
-                    collect_predicate_operand_load_keys(operand, keys);
-                }
-            }
-            KernelTermNode::AlgebraicEqual { .. } => {
-                for side in BooleanOperandView::Shared(root)
+            Node::PointerTermEqual { .. }
+            | Node::If { .. }
+            | Node::BoolEqual { .. }
+            | Node::BoolCompare { .. }
+            | Node::BoolOverflow { .. }
+            | Node::FloatClassify { .. }
+            | Node::FloatIdentity { .. }
+            | Node::FloatCompare { .. } => pending.extend(root.children().iter().cloned()),
+            Node::AlgebraicEqual { .. } => {
+                for side in BooleanOperandView::Shared(&root)
                     .algebraic_equality_operands()
                     .expect("algebraic equality operands")
                 {
-                    side.for_each_algebraic_machine_operand(|view| {
-                        visit_machine_operand_scoped_leaves(view, |term| {
-                            collect_scoped_leaf_memory_load_keys(term, keys)
-                        })
+                    side.for_each_algebraic_machine_operand(|view| match view {
+                        MachineOperandView::Shared(term) => pending.push(term.clone()),
+                        MachineOperandView::Old(word) => {
+                            // TODO(M5-delete): native algebraic fields still hand
+                            // the visitor an untyped argument.
+                            let slot = WrittenWordSlot::from(word.clone());
+                            collect_slot_keys(std::slice::from_ref(&slot), &mut pending, keys);
+                        }
                     });
                 }
             }
             _ if root.ty() == &KernelType::Bool => {
-                // Use the field's written operands, even if it has a cached
-                // standalone output from a different producer.
                 collect_condition_atom_load_keys(
-                    &crate::kernel::StoredConditionTerm::from_root(root.clone())
-                        .ok_or("Boolean term")
-                        .expect("selected guard"),
+                    &StoredConditionTerm::from_root(root).expect("selected guard"),
                     keys,
                 );
             }
-            KernelTermNode::FloatRead(read) => {
+            Node::FloatRead(read) => {
                 collect_float_read_load_keys(
                     read.parts().1.written().expect("retained read address"),
                     keys,
                 );
             }
-            // Scalar read leaves cannot contribute to the float transport index.
-            KernelTermNode::MemoryLoad { .. } => {}
-            KernelTermNode::IntegerAddress { .. } => collect_bitvector_memory_load_keys(
-                root.machine_conversion_leaf().expect("address"),
-                keys,
-            ),
-            // These are opaque to the native memory-key walker too.
-            KernelTermNode::FloatCall(_)
-            | KernelTermNode::Match(_)
-            | KernelTermNode::IntegerToMachine { .. }
-            | KernelTermNode::ApplicationCount(_) => {}
-            KernelTermNode::ImportedScalar(_)
-            | KernelTermNode::MachineObservationInput { .. }
-            | KernelTermNode::WrittenMachine(_) => {
-                let native = legacy_numeric(root);
-                collect_bitvector_memory_load_keys(native, keys);
+            Node::MemoryLoad { kind, .. } => {
+                if matches!(kind, LoadKind::Float32 | LoadKind::Float64) {
+                    let (_, address, _) = root.borrowed_read_descriptor().expect("read address");
+                    collect_float_read_load_keys(address, keys);
+                }
             }
-            _ => pending.extend(root.children()),
+            Node::IntegerAddress { address, .. } => {
+                let address = address.written().expect("integer address");
+                collect_pointer_offset_memory_load_keys(&address.offset, keys);
+            }
+            Node::MachineObservationInput { observation, .. } => {
+                if let Some(slot) = observation.written_slot() {
+                    collect_slot_keys(std::slice::from_ref(slot), &mut pending, keys);
+                } else {
+                    pending.push(observation.producer_root().into_owned());
+                }
+            }
+            node @ (Node::ImportedScalar(_) | Node::WrittenMachine(_)) => {
+                let slots = if let Some((_, slots)) = node.written_word_slots() {
+                    slots
+                } else {
+                    std::slice::from_ref(node.written_word_slot().expect("stored scalar input"))
+                };
+                collect_slot_keys(slots, &mut pending, keys);
+            }
+            Node::MachineBinary { .. } | Node::MachineUnary { .. } | Node::MachineCast { .. }
+                if !root.has_machine_reads() && !root.has_machine_conversions() => {}
+            _ => pending.extend(root.children().iter().cloned()),
         }
     }
 }
 
-pub(super) fn collect_predicate_operand_load_keys(
-    root: &KernelTerm,
+fn collect_slot_keys(
+    slots: &[WrittenWordSlot],
+    pending: &mut Vec<KernelTerm>,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
-    enum Item<'a> {
-        Root(&'a KernelTerm),
-        Slot(&'a WrittenWordSlot),
-    }
-    let mut pending = Vec::new();
-    let mut first = Some(Item::Root(root));
-    while let Some(item) = first.take().or_else(|| pending.pop()) {
-        if matches!(item, Item::Slot(_)) {
-            crate::instrumentation::record_deterministic_work(1);
-        }
-        match item {
-            Item::Root(root) => {
-                // Mixed Click applications are opaque to this index.
-                let call = match root.node() {
-                    KernelTermNode::Call { .. } => continue,
-                    KernelTermNode::MachineObservationInput { observation, .. } => {
-                        if observation.captured_machine_application().is_some() {
-                            continue;
-                        }
-                        observation.written_call_parts()
-                    }
-                    node => node.written_word_slots(),
-                };
-                if let Some((_, slots)) = call {
-                    pending.extend(slots.iter().rev().map(Item::Slot));
-                    continue;
-                }
-                let view = match root.node() {
-                    KernelTermNode::WrittenMachine(_) => {
-                        root.retained_non_call_input().map(MachineOperandView::Old)
-                    }
-                    _ => Some(MachineOperandView::Shared(root)),
-                };
-                if let Some(view) = view {
-                    visit_machine_operand_scoped_leaves(view, |leaf| {
-                        collect_scoped_leaf_memory_load_keys(leaf, keys)
-                    });
-                }
-            }
-            Item::Slot(WrittenWordSlot::Call(call)) => {
-                pending.extend(call.parts().1.iter().rev().map(Item::Slot));
-            }
-            Item::Slot(WrittenWordSlot::MixedCall(_)) => {}
-            Item::Slot(WrittenWordSlot::Produced(producer)) if let Some(root) = producer.root() => {
-                pending.push(Item::Root(root));
-            }
-            Item::Slot(WrittenWordSlot::Read(read, _)) => {
+    use WrittenWordSlot as Slot;
+    let mut words: Vec<_> = slots.iter().rev().collect();
+    while let Some(slot) = words.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match slot {
+            Slot::Call(call) => words.extend(call.parts().1.iter().rev()),
+            Slot::MixedCall(_) | Slot::Leaf(..) | Slot::IntegerConversion(..) => {}
+            Slot::Produced(producer) => pending.push(producer.operand_root().clone()),
+            Slot::Read(read, _) => {
                 let (_, address, kind) = read.written_read_parts();
                 if matches!(kind, LoadKind::Float32 | LoadKind::Float64) {
                     collect_float_read_load_keys(address, keys);
                 }
             }
-            Item::Slot(WrittenWordSlot::Leaf(..) | WrittenWordSlot::IntegerConversion(..)) => {}
-            Item::Slot(slot) => collect_bitvector_memory_load_keys(slot.written(), keys),
+            Slot::Address(address, ..) => {
+                collect_pointer_offset_memory_load_keys(&address.offset, keys)
+            }
+            Slot::Float(root) => pending.push(root.clone()),
+            Slot::BoolCast(_, guard, _) => pending.push(guard.kernel_operand()),
+            Slot::Compound(value) => pending.push(value.argument_root()),
         }
     }
 }
@@ -624,60 +603,62 @@ mod tests {
     fn conversion_load_keys_do_not_build_a_native_float_read() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
-        for (format, name) in [
-            (KernelFloatType::Float32, "c_float32_to_int32"),
-            (KernelFloatType::Float64, "c_float64_to_int32"),
-        ] {
-            let pointer = Address::symbolic(Variable(999978));
-            let native = OldMachineTerm::opaque_conversion(
-                name,
-                OldMachineTerm::read_named(point.clone(), Box::new(pointer), format.load_kind()),
-            );
-            let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-            let KernelTermNode::FloatConvert { operand, .. } = root.node() else {
-                panic!("float conversion");
-            };
-            let mut expected = BTreeSet::new();
-            collect_bitvector_memory_load_keys(&native, &mut expected);
+        let pointer = Address::symbolic(Variable(999978));
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let operand = KernelTerm::float_read(format, point.clone(), pointer.shared().clone());
+            let root = KernelTerm::numeric_float_convert(
+                ProgramType::Int32,
+                format.program_type(),
+                operand.clone(),
+            )
+            .unwrap();
             let mut actual = BTreeSet::new();
             collect_load_keys(&root, &mut actual);
-            assert_eq!(actual, expected);
-            assert_eq!(actual.len(), 1);
+            assert_eq!(
+                actual,
+                BTreeSet::from([(
+                    pointer.base.clone(),
+                    memory_blind_pointer_fingerprint(&pointer)
+                )])
+            );
             assert!(!operand.has_cached_native_argument());
         }
     }
 
     #[test]
-    fn stored_overflow_load_keys_follow_written_operand_policy() {
+    fn stored_overflow_load_keys_include_only_the_floating_read() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
-        let float_read = OldMachineTerm::opaque_conversion(
-            "c_float32_to_int32",
-            OldMachineTerm::read_named(
-                point.clone(),
-                Box::new(Address::symbolic(Variable(999976))),
-                LoadKind::Float32,
-            ),
+        let pointer = Address::symbolic(Variable(999976));
+        let operand = KernelTerm::float_read(
+            KernelFloatType::Float32,
+            point.clone(),
+            pointer.shared().clone(),
         );
-        let integer_read = OldMachineTerm::read_named(
-            point,
-            Box::new(Address::symbolic(Variable(999977))),
-            LoadKind::Int32,
-        );
-        let operands = [&float_read, &integer_read];
+        let float_read = KernelTerm::numeric_float_convert(
+            ProgramType::Int32,
+            ProgramType::Float32,
+            operand.clone(),
+        )
+        .unwrap();
+        let integer_read =
+            crate::kernel::test_terms::int32_read(point, Address::symbolic(Variable(999977)));
         let condition = StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
-            operands.map(MachineOperandView::Old),
+            [&float_read, &integer_read].map(MachineOperandView::Shared),
         );
-        let mut expected = BTreeSet::new();
-        for operand in operands {
-            collect_bitvector_memory_load_keys(operand, &mut expected);
-        }
         let mut actual = BTreeSet::new();
         collect_stored_condition_memory_load_keys(&condition, &mut actual);
-        assert_eq!(actual, expected);
-        assert_eq!(actual.len(), 1);
+        assert_eq!(
+            actual,
+            BTreeSet::from([(
+                pointer.base.clone(),
+                memory_blind_pointer_fingerprint(&pointer)
+            )])
+        );
+        assert!(!integer_read.has_cached_machine_leaf());
+        assert!(!operand.has_cached_native_argument());
     }
 
     #[test]
@@ -723,11 +704,12 @@ mod tests {
                     OperandFingerprintPolicy::MemoryState(false),
                 ),
             ));
-            let mut expected = BTreeSet::new();
-            collect_bitvector_memory_load_keys(&native, &mut expected);
+            let expected = BTreeSet::from([(
+                pointer.base.clone(),
+                memory_blind_pointer_fingerprint(&pointer),
+            )]);
             let mut actual = BTreeSet::new();
-            collect_scoped_leaf_memory_load_keys(MachineOperandView::Shared(&root), &mut actual);
-            assert!(!expected.is_empty());
+            collect_load_keys(&root, &mut actual);
             assert_eq!(actual, expected);
         }
         assert_eq!(policies[0].0, policies[1].0);
@@ -765,9 +747,7 @@ mod float_call_tests {
         }
         let mut actual = BTreeSet::new();
         collect_load_keys(&root, &mut actual);
-        let mut expected = BTreeSet::new();
-        collect_bitvector_memory_load_keys(&native, &mut expected);
-        assert_eq!(actual, expected);
+        assert!(actual.is_empty());
     }
 }
 
