@@ -265,3 +265,38 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
         "{builds:?}"
     );
 }
+
+#[test]
+fn opening_nested_compound_casts_visits_each_part_once() {
+    use MachineIntegerType::{Int32, UInt64};
+    use WrittenCompoundPart as Part;
+    let mut samples = Vec::new();
+    for depth in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut parts = Vec::new();
+        for _ in 0..depth {
+            parts.push(Part::Cast(MachineCastSpelling::Generic, UInt64, Int32));
+            parts.push(Part::Cast(MachineCastSpelling::Generic, Int32, UInt64));
+        }
+        let input = crate::kernel::test_terms::int32_variable(997668);
+        parts.push(Part::Atom(input.written_operand_leaf().unwrap()));
+        let compound = WrittenCompound::from_parts(parts);
+        let exports = KernelTermExport::machine_export_count();
+        let (root, work) =
+            crate::instrumentation::measure_deterministic_work(|| compound.opened(Int32));
+        let mut word = &root;
+        for _ in 0..2 * depth {
+            let KernelTermNode::MachineCast { operand, .. } = word.node() else {
+                panic!("retained cast");
+            };
+            word = operand;
+        }
+        assert_eq!(word, &input);
+        assert!(!compound.has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 5 * pair[0], "{samples:?}");
+    }
+}

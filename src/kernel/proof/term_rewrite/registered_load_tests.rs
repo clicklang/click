@@ -324,6 +324,37 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
     // read matches through the registry.
     let other = exact_load(&memory, &address.offset_by_bytes(4));
     let other = crate::kernel::eval::registered_scalar_read_term(&other, format).unwrap();
+    // Check selection in both directions. Rewriting a descriptor from a
+    // declaration must neither open a machine leaf nor match its neighbor.
+    let mut by_name = TermRewrite::for_bits_checked(&declaration, &replacement);
+    assert_eq!(by_name.shared_machine_operand(&other), Some(other.clone()));
+    assert!(!by_name.changed);
+    assert_eq!(
+        by_name.shared_machine_operand(&read),
+        Some(replacement.clone())
+    );
+    assert!(by_name.changed);
+    assert_eq!(by_name.refusal(), None);
+    assert!(!read.has_cached_machine_leaf());
+    assert!(!other.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let call = |first: KernelTerm| {
+        KernelTerm::written_word_call(
+            MachineIntegerType::UInt64,
+            "read_argument".into(),
+            [first, other.clone()].map(|term| WrittenWordSlot::rewritten_argument(term).unwrap()),
+        )
+    };
+    let input = call(read.clone());
+    let mut by_name = TermRewrite::for_bits_checked(&declaration, &replacement);
+    let output = by_name.shared_machine_operand(&input).unwrap();
+    assert_eq!(by_name.refusal(), None);
+    assert_eq!(output, call(replacement.clone()));
+    assert!(!input.node().written_call_has_native_output());
+    assert!(!output.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
     let mut untouched = TermRewrite::for_bits_checked(&other, &replacement);
     assert_eq!(
         untouched.shared_machine_operand(&declaration),
