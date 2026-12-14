@@ -582,6 +582,74 @@ fn fold_borrowed_enum_switch(
     }
 }
 
+struct BorrowUses<'a> {
+    temporaries: &'a BTreeSet<MirLocalId>,
+    reads: BTreeMap<MirLocalId, usize>,
+    writes: BTreeMap<MirLocalId, usize>,
+    named: BTreeSet<MirLocalId>,
+}
+
+impl<'a> BorrowUses<'a> {
+    fn collect(blocks: &[MirBlock], temporaries: &'a BTreeSet<MirLocalId>) -> Self {
+        let mut reads = BTreeMap::new();
+        let mut named = BTreeSet::new();
+        let mut writes = BTreeMap::<MirLocalId, usize>::new();
+        for block in blocks {
+            for statement in &block.statements {
+                statement_uses(statement, &mut reads, &mut named);
+                if let S::Assign {
+                    target: E::Local { name },
+                    ..
+                } = statement
+                {
+                    *writes.entry(name.clone()).or_default() += 1;
+                }
+            }
+            terminator_uses(&block.terminator, &mut reads, &mut named);
+            named.extend(call_destination(&block.terminator).cloned());
+        }
+
+        Self {
+            temporaries,
+            reads,
+            writes,
+            named,
+        }
+    }
+
+    fn unaddressed(&self, name: &MirLocalId) -> bool {
+        self.temporaries.contains(name) && !self.named.contains(name)
+    }
+
+    fn substitutable(&self, name: &MirLocalId) -> bool {
+        self.unaddressed(name)
+            && self.reads.get(name) == Some(&1)
+            && self.writes.get(name) == Some(&1)
+    }
+}
+
+fn remove_folded_borrows(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    removed: &BTreeSet<MirLocalId>,
+) {
+    if removed.is_empty() {
+        return;
+    }
+    for block in blocks {
+        block.statements.retain(|statement| match statement {
+            S::Assign {
+                target: E::Local { name },
+                ..
+            }
+            | S::BeginStorage { local: name }
+            | S::EndStorage { local: name } => !removed.contains(name),
+            _ => true,
+        });
+    }
+    locals.retain(|local| !removed.contains(&local.name));
+}
+
 /// Match constructor operands after earlier passes have simplified the
 /// borrow and copy statements that feed them.
 pub(super) fn fold_constructor_reborrows(
@@ -599,47 +667,12 @@ pub(super) fn fold_constructor_reborrows(
     {
         return;
     }
-    let mut reads = BTreeMap::new();
-    let mut named = BTreeSet::new();
-    let mut writes = BTreeMap::<MirLocalId, usize>::new();
-    for block in blocks.iter() {
-        for statement in &block.statements {
-            statement_uses(statement, &mut reads, &mut named);
-            if let S::Assign {
-                target: E::Local { name },
-                ..
-            } = statement
-            {
-                *writes.entry(name.clone()).or_default() += 1;
-            }
-        }
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(call_destination(&block.terminator).cloned());
-    }
-    let unaddressed_temporary =
-        |name: &MirLocalId| temporaries.contains(name) && !named.contains(name);
-    let substitutable = |name: &MirLocalId| {
-        unaddressed_temporary(name) && reads.get(name) == Some(&1) && writes.get(name) == Some(&1)
-    };
+    let uses = BorrowUses::collect(blocks, temporaries);
     let mut removed = BTreeSet::new();
     for block in blocks.iter_mut() {
-        fold_constructor_reborrow(block, &substitutable, &unaddressed_temporary, &mut removed);
+        fold_constructor_reborrow(block, &uses, &mut removed);
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            }
-            | S::BeginStorage { local: name }
-            | S::EndStorage { local: name } => !removed.contains(name),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_folded_borrows(locals, blocks, &removed);
 }
 
 /// A tuple takes a shared borrow its aggregate moves in directly, `(k,
@@ -662,29 +695,7 @@ pub(super) fn fold_tuple_borrows(
     {
         return;
     }
-    let mut reads = BTreeMap::new();
-    let mut named = BTreeSet::new();
-    let mut writes = BTreeMap::<MirLocalId, usize>::new();
-    for block in blocks.iter() {
-        for statement in &block.statements {
-            statement_uses(statement, &mut reads, &mut named);
-            if let S::Assign {
-                target: E::Local { name },
-                ..
-            } = statement
-            {
-                *writes.entry(name.clone()).or_default() += 1;
-            }
-        }
-        terminator_uses(&block.terminator, &mut reads, &mut named);
-        named.extend(call_destination(&block.terminator).cloned());
-    }
-    let substitutable = |name: &MirLocalId| {
-        temporaries.contains(name)
-            && !named.contains(name)
-            && reads.get(name) == Some(&1)
-            && writes.get(name) == Some(&1)
-    };
+    let uses = BorrowUses::collect(blocks, temporaries);
     let transparent = |statement: &S| {
         matches!(
             statement,
@@ -701,7 +712,7 @@ pub(super) fn fold_tuple_borrows(
             else {
                 continue;
             };
-            if !substitutable(name) {
+            if !uses.substitutable(name) {
                 continue;
             }
             let (name, borrow) = (name.clone(), borrow.clone());
@@ -727,21 +738,7 @@ pub(super) fn fold_tuple_borrows(
             removed.insert(name);
         }
     }
-    if removed.is_empty() {
-        return;
-    }
-    for block in blocks {
-        block.statements.retain(|statement| match statement {
-            S::Assign {
-                target: E::Local { name },
-                ..
-            }
-            | S::BeginStorage { local: name }
-            | S::EndStorage { local: name } => !removed.contains(name),
-            _ => true,
-        });
-    }
-    locals.retain(|local| !removed.contains(&local.name));
+    remove_folded_borrows(locals, blocks, &removed);
 }
 
 /// The local a tuple component place is rooted at: `pair` of `pair.1` or of
@@ -993,8 +990,7 @@ pub(super) fn bind_component_places(
 /// borrowed place unchanged.
 fn fold_constructor_reborrow(
     block: &mut MirBlock,
-    substitutable: &impl Fn(&MirLocalId) -> bool,
-    unaddressed_temporary: &impl Fn(&MirLocalId) -> bool,
+    uses: &BorrowUses<'_>,
     removed: &mut BTreeSet<MirLocalId>,
 ) {
     let mut previous = None;
@@ -1004,7 +1000,7 @@ fn fold_constructor_reborrow(
         let statement = &mut later[0];
         if let S::Initialize { fields, .. } = statement
             && let Some(E::Local { name: read }) = fields.first_mut()
-            && substitutable(read)
+            && uses.substitutable(read)
             && let Some(previous) = previous
         {
             let producer = match &earlier[previous] {
@@ -1033,7 +1029,7 @@ fn fold_constructor_reborrow(
             S::Assign {
                 target: E::Local { name },
                 value: E::Boolean { .. },
-            } if unaddressed_temporary(name)
+            } if uses.unaddressed(name)
         ) {
             before_previous = previous;
             previous = Some(position);
