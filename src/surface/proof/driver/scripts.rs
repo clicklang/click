@@ -118,6 +118,7 @@ struct ConjunctArms<'proof, 'a, 'source> {
     lowered: Option<BTreeMap<ConjunctKey, VecDeque<(usize, Proposition)>>>,
     used: Vec<bool>,
     grouped: usize,
+    label_errors: Vec<(usize, ClickError)>,
 }
 
 impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
@@ -130,7 +131,10 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                 .entry(&arm.proposition)
                 .or_default()
                 .push_back(index);
-            grouped += usize::from(matches!(arm.proposition, SyntaxProposition::And(..)));
+            grouped += usize::from(matches!(
+                parent.fact_spelling(&arm.proposition),
+                SyntaxProposition::And(..)
+            ));
         }
         Self {
             parent,
@@ -139,6 +143,7 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
             lowered: None,
             used: vec![false; arms.len()],
             grouped,
+            label_errors: Vec::new(),
         }
     }
 
@@ -157,7 +162,10 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
         let index = written.or_else(|| self.take_lowered(goal))?;
         self.used[index] = true;
         let arm = &self.arms[index];
-        self.grouped -= usize::from(matches!(arm.proposition, SyntaxProposition::And(..)));
+        self.grouped -= usize::from(matches!(
+            self.parent.fact_spelling(&arm.proposition),
+            SyntaxProposition::And(..)
+        ));
         Some((index, arm))
     }
 
@@ -178,30 +186,43 @@ impl<'proof, 'a, 'source> ConjunctArms<'proof, 'a, 'source> {
                 .filter(|(index, _)| !self.used[*index])
             {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Ok(label) = self.parent.lower_conjunct_label(&arm.proposition) {
-                    lowered
+                match self.parent.lower_conjunct_label(&arm.proposition) {
+                    Ok(label) => lowered
                         .entry(ConjunctKey::of(&label))
                         .or_default()
-                        .push_back((index, label));
+                        .push_back((index, label)),
+                    // A later exact written match may need no lowering.
+                    Err(error) => self.label_errors.push((index, error)),
                 }
             }
             lowered
         });
-        let candidates = lowered.get_mut(&ConjunctKey::of(goal))?;
-        while candidates
-            .front()
-            .is_some_and(|(index, _)| self.used[*index])
-        {
-            candidates.pop_front();
-        }
-        // The identity indexes the labels in this explicit block. The
-        // ordinary check also compares the non-memory storage of predicates.
-        let matching = candidates.iter().position(|(index, label)| {
-            !self.used[*index]
-                && (!grouped || matches!(self.arms[*index].proposition, SyntaxProposition::And(..)))
-                && propositions_are_alpha_equal(label, goal)
-        })?;
-        candidates.remove(matching).map(|(index, _)| index)
+        let mut lookup = |goal: &Proposition| {
+            let candidates = lowered.get_mut(&ConjunctKey::of(goal))?;
+            while candidates
+                .front()
+                .is_some_and(|(index, _)| self.used[*index])
+            {
+                candidates.pop_front();
+            }
+            // The identity indexes the labels in this explicit block. The
+            // ordinary check also compares the non-memory storage of predicates.
+            let matching = candidates.iter().position(|(index, label)| {
+                !self.used[*index] && propositions_are_alpha_equal(label, goal)
+            })?;
+            candidates.remove(matching).map(|(index, _)| index)
+        };
+        lookup(goal).or_else(|| {
+            let mirror = crate::kernel::proof::fact_reasoning::mirrored_comparison_leaf(goal)?;
+            lookup(&mirror)
+        })
+    }
+
+    fn unmatched_label_error(&self) -> Option<ClickError> {
+        self.label_errors
+            .iter()
+            .find(|(index, _)| !self.used[*index])
+            .map(|(_, error)| error.clone())
     }
 }
 
@@ -950,6 +971,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .map(|done| (done, Some(Arc::new(arm.proposition.clone())))));
         }
         if !proof.has_conjunctive_goal() {
+            if let Some(error) = arms.unmatched_label_error() {
+                return Err(error);
+            }
             return Err(proof.step_error(if at_root {
                 "`all` requires a conjunction goal"
             } else {
@@ -1532,6 +1556,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         return Ok(None);
                     };
                     if let Some(extra) = arms.used.iter().position(|used| !used) {
+                        proof.lower_conjunct_label(&arms.arms[extra].proposition)?;
                         return Err(proof.step_error(format!(
                             "`all` arm {} has no corresponding conjunct",
                             extra + 1

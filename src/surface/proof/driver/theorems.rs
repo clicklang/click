@@ -20,26 +20,30 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if direct.is_ok() || implicit_solve_disabled() {
             return direct;
         }
+        // A failed direct application can mean the implication itself
+        // is missing. Only an available implication has antecedents to prove.
+        let source = self
+            .proof
+            .lower_cited_surface_proposition(fact, "`apply` fact")?;
+        if !self.proof.facts().contains_quantified_identity(&source) {
+            return direct.map_err(|error| {
+                error.with_missing_tactic_requirement(
+                    crate::surface::printing::source_click_proposition(fact),
+                )
+            });
+        }
         let mut current = self.proof.clone();
-        let mut captured = self.proof.named_fact(fact);
+        let mut residual = &source;
         for antecedent in &antecedents {
-            let saved = if let Some(Proposition::Implies(left, right)) = captured {
-                captured = Some(right.as_ref());
-                Some(left.as_ref())
-            } else {
-                None
+            let Proposition::Implies(lowered, consequent) = residual else {
+                return direct;
             };
-            let lowered = match saved {
-                Some(kernel) => kernel.clone(),
-                None => {
-                    current.lower_cited_surface_proposition(antecedent, "implication antecedent")?
-                }
-            };
-            if current.facts().pure_known_available(&lowered) {
+            residual = consequent;
+            if current.facts().pure_known_available(lowered) {
                 continue;
             }
-            let spelling = if saved.is_some() {
-                current.structural_goal_spelling(&lowered).ok_or_else(|| {
+            let spelling = if self.proof.named_fact(fact).is_some() {
+                current.structural_goal_spelling(lowered).ok_or_else(|| {
                     current.step_error("cannot spell the captured implication antecedent here")
                 })?
             } else {

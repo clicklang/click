@@ -1262,7 +1262,12 @@ intrinsic bounds at introduction; these type facts need no extra `intro()`.
 A written range quantifier still has its explicit range-membership guard.
 
 `all { A => { ... } B => { ... } }` gives each conjunct a separate
-proof. Each arm inherits the parent assumptions, and facts proved in an arm
+proof. Labels can appear in either order. A label can name a grouped
+conjunction with a fact name, just as it can name a single conjunct.
+Comparisons also match with operands exchanged and the relation mirrored,
+such as `x == y` and `y == x`, or `x > 0` and `0 < x`.
+[Checked example](https://github.com/clicklang/click/blob/master/mdtests/all_conjunct_labels.md).
+Each arm inherits the parent assumptions, and facts proved in an arm
 stay in that arm. The `all` location owns expansion and profiling of its
 nested proofs.
 
@@ -2735,8 +2740,9 @@ of unrelated facts.
 
 Apply an available implication, written in full or cited by a `have` fact
 name. For `A implies B implies C`, the result is `C` after proving `A` and
-`B`. The source must already be available; application does not unfold it or
-search for an implication with that conclusion.
+`B`. Click checks that the source implication is available before trying to
+prove its antecedents. Application does not unfold the source or search
+for an implication with that conclusion.
 
 Established antecedents discharge directly. The implicit solver handles open
 antecedents in ordinary `have` scopes. Expansion retains those proofs before
