@@ -1540,7 +1540,133 @@ struct AlgebraicValidator<'a> {
     context: &'a str,
 }
 
+enum ArgumentOwner<'a> {
+    Predicate(&'a str),
+    Function(&'a str),
+}
+
 impl AlgebraicValidator<'_> {
+    fn check_argument(
+        &self,
+        owner: ArgumentOwner<'_>,
+        argument: &SyntaxTerm,
+        index: usize,
+        expected: &ClickType,
+        actual: Option<ClickType>,
+    ) -> Result<(), ClickError> {
+        let context = self.context;
+        let (kind, name, function) = match owner {
+            ArgumentOwner::Function(name) => ("function", name, true),
+            ArgumentOwner::Predicate(name) => ("predicate", name, false),
+        };
+        match (expected, actual) {
+            (ClickType::Function { .. }, _) if !function => {
+                return Err(ClickError::new(
+                    "specification function parameters and results are not supported yet",
+                ));
+            }
+            (expected @ ClickType::Function { .. }, Some(actual)) if expected == &actual => {}
+            (expected @ ClickType::Function { .. }, _) => {
+                return Err(ClickError::new(format!(
+                    "function `{name}` callback expects {}",
+                    describe_click_type(expected)
+                )));
+            }
+            (ClickType::Proposition, _) => {
+                return Err(ClickError::new(
+                    "specification function parameters and results are not supported yet",
+                ));
+            }
+            (ClickType::Resource, _) => {
+                return Err(ClickError::new(
+                    "Resource is supported only as a theorem parameter",
+                ));
+            }
+            (ClickType::Parameter(_), _) => {}
+            (ClickType::Integer, Some(ClickType::Integer)) => {}
+            (ClickType::Integer, _) => {
+                return Err(ClickError::new(format!(
+                    "{kind} `{name}` argument {index} expects Integer in {context}"
+                )));
+            }
+            (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual)))
+                if expected == &actual => {}
+            (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual))) => {
+                return Err(ClickError::new(format!(
+                    "{kind} `{name}` argument {index} expects {}, got {} in {context}",
+                    describe_click_type(&ClickType::Algebraic(expected.clone())),
+                    describe_click_type(&ClickType::Algebraic(actual))
+                )));
+            }
+            (ClickType::Algebraic(expected), _) => {
+                return Err(ClickError::new(format!(
+                    "{kind} `{name}` argument {index} expects {}, got a C value in {context}",
+                    describe_click_type(&ClickType::Algebraic(expected.clone()))
+                )));
+            }
+            (
+                ClickType::Program(expected)
+                | ClickType::CObjectPointer {
+                    interface_type: expected,
+                    ..
+                },
+                actual,
+            ) => {
+                if function
+                    && crate::surface::lowering::argument_is_null_pointer_constant(
+                        argument, *expected,
+                    )
+                {
+                    return Ok(());
+                }
+                if let Some(ClickType::Algebraic(actual)) = actual {
+                    return Err(ClickError::new(format!(
+                        "{kind} `{name}` argument {index} expects {}, got {} in {context}",
+                        describe_interface_type(*expected),
+                        describe_click_type(&ClickType::Algebraic(actual))
+                    )));
+                }
+                match literal_fits(argument, *expected) {
+                    Some(true) => return Ok(()),
+                    Some(false) => {
+                        return Err(ClickError::new(format!(
+                            "{kind} `{name}` argument {index}: `{}` is not a value of {} in {context}; a conversion that can change the value is written, as in `({}) ...`",
+                            crate::surface::diagnostics::describe_contract_expression(argument),
+                            describe_interface_type(*expected),
+                            describe_interface_type(*expected)
+                        )));
+                    }
+                    None => {}
+                }
+                match actual {
+                    Some(ClickType::Integer) => {
+                        return Err(ClickError::new(format!(
+                            "{kind} `{name}` argument {index} expects {}, got Integer in {context}",
+                            describe_interface_type(*expected),
+                        )));
+                    }
+                    Some(ClickType::Program(actual)) => {
+                        let compatible = if function {
+                            click_types_compatible(actual, *expected)
+                        } else {
+                            click_argument_types_compatible(actual, *expected)
+                        };
+                        if !compatible {
+                            return Err(ClickError::new(format!(
+                                "{kind} `{name}` argument {index} expects {}, got {} in {context}{}",
+                                describe_interface_type(*expected),
+                                describe_interface_type(actual),
+                                written_conversion_hint(actual, *expected)
+                            )));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn proposition(
         &self,
         proposition: &SyntaxProposition,
@@ -1728,115 +1854,13 @@ impl AlgebraicValidator<'_> {
                     else {
                         continue;
                     };
-                    match (expected.click_type(), actual) {
-                        (ClickType::Proposition | ClickType::Function { .. }, _) => {
-                            return Err(ClickError::new(
-                                "specification function parameters and results are not supported yet",
-                            ));
-                        }
-                        (ClickType::Resource, _) => {
-                            return Err(ClickError::new(
-                                "Resource is supported only as a theorem parameter",
-                            ));
-                        }
-                        (ClickType::Parameter(_), _) => {}
-                        (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual)))
-                            if expected == &actual => {}
-                        (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual))) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects {}, got {} in {context}",
-                                describe_click_type(&ClickType::Algebraic(expected.clone())),
-                                describe_click_type(&ClickType::Algebraic(actual))
-                            )));
-                        }
-                        (ClickType::Algebraic(expected), _) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects {}, got a C value in {context}",
-                                describe_click_type(&ClickType::Algebraic(expected.clone()))
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Algebraic(actual)),
-                        ) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects {}, got {} in {context}",
-                                describe_interface_type(*expected),
-                                describe_click_type(&ClickType::Algebraic(actual))
-                            )));
-                        }
-                        (ClickType::Integer, Some(ClickType::Integer)) => {}
-                        (ClickType::Integer, _) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects Integer in {context}"
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            _,
-                        ) if arguments
-                            .get(index)
-                            .and_then(|argument| literal_fits(argument, *expected))
-                            == Some(true) => {}
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            _,
-                        ) if arguments
-                            .get(index)
-                            .and_then(|argument| literal_fits(argument, *expected))
-                            == Some(false) =>
-                        {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index}: `{}` is not a value of {} in {context}; a conversion that can change the value is written, as in `({}) ...`",
-                                crate::surface::diagnostics::describe_contract_expression(
-                                    &arguments[index]
-                                ),
-                                describe_interface_type(*expected),
-                                describe_interface_type(*expected)
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Integer),
-                        ) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects {}, got Integer in {context}",
-                                describe_interface_type(*expected),
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Program(actual)),
-                        ) if !click_argument_types_compatible(actual, *expected) => {
-                            return Err(ClickError::new(format!(
-                                "predicate `{name}` argument {index} expects {}, got {} in {context}{}",
-                                describe_interface_type(*expected),
-                                describe_interface_type(actual),
-                                written_conversion_hint(actual, *expected)
-                            )));
-                        }
-                        (ClickType::Program(_) | ClickType::CObjectPointer { .. }, _) => {}
-                    }
+                    self.check_argument(
+                        ArgumentOwner::Predicate(name),
+                        &arguments[index],
+                        index,
+                        expected.click_type(),
+                        actual,
+                    )?;
                 }
                 Ok(())
             }
@@ -2676,138 +2700,13 @@ impl AlgebraicValidator<'_> {
                         })
                         .transpose()?
                         .unwrap_or_else(|| expected.click_type().clone());
-                    match (&expected, actual) {
-                        (expected @ ClickType::Function { .. }, Some(actual))
-                            if expected == &actual => {}
-                        (expected @ ClickType::Function { .. }, _) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` callback expects {}",
-                                describe_click_type(expected)
-                            )));
-                        }
-                        (ClickType::Proposition, _) => {
-                            return Err(ClickError::new(
-                                "specification function parameters and results are not supported yet",
-                            ));
-                        }
-                        (ClickType::Resource, _) => {
-                            return Err(ClickError::new(
-                                "Resource is supported only as a theorem parameter",
-                            ));
-                        }
-                        (ClickType::Parameter(_), _) => {}
-                        // The C null pointer constant types as any pointer
-                        // parameter, in a pure function exactly as in a resource
-                        // argument.
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            _,
-                        ) if arguments.get(index).is_some_and(|argument| {
-                            crate::surface::lowering::argument_is_null_pointer_constant(
-                                argument, *expected,
-                            )
-                        }) => {}
-                        (ClickType::Integer, Some(ClickType::Integer)) => {}
-                        (ClickType::Integer, _) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects Integer in {context}"
-                            )));
-                        }
-                        (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual)))
-                            if expected == &actual => {}
-                        (ClickType::Algebraic(expected), Some(ClickType::Algebraic(actual))) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got {} in {context}",
-                                describe_click_type(&ClickType::Algebraic(expected.clone())),
-                                describe_click_type(&ClickType::Algebraic(actual))
-                            )));
-                        }
-                        (ClickType::Algebraic(expected), _) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got a C value in {context}",
-                                describe_click_type(&ClickType::Algebraic(expected.clone()))
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Algebraic(actual)),
-                        ) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got {} in {context}",
-                                describe_interface_type(*expected),
-                                describe_click_type(&ClickType::Algebraic(actual))
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            _,
-                        ) if arguments
-                            .get(index)
-                            .and_then(|argument| literal_fits(argument, *expected))
-                            == Some(true) => {}
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            _,
-                        ) if arguments
-                            .get(index)
-                            .and_then(|argument| literal_fits(argument, *expected))
-                            == Some(false) =>
-                        {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index}: `{}` is not a value of {} in {context}; a conversion that can change the value is written, as in `({}) ...`",
-                                crate::surface::diagnostics::describe_contract_expression(
-                                    &arguments[index]
-                                ),
-                                describe_interface_type(*expected),
-                                describe_interface_type(*expected)
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Integer),
-                        ) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got Integer in {context}",
-                                describe_interface_type(*expected),
-                            )));
-                        }
-                        (
-                            ClickType::Program(expected)
-                            | ClickType::CObjectPointer {
-                                interface_type: expected,
-                                ..
-                            },
-                            Some(ClickType::Program(actual)),
-                        ) if !click_types_compatible(actual, *expected) => {
-                            return Err(ClickError::new(format!(
-                                "function `{name}` argument {index} expects {}, got {} in {context}{}",
-                                describe_interface_type(*expected),
-                                describe_interface_type(actual),
-                                written_conversion_hint(actual, *expected)
-                            )));
-                        }
-                        (ClickType::Program(_) | ClickType::CObjectPointer { .. }, _) => {}
-                    }
+                    self.check_argument(
+                        ArgumentOwner::Function(name),
+                        &arguments[index],
+                        index,
+                        &expected,
+                        actual,
+                    )?;
                 }
                 let return_type = function
                     .map(|function| {
