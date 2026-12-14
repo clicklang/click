@@ -374,45 +374,35 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let source = |payload, unsigned_binding| {
-            let mut scrutinee = KernelMatch::test_scrutinee(vec![
+            let schema = KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Program(ProgramType::Int128),
                 AlgebraicValueType::Program(ProgramType::UInt128),
             ]);
-            scrutinee.node = AlgebraicTermNode::Constructor {
+            let field = |ty, variable| KernelTerm::variable(KernelType::Program(ty), variable);
+            let scrutinee = KernelConstructor {
+                algebraic_type: schema.algebraic_type,
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(
-                        crate::kernel::MachineIntegerType::Int128.symbolic_value(payload),
-                    ),
-                    AlgebraicValue::Program(
-                        crate::kernel::MachineIntegerType::UInt128
-                            .symbolic_value(Variable(1_006_617)),
-                    ),
+                    field(ProgramType::Int128, payload),
+                    field(ProgramType::UInt128, Variable(1_006_617)),
                 ],
-            };
-            OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![
-                        AlgebraicValue::Program(
-                            crate::kernel::MachineIntegerType::Int128
-                                .symbolic_value(Variable(1_006_618)),
-                        ),
-                        AlgebraicValue::Program(
-                            crate::kernel::MachineIntegerType::UInt128
-                                .symbolic_value(unsigned_binding),
-                        ),
-                    ],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::constant(5),
-                }],
             }
+            .into_term();
+            KernelMatch::test_arm(
+                scrutinee,
+                vec![
+                    field(ProgramType::Int128, Variable(1_006_618)),
+                    field(ProgramType::UInt128, unsigned_binding),
+                ],
+                Default::default(),
+                crate::kernel::test_terms::int32_literal(5),
+            )
+            .into_term()
         };
         let payload = Variable(1_006_615);
         let binding = Variable(1_006_616);
-        let native = source(payload, binding);
-        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        let selected = source(payload, binding);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&selected));
         let machine_exports = KernelTermExport::machine_export_count();
         let algebraic_exports = KernelTermExport::algebraic_export_count();
         for (candidate, expected) in [
@@ -420,8 +410,7 @@ mod tests {
             (source(Variable(1_006_619), binding), false),
             (source(payload, Variable(1_006_620)), false),
         ] {
-            let root = KernelTermImport::default().machine(format, &candidate);
-            assert_eq!(matcher.matches(format, &root), Some(expected));
+            assert_eq!(matcher.matches(format, &candidate), Some(expected));
         }
         assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
         assert_eq!(

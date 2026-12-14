@@ -1023,9 +1023,8 @@ mod tests {
     #[test]
     fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {
         let _session = VerificationSession::enter();
-        let format = MachineIntegerType::Int32;
+        use crate::kernel::test_terms::int32_literal as word;
         let ty = KernelType::Program(ProgramType::Int32);
-        let word = |n| KernelTermImport::default().machine(format, &OldMachineTerm::constant(n));
         let binding = KernelTerm::variable(ty.clone(), Variable(7));
         let field = KernelTerm::variable(ty.clone(), Variable(8));
         let symbol =
@@ -1038,19 +1037,12 @@ mod tests {
         .into_term();
         let unknown = KernelTermImport::default().algebraic(&symbol);
         for (scrutinee, expected) in [(known, Some(field)), (unknown, None)] {
-            let matched = KernelMatch::new(
-                ty.clone(),
+            let matched = KernelMatch::test_arm(
                 scrutinee,
-                vec![(
-                    KernelMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![binding.clone()],
-                        binding_names: BindingNames::written(&["payload".into()]),
-                    },
-                    binding.clone(),
-                )],
+                vec![binding.clone()],
+                BindingNames::written(&["payload".into()]),
+                binding.clone(),
             )
-            .unwrap()
             .into_term();
             let other = word(9);
             let exports = KernelTermExport::machine_export_count();
@@ -1356,19 +1348,12 @@ mod tests {
             panic!("expected a program binding");
         };
         let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(*ty)]);
-        KernelMatch::new(
-            body.ty().clone(),
+        KernelMatch::test_arm(
             KernelTermImport::default().algebraic(&scrutinee),
-            vec![(
-                KernelMatchArm {
-                    variant: "Arm".into(),
-                    binding_names: Default::default(),
-                    bindings: vec![binding],
-                },
-                body,
-            )],
+            vec![binding],
+            Default::default(),
+            body,
         )
-        .unwrap()
     }
 
     #[test]

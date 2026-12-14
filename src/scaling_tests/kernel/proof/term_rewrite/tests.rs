@@ -268,9 +268,10 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
 
 #[test]
 fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
-    let source = Variable(3_104_000);
-    let source_term = OldMachineTerm::var(source);
-    let replacement = OldMachineTerm::constant(9);
+    use crate::kernel::test_terms::int32_index;
+    let _session = VerificationSession::enter();
+    let source = int32_var(Variable(3_104_000));
+    let replacement = int32_literal(9);
     let mut work = Vec::new();
     let mut last_load = None;
     for depth in [8usize, 16, 32, 64] {
@@ -282,7 +283,7 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &Address::new(
                 AddressBase::Concrete(block.clone()),
-                AddressOffset::scaled_int32_node(source_term.clone(), 4),
+                scaled_int32_root(source.clone(), 4),
             ),
             crate::kernel::LoadKind::Int32,
             4,
@@ -293,25 +294,17 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
                 &Address::new(
                     AddressBase::Concrete(block.clone()),
                     AddressOffset::raw_add(
-                        AddressOffset::scaled_int32_node(OldMachineTerm::var(load), 4),
-                        AddressOffset::scaled_int32_node(OldMachineTerm::var(load), 4),
+                        scaled_int32_root(int32_var(load), 4),
+                        scaled_int32_root(int32_var(load), 4),
                     ),
                 ),
                 crate::kernel::LoadKind::Int32,
                 4,
             );
         }
-        let body = IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-            crate::kernel::MachineIntegerType::Int32,
-            OldMachineTerm::var(load),
-        ));
+        let body = IntegerTerm::Machine(int32_index(int32_var(load)));
         let (output, measured) = crate::instrumentation::measure_deterministic_work(|| {
-            let source_term_root =
-                crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let mut rewrite =
-                TermRewrite::for_bits_checked(&source_term_root, &replacement_replacement);
+            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
             rewrite.enable_registered_load_resolution();
             let output = rewrite.term(&Term::Integer(body.clone().into()));
             assert!(!rewrite.unsupported_integer_scope);
@@ -335,9 +328,14 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
                 .1
         );
         assert_eq!(&retained_state, &memory);
-        assert!(pointer.offset.native_scaled_values_for_output().iter().all(
-            |value| matches!(value, OldMachineTerm::MemoryLoad(retained_state, _, _) if retained_state.seen_memory() == memory)
-        ));
+        let indices = pointer.offset.scaled_operands();
+        assert_eq!(indices.len(), 2);
+        for value in indices {
+            let (state, _, kind) = value.operand_view().read().expect("nested load");
+            assert_eq!(state, memory);
+            assert_eq!(kind, LoadKind::Int32);
+            assert!(!value.has_boxed_operand());
+        }
         last_load = Some(load);
         work.push(measured);
     }
@@ -349,14 +347,10 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
     }
 
     let load = last_load.expect("branching load was constructed");
-    let source_term_root = crate::kernel::proof::term_rewrite::written_source_root(&source_term);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-    let mut cycle_rewrite =
-        TermRewrite::for_bits_checked(&source_term_root, &replacement_replacement);
+    let mut cycle_rewrite = TermRewrite::for_bits_checked(&source, &replacement);
     cycle_rewrite.enable_registered_load_resolution();
     cycle_rewrite.registered_load_pointer_active.insert(load);
-    let _ = cycle_rewrite.bits(&OldMachineTerm::var(load));
+    let _ = cycle_rewrite.shared_machine_operand(&int32_var(load));
     assert_eq!(
         cycle_rewrite.refusal(),
         Some(RewriteRefusal::UnsupportedScope)
@@ -2552,63 +2546,52 @@ fn pointer_index_reconstruction_keeps_cold_dags_shared() {
 fn compound_exact_replacement_ignores_only_call_argument_carrier() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let argument = OldMachineTerm::var(Variable(998_930));
-    let call = |argument| OldMachineTerm::ClickFunctionApplication {
-        name: "compound_exact_call".into(),
-        arguments: vec![argument],
-        declared: crate::kernel::DeclaredResultType::int32(),
+    let argument = int32_var(Variable(998_930));
+    let call = |argument| {
+        let application =
+            SharedPureApplication::intern_fixture("compound_exact_call".into(), vec![argument]);
+        KernelTermImport::default().machine_call(format, &application)
     };
-    let native_call = call(PureFunctionArgument::Value(crate::kernel::int32(
-        argument.clone(),
-    )));
+    let boxed_call = call(PureFunctionArgument::Value(int32_value(argument.clone())));
     let shared_call = call(PureFunctionArgument::SharedMachine(
-        SharedMachineIntegerTerm::intern(format, argument),
+        SharedMachineIntegerTerm::from_shared(format, argument).unwrap(),
     ));
     let compound = |operation, value| {
-        OldMachineTerm::machine_binary(format, operation, value, OldMachineTerm::constant(1))
+        KernelTerm::machine_binary_shared(format, operation, [value, int32_literal(1)])
     };
+    let replacement = int32_literal(13);
+    let rewrite = |source: &KernelTerm, target: &KernelTerm| {
+        TermRewrite::for_bits(source, &replacement)
+            .shared_machine_operand(target)
+            .expect("typed exact replacement")
+    };
+    let exports = KernelTermExport::machine_export_count();
     for depth in [4, 16, 64] {
-        let mut source = native_call.clone();
+        let mut source = boxed_call.clone();
         let mut target = shared_call.clone();
         for _ in 0..depth {
             source = compound(MachineBinaryOp::Add, source);
             target = compound(MachineBinaryOp::Add, target);
         }
-        let replacement = OldMachineTerm::constant(13);
-        let exports = KernelTermExport::machine_export_count();
-        let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            TermRewrite::for_bits(&source_root, &replacement_replacement).bits(&target)
-        });
+        let (actual, work) =
+            crate::instrumentation::measure_deterministic_work(|| rewrite(&source, &target));
         assert_eq!(actual, replacement);
         assert!(work < depth * 50 + 200, "depth={depth}: {work}");
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
     let complement = |word| {
-        OldMachineTerm::written_unary(format, crate::kernel::MachineUnaryOp::BitwiseNot, word)
+        KernelTerm::machine_unary_shared(format, crate::kernel::MachineUnaryOp::BitwiseNot, word)
     };
-    let replacement = OldMachineTerm::constant(13);
-    let source = complement(native_call.clone());
-    let target = complement(shared_call.clone());
-    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
     assert_eq!(
-        TermRewrite::for_bits(&source_root, &replacement_replacement).bits(&target),
+        rewrite(
+            &complement(boxed_call.clone()),
+            &complement(shared_call.clone())
+        ),
         replacement
     );
-    let source = compound(MachineBinaryOp::Add, native_call);
+    let source = compound(MachineBinaryOp::Add, boxed_call);
     let distinct = compound(MachineBinaryOp::Subtract, shared_call);
-    let replacement = OldMachineTerm::constant(13);
-    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-    assert_eq!(
-        TermRewrite::for_bits(&source_root, &replacement_replacement).bits(&distinct),
-        distinct
-    );
+    assert_eq!(rewrite(&source, &distinct), distinct);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

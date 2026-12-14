@@ -1428,27 +1428,25 @@ fn comparison_binary_uncached(
 }
 
 #[cfg(test)]
-fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
-    let ty = MachineIntegerType::Int32;
-    let index = OldMachineTerm::var(Variable(992201));
+fn comparison_read_fixture(value: KernelTerm) -> (Variable, Variable) {
+    use crate::kernel::test_terms::{
+        int32_add, int32_literal, int32_value, int32_variable, scaled_int32_root,
+    };
+    let index = int32_variable(992201);
     let pointer = |value| {
         Address::new(
             AddressBase::Concrete("opaque-comparison".into()),
-            AddressOffset::scaled_int32_node(value, 4),
+            scaled_int32_root(value, 4),
         )
     };
     let memory = crate::kernel::intern_memory(
         SymbolicMemory::new()
             .with_block("opaque-comparison", 64)
-            .store(pointer(index.clone()), crate::kernel::int32(value)),
+            .store(pointer(index.clone()), int32_value(value)),
     );
     let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
-    let written = OldMachineTerm::written_binary(
-        ty,
-        MachineBinaryOp::Add,
-        index.clone(),
-        OldMachineTerm::constant(0),
-    );
+    // Keep the addition explicit until comparison arithmetic selects the cell.
+    let written = int32_add(index.clone(), int32_literal(0));
     let load = crate::kernel::eval::load_variable_for_exact_cell(
         &point,
         &pointer(written),
@@ -1992,152 +1990,99 @@ mod tests {
 
     #[test]
     fn compound_machine_replacement_is_exact_and_does_not_rewrite_its_replacement() {
+        use crate::kernel::test_terms::{int32_add, int32_multiply, int32_variable};
         let _session = crate::kernel::VerificationSession::enter();
-        let format = MachineIntegerType::Int32;
-        let a = OldMachineTerm::var(Variable(992402));
-        let b = OldMachineTerm::var(Variable(992403));
-        let source = OldMachineTerm::add(a.clone(), b.clone());
-        let replacement = OldMachineTerm::add(source.clone(), a.clone());
-        for native in [
-            source.clone(),
-            OldMachineTerm::written_binary(
-                format,
-                MachineBinaryOp::Multiply,
-                source.clone(),
-                source.clone(),
-            ),
-            OldMachineTerm::add(b, a),
+        let [a, b] = [992402, 992403].map(int32_variable);
+        let source = int32_add(a.clone(), b.clone());
+        let replacement = int32_add(source.clone(), a.clone());
+        let reversed = int32_add(b, a);
+        let square = |value: &KernelTerm| int32_multiply(value.clone(), value.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for (root, expected) in [
+            (source.clone(), replacement.clone()),
+            (square(&source), square(&replacement)),
+            (reversed.clone(), reversed),
         ] {
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let expected =
-                TermRewrite::for_bits_checked(&source_root, &replacement_replacement).bits(&native);
-            let root = imported(format, native);
-            let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-            let replacement_replacement =
-                crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-            let exports = KernelTermExport::machine_export_count();
-            let actual = TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
-                .shared_machine_operand(&root)
-                .unwrap();
-            assert_eq!(actual, imported(format, expected));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+            assert_eq!(rewrite.shared_machine_operand(&root), Some(expected));
+            assert_eq!(rewrite.refusal(), None);
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn exact_machine_literal_sources_keep_the_native_carrier_match() {
+        use crate::kernel::test_terms::machine_literal;
+        use MachineIntegerType::*;
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, values) in [
-            (
-                MachineIntegerType::Int32,
-                vec![
-                    OldMachineTerm::constant(1),
-                    OldMachineTerm::uint32_constant(1),
-                ],
-            ),
-            (
-                MachineIntegerType::UInt32,
-                vec![
-                    OldMachineTerm::constant(u32::MAX),
-                    OldMachineTerm::uint32_constant(u32::MAX),
-                ],
-            ),
-            (
-                MachineIntegerType::Int64,
-                vec![
-                    OldMachineTerm::int64_constant(-1),
-                    OldMachineTerm::uint64_constant(u64::MAX),
-                ],
-            ),
-            (
-                MachineIntegerType::UInt64,
-                vec![
-                    OldMachineTerm::int64_constant(1),
-                    OldMachineTerm::uint64_constant(1),
-                ],
-            ),
+        let exports = KernelTermExport::machine_export_count();
+        for (format, carriers, bits) in [
+            (Int32, [Int32, UInt32], 1),
+            (UInt32, [Int32, UInt32], u128::from(u32::MAX)),
+            (Int64, [Int64, UInt64], u128::from(u64::MAX)),
+            (UInt64, [Int64, UInt64], 1),
         ] {
-            let replacement =
-                crate::kernel::machine_integer::range::constant_word(format, &7.into()).unwrap();
-            for source in &values {
-                for native in &values {
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let expected =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
-                            .bits(native);
-                    let root = imported(format, native.clone());
-                    let exports = KernelTermExport::machine_export_count();
-                    let source_root =
-                        crate::kernel::proof::term_rewrite::written_source_root(source);
-                    let replacement_replacement =
-                        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-                    let actual =
-                        TermRewrite::for_bits_checked(&source_root, &replacement_replacement)
-                            .shared_machine_operand(&root)
-                            .unwrap();
+            let replacement = machine_literal(format, 7);
+            for source in carriers {
+                let from = machine_literal(source, bits);
+                for candidate in carriers {
+                    let root =
+                        machine_literal(candidate, bits).with_machine_observation_type(format);
+                    let mut rewrite = TermRewrite::for_bits_checked(&from, &replacement);
+                    let expected = if source == candidate {
+                        &replacement
+                    } else {
+                        &root
+                    };
                     assert_eq!(
-                        actual,
-                        imported(format, expected),
-                        "{format:?}: {source:?} in {native:?}"
+                        rewrite.shared_machine_operand(&root).as_ref(),
+                        Some(expected),
+                        "{format:?}: {source:?} in {candidate:?}"
                     );
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert_eq!(rewrite.replaced_anything(), source == candidate);
+                    assert_eq!(rewrite.refusal(), None);
                 }
             }
         }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
     fn shared_integer_and_typed_variable_substitutions_preserve_scope() {
+        use crate::kernel::test_terms::{
+            int32_literal, int32_multiply, int32_var, integer_to_machine,
+        };
         let _session = crate::kernel::VerificationSession::enter();
-        let format = MachineIntegerType::Int32;
         let variable = Variable(992404);
         let replacement = IntegerTerm::constant_i64(5);
-        let source = OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Variable(variable).into(),
-            destination: format,
+        let product = |integer, word| {
+            int32_multiply(integer_to_machine(MachineIntegerType::Int32, integer), word)
         };
-        let native = OldMachineTerm::written_binary(
-            format,
-            MachineBinaryOp::Multiply,
-            source,
-            OldMachineTerm::var(variable),
-        );
-        let root = imported(format, native.clone());
+        let root = product(IntegerTerm::Variable(variable), int32_var(variable));
         let empty = BTreeMap::new();
-        for shadowed in [false, true] {
-            let expected =
-                TermRewrite::for_integer_variables(variable, &replacement, shadowed, &empty)
-                    .bits(&native);
-            let exports = KernelTermExport::machine_export_count();
-            let actual =
-                TermRewrite::for_integer_variables(variable, &replacement, shadowed, &empty)
-                    .shared_machine_operand(&root)
-                    .unwrap();
-            assert_eq!(actual, imported(format, expected));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let exports = KernelTermExport::machine_export_count();
+        for (shadowed, expected) in [
+            (true, root.clone()),
+            (false, product(replacement.clone(), int32_var(variable))),
+        ] {
+            let mut rewrite =
+                TermRewrite::for_integer_variables(variable, &replacement, shadowed, &empty);
+            assert_eq!(rewrite.shared_machine_operand(&root), Some(expected));
+            assert_eq!(rewrite.refusal(), None);
         }
+
+        // The same name occurs once as a mathematical Integer and once as
+        // a program word. Each occurrence receives its own replacement.
         let c = BTreeMap::from([(
             variable,
-            TypedProgramValueReplacement::Root(
-                crate::kernel::proof::term_rewrite::machine_literal_root(
-                    MachineIntegerType::Int32,
-                    9,
-                ),
-            ),
+            TypedProgramValueReplacement::Root(int32_literal(9)),
         )]);
+        let expected = product(replacement.clone(), int32_literal(9));
         let integer = BTreeMap::from([(variable, replacement)]);
         let algebraic = BTreeMap::new();
-        let expected = TermRewrite::for_typed_variables(&c, &integer, &algebraic).bits(&native);
-        let exports = KernelTermExport::machine_export_count();
-        let actual = TermRewrite::for_typed_variables(&c, &integer, &algebraic)
-            .shared_machine_operand(&root)
-            .unwrap();
-        assert_eq!(actual, imported(format, expected));
+        let mut rewrite = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
+        assert_eq!(rewrite.shared_machine_operand(&root), Some(expected));
+        assert_eq!(rewrite.refusal(), None);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -2197,31 +2142,29 @@ mod tests {
 
     #[test]
     fn signed_observation_retains_a_substituted_unsigned_carrier() {
+        use crate::kernel::test_terms::{int32_variable, uint64_literal};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int64;
-        let source = OldMachineTerm::var(Variable(992303));
-        let replacement = OldMachineTerm::uint64_constant(u64::MAX);
+        let source = int32_variable(992303);
+        let replacement = uint64_literal(u64::MAX);
         let input = IntegerTerm::Machine(
-            SharedMachineIntegerTerm::from_shared(format, imported(format, source.clone()))
-                .unwrap(),
-        );
-        let expected = IntegerTerm::from_machine(
-            format,
-            crate::kernel::MachineOperandView::Old(&replacement.clone()),
-        )
-        .unwrap_or_else(|| {
-            IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            SharedMachineIntegerTerm::from_shared(
                 format,
-                replacement.clone(),
-            ))
-        });
-        let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-        let replacement_replacement =
-            crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
+                source.with_machine_observation_type(format),
+            )
+            .unwrap(),
+        );
         let exports = KernelTermExport::machine_export_count();
-        let actual =
-            TermRewrite::for_bits_checked(&source_root, &replacement_replacement).integer(&input);
-        assert_eq!(actual, expected);
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+        let IntegerTerm::Machine(actual) = rewrite.integer(&input) else {
+            panic!("signed observation must keep the unsigned carrier")
+        };
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(actual.ty(), format);
+        assert_eq!(
+            actual.operand_view().written_literal_bits(),
+            Some((MachineIntegerType::UInt64, u128::from(u64::MAX)))
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -2284,15 +2227,16 @@ mod tests {
     fn comparison_keeps_arithmetic_shared_when_a_read_exposes_an_integer_conversion() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let opaque = OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Variable(Variable(992202)).into(),
-            destination: ty,
-        };
+        use crate::kernel::test_terms::{int32_var, integer_to_machine};
+        let opaque = integer_to_machine(ty, IntegerTerm::Variable(Variable(992202)));
         let (load, _) = comparison_read_fixture(opaque.clone());
-        let rewritten = TermRewrite::for_arithmetic_comparison().bits(&OldMachineTerm::var(load));
-        assert_eq!(rewritten, opaque);
+        let exports = KernelTermExport::machine_export_count();
+        let rewritten =
+            TermRewrite::for_arithmetic_comparison().shared_machine_operand(&int32_var(load));
+        assert_eq!(rewritten, Some(opaque));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let mut root = imported(ty, OldMachineTerm::var(load));
+        let mut root = crate::kernel::eval::registered_scalar_read_term(&load, ty).unwrap();
         for _ in 0..4 {
             root = KernelTerm::machine_binary_shared(
                 ty,
@@ -2316,24 +2260,27 @@ mod tests {
     fn comparison_rewrite_preserves_values_and_state_separation() {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
-        let (seven, canonical_seven) = comparison_read_fixture(7u32.into());
-        let (eight, _) = comparison_read_fixture(8u32.into());
-        let (unknown, _) = comparison_read_fixture(OldMachineTerm::IntegerToMachine {
-            value: IntegerTerm::Variable(Variable(992202)).into(),
-            destination: MachineIntegerType::Int32,
-        });
-        let var = OldMachineTerm::var;
+        use crate::kernel::test_terms::{
+            conditions, int32_literal, int32_var as var, integer_to_machine,
+        };
+        let format = MachineIntegerType::Int32;
+        let (seven, canonical_seven) = comparison_read_fixture(int32_literal(7));
+        let (eight, _) = comparison_read_fixture(int32_literal(8));
+        let (unknown, _) = comparison_read_fixture(integer_to_machine(
+            format,
+            IntegerTerm::Variable(Variable(992202)),
+        ));
         for (left, right, expected) in [
             (var(seven), var(canonical_seven), Some(true)),
-            (var(seven), 7u32.into(), Some(true)),
-            (var(eight), 7u32.into(), Some(false)),
+            (var(seven), int32_literal(7), Some(true)),
+            (var(eight), int32_literal(7), Some(false)),
             (var(seven), var(eight), Some(false)),
-            (var(unknown), 7u32.into(), None),
+            (var(unknown), int32_literal(7), None),
         ] {
             assert_eq!(
                 {
                     let written = Proposition::condition_is(
-                        StoredConditionTerm::int32_equal(left.clone(), right.clone()),
+                        conditions::compare(format, CompareRelation::Equal, &left, &right),
                         true,
                     );
                     let normalized =
@@ -2352,18 +2299,24 @@ mod tests {
     #[test]
     fn comparison_preserves_stored_value_premise_matching() {
         let _session = crate::kernel::VerificationSession::enter();
-        let (read, _) = comparison_read_fixture(7u32.into());
-        let bound = OldMachineTerm::var(Variable(992203));
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_var, int32_variable};
+        let (read, _) = comparison_read_fixture(int32_literal(7));
+        let bound = int32_variable(992203);
         let claim = |value| {
             Proposition::condition_is(
-                StoredConditionTerm::signed_less_than(value, bound.clone()),
+                conditions::compare(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    &value,
+                    &bound,
+                ),
                 true,
             )
         };
         assert!(
             crate::kernel::proof::fact_reasoning::condition_polarity_equivalent(
-                &claim(OldMachineTerm::var(read)),
-                &claim(7u32.into())
+                &claim(int32_var(read)),
+                &claim(int32_literal(7))
             )
         );
     }

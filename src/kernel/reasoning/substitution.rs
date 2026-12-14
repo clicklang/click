@@ -10336,46 +10336,48 @@ mod integer_match_substitution_scope_tests {
 
     #[test]
     fn machine_match_variable_substitution_shadows_and_freshens_each_arm() {
-        let x = Variable(31);
-        let y = Variable(32);
-        let free = Variable(33);
-        let matched = |variable| OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32),
-            ])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                binding_names: BindingNames::written(&["payload".into()]),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::int32_variable(
-                    variable,
-                ))],
-                body: OldMachineTerm::add(
-                    OldMachineTerm::add(OldMachineTerm::var(x), OldMachineTerm::var(y)),
-                    OldMachineTerm::var(free),
-                ),
-            }],
+        use crate::kernel::test_terms::{int32_add, int32_var};
+        let _session = crate::kernel::VerificationSession::enter();
+        let [x, y, free] = [31, 32, 33].map(Variable);
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let scrutinee = KernelTermImport::default().algebraic(&scrutinee);
+        let body = |a, b| int32_add(int32_add(int32_var(a), int32_var(b)), int32_var(free));
+        let matched = |variable| {
+            let root = KernelMatch::test_arm(
+                scrutinee.clone(),
+                vec![int32_var(variable)],
+                BindingNames::written(&["payload".into()]),
+                body(x, y),
+            )
+            .into_term();
+            StoredMachineTerm::from_root(root).unwrap()
         };
-        let replace = |term: &OldMachineTerm| {
-            substitute_bitvector_variable(term, x, &crate::kernel::test_terms::int32_var(y))
-        };
-        assert_eq!(replace(&matched(x)), matched(x));
-        let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
+        let replace = |term| substitute_bitvector_variable_in_word(term, x, &int32_var(y));
+        let shadowed = matched(x);
+        let capturing = matched(y);
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        assert_eq!(replace(&shadowed).root(), shadowed.root());
+        let result = replace(&capturing);
+        let Some(KernelTermNode::Match(rewritten)) = result.root().map(KernelTerm::node) else {
             panic!("symbolic match");
         };
-        let arm = &arms[0];
-        let [AlgebraicValue::Program(ProgramValue::Int32(word))] = arm.bindings.as_slice() else {
-            panic!("machine declaration");
+        assert_eq!(rewritten.arguments[0], scrutinee);
+        let [arm] = rewritten.arms.as_slice() else {
+            panic!("single arm")
         };
-        let fresh = word.operand_view().variable().expect("machine binder");
-        assert!(![x, y, free].contains(fresh));
-        assert_eq!(
-            arm.body,
-            OldMachineTerm::add(
-                OldMachineTerm::add(OldMachineTerm::var(y), OldMachineTerm::var(*fresh)),
-                OldMachineTerm::var(free)
-            )
-        );
+        let [declaration] = arm.bindings.as_slice() else {
+            panic!("machine declaration")
+        };
+        let fresh = *MachineOperandView::Shared(declaration)
+            .variable()
+            .expect("machine binder");
+        assert!(![x, y, free].contains(&fresh));
+        assert_eq!(rewritten.arguments[1], body(y, fresh));
         assert_eq!(arm.binding_names.get(0), Some("payload"));
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
