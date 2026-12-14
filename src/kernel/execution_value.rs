@@ -2329,39 +2329,34 @@ fn registered_read_output(
 ) -> Option<ProgramValue> {
     match carrier {
         MachineIntegerType::Int8 => {
-            return crate::kernel::RetainedInt8::from_read(read.clone()).map(ProgramValue::Int8);
+            crate::kernel::RetainedInt8::from_read(read.clone()).map(ProgramValue::Int8)
         }
         MachineIntegerType::UInt8 => {
-            return crate::kernel::RetainedUInt8::from_read(read.clone()).map(ProgramValue::UInt8);
+            crate::kernel::RetainedUInt8::from_read(read.clone()).map(ProgramValue::UInt8)
+        }
+        MachineIntegerType::Int16 => {
+            crate::kernel::RetainedInt16::from_read(read.clone()).map(ProgramValue::Int16)
+        }
+        MachineIntegerType::UInt16 => {
+            crate::kernel::RetainedUInt16::from_read(read.clone()).map(ProgramValue::UInt16)
         }
         MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-            return ProgramValue::from_word32_read(read.clone())
-                .filter(|value| value.program_type() == carrier.program_type());
+            ProgramValue::from_word32_read(read.clone())
+                .filter(|value| value.program_type() == carrier.program_type())
         }
-        MachineIntegerType::Int64 => {
-            return RetainedInt64::from_read(read.clone())
-                .ok()
-                .map(ProgramValue::Int64);
-        }
-        MachineIntegerType::UInt64 => {
-            return RetainedUInt64::from_read(read.clone())
-                .ok()
-                .map(ProgramValue::UInt64);
-        }
+        MachineIntegerType::Int64 => RetainedInt64::from_read(read.clone())
+            .ok()
+            .map(ProgramValue::Int64),
+        MachineIntegerType::UInt64 => RetainedUInt64::from_read(read.clone())
+            .ok()
+            .map(ProgramValue::UInt64),
         MachineIntegerType::Int128 => {
-            return crate::kernel::RetainedInt128::from_read(read.clone())
-                .map(ProgramValue::Int128);
+            crate::kernel::RetainedInt128::from_read(read.clone()).map(ProgramValue::Int128)
         }
         MachineIntegerType::UInt128 => {
-            return crate::kernel::RetainedUInt128::from_read(read.clone())
-                .map(ProgramValue::UInt128);
+            crate::kernel::RetainedUInt128::from_read(read.clone()).map(ProgramValue::UInt128)
         }
-        _ => {}
     }
-    if !read.is_registered_at_format(carrier) {
-        return None;
-    }
-    wrap_exact_machine_value(carrier, read.clone().into_word())
 }
 
 impl StoredProgramPayload {

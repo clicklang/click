@@ -1256,7 +1256,10 @@ pub(in crate::kernel) fn wrap_root(
     })
 }
 
-fn wrap_read(format: MachineIntegerType, read: WrittenMachineRead) -> Option<ProgramValue> {
+pub(in crate::kernel::primitives) fn wrap_read(
+    format: MachineIntegerType,
+    read: WrittenMachineRead,
+) -> Option<ProgramValue> {
     use crate::kernel::{
         RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt128, RetainedUInt8, RetainedUInt16,
         RetainedUInt32, RetainedUInt128,

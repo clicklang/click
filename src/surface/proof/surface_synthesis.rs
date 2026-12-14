@@ -1257,6 +1257,35 @@ fn synthesize_recorded_local(term: MachineOperandView<'_>) -> Option<SyntaxTerm>
     })
 }
 
+/// A scalar local can hold the read in its storage slot. The cell index
+/// locates the assignment, even when no logical binding changed there.
+/// Check the local's value at that point before using its name. A field
+/// copied into an aggregate still raises by its source place.
+fn synthesize_recorded_scalar_read(term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
+    if let Some(held) = synthesize_state_local(term).or_else(|| synthesize_recorded_local(term)) {
+        return Some(held);
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let (selector, state) = points.newest_point_holding_cell_integer(term)?;
+        let name = state
+            .locals()
+            .name_for_slot(points.newest_cell_holding(term)?)?;
+        let value = state.retained_scalar_local_value(name)?;
+        if !crate::kernel::value_holds_operand(&value, term) {
+            return None;
+        }
+        Some(SyntaxTerm::At {
+            selector: selector.clone(),
+            expression: Box::new(synthesize_named_integer_local(
+                state,
+                std::iter::once(name),
+            )?),
+        })
+    })
+}
+
 fn synthesize_recorded_cell_value_with(
     term: MachineOperandView<'_>,
     spell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
@@ -8410,14 +8439,21 @@ fn raise_kernel_term_dispatch(
                 && let Some((point, address, _)) = term.written_read_descriptor()
                 && point.read_version_id().is_some() =>
         {
-            synthesize_point_read(
-                point,
-                &address,
-                value_type,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?
+            if kind.is_word32()
+                && let Some(held) =
+                    synthesize_recorded_scalar_read(MachineOperandView::Shared(term))
+            {
+                held
+            } else {
+                synthesize_point_read(
+                    point,
+                    &address,
+                    value_type,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            }
         }
         Node::MemoryLoad { .. } => {
             return None.or_declined(|| "memory load: no read version point".to_string());

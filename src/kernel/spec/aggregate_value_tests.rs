@@ -236,7 +236,7 @@ fn assert_caller_integer_reads_keep_the_entry_point(value_types: &[ProgramType])
         check(value.native().as_ref());
 
         let resource =
-            crate::kernel::eval::canonical_cell_load(&state.program_point(), &address, ty);
+            crate::kernel::eval::canonical_cell_read(&state.program_point(), &address, ty);
         check(&crate::kernel::cell_run_value(ty, resource));
     }
 }

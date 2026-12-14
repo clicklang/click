@@ -126,8 +126,6 @@ pub(in crate::kernel) use byte_view::{
 pub(super) use expression::*;
 #[cfg(test)]
 pub(in crate::kernel) use memory_loads::abstract_value_source;
-#[cfg(test)]
-pub(in crate::kernel) use memory_loads::canonical_cell_load;
 pub(in crate::kernel) use memory_loads::canonical_cell_read;
 pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
@@ -241,7 +239,7 @@ pub(crate) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{memory_shown_cell_value, with_memory_shown_cell};
 pub(in crate::kernel) use memory_loads::{name_written_load, named_scalar_read_observation};
-pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_load};
+pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_read};
 pub(crate) use memory_loads::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,
 };
