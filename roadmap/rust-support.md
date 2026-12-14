@@ -84,10 +84,6 @@ for constraints on unsafe Rust.
    - **Dependency interfaces.** Extend explicit free-function contracts to
      dependency types, trait implementations and generics. Decide how to
      associate distributed interfaces with resolved package versions.
-   - **Refusal diagnostics.** A dependency function or type without an
-     interface is refused with a diagnostic naming the crate and the item,
-     only when the selected roots reach it. An unsupported construct in
-     derive-generated code is refused naming the derive and the construct.
 
 ## Intended regression
 
@@ -107,6 +103,10 @@ for constraints on unsafe Rust.
   `tests/fixtures/rust-serde` uses Serde derives and checks that the
   lock records trusted build scripts and procedural macro crates. The
   root script regression includes generated source from `OUT_DIR`.
+  The workspace regression checks that only selected roots require
+  dependency interfaces and refusals name the function, method or type.
+  The derive tests distinguish handwritten implementations from generated
+  ones and identify the unsupported enum inside Serde's `Deserialize` method.
   The local path fixture also exercises changed dependency source and a
   dependency input removed from the lock.
 

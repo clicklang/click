@@ -292,9 +292,14 @@ new capture, even when the source files are unchanged.
    a new capture. Review trusted contracts after dependency updates. A
    matching signature alone cannot establish that the behavior is unchanged.
 
-The caller needs contracts for the dependency functions it reaches.
-Dependencies used only inside a trusted library require no additional
-contracts. The same signature limits as for local path dependencies apply.
+Click checks the dependency calls reached from the selected roots. If a
+contract is missing, the error names the function to import from an
+`.interface.click` file. Dependency types and methods are unsupported.
+For example, a parameter of type `&math::Token` produces a diagnostic
+naming `math::Token`. An unselected function using that type does not
+prevent verification of an independent root. Dependencies used only
+inside a trusted library require no additional contracts. The same signature
+limits as for local path dependencies apply.
 This mode supports crates.io libraries, including transitive dependencies
 and procedural macros. Custom registries are unsupported. For local
 libraries outside a workspace use the explicit path configuration above.
@@ -319,6 +324,10 @@ The [Serde fixture](https://github.com/clicklang/click/tree/master/tests/fixture
 uses `Serialize` and `Deserialize` derives. Its proof covers the selected
 field accessor. It makes no claim about serialization. A selected root that
 reaches generated code still has to meet Click's Rust restrictions.
+When the compiler identifies a derived implementation, Click can name the
+method that generated an unsupported item. For example, a refusal in
+`Deserialize::deserialize` can identify a generated enum, even if the
+source contains no explicit enum.
 
 For a root build script, capture tracks the script source, passes its
 `rustc-cfg` settings to extraction and snapshots UTF-8 files included from

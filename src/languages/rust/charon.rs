@@ -390,15 +390,14 @@ fn qualified_item_name(name: &a::Name, krate: &str) -> Result<String, String> {
     }
     Ok(super::names::qualified_name(segments))
 }
-/// A dependency never contributes an executable body. Match Charon's
-/// declaration identity first, then require the sidecar's explicit import.
-fn dependency_function(
+// Resolve the same locked crate identity for function and type diagnostics.
+fn dependency_name(
     krate: &a::TranslatedCrate,
-    f: &a::FunDecl,
+    item: &a::Name,
+    span: a::Span,
     cargo: &super::cargo::Plan,
-    interfaces: &BTreeSet<String>,
 ) -> Result<Option<String>, String> {
-    let Some(a::PathElem::Ident(root, _)) = f.item_meta.name.name.first() else {
+    let Some(a::PathElem::Ident(root, _)) = item.name.first() else {
         return Ok(None);
     };
     if !cargo.has_library(root) {
@@ -407,10 +406,10 @@ fn dependency_function(
     // A registry crate may share its name with a sysroot dependency.
     // Charon then disambiguates the crate segment. Require the compiler
     // source to belong to the locked package before dropping that index.
-    let name = if cargo.registry.contains(root) {
+    let key = if cargo.registry.contains(root) {
         let file = krate
             .files
-            .get(f.item_meta.span.data().file_id)
+            .get(span.data().file_id)
             .ok_or("missing registry declaration source")?;
         let key = match &file.name {
             a::FileName::Virtual(path) => path
@@ -427,11 +426,77 @@ fn dependency_function(
                 "dependency `{key}` needs a direct Cargo alias for its interface"
             ));
         }
-        let mut path = f.item_meta.name.clone();
+        key
+    } else {
+        root.as_str()
+    };
+    // An inherent method cannot use a free-function interface. Report its
+    // receiver and method instead of a path encoding failure.
+    if let [
+        ..,
+        a::PathElem::Impl(a::ImplElem::Ty(binder)),
+        a::PathElem::Ident(method, _),
+    ] = item.name.as_slice()
+        && let a::TyKind::Adt(r) = binder.skip_binder.kind()
+        && let Some(decl) = krate.type_decls.get(r.id)
+        && let Some(a::PathElem::Ident(receiver, _)) = decl.item_meta.name.name.last()
+    {
+        return Err(unsupported(&format!(
+            "dependency method `{key}::{receiver}::{method}` (only free-function interfaces are supported)"
+        )));
+    }
+    let name = if cargo.registry.contains(root) {
+        let mut path = item.clone();
         path.name[0] = a::PathElem::Ident(key.to_owned(), a::Disambiguator::ZERO);
         qualified_item_name(&path, key)?
     } else {
-        qualified_item_name(&f.item_meta.name, root)?
+        qualified_item_name(item, root)?
+    };
+    Ok(Some(name))
+}
+
+fn automatically_derived(imp: &a::TraitImpl) -> bool {
+    imp.item_meta.attr_info.attributes.iter().any(|attr| {
+        matches!(
+            attr,
+            a::Attribute::Builtin(charon_lib::ast::from_rustc::AttributeKind::AutomaticallyDerived)
+        )
+    })
+}
+
+// A derive can generate helper types inside its method. Follow the
+// enclosing implementation even when the helper is rejected first.
+fn derived_method(krate: &a::TranslatedCrate, item: &a::Name) -> Option<String> {
+    item.name.windows(2).find_map(|parts| {
+        let [
+            a::PathElem::Impl(a::ImplElem::Trait(id)),
+            a::PathElem::Ident(method, _),
+        ] = parts
+        else {
+            return None;
+        };
+        let imp = krate.trait_impls.get(*id)?;
+        if !automatically_derived(imp) {
+            return None;
+        }
+        let tr = krate.trait_decls.get(imp.impl_trait.id)?;
+        let a::PathElem::Ident(name, _) = tr.item_meta.name.name.last()? else {
+            return None;
+        };
+        Some(format!("in derived `{name}::{method}`"))
+    })
+}
+
+/// A dependency never contributes an executable body. Match Charon's
+/// declaration identity first, then require the sidecar's explicit import.
+fn dependency_function(
+    krate: &a::TranslatedCrate,
+    f: &a::FunDecl,
+    cargo: &super::cargo::Plan,
+    interfaces: &BTreeSet<String>,
+) -> Result<Option<String>, String> {
+    let Some(name) = dependency_name(krate, &f.item_meta.name, f.item_meta.span, cargo)? else {
+        return Ok(None);
     };
     let canonical = crate::languages::display_source_names(&name);
     let name = match cargo.exports.get(canonical.as_ref()) {
@@ -443,7 +508,7 @@ fn dependency_function(
     let path = crate::languages::display_source_names(&name);
     if !interfaces.contains(path.as_ref()) {
         return Err(format!(
-            "Cargo path dependency function `{path}` requires an imported .interface.click contract"
+            "Cargo dependency function `{path}` requires an imported .interface.click contract"
         ));
     }
     if !matches!(f.src, a::FunSource::Normal)
@@ -856,6 +921,7 @@ impl GenericInstanceTarget {
 }
 
 struct Adapter<'a> {
+    cargo: &'a super::cargo::Plan,
     crate_mode: bool,
     krate: &'a a::TranslatedCrate,
     records: BTreeMap<a::TypeDeclId, String>,
@@ -913,6 +979,23 @@ struct Adapter<'a> {
 }
 impl Adapter<'_> {
     fn ty(&self, t: &a::Ty) -> Result<Type, String> {
+        // Only diagnose types as we lower them. Opaque libraries may
+        // mention many other types that the selected roots never use.
+        if let a::TyKind::Adt(r) = t.kind()
+            && let Some(decl) = self.krate.type_decls.get(r.id)
+            && !decl.item_meta.is_local
+            && let Some(name) = dependency_name(
+                self.krate,
+                &decl.item_meta.name,
+                decl.item_meta.span,
+                self.cargo,
+            )?
+        {
+            let path = crate::languages::display_source_names(&name);
+            return Err(unsupported(&format!(
+                "dependency type `{path}` (type interfaces are not yet supported)"
+            )));
+        }
         Ok(match t.kind() {
             a::TyKind::Scalar(a::ScalarTy::Bool) => Type::Bool,
             a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Signed(kind))) => match kind {
@@ -3494,6 +3577,7 @@ pub(super) fn decode_with_interfaces(
         }
     }
     let mut adapter = Adapter {
+        cargo: &cargo,
         crate_mode: crate_config.is_some(),
         krate: &krate,
         records: BTreeMap::new(),
@@ -3530,11 +3614,23 @@ pub(super) fn decode_with_interfaces(
     }
     for (id, record) in krate.type_decls.iter_indexed() {
         if record.item_meta.is_local {
+            let context = |error: String| {
+                if let Some(method) = derived_method(&krate, &record.item_meta.name) {
+                    let span = record.item_meta.span;
+                    format!(
+                        "{} {method}: {error}",
+                        refusal_location(&krate, source, span, span)
+                    )
+                } else {
+                    error
+                }
+            };
+            let refuse = |what| context(unsupported(what));
             // A closure's state is not a record: its captures become the
             // closure's leading parameters.
             if let a::TypeSource::Closure { .. } = &record.src {
                 if !record.generics.types.is_empty() {
-                    return Err(unsupported("generic closure"));
+                    return Err(refuse("generic closure"));
                 }
                 continue;
             }
@@ -3549,10 +3645,10 @@ pub(super) fn decode_with_interfaces(
                     || !record.generics.const_generics.is_empty()
                     || !matches!(record.src, a::TypeSource::Normal)
                 {
-                    return Err(unsupported("generic enum"));
+                    return Err(refuse("generic enum"));
                 }
                 if crate_config.is_some() {
-                    return Err(unsupported("enum in a crate unit"));
+                    return Err(refuse("enum in a crate unit"));
                 }
                 adapter
                     .enums
@@ -3582,7 +3678,8 @@ pub(super) fn decode_with_interfaces(
             {
                 adapter.generic_records.insert(
                     id,
-                    qualified_item_name(&record.item_meta.name, &krate.crate_name)?,
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)
+                        .map_err(context)?,
                 );
                 continue;
             }
@@ -3590,12 +3687,13 @@ pub(super) fn decode_with_interfaces(
                 || !record.generics.const_generics.is_empty()
                 || !matches!(record.src, a::TypeSource::Normal)
             {
-                return Err(unsupported("generic or generated source record"));
+                return Err(refuse("generic or generated source record"));
             }
             adapter.records.insert(
                 id,
                 if crate_config.is_some() {
-                    qualified_item_name(&record.item_meta.name, &krate.crate_name)?
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)
+                        .map_err(context)?
                 } else {
                     simple_name(&record.item_meta.name, &krate.crate_name)?
                 },
@@ -3608,12 +3706,17 @@ pub(super) fn decode_with_interfaces(
     (|| -> Result<(), String> {
         for (id, f) in krate.fun_decls.iter_indexed() {
             if !f.item_meta.is_local {
+                item_location = format!("{source}:1");
                 if let Some(name) = dependency_function(&krate, f, &cargo, interfaces)? {
                     adapter.functions.insert(id, name);
                 }
                 continue;
             }
             item_location = refusal_location(&krate, source, f.item_meta.span, f.item_meta.span);
+            if let Some(context) = derived_method(&krate, &f.item_meta.name) {
+                item_location.push(' ');
+                item_location.push_str(&context);
+            }
             let name = match &f.src {
                 a::FunSource::Normal
                     if crate_config.is_some() && adapter.closure_as_fn_name(f)?.is_some() =>
@@ -3731,16 +3834,10 @@ pub(super) fn decode_with_interfaces(
                     // Click makes of every `Copy` value; a `Copy` bound
                     // reaches it as the supertrait's method, never a call.
                     if tr.item_meta.lang_item == Some(LangItem::Clone)
-                        && krate.trait_impls.get(impl_ref.id).is_some_and(|imp| {
-                            imp.item_meta.attr_info.attributes.iter().any(|attribute| {
-                                matches!(
-                                    attribute,
-                                    a::Attribute::Builtin(
-                                        charon_lib::ast::from_rustc::AttributeKind::AutomaticallyDerived
-                                    )
-                                )
-                            })
-                        })
+                        && krate
+                            .trait_impls
+                            .get(impl_ref.id)
+                            .is_some_and(automatically_derived)
                     {
                         continue;
                     }
