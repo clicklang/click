@@ -231,8 +231,14 @@ impl MachineAtom {
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         self.0.operand_view_preserving_casts()
     }
-    pub(in crate::kernel) fn value(&self) -> &OldMachineTerm {
-        self.0.value()
+    fn index_at(&self, carrier: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
+        // Even an unsigned wide scale stores its index at Int64. The
+        // offset node records the interpretation of those bits separately.
+        let root = self
+            .0
+            .producer_root()
+            .with_machine_observation_type(carrier);
+        SharedMachineIntegerTerm::from_shared(carrier, root)
     }
 }
 impl std::fmt::Debug for MachineAtom {
@@ -277,9 +283,14 @@ pub(in crate::kernel) enum OffsetAtom {
 impl OffsetAtom {
     fn spelling_cmp(&self, other: &Self) -> std::cmp::Ordering {
         use OffsetAtom::*;
+        let compare = |a: &MachineAtom, b: &MachineAtom| {
+            crate::kernel::PredicateWord::from_operand(a.operand_view()).cmp(
+                &crate::kernel::PredicateWord::from_operand(b.operand_view()),
+            )
+        };
         match (self, other) {
             (Variable(a), Variable(b)) => a.cmp(b),
-            (Int32(a), Int32(b)) => a.value().cmp(b.value()),
+            (Int32(a), Int32(b)) => compare(a, b),
             (
                 Int64 {
                     value: a,
@@ -289,7 +300,7 @@ impl OffsetAtom {
                     value: b,
                     unsigned: bu,
                 },
-            ) => a.value().cmp(b.value()).then(au.cmp(bu)),
+            ) => compare(a, b).then(au.cmp(bu)),
             (Variable(_), _) | (Int32(_), Int64 { .. }) => std::cmp::Ordering::Less,
             _ => std::cmp::Ordering::Greater,
         }
@@ -467,12 +478,15 @@ impl AffineOffset {
                     AddressOffset::variable(*variable)
                 }
                 OffsetAtom::Variable(_) => return None,
-                OffsetAtom::Int32(value) => {
-                    AddressOffset::scaled_int32_node(value.value().clone(), coefficient)
-                }
-                OffsetAtom::Int64 { value, unsigned } => {
-                    AddressOffset::scaled_int64_node(value.value().clone(), coefficient, *unsigned)
-                }
+                OffsetAtom::Int32(value) => AddressOffset::int32_scaled(
+                    value.index_at(MachineIntegerType::Int32)?,
+                    coefficient,
+                ),
+                OffsetAtom::Int64 { value, unsigned } => AddressOffset::int64_scaled(
+                    value.index_at(MachineIntegerType::Int64)?,
+                    coefficient,
+                    *unsigned,
+                ),
             };
             term = AddressOffset::add(term, addend);
         }
@@ -1751,10 +1765,11 @@ impl EqualityGraph {
         {
             crate::kernel::MachineOperandView::Shared(_) => value.clone(),
             crate::kernel::MachineOperandView::Old(term) => {
-                crate::kernel::SharedMachineIntegerTerm::index(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
                     value.ty(),
-                    exact_read_comparison_input(term),
+                    selected_graph_word(value.ty(), term),
                 )
+                .expect("selected index operand")
             }
         };
         let left = left.map_scaled_operands(selected);
@@ -1865,46 +1880,23 @@ impl EqualityGraph {
         if same_graph_operand(operands) {
             return true;
         }
-        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits32, operands, |views| {
-            let mut state = self.state.lock().expect("equality graph");
-            if let [
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ] = views
-                && left == right
-            {
-                return true;
-            }
-            self.register_int32_operands(&mut state, views);
-            if let Some(equal) = state.terms.existing_int32_atom_equality(views) {
-                state.close(Vec::new());
-                return equal;
-            }
-            let [a, b] = state
-                .terms
-                .machine_classes(crate::kernel::CarrierWidth::Bits32, views);
-            state.close(Vec::new());
-            a == b || state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b)
-        })
-    }
-
-    /// Register the addresses used by these selected expressions. Plain written
-    /// scalar atoms need no read or pointer-class registration.
-    fn register_int32_operands(
-        &self,
-        state: &mut EqualityGraphState,
-        operands: [MachineOperandView<'_>; 2],
-    ) {
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-            && !terms::has_machine_operands(left)
-            && !terms::has_machine_operands(right)
-        {
-            return;
+        let roots = selected_graph_operands(MachineIntegerType::Int32, operands);
+        if roots[0] == roots[1] {
+            return true;
         }
-        self.register_expression_operands(state, operands, [], []);
+        let views = roots.each_ref().map(MachineOperandView::Shared);
+        let mut state = self.state.lock().expect("equality graph");
+        if let Some(equal) = state.terms.existing_int32_atom_equality(views) {
+            return equal;
+        }
+        if roots.iter().any(|root| root.plain_word_depth().is_none()) {
+            self.register_expression_operands(&mut state, views, [], []);
+        }
+        let [a, b] = state
+            .terms
+            .machine_classes(crate::kernel::CarrierWidth::Bits32, views);
+        state.close(Vec::new());
+        a == b || state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b)
     }
 
     fn expression_pointer_operands<'a>(
@@ -2372,31 +2364,31 @@ impl EqualityGraph {
         operands: [MachineOperandView<'_>; N],
         query: impl FnOnce(&terms::TermClasses, [u64; N]) -> R,
     ) -> R {
-        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits64, operands, |views| {
-            let mut state = self.state.lock().expect("equality graph");
-            self.register_expression_operands(&mut state, views, [], []);
-            let ids = state
-                .terms
-                .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
-            state.close(Vec::new());
-            query(&state.terms, ids)
-        })
+        let roots = selected_graph_operands(MachineIntegerType::UInt64, operands);
+        let views = roots.each_ref().map(MachineOperandView::Shared);
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_expression_operands(&mut state, views, [], []);
+        let ids = state
+            .terms
+            .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
+        state.close(Vec::new());
+        query(&state.terms, ids)
     }
 
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
     pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
-        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits64, [operand], |views| {
-            let mut state = self.state.lock().expect("equality graph");
-            self.register_expression_operands(&mut state, views, [], []);
-            let [id] = state
-                .terms
-                .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
-            state.terms.record_wide_equation_endpoint(
-                id,
-                MachineAtom::from_operand(MachineIntegerType::UInt64, views[0]),
-            );
-        });
+        let roots = selected_graph_operands(MachineIntegerType::UInt64, [operand]);
+        let views = roots.each_ref().map(MachineOperandView::Shared);
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_expression_operands(&mut state, views, [], []);
+        let [id] = state
+            .terms
+            .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
+        state.terms.record_wide_equation_endpoint(
+            id,
+            MachineAtom::from_operand(MachineIntegerType::UInt64, views[0]),
+        );
     }
 
     /// Enumerate the recorded spellings in source syntax order for citation.
@@ -2464,29 +2456,16 @@ impl EqualityGraph {
         &self,
         term: impl Into<MachineOperandView<'a>>,
     ) -> Option<(i64, i64)> {
-        with_graph_machine_operands([term.into()], |[view]| {
-            let selected;
-            let view = match view {
-                MachineOperandView::Old(term) => {
-                    selected = exact_read_comparison_input(term);
-                    MachineOperandView::Old(&selected)
-                }
-                other => other,
-            };
-            let mut state = self.state.lock().expect("equality graph");
-            let node = match view {
-                MachineOperandView::Old(term) if !state.has_scalar_inputs => {
-                    match state.terms.existing_scalar_interval_node(term) {
-                        Some(existing) => existing?,
-                        None => state.terms.int32_class(term),
-                    }
-                }
-                MachineOperandView::Old(term) => state.terms.int32_class(term),
-                MachineOperandView::Shared(root) => state.terms.shared_int32_class(root),
-            };
-            state.close(Vec::new());
-            state.terms.signed_int32_interval(node)
-        })
+        let [root] = selected_graph_operands(MachineIntegerType::Int32, [term.into()]);
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.has_scalar_inputs
+            && let Some(existing) = state.terms.existing_scalar_interval_node(&root)
+        {
+            return state.terms.signed_int32_interval(existing?);
+        }
+        let node = state.terms.shared_int32_class(&root);
+        state.close(Vec::new());
+        state.terms.signed_int32_interval(node)
     }
 
     pub(in crate::kernel) fn add_int32_equality<'a>(
@@ -2519,11 +2498,7 @@ impl EqualityGraph {
         self.flush_pending_integer_comparisons(&mut state);
         let scalar = equality.format == MachineIntegerType::Int32;
         if equality.may_have_pointer {
-            if scalar {
-                self.register_int32_operands(&mut state, operands);
-            } else {
-                self.register_expression_operands(&mut state, operands, [], []);
-            }
+            self.register_expression_operands(&mut state, operands, [], []);
         }
         state.has_scalar_inputs |= scalar;
         let changed = state.terms.add_machine_equality(
@@ -3736,25 +3711,6 @@ impl EqualityGraphState {
 }
 
 impl EqualityGraph {
-    fn written_scalar_constant_class(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<(u64, crate::kernel::assumptions::SignedConstantResolution)> {
-        if !self.state.lock().expect("equality graph").has_scalar_inputs {
-            return None;
-        }
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        let node = match state.terms.existing_scalar_atom(&term) {
-            Some(existing) => existing?,
-            None => state.terms.int32_class(&term),
-        };
-        state.close(Vec::new());
-        Some((
-            state.terms.scalar_class_root(node),
-            state.terms.scalar_constant_of_class(node),
-        ))
-    }
     /// A bounded checking reading: consult the root's word class and at most
     /// two levels of selected operands. Registration retains shared prefixes; leaf
     /// witnesses follow class unions and branch cloning, never a fact-set scan.
@@ -4014,45 +3970,22 @@ impl EqualityGraph {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<(u64, crate::kernel::assumptions::SignedConstantResolution)> {
-        with_graph_machine_operands([term], |[term]| match term {
-            crate::kernel::MachineOperandView::Old(term) => {
-                self.written_scalar_constant_class(term)
-            }
-            crate::kernel::MachineOperandView::Shared(term) => {
-                let mut state = self.state.lock().expect("equality graph");
-                let node = state.terms.shared_int32_class(term);
-                state.close(Vec::new());
-                Some((
-                    state.terms.scalar_class_root(node),
-                    state.terms.scalar_constant_of_class(node),
-                ))
-            }
-        })
-    }
-
-    /// The constant an atom's class is known to equal, read without
-    /// interning: an atom the graph has no node for has had no equality
-    /// filed about it, and a compound term is not looked up. One lookup and
-    /// no change to the graph, so a run's work does not depend on what an
-    /// earlier query interned.
-    pub(in crate::kernel) fn known_atom_constant(
-        &self,
-        term: MachineOperandView<'_>,
-    ) -> Option<i64> {
-        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits32, [term], |[term]| {
-            let MachineOperandView::Old(term) = term else {
-                return None;
-            };
-            let state = self.state.lock().expect("equality graph");
-            if !state.has_scalar_inputs {
-                return None;
-            }
-            let node = state.terms.existing_scalar_atom(term)??;
-            match state.terms.scalar_constant_of_class(node) {
-                crate::kernel::assumptions::SignedConstantResolution::Known(value) => Some(value),
-                _ => None,
-            }
-        })
+        let [root] = selected_graph_operands(MachineIntegerType::Int32, [term]);
+        let mut state = self.state.lock().expect("equality graph");
+        let node = if let Some(existing) = state
+            .terms
+            .existing_scalar_atom(MachineOperandView::Shared(&root))
+        {
+            existing?
+        } else {
+            let node = state.terms.shared_int32_class(&root);
+            state.close(Vec::new());
+            node
+        };
+        Some((
+            state.terms.scalar_class_root(node),
+            state.terms.scalar_constant_of_class(node),
+        ))
     }
 
     pub(in crate::kernel) fn scalar_conditional_members(&self, id: u64) -> Vec<MachineAtom> {
@@ -4070,19 +4003,6 @@ fn same_graph_operand([left, right]: [MachineOperandView<'_>; 2]) -> bool {
         (MachineOperandView::Shared(a), MachineOperandView::Shared(b)) => a == b,
         _ => false,
     }
-}
-
-/// A word read that already has its comparison point. Exact observations
-/// may still select an indexed cell or call output and stay on that path.
-pub(super) fn named_graph_word_read(
-    width: crate::kernel::CarrierWidth,
-    operand: MachineOperandView<'_>,
-) -> Option<(&ProgramPoint, &Address, LoadKind)> {
-    let (point, address, kind) = graph_word_read_parts(width, operand)?;
-    (!point.is_exact_read()
-        && (point.read_version_id().is_some()
-            || crate::kernel::eval::is_selected_scalar_read(point, address, kind)))
-    .then_some((point, address, kind))
 }
 
 pub(super) fn graph_word_read_parts(
@@ -4126,6 +4046,43 @@ fn select_graph_read(point: &ProgramPoint, address: &Address, kind: LoadKind) ->
     GraphRead::Canonical
 }
 
+/// Select a graph input before taking the graph lock. A read is a
+/// coordinate of its own state, even when the cell holds a known value.
+fn selected_graph_word(format: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
+    if let OldMachineTerm::MemoryLoad(point, address, kind) = word {
+        let read = match select_graph_read(point, address, *kind) {
+            GraphRead::Current => {
+                WrittenMachineRead::from_word(word.clone()).expect("matched read")
+            }
+            GraphRead::Selected(read) => read,
+            GraphRead::Canonical => {
+                return crate::kernel::eval::canonical_machine_operand(
+                    format,
+                    MachineOperandView::Old(word),
+                );
+            }
+        };
+        return KernelTerm::from_owned_machine_read(format, read);
+    }
+    // Scalar constant lookup also probes addresses and floating operations.
+    // The width of the index is independent of these opaque producers.
+    if let OldMachineTerm::IntegerAddress(address, class) = word {
+        return KernelTerm::numeric_address_term(
+            MachineIntegerType::UInt64,
+            address,
+            class.clone(),
+        );
+    }
+    if matches!(word, OldMachineTerm::FloatArithmetic(_)) {
+        return KernelTerm::written_machine_operand(format, word);
+    }
+    let root = crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, word);
+    if root.plain_word_depth().is_some() {
+        return root;
+    }
+    crate::kernel::memory_history::select_stored_integer_expression(&root)
+}
+
 fn retained_comparison_read(root: &KernelTerm) -> Option<KernelTerm> {
     let (point, address, kind) = MachineOperandView::Shared(root).written_read_parts()?;
     let format = kind.written_integer_format()?;
@@ -4144,68 +4101,42 @@ fn retained_comparison_read(root: &KernelTerm) -> Option<KernelTerm> {
     })
 }
 
-fn with_selected_graph_operands<const N: usize, R>(
-    width: crate::kernel::CarrierWidth,
+/// Admission and queries select the same read without substituting a stored value.
+/// A compound with generic slots also needs its original syntax for a cited input.
+fn selected_graph_operand(
+    format: MachineIntegerType,
+    operand: MachineOperandView<'_>,
+    cited: &mut Option<KernelTerm>,
+) -> KernelTerm {
+    let root = match operand {
+        MachineOperandView::Old(word) => return selected_graph_word(format, word),
+        MachineOperandView::Shared(root) => root,
+    };
+    if !root.is_shared_machine_operand() {
+        if let Some(word) = root.written_machine_input() {
+            return selected_graph_word(format, word);
+        }
+        *cited = Some(root.clone());
+        return machine_inputs::graph_root(root, selected_graph_word);
+    }
+    if let Some(read) = retained_comparison_read(root) {
+        return read.with_machine_observation_type(format);
+    }
+    if let Some(read) = operand
+        .variable()
+        .and_then(crate::kernel::eval::registered_load_read_for_variable)
+    {
+        return KernelTerm::from_owned_machine_read(format, read);
+    }
+    root.clone()
+}
+
+/// Selection can consult memory and its graph. Finish it before taking the graph lock.
+fn selected_graph_operands<const N: usize>(
+    format: MachineIntegerType,
     operands: [MachineOperandView<'_>; N],
-    query: impl FnOnce([MachineOperandView<'_>; N]) -> R,
-) -> R {
-    enum Prepared {
-        Native(OldMachineTerm),
-        Retained(crate::kernel::KernelTerm),
-        Unchanged,
-    }
-    with_graph_machine_operands(operands, |operands| {
-        let selected = operands.map(|operand| match operand {
-            MachineOperandView::Old(term) => Prepared::Native(exact_read_comparison_input(term)),
-            MachineOperandView::Shared(_) if named_graph_word_read(width, operand).is_some() => {
-                Prepared::Unchanged
-            }
-            MachineOperandView::Shared(root) => {
-                if let Some(read) = retained_comparison_read(root) {
-                    return Prepared::Retained(read);
-                }
-                operand
-                    .literal()
-                    .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
-                    .map(|term| exact_read_comparison_input(&term))
-                    .or_else(|| {
-                        operand.written_read_point()?;
-                        operand
-                            .read_source()
-                            .map(|term| exact_read_comparison_input(&term))
-                    })
-                    .map_or(Prepared::Unchanged, Prepared::Native)
-            }
-        });
-        query(std::array::from_fn(|i| match &selected[i] {
-            Prepared::Native(word) => MachineOperandView::Old(word),
-            Prepared::Retained(read) => MachineOperandView::Shared(read),
-            Prepared::Unchanged => operands[i],
-        }))
-    })
-}
-
-/// Select raw read identities without replacing reads by cached values.
-/// Compound expressions retain their written structure: their read leaves
-/// register as applications, and explicit equations supply their values.
-fn exact_read_comparison_input(term: &OldMachineTerm) -> OldMachineTerm {
-    prepare_machine_equality_input(term, &mut true)
-}
-
-fn prepare_machine_equality_input(
-    term: &OldMachineTerm,
-    may_have_pointer: &mut bool,
-) -> OldMachineTerm {
-    if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
-        *may_have_pointer = true;
-        // TODO(M5-delete): written graph inputs still require a word at this boundary.
-        return match select_graph_read(memory, pointer, *kind) {
-            GraphRead::Current => term.clone(),
-            GraphRead::Selected(read) => read.into_word(),
-            GraphRead::Canonical => crate::kernel::canonical_term(term),
-        };
-    }
-    crate::kernel::eval::select_graph_scalar_reads(term, may_have_pointer)
+) -> [KernelTerm; N] {
+    operands.map(|operand| selected_graph_operand(format, operand, &mut None))
 }
 
 #[test]
@@ -5366,17 +5297,27 @@ mod tests {
 
     #[test]
     fn affine_spelling_order_does_not_depend_on_atom_interning_order() {
-        let high = AddressOffset::scaled_int32_node(index(987_002), 4);
-        let low = AddressOffset::scaled_int32_node(index(987_001), 4);
+        use crate::kernel::test_terms::{
+            int32_variable, scaled_int32_root, scaled_int64_root, uint64_var,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let high = scaled_int32_root(int32_variable(987_002), 4);
+        let low = scaled_int32_root(int32_variable(987_001), 4);
+        let wide = scaled_int64_root(uint64_var(Variable(987_003)), 8, true);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let high_form = AffineOffset::of(&high).unwrap();
         let low_form = AffineOffset::of(&low).unwrap();
         let sum = high_form.checked_add(&low_form).unwrap();
+        let ordered = AddressOffset::add(AddressOffset::add(AddressOffset::constant(0), low), high);
+        assert_eq!(sum.to_offset_term(), Some(ordered.clone()));
+        let mixed = AffineOffset::of(&wide).unwrap().checked_add(&sum).unwrap();
         assert_eq!(
-            sum.to_offset_term(),
-            Some(AddressOffset::add(
-                AddressOffset::add(AddressOffset::constant(0), low),
-                high,
-            ))
+            mixed.to_offset_term(),
+            Some(AddressOffset::add(ordered, wide))
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
         );
     }
 
