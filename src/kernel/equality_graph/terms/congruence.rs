@@ -211,21 +211,6 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     BoolValue,
 }
 
-/// Shared classification for registration and the opaque-atom lookup fast path.
-/// An expression with indexed operands must never be queried as an opaque atom.
-pub(in crate::kernel::equality_graph) fn has_machine_operands(term: &T) -> bool {
-    matches!(
-        term,
-        T::RetainedBinary { .. }
-            | T::RetainedUnary(_)
-            | T::Cast { .. }
-            | T::ClickFunctionApplication { .. }
-            | T::PureApplicationCount(_)
-            | T::IntegerToMachine { .. }
-            | T::MemoryLoad(..)
-    ) || matches!(term, T::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
-}
-
 /// A local wrapping identity used only by the comparison graph. Literal
 /// matching examines two operation roots and leaves their source terms intact.
 fn add_sub_cancel_operand(term: &T) -> Option<&T> {

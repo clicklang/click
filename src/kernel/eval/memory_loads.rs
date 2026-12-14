@@ -7120,23 +7120,6 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
 /// Select unresolved read descriptors with an explicit worklist. Range-fold
 /// bodies remain scoped and are not assigned a global read identity.
 pub(in crate::kernel) fn select_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
-    select_scalar_reads_impl(term, false, &mut true)
-}
-
-/// Prepare an equality-graph expression by selecting only read identities.
-/// Preserve a producer-selected read exactly; never substitute cached values.
-pub(in crate::kernel) fn select_graph_scalar_reads(
-    term: &OldMachineTerm,
-    may_have_pointer: &mut bool,
-) -> OldMachineTerm {
-    select_scalar_reads_impl(term, true, may_have_pointer)
-}
-
-fn select_scalar_reads_impl(
-    term: &OldMachineTerm,
-    retain_selected: bool,
-    may_have_pointer: &mut bool,
-) -> OldMachineTerm {
     if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
         return term.clone();
     }
@@ -7165,7 +7148,6 @@ fn select_scalar_reads_impl(
     use crate::kernel::memory_history::{CanonicalFormScope, CanonicalFormStage};
     // The scope holds `select_scalar_reads` forms; graph preparation keeps
     // selected reads and is not cached.
-    let scoped = !retain_selected;
 
     let mut tasks = vec![Task::VisitTerm(term)];
     let mut term_results = Vec::new();
@@ -7176,19 +7158,6 @@ fn select_scalar_reads_impl(
             Task::VisitTerm(term) => {
                 #[cfg(test)]
                 LOAD_SUBSTITUTION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
-                // Equality admission can skip a second address-discovery walk
-                // when this entire expression consists of ordinary machine arithmetic.
-                if !*may_have_pointer {
-                    *may_have_pointer = match term {
-                        OldMachineTerm::RetainedBinary { .. }
-                        | OldMachineTerm::RetainedUnary(_)
-                        | OldMachineTerm::RetainedLiteral(_) => false,
-                        OldMachineTerm::RetainedVariable(variable) => {
-                            is_load_variable(variable.variable())
-                        }
-                        _ => true,
-                    };
-                }
                 match term {
                     OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
                     OldMachineTerm::RetainedLiteral(_) => term_results.push(term.clone()),
@@ -7204,9 +7173,6 @@ fn select_scalar_reads_impl(
                         term_results.push(if memory.is_exact_read() {
                             comparison_cell_of_exact_read(memory, pointer, *kind)
                                 .written_scalar(*kind)
-                        } else if retain_selected && is_selected_scalar_read(memory, pointer, *kind)
-                        {
-                            term.clone()
                         } else {
                             canonical_scalar_read(term)
                         });
@@ -7250,14 +7216,13 @@ fn select_scalar_reads_impl(
                     }
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
-                            if scoped
-                                && let Some(selected) =
-                                    CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
+                            if let Some(selected) =
+                                CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
                             {
                                 term_results.push(selected);
                                 continue;
                             }
-                            if scoped && CanonicalFormScope::records(term) {
+                            if CanonicalFormScope::records(term) {
                                 tasks.push(Task::Record(term));
                             }
                             tasks.push(Task::RebuildBinary(op));
@@ -14684,18 +14649,20 @@ mod structural_read_connective_tests {
                     mentions_load
                 );
                 let guard = StoredConditionTerm::from_root(source.clone()).unwrap();
-                let nested = OldMachineTerm::If {
-                    condition: guard.clone(),
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                };
-                let OldMachineTerm::If { condition, .. } =
-                    select_graph_scalar_reads(&nested, &mut false)
-                else {
+                let nested = KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [
+                        source.clone(),
+                        KernelTerm::int32_literal(1),
+                        KernelTerm::int32_literal(0),
+                    ],
+                );
+                let result =
+                    crate::kernel::memory_history::select_stored_integer_expression(&nested);
+                let crate::kernel::KernelTermNode::If { arguments } = result.node() else {
                     panic!("expected a conditional");
                 };
-                assert_eq!(condition.root(), Some(&selected));
-
+                assert_eq!(arguments[0], selected);
                 let fact = Proposition::condition_is(guard, false);
                 let Proposition::ConditionIs(result, false) = canonical_condition_fact(&fact)
                 else {

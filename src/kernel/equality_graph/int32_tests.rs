@@ -770,3 +770,44 @@ fn recorded_shared_index_members_keep_source_order_without_exporting() {
     );
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
+
+#[test]
+fn scalar_query_misses_leave_the_graph_empty_and_follow_later_equalities() {
+    let _session = VerificationSession::enter();
+    let mut graph = EqualityGraph::default();
+    let count = |graph: &EqualityGraph| graph.state.lock().unwrap().terms.node_count();
+    let x = var(784521);
+    let y = var(784522);
+    let value = uint32_literal(u32::MAX);
+    let difference = binary_root!(Int32, Subtract, x.clone(), y.clone());
+    let before = count(&graph);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(!graph.are_int32_equal(&x, &y));
+    assert!(!graph.are_int32_equal(&x, &value));
+    assert!(
+        graph
+            .scalar_normalization_class_view(V::Shared(&x))
+            .is_none()
+    );
+    assert_eq!(graph.signed_int32_interval(&x), None);
+    assert_eq!(graph.signed_int32_interval(&difference), None);
+    assert_eq!(count(&graph), before);
+
+    assert!(graph.add_int32_equality(&x, &y));
+    assert!(graph.add_int32_equality(&y, &value));
+    assert!(graph.are_int32_equal(&x, &int32_literal(u32::MAX)));
+    assert!(matches!(
+        graph.scalar_normalization_class_view(V::Shared(&x)),
+        Some((
+            _,
+            crate::kernel::assumptions::SignedConstantResolution::Known(-1)
+        ))
+    ));
+    for root in [&x, &y, &value, &difference] {
+        assert!(!root.has_cached_machine_leaf());
+    }
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+}

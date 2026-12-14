@@ -223,7 +223,7 @@ pub(super) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{canonical_stage_read, selected_float_input};
 pub(in crate::kernel) use memory_loads::{
-    comparison_cell_of_exact_read, indexed_comparison_read_point, select_graph_scalar_reads,
+    comparison_cell_of_exact_read, indexed_comparison_read_point,
 };
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,

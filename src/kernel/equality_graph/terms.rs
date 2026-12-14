@@ -29,7 +29,6 @@ mod integer_identities;
 use integer_identities::IntegerUnit;
 mod machine_relations;
 mod shared_machine;
-pub(super) use congruence::has_machine_operands;
 
 /// The producer distinguishes affine definitions from assumed equalities.
 /// Keep that distinction on each edge through iterative congruence closure.
@@ -2237,28 +2236,41 @@ impl TermClasses {
         self.intern_machine(term, false)
     }
 
-    pub(super) fn int32_class(&mut self, term: &crate::kernel::OldMachineTerm) -> u64 {
-        let node = self.intern_int32(term);
-        self.register_pending_loads();
-        self.root(node)
-    }
-
     pub(super) fn shared_int32_class(&mut self, term: &crate::kernel::KernelTerm) -> u64 {
         let node = self.intern_shared_machine(term, crate::kernel::CarrierWidth::Bits32);
         self.register_pending_loads();
         self.root(node)
     }
 
+    /// Only ordinary variables and word literals have no graph operands.
+    /// Registered variables must follow their read before testing membership.
+    fn scalar_atom(term: crate::kernel::MachineOperandView<'_>) -> Option<Node> {
+        if let Some(bits) = term.written_word32() {
+            return Some(Node::Int32(MachineAtom::literal(
+                MachineIntegerType::Int32,
+                u128::from(bits),
+            )));
+        }
+        let name = term.variable()?;
+        if crate::kernel::is_load_variable(name) {
+            return None;
+        }
+        let root = crate::kernel::KernelTerm::variable(
+            crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
+            *name,
+        );
+        Some(Node::Int32(MachineAtom::from_numeric_operand(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineOperandView::Shared(&root),
+        )))
+    }
+
     pub(super) fn existing_scalar_atom(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<Option<u64>> {
-        let application = has_machine_operands(term);
-        (!application).then(|| {
-            self.nodes
-                .get(&Node::Int32(MachineAtom::int32(term.clone())))
-                .copied()
-        })
+        let atom = Self::scalar_atom(term)?;
+        Some(self.nodes.get(&atom).copied())
     }
 
     pub(super) fn signed_int32_interval(&self, node: u64) -> Option<(i64, i64)> {
@@ -2297,80 +2309,58 @@ impl TermClasses {
     /// avoid registering fresh arithmetic just to discover that it is unbound.
     pub(super) fn existing_scalar_interval_node(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
     ) -> Option<Option<u64>> {
-        if term.as_const().is_none() {
-            let unary = if let crate::kernel::OldMachineTerm::RetainedUnary(unary) = term
-                && unary.parts().0.format().bits() == 32
-            {
-                let value = unary.written_child();
-                Some((Int32Unary::Not, value))
-            } else {
-                constants::word_cast_operand(term).map(|(value, source, destination)| {
-                    (Int32Unary::Cast(source, destination), value)
-                })
-            };
-            if let Some((op, operand)) = unary {
-                return self.existing_scalar_atom(operand).map(|operand| {
-                    operand
-                        .and_then(|operand| self.nodes.get(&Node::Int32Unary(op, operand)).copied())
-                });
-            }
+        use crate::kernel::{BitvectorBinaryOp, MachineCastSpelling, MachineOperandView};
+        let term = MachineOperandView::Shared(root);
+        if let Some(existing) = self.existing_scalar_atom(term) {
+            return Some(existing);
         }
-        if term.as_const().is_none()
-            && let Some((op, left, right)) = term.as_binary()
-            && op.is_bitvector32()
-            && let op = word_operator(op)
-            && !matches!(
-                op,
-                crate::kernel::BitvectorBinaryOp::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineBinaryOp::Add
-                ) | crate::kernel::BitvectorBinaryOp::Machine(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::Divide
-                ) | crate::kernel::BitvectorBinaryOp::Machine(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::Remainder
-                ) | crate::kernel::BitvectorBinaryOp::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineBinaryOp::BitwiseXor
-                )
-            )
-            && let (Some(left), Some(right)) = (
-                self.existing_scalar_atom(left),
-                self.existing_scalar_atom(right),
-            )
+        if term.word32_constant().is_some() {
+            return None;
+        }
+        let unary = if let Some((format, _, value)) = term.unary()
+            && format.format().bits() == 32
         {
-            return Some(left.zip(right).and_then(|(left, right)| {
-                self.nodes
-                    .get(&Node::Int32Binary(Int32Binary::Other(op), left, right))
-                    .copied()
-            }));
+            Some((Int32Unary::Not, value))
+        } else if let Some((MachineCastSpelling::Generic, source, destination, value)) = term.cast()
+            && source.format().bits() <= 32
+            && destination.format().bits() <= 32
+        {
+            Some((Int32Unary::Cast(source, destination), value))
+        } else {
+            None
+        };
+        if let Some((op, operand)) = unary {
+            let operand = self.existing_scalar_atom(operand)?;
+            return Some(
+                operand.and_then(|operand| self.nodes.get(&Node::Int32Unary(op, operand)).copied()),
+            );
         }
-        None
+        let (format, op, [left, right]) = term.binary()?;
+        if format.format().bits() != 32
+            || matches!(op, MachineBinaryOp::Add | MachineBinaryOp::BitwiseXor)
+            || (format == MachineIntegerType::UInt32
+                && matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder))
+        {
+            return None;
+        }
+        let op = word_operator(BitvectorBinaryOp::Machine(format, op));
+        let left = self.existing_scalar_atom(left)?;
+        let right = self.existing_scalar_atom(right)?;
+        Some(left.zip(right).and_then(|(left, right)| {
+            self.nodes
+                .get(&Node::Int32Binary(Int32Binary::Other(op), left, right))
+                .copied()
+        }))
     }
 
     pub(super) fn existing_int32_atom_equality(
         &self,
         [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        use crate::kernel::{MachineOperandView, OldMachineTerm};
-        let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) else {
-            return None;
-        };
-        if left == right {
-            return Some(true);
-        }
-        // Opaque atoms cannot acquire equality by query registration. Consult
-        // their existing nodes directly, avoiding registration of unrelated
-        // order endpoints and unsupported expressions. Loads and addition
-        // still need registration because their definitions can join classes.
-        let opaque = |term: &OldMachineTerm| {
-            (!has_machine_operands(term)).then(|| Node::Int32(MachineAtom::int32(term.clone())))
-        };
-        let left = opaque(left)?;
-        let right = opaque(right)?;
+        let left = Self::scalar_atom(left)?;
+        let right = Self::scalar_atom(right)?;
         if left == right {
             return Some(true);
         }
