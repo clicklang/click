@@ -100,15 +100,7 @@ fn visit_machine_operand_carrier_leaves_selected(
     if operand.literal().is_some() {
         return;
     }
-    if is_typed_carrier_leaf(root) {
-        visit(CarrierLeaf::Operand(operand));
-        return;
-    }
-    if let Some(word) = root.retained_machine_input() {
-        visit(CarrierLeaf::Operand(MachineOperandView::Old(word)));
-        return;
-    }
-    if is_conversion_leaf(root) {
+    if is_typed_carrier_leaf(root) || is_conversion_leaf(root) {
         visit(CarrierLeaf::Operand(operand));
         return;
     }
@@ -119,15 +111,11 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            if let Some(word) = leaf.retained_machine_input() {
-                visit(CarrierLeaf::Operand(MachineOperandView::Old(word)));
-            } else {
-                assert!(
-                    is_typed_carrier_leaf(leaf) || is_conversion_leaf(leaf),
-                    "conversion leaf"
-                );
-                visit(CarrierLeaf::Operand(MachineOperandView::Shared(leaf)));
-            }
+            assert!(
+                is_typed_carrier_leaf(leaf) || is_conversion_leaf(leaf),
+                "conversion leaf"
+            );
+            visit(CarrierLeaf::Operand(MachineOperandView::Shared(leaf)));
         }
     }
     if let Some(reads) = shared_machine_read_leaves(root, || !checked_collection_checkpoint()) {
@@ -227,14 +215,15 @@ pub(in crate::kernel) fn conversion_leaf(root: &KernelTerm) -> Option<Conversion
 }
 
 fn is_typed_carrier_leaf(root: &KernelTerm) -> bool {
-    matches!(
-        root.node(),
-        KernelTermNode::Fold(_)
-            | KernelTermNode::Match(_)
-            | KernelTermNode::FloatConvert { .. }
-            | KernelTermNode::IntegerToMachine { .. }
-            | KernelTermNode::BoolCast { .. }
-    )
+    has_word_input(root)
+        || matches!(
+            root.node(),
+            KernelTermNode::Fold(_)
+                | KernelTermNode::Match(_)
+                | KernelTermNode::FloatConvert { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::BoolCast { .. }
+        )
 }
 
 /// Existing native leaf collectors can inspect a selected read descriptor or
@@ -261,7 +250,11 @@ pub(in crate::kernel) fn collect_operand_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let MachineOperandView::Shared(_) = operand {
+    if let MachineOperandView::Shared(root) = operand {
+        if has_word_input(root) {
+            WordVariables::Expression(variables).input(root);
+            return;
+        }
         if let Some((_, integer)) = operand.stored_integer_conversion() {
             collect_shared_integer_variables(&integer, variables, &mut SeenTerms::default());
             return;
@@ -339,7 +332,11 @@ fn collect_operand_integer_variables_seen(
     variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    if let MachineOperandView::Shared(_) = operand {
+    if let MachineOperandView::Shared(root) = operand {
+        if has_word_input(root) {
+            WordVariables::Integer(variables, seen).input(root);
+            return;
+        }
         if let Some((_, integer)) = operand.stored_integer_conversion() {
             collect_shared_integer_variables_seen(&integer, variables, seen);
             return;
@@ -404,7 +401,7 @@ fn collect_operand_integer_variables_seen(
     if let Some((_, pointer, _)) = operand.read() {
         collect_pointer_integer_variables(pointer, variables, seen);
     } else if let MachineOperandView::Old(term) = operand {
-        collect_bitvector_integer_variables_seen(term, variables, seen);
+        WordVariables::Integer(variables, seen).written(term);
     } else {
         unreachable!("carrier leaf");
     }
@@ -441,7 +438,11 @@ fn collect_operand_binder_variables_seen(
     bitvector_variables: &mut BTreeSet<Variable>,
     seen: &mut SeenTerms,
 ) {
-    if let MachineOperandView::Shared(_) = operand {
+    if let MachineOperandView::Shared(root) = operand {
+        if has_word_input(root) {
+            WordVariables::Binders(integer_variables, bitvector_variables, seen).input(root);
+            return;
+        }
         if let Some((_, integer)) = operand.stored_integer_conversion() {
             collect_integer_binder_variables_shared(
                 &integer,
@@ -536,7 +537,7 @@ fn collect_operand_binder_variables_seen(
         return;
     }
     if let MachineOperandView::Old(term) = operand {
-        collect_bitvector_binder_variables_seen(term, integer_variables, bitvector_variables, seen);
+        WordVariables::Binders(integer_variables, bitvector_variables, seen).written(term);
     } else {
         unreachable!("carrier leaf");
     }
@@ -1076,7 +1077,7 @@ fn collect_machine_term_variables(
     }
     let root = match operand {
         MachineOperandView::Old(word) => {
-            return collect_written_bitvector_variables(word, variables);
+            return WordVariables::Expression(variables).written(word);
         }
         MachineOperandView::Shared(root) => root,
     };
@@ -1175,11 +1176,8 @@ fn collect_comparison_variables(
                 }
             }
             _ if seen.insert(root.id()) => {
-                if let Some(word) = root
-                    .retained_machine_input()
-                    .or_else(|| root.written_machine_input())
-                {
-                    collect_bitvector_variables(word, variables);
+                if has_word_input(root) {
+                    WordVariables::Expression(variables).input(root);
                 } else {
                     collect_machine_term_variables(operand, false, variables);
                 }
@@ -1248,17 +1246,6 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
     }
 }
 
-/// A condition inside an algebraic conditional, carried as the scalar
-/// conditional `if condition { 1 } else { 0 }`: a walker reaches its terms as
-/// it reaches any scalar conditional's.
-fn condition_carrier(condition: &StoredConditionTerm) -> AlgebraicValue {
-    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::If {
-        condition: condition.clone(),
-        then_term: Box::new(OldMachineTerm::constant(1)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
-    }))
-}
-
 fn collect_algebraic_term_bitvector_variables(
     term: &AlgebraicTerm,
     variables: &mut BTreeSet<Variable>,
@@ -1288,7 +1275,7 @@ fn collect_algebraic_term_bitvector_variables(
             then_term,
             else_term,
         } => {
-            collect_algebraic_value_bitvector_variables(&condition_carrier(condition), variables);
+            collect_stored_condition_bitvector_variables(condition, variables);
             collect_algebraic_term_bitvector_variables(then_term, variables);
             collect_algebraic_term_bitvector_variables(else_term, variables);
         }
@@ -2027,11 +2014,7 @@ fn collect_algebraic_term_bound_identities(
             then_term,
             else_term,
         } => {
-            collect_algebraic_value_bound_identities(
-                &condition_carrier(condition),
-                variables,
-                integer_seen,
-            );
+            collect_stored_condition_integer_variables(condition, variables);
             collect_algebraic_term_bound_identities(then_term, variables, integer_seen);
             collect_algebraic_term_bound_identities(else_term, variables, integer_seen);
         }
@@ -3199,126 +3182,6 @@ pub(crate) fn collect_bitvector_integer_variables<'a>(
     }
 }
 
-// TODO(M5-delete): V::Old — written-word walker; the root path is
-// collect_operand_integer_variables_seen (its Shared arms, and
-// retained_folds::common_variables with FoldVariableRead::IntegerFree).
-fn collect_bitvector_integer_variables_seen(
-    term: &OldMachineTerm,
-    variables: &mut BTreeSet<Variable>,
-    seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
-            collect_pointer_integer_variables(pointer.address(), variables, seen)
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_integer_variables(pointer, variables, seen)
-        }
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            collect_shared_integer_variables_seen(value, variables, seen);
-        }
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_bitvector_integer_variables_seen(left, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(right, variables, seen);
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_integer_variables_seen(value, variables, seen)
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_integer_variables_seen(operand, variables, seen);
-            }
-        }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_stored_condition_integer_variables(value, variables);
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_stored_condition_integer_variables(condition, variables);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(then_term, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(else_term, variables, seen);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_bitvector_integer_variables_seen(start, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(end, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(initial, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_integer_variables_seen(body, variables, seen);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_integer_variables_seen(argument, variables, seen);
-            }
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_application_integer_variables(application.arguments(), variables, seen)
-        }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_integer_variables(arguments, variables, seen)
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_algebraic_integer_variables(scrutinee, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_algebraic_value_integer_variables(binding, variables, seen);
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_integer_variables_seen(&arm.body, variables, seen);
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-            }
-        }
-    }
-}
-
 fn collect_pointer_integer_variables(
     pointer: &Address,
     variables: &mut BTreeSet<Variable>,
@@ -3573,11 +3436,7 @@ fn collect_algebraic_free_integer_variables(
             then_term,
             else_term,
         } => {
-            collect_algebraic_value_integer_variables(
-                &condition_carrier(condition),
-                variables,
-                seen,
-            );
+            collect_stored_condition_integer_variables(condition, variables);
             collect_algebraic_free_integer_variables(then_term, variables, seen);
             collect_algebraic_free_integer_variables(else_term, variables, seen);
         }
@@ -4205,89 +4064,399 @@ pub(crate) fn collect_bitvector_variables<'a>(
     collect_machine_term_variables(operand.into(), false, variables);
 }
 
-// TODO(M5-delete): V::Old — written-word walker; the root path is
-// collect_machine_term_variables (retained_folds::common_variables with
-// FoldVariableRead::ExpressionFree, and collect_machine_operand_carrier_variables).
-fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::RetainedVariable(leaf) => {
-            collect_machine_variable(leaf.variable(), variables)
+// TODO(M5-delete): remove the written dispatch when the remaining
+// imported scalars and call slots carry root operands.
+/// Each question sees the same operands, but treats binders and addresses
+/// differently. In particular, a fresh name must avoid the fold binders
+/// that disappear from a free-variable or capture set.
+enum WordVariables<'a> {
+    Expression(&'a mut BTreeSet<Variable>),
+    Integer(&'a mut BTreeSet<Variable>, &'a mut SeenTerms),
+    Capture(&'a mut BTreeSet<Variable>, &'a mut SeenTerms),
+    Binders(
+        &'a mut BTreeSet<Variable>,
+        &'a mut BTreeSet<Variable>,
+        &'a mut SeenTerms,
+    ),
+    Maximum(&'a mut IntegerScopeSummary, &'a mut ScopeSummaries),
+}
+
+/// These nodes retain the exact argument or the observation that supplied it.
+/// Reading the selected input keeps call slots and read points intact.
+fn has_word_input(root: &KernelTerm) -> bool {
+    matches!(
+        root.node(),
+        KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_)
+            | KernelTermNode::ImportedScalar(_)
+    )
+}
+
+impl WordVariables<'_> {
+    fn input(&mut self, root: &KernelTerm) {
+        if let KernelTermNode::MachineObservationInput { observation, .. } = root.node() {
+            if let Some(slot) = observation.written_slot() {
+                self.slots(std::slice::from_ref(slot));
+            } else {
+                self.root(
+                    observation
+                        .written_root()
+                        .expect("selected observation producer"),
+                );
+            }
+        } else if let Some(slot) = root.node().written_word_slot() {
+            self.slots(std::slice::from_ref(slot));
+        } else {
+            let (_, slots) = root
+                .node()
+                .written_word_slots()
+                .expect("retained word call");
+            self.slots(slots);
         }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                collect_written_bitvector_variables(operand, variables);
+    }
+
+    fn slots(&mut self, slots: &[crate::kernel::WrittenWordSlot]) {
+        use crate::kernel::execution_value::WrittenOperandLeaf;
+        use crate::kernel::primitives::{ApplicationSlot, WrittenWordSlot as Slot};
+        let mut pending: Vec<_> = slots.iter().rev().collect();
+        while let Some(slot) = pending.pop() {
+            if self.stopped()
+                || (!matches!(self, Self::Expression(_)) && checked_collection_checkpoint())
+            {
+                return;
+            }
+            match slot {
+                Slot::Produced(producer) => self.root(producer.operand_root()),
+                Slot::Leaf(WrittenOperandLeaf::Variable(variable), _) => {
+                    self.variable(variable.variable())
+                }
+                Slot::Leaf(WrittenOperandLeaf::Literal(_) | WrittenOperandLeaf::Shared(_), _) => {}
+                Slot::Read(read, _) => {
+                    let (point, pointer, kind) = read.written_read_parts();
+                    if let Self::Expression(out) = self {
+                        collect_machine_read_variables(point, pointer, kind, out);
+                    } else {
+                        self.address(pointer);
+                    }
+                }
+                Slot::Address(address, _, _) => self.address(address),
+                Slot::IntegerConversion(value, _, _) => self.integer(value),
+                Slot::BoolCast(_, guard, _) => self.condition(guard),
+                Slot::Float(root) => self.float(root),
+                Slot::Compound(compound) => self.root(&compound.argument_root()),
+                Slot::Call(call) => pending.extend(call.parts().1.iter().rev()),
+                Slot::MixedCall(call) => {
+                    for argument in call.parts().1 {
+                        if self.stopped() {
+                            return;
+                        }
+                        match argument {
+                            ApplicationSlot::Input(argument) => {
+                                self.application(std::slice::from_ref(argument))
+                            }
+                            ApplicationSlot::Scalar { producer, .. } => {
+                                self.scalar(producer.old_form())
+                            }
+                        }
+                    }
+                }
             }
         }
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_written_bitvector_variables(left, variables);
-            collect_written_bitvector_variables(right, variables);
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_written_bitvector_variables(value, variables);
-        }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_stored_condition_bitvector_variables(value, variables)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_boolean_bitvector_variables(condition.variable_collection_view(), variables);
-            collect_written_bitvector_variables(then_term, variables);
-            collect_written_bitvector_variables(else_term, variables);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            collect_written_bitvector_variables(start, variables);
-            collect_written_bitvector_variables(end, variables);
-            collect_written_bitvector_variables(initial, variables);
-            let mut body_variables = BTreeSet::new();
-            collect_written_bitvector_variables(body, &mut body_variables);
-            body_variables.remove(accumulator);
-            body_variables.remove(item);
-            variables.extend(body_variables);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_written_bitvector_variables(argument, variables);
+    }
+
+    fn scalar(&mut self, value: &ProgramValue) {
+        match self {
+            Self::Expression(out) => {
+                if collecting_connection_variables() {
+                    collect_program_value_bitvector_variables(value, out);
+                }
+            }
+            Self::Integer(out, seen) => collect_program_value_integer_variables(value, out, seen),
+            Self::Capture(out, seen) => {
+                collect_capture_variables_in_program_value(value, out, seen)
+            }
+            Self::Binders(integers, machines, seen) => {
+                collect_binder_variables_in_program_value(value, integers, machines, seen)
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_program_value_scope_summary(value, summaries))
             }
         }
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_application_connection_variables(application.arguments(), variables)
+    }
+
+    fn stopped(&self) -> bool {
+        !matches!(self, Self::Expression(_))
+            && crate::instrumentation::checked_collection_exhausted()
+    }
+
+    fn root(&mut self, root: &KernelTerm) {
+        if self.stopped() {
+            return;
         }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_connection_variables(arguments, variables)
-        }
-        OldMachineTerm::AlgebraicMatch {
-            scrutinee, arms, ..
-        } => {
-            if collecting_connection_variables() {
-                collect_algebraic_term_bitvector_variables(scrutinee, variables);
+        let operand = MachineOperandView::Shared(root);
+        match self {
+            Self::Expression(out) => collect_machine_term_variables(operand, false, out),
+            Self::Integer(out, seen) => visit_machine_operand_carrier_leaves(operand, |leaf| {
+                collect_operand_integer_variables_seen(leaf, out, seen);
+            }),
+            Self::Capture(out, seen) => collect_machine_capture_variables_seen(operand, out, seen),
+            Self::Binders(integers, machines, seen) => {
+                collect_machine_binder_variables_seen(operand, integers, machines, seen);
             }
-            for arm in arms {
-                collect_written_bitvector_variables(&arm.body, variables);
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_machine_operand_scope_summary(operand, summaries))
             }
         }
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            collect_machine_read_variables(memory, pointer, *kind, variables);
+    }
+
+    fn float(&mut self, root: &KernelTerm) {
+        use retained_folds::FoldVariableRead as Read;
+        match self {
+            Self::Expression(out) => collect_float_variables(root, Read::ExpressionFree, out),
+            Self::Integer(out, _) => collect_float_variables(root, Read::IntegerFree, out),
+            Self::Capture(out, _) => collect_float_variables(root, Read::MachineCapture, out),
+            Self::Binders(integers, machines, _) => {
+                collect_float_variables(root, Read::IntegerBinders, integers);
+                if !crate::instrumentation::checked_collection_exhausted() {
+                    collect_float_variables(root, Read::MachineBinders, machines);
+                }
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_float_scope_summary(root, summaries))
+            }
         }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_bitvector_variables(pointer, variables);
+    }
+
+    fn condition(&mut self, guard: &StoredConditionTerm) {
+        match self {
+            Self::Expression(out) => collect_stored_condition_bitvector_variables(guard, out),
+            Self::Integer(out, _) => collect_stored_condition_integer_variables(guard, out),
+            Self::Capture(out, seen) => {
+                collect_condition_capture_variables(guard.variable_collection_view(), out, seen)
+            }
+            Self::Binders(integers, machines, seen) => collect_condition_binder_variables(
+                guard.variable_collection_view(),
+                integers,
+                machines,
+                seen,
+            ),
+            Self::Maximum(out, summaries) => out.merge(collect_condition_scope_summary(
+                guard.variable_collection_view(),
+                summaries,
+            )),
         }
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            let mut seen = SeenTerms::default();
-            collect_shared_integer_variables(value, variables, &mut seen);
+    }
+
+    fn application(&mut self, arguments: &[PureFunctionArgument]) {
+        match self {
+            Self::Expression(out) => collect_application_connection_variables(arguments, out),
+            Self::Integer(out, seen) => collect_application_integer_variables(arguments, out, seen),
+            Self::Capture(out, seen) => collect_application_capture_variables(arguments, out, seen),
+            Self::Binders(integers, machines, seen) => {
+                collect_application_binder_variables(arguments, integers, machines, seen)
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_application_scope_summary(arguments, summaries))
+            }
+        }
+    }
+
+    fn address(&mut self, pointer: &Address) {
+        match self {
+            Self::Expression(out) => collect_pointer_bitvector_variables(pointer, out),
+            Self::Integer(out, seen) => collect_pointer_integer_variables(pointer, out, seen),
+            Self::Capture(out, seen) => collect_pointer_capture_variables(pointer, out, seen),
+            Self::Binders(..) => {}
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_pointer_scope_summary(pointer, summaries))
+            }
+        }
+    }
+
+    fn variable(&mut self, variable: &Variable) {
+        match self {
+            Self::Expression(out) => collect_machine_variable(variable, out),
+            Self::Capture(out, seen) => collect_machine_capture_variable(variable, out, seen),
+            Self::Maximum(out, summaries) => {
+                out.merge(machine_variable_scope_summary(variable, summaries))
+            }
+            Self::Integer(..) | Self::Binders(..) => {}
+        }
+    }
+
+    fn integer(&mut self, integer: &SharedIntegerTerm) {
+        match self {
+            Self::Expression(out) => {
+                collect_shared_integer_variables(integer, out, &mut SeenTerms::default())
+            }
+            Self::Integer(out, seen) => collect_shared_integer_variables_seen(integer, out, seen),
+            Self::Capture(out, seen) => {
+                collect_shared_integer_bitvector_capture_variables(integer, out, seen)
+            }
+            Self::Binders(integers, machines, seen) => {
+                collect_integer_binder_variables_shared(integer, integers, machines, seen)
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_integer_scope_summary_shared(integer, summaries))
+            }
+        }
+    }
+
+    fn scrutinee(&mut self, input: &AlgebraicTerm) {
+        match self {
+            Self::Expression(out) => {
+                if collecting_connection_variables() {
+                    collect_algebraic_term_bitvector_variables(input, out);
+                }
+            }
+            Self::Integer(out, seen) => collect_algebraic_integer_variables(input, out, seen),
+            Self::Capture(out, seen) => {
+                collect_capture_variables_in_algebraic_term(input, out, seen)
+            }
+            Self::Binders(integers, machines, seen) => {
+                collect_binder_variables_in_algebraic_term(input, integers, machines, seen)
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_algebraic_scope_summary(input, summaries))
+            }
+        }
+    }
+
+    fn binding(&mut self, binding: &AlgebraicValue) {
+        match self {
+            Self::Expression(_) => {}
+            Self::Integer(out, seen) => {
+                collect_algebraic_value_integer_variables(binding, out, seen)
+            }
+            Self::Capture(out, seen) => {
+                collect_capture_variables_in_algebraic_value(binding, out, seen)
+            }
+            Self::Binders(integers, machines, seen) => {
+                collect_binder_variables_in_algebraic_value(binding, integers, machines, seen)
+            }
+            Self::Maximum(out, summaries) => {
+                out.merge(collect_algebraic_value_scope_summary(binding, summaries))
+            }
+        }
+    }
+
+    fn fold_body(&mut self, body: &OldMachineTerm, accumulator: Variable, item: Variable) {
+        let expression = matches!(self, Self::Expression(_));
+        match self {
+            Self::Expression(out) | Self::Capture(out, _) => {
+                let mut inside = BTreeSet::new();
+                if expression {
+                    WordVariables::Expression(&mut inside).written(body);
+                } else {
+                    WordVariables::Capture(&mut inside, &mut SeenTerms::default()).written(body);
+                    if crate::instrumentation::checked_collection_exhausted() {
+                        return;
+                    }
+                }
+                inside.remove(&accumulator);
+                inside.remove(&item);
+                out.extend(inside);
+            }
+            _ => {
+                match self {
+                    Self::Binders(_, machines, _) => {
+                        machines.insert(accumulator);
+                        machines.insert(item);
+                    }
+                    Self::Maximum(out, _) => {
+                        out.reserve(accumulator);
+                        out.reserve(item);
+                    }
+                    _ => {}
+                }
+                self.written(body);
+            }
+        }
+    }
+
+    fn written(&mut self, term: &OldMachineTerm) {
+        if self.stopped()
+            || (!matches!(self, Self::Expression(_)) && checked_collection_checkpoint())
+        {
+            return;
+        }
+        match term {
+            OldMachineTerm::SharedLeaf(_) | OldMachineTerm::RetainedLiteral(_) => {}
+            OldMachineTerm::RetainedVariable(leaf) => self.variable(leaf.variable()),
+            OldMachineTerm::RetainedBinary { left, right, .. } => {
+                self.root(left.root());
+                self.root(right.root());
+            }
+            OldMachineTerm::RetainedUnary(unary) => self.root(unary.parts().2),
+            OldMachineTerm::Cast { value, .. } => self.written(value),
+            OldMachineTerm::FloatArithmetic(operation) => self.float(&operation.root()),
+            OldMachineTerm::IntegerToMachine { value, .. } => self.integer(value),
+            OldMachineTerm::BoolCast { value, .. } => self.condition(value),
+            OldMachineTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                if let Self::Expression(out) = self {
+                    collect_boolean_bitvector_variables(condition.variable_collection_view(), out);
+                } else {
+                    self.condition(condition);
+                }
+                self.written(then_term);
+                self.written(else_term);
+            }
+            OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                self.written(start);
+                self.written(end);
+                self.written(initial);
+                if !self.stopped() {
+                    self.fold_body(body, *accumulator, *item);
+                }
+            }
+            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                for argument in arguments {
+                    if self.stopped() {
+                        return;
+                    }
+                    self.written(argument);
+                }
+            }
+            OldMachineTerm::PureApplicationCount(call) => self.application(call.arguments()),
+            OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
+                self.application(arguments)
+            }
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.scrutinee(scrutinee);
+                for arm in arms {
+                    if !matches!(self, Self::Expression(_)) {
+                        for binding in &arm.bindings {
+                            if self.stopped() {
+                                return;
+                            }
+                            self.binding(binding);
+                        }
+                    }
+                    if self.stopped() {
+                        return;
+                    }
+                    self.written(&arm.body);
+                }
+            }
+            OldMachineTerm::MemoryLoad(point, pointer, kind) => {
+                if let Self::Expression(out) = self {
+                    collect_machine_read_variables(point, pointer.address(), *kind, out);
+                } else {
+                    self.address(pointer.address());
+                }
+            }
+            OldMachineTerm::IntegerAddress(pointer, _) => self.address(pointer),
         }
     }
 }
@@ -4330,9 +4499,7 @@ fn collect_machine_capture_variables_seen(
                 );
             }
         }
-        MachineOperandView::Old(word) => {
-            collect_bitvector_capture_variables_seen(word, variables, seen)
-        }
+        MachineOperandView::Old(word) => WordVariables::Capture(variables, seen).written(word),
     }
 }
 
@@ -4346,147 +4513,6 @@ fn collect_machine_capture_variable(
         && let Some((_, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
     {
         collect_pointer_capture_variables(&pointer, variables, seen);
-    }
-}
-
-// TODO(M5-delete): V::Old — written-word walker; the root path is
-// collect_machine_capture_variables_seen (retained_folds::common_variables with
-// FoldVariableRead::MachineCapture).
-fn collect_bitvector_capture_variables_seen(
-    term: &OldMachineTerm,
-    variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) => {}
-        OldMachineTerm::RetainedVariable(leaf) => {
-            collect_machine_capture_variable(leaf.variable(), variables, integer_seen);
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_capture_variables_seen(operand, variables, integer_seen);
-            }
-        }
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_bitvector_capture_variables_seen(left, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(right, variables, integer_seen);
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_capture_variables_seen(value, variables, integer_seen)
-        }
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_capture_variables(
-            value.variable_collection_view(),
-            variables,
-            integer_seen,
-        ),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_capture_variables(
-                condition.variable_collection_view(),
-                variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(then_term, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(else_term, variables, integer_seen);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            collect_bitvector_capture_variables_seen(start, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(end, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_capture_variables_seen(initial, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            let mut body_variables = BTreeSet::new();
-            collect_bitvector_capture_variables_seen(
-                body,
-                &mut body_variables,
-                &mut SeenTerms::default(),
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            body_variables.remove(accumulator);
-            body_variables.remove(item);
-            variables.extend(body_variables);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_capture_variables_seen(argument, variables, integer_seen);
-            }
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_application_capture_variables(application.arguments(), variables, integer_seen)
-        }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_capture_variables(arguments, variables, integer_seen)
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_capture_variables_in_algebraic_term(scrutinee, variables, integer_seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_capture_variables_in_algebraic_value(binding, variables, integer_seen);
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_capture_variables_seen(&arm.body, variables, integer_seen);
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-            }
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
-            collect_pointer_capture_variables(pointer.address(), variables, integer_seen)
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_capture_variables(pointer, variables, integer_seen)
-        }
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            collect_shared_integer_bitvector_capture_variables(value, variables, integer_seen)
-        }
     }
 }
 
@@ -4688,7 +4714,7 @@ fn collect_machine_predicate_capture_variables(
     for operand in operands {
         match operand {
             MachineOperandView::Old(word) => {
-                collect_bitvector_capture_variables_seen(word, variables, integer_seen)
+                WordVariables::Capture(variables, integer_seen).written(word)
             }
             MachineOperandView::Shared(root) => variables.extend(
                 retained_folds::common_variables(
@@ -4740,7 +4766,7 @@ fn collect_machine_operand_capture_variables(
 ) {
     let root = match operand {
         MachineOperandView::Old(word) => {
-            return collect_bitvector_capture_variables_seen(word, variables, integer_seen);
+            return WordVariables::Capture(variables, integer_seen).written(word);
         }
         MachineOperandView::Shared(root) => root,
     };
@@ -4783,8 +4809,8 @@ fn collect_machine_operand_capture_variables(
                     .iter()
                     .copied(),
                 );
-            } else if let Some(word) = leaf.retained_machine_input() {
-                collect_bitvector_capture_variables_seen(word, variables, integer_seen);
+            } else if has_word_input(leaf) {
+                WordVariables::Capture(variables, integer_seen).input(leaf);
             } else {
                 let leaf = conversion_leaf(leaf).expect("conversion leaf");
                 if checked_collection_checkpoint() {
@@ -5393,15 +5419,13 @@ impl RetainedIntegerScopeSummaries {
                     }
                     summary
                 }
-                Node::MachineObservationInput { .. }
-                | Node::ApplicationCount(_)
-                | Node::WrittenMachine(_) => collect_bitvector_scope_summary(
-                    term.retained_machine_input()?,
+                Node::ApplicationCount(count) => collect_application_scope_summary(
+                    count.application.arguments(),
                     &mut self.native,
                 ),
-                Node::ImportedScalar(input) => {
-                    collect_bitvector_scope_summary(input.value(), &mut self.native)
-                }
+                Node::MachineObservationInput { .. }
+                | Node::WrittenMachine(_)
+                | Node::ImportedScalar(_) => word_input_scope_summary(term, &mut self.native),
                 Node::NativeDescriptor(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
                     collect_scope_summary_in_argument(term.written_argument()?, &mut self.native)
                 }
@@ -5572,11 +5596,8 @@ fn conversion_leaf_scope_summary(
                 .expect("Integer conversion operand"),
             summaries,
         ),
-        _ => {
-            return root
-                .retained_machine_input()
-                .map(|word| collect_bitvector_scope_summary(word, summaries));
-        }
+        _ if has_word_input(root) => word_input_scope_summary(root, summaries),
+        _ => return None,
     })
 }
 
@@ -5751,137 +5772,28 @@ fn machine_variable_scope_summary(
     summary
 }
 
-// TODO(M5-delete): V::Old — written-word walker; the root path is
-// collect_machine_operand_scope_summary.
+fn word_input_scope_summary(
+    root: &KernelTerm,
+    summaries: &mut ScopeSummaries,
+) -> IntegerScopeSummary {
+    let mut summary = IntegerScopeSummary::default();
+    WordVariables::Maximum(&mut summary, summaries).input(root);
+    if crate::instrumentation::checked_collection_exhausted() {
+        return IntegerScopeSummary::default();
+    }
+    summary
+}
+
 fn collect_bitvector_scope_summary(
     term: &OldMachineTerm,
     summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
-    if checked_collection_checkpoint() {
+    let mut summary = IntegerScopeSummary::default();
+    WordVariables::Maximum(&mut summary, summaries).written(term);
+    if crate::instrumentation::checked_collection_exhausted() {
         return IntegerScopeSummary::default();
     }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
-        OldMachineTerm::RetainedLiteral(_) => IntegerScopeSummary::default(),
-        OldMachineTerm::RetainedVariable(variable) => {
-            machine_variable_scope_summary(variable.variable(), summaries)
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            let mut summary = IntegerScopeSummary::default();
-            for operand in operation.written_operands() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_bitvector_scope_summary(operand, summaries));
-            }
-            summary
-        }
-        crate::kernel::binary_machine_term!(left, right) => {
-            let mut summary = collect_bitvector_scope_summary(left, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(right, summaries));
-            summary
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_scope_summary(value, summaries)
-        }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_scope_summary(value.variable_collection_view(), summaries)
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            let mut summary =
-                collect_condition_scope_summary(condition.variable_collection_view(), summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(then_term, summaries));
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(else_term, summaries));
-            summary
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let mut summary = collect_bitvector_scope_summary(start, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(end, summaries));
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(initial, summaries));
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            summary.merge(collect_bitvector_scope_summary(body, summaries));
-            summary.reserve(*accumulator);
-            summary.reserve(*item);
-            summary
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            let mut summary = IntegerScopeSummary::default();
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_bitvector_scope_summary(argument, summaries));
-            }
-            summary
-        }
-        OldMachineTerm::PureApplicationCount(application) => {
-            collect_application_scope_summary(application.arguments(), summaries)
-        }
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_scope_summary(arguments, summaries)
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            let mut summary = collect_algebraic_scope_summary(scrutinee, summaries);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return IntegerScopeSummary::default();
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return IntegerScopeSummary::default();
-                    }
-                    summary.merge(collect_algebraic_value_scope_summary(binding, summaries));
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_bitvector_scope_summary(&arm.body, summaries));
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-            }
-            summary
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, _) => {
-            collect_pointer_scope_summary(pointer.address(), summaries)
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_scope_summary(pointer, summaries)
-        }
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            collect_integer_scope_summary_shared(value, summaries)
-        }
-    }
+    summary
 }
 
 fn collect_pointer_scope_summary(
@@ -6377,218 +6289,6 @@ fn collect_integer_binder_variables_shared(
             bitvector_variables,
             integer_seen,
         );
-    }
-}
-
-// TODO(M5-delete): V::Old — written-word walker; the root path is
-// collect_operand_binder_variables_seen (its Shared arms, and retained_folds::common_variables
-// with FoldVariableRead::IntegerBinders and MachineBinders).
-fn collect_bitvector_binder_variables_seen(
-    term: &OldMachineTerm,
-    integer_variables: &mut BTreeSet<Variable>,
-    bitvector_variables: &mut BTreeSet<Variable>,
-    integer_seen: &mut SeenTerms,
-) {
-    if checked_collection_checkpoint() {
-        return;
-    }
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_)
-        | OldMachineTerm::RetainedVariable(_)
-        | OldMachineTerm::MemoryLoad(_, _, _)
-        | OldMachineTerm::IntegerAddress(_, _) => {}
-        OldMachineTerm::IntegerToMachine { value, .. } => {
-            collect_integer_binder_variables_shared(
-                value,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OldMachineTerm::FloatArithmetic(operation) => {
-            for operand in operation.written_operands() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_binder_variables_seen(
-                    operand,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_bitvector_binder_variables_seen(
-                left,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                right,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_binder_variables_seen(
-                value,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_binder_variables(
-            value.variable_collection_view(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_binder_variables(
-                condition.variable_collection_view(),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                then_term,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                else_term,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            bitvector_variables.insert(*accumulator);
-            bitvector_variables.insert(*item);
-            collect_bitvector_binder_variables_seen(
-                start,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                end,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                initial,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_bitvector_binder_variables_seen(
-                body,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_binder_variables_seen(
-                    argument,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        OldMachineTerm::PureApplicationCount(application) => collect_application_binder_variables(
-            application.arguments(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            collect_application_binder_variables(
-                arguments,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
-        }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-            collect_binder_variables_in_algebraic_term(
-                scrutinee,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            for arm in arms {
-                for binding in &arm.bindings {
-                    if crate::instrumentation::checked_collection_exhausted() {
-                        return;
-                    }
-                    collect_binder_variables_in_algebraic_value(
-                        binding,
-                        integer_variables,
-                        bitvector_variables,
-                        integer_seen,
-                    );
-                }
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_bitvector_binder_variables_seen(
-                    &arm.body,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-            }
-        }
     }
 }
 
@@ -8889,9 +8589,7 @@ fn collect_float_scope_summary(
         KernelTermNode::Match(matched) => {
             retained_matches::scope_summary(matched, summaries, collect_float_operand_scope_summary)
         }
-        KernelTermNode::ImportedScalar(input) => {
-            collect_bitvector_scope_summary(input.value(), summaries)
-        }
+        KernelTermNode::ImportedScalar(_) => word_input_scope_summary(root, summaries),
         KernelTermNode::If { arguments } => {
             let condition = StoredConditionTerm::from_root(arguments[0].clone())
                 .expect("float selection guard");
@@ -9108,15 +8806,13 @@ mod float_scope_summary_tests {
             ),
             (
                 "selection",
-                // TODO(M5-delete): a float selection still imports as its
-                // written word; build its root once the importer types it.
-                KernelTermImport::default().float(
-                    format,
-                    &OldMachineTerm::If {
-                        condition: StoredConditionTerm::variable(Variable(997_317)),
-                        then_term: Box::new(OldMachineTerm::var(Variable(997_318))),
-                        else_term: Box::new(OldMachineTerm::var(Variable(997_319))),
-                    },
+                KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [
+                        KernelTerm::variable(KernelType::Bool, Variable(997_317)),
+                        float(997_318),
+                        float(997_319),
+                    ],
                 ),
                 997_319,
                 [

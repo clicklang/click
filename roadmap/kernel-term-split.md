@@ -32,6 +32,8 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-14, #7050 (`78ef444989`) | 7,342 | 451 |
 | 2026-12-14, #7063 (`633494ce96`) | 7,228 | 445 |
 | 2026-12-14, #7064 (`c78019bc60`) | 7,197 | 445 |
+| 2026-12-14, #7076 (`c6dfab0be2`) | 6,845 | 433 |
+| 2026-12-14, #7081 (`eecbacfce7`) | 6,766 | 432 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -466,41 +468,24 @@ when changing offset reconstruction. The broader pointer cleanup is deferred.
 
 ### Condition reasoning
 
-Counts after #6966: `decision.rs` 66 (about 12 production), `memory_conditions.rs`
-12, `narrowed_casts.rs` 6, `order_paths.rs` 5.
+#7076 removed the written narrowed-cast rules. Both checking and
+rewriting use the same retained carrier and require the cited bounds.
+Scaled Int32 offsets preserve literal displacements and select symbolic
+indices with `eval::canonicalized_offset_index`. Keep
+`cited_bounds_reduce_a_narrowed_cast_and_missing_ones_do_not` and
+`compound_memory_condition_candidates_preserve_states`.
 
-1. **Narrowed casts.** `narrowed_cast_written_carrier(&OldMachineTerm, source)`
-   (`narrowed_casts.rs` ~196, re-exported at `condition_reasoning.rs:11` and
-   `assumptions.rs:166`) and `PureFactContext::narrowed_cast_carrier` (~218)
-   are the old forms. The root rules exist: `narrowed_cast_identity(view, ..)`
-   (~46) and `assumptions.rs` ~9249 `decided_narrowed_cast_carrier(view) -> Option<KernelTerm>`.
-   Convert:
-   - `decision.rs` ~2596 in `simplify_bitvector_under_assumptions` (the
-     native simplifier, ~2553–2665): use `decided_narrowed_cast_carrier`;
-     convert the result only where the surrounding native code still needs a
-     word, with a TODO.
-   - `term_rewrite.rs` `widened_narrowed_cast_carrier` (~4470) and
-     `narrowed_cast_carrier` (~4506, calls `narrowed_cast_written_carrier` at
-     ~4518; called from ~10541): build the carrier as a root.
-   - The test caller in `scaling_tests/.../narrowed_casts/tests.rs:40`.
-   Then delete the old functions and re-exports.
-2. **`order_paths.rs`.** The annotated alignment test above, and the import
-   at line 4. `scaled_int32_offset(view)` keeps `AddressOffset::scale_int32`
-   for written words (`TODO(M5-delete): X`).
-3. **`memory_conditions.rs`.** `ResolvedMemoryLoad::Native` remains for
-   non-integer cell values (e.g. `ProgramValue::Bool(value) => value.old_form()`
-   ~345). `into_compatibility_word` feeds load normalization in
-   `memory_history.rs` ~8604. `memory_loads_proven_equal(&Old, &Old)` (~235)
-   wraps `memory_load_operands_proven_equal`; convert its callers
-   (`memory_resolution.rs` tests ~3758/3774, `memory_conditions.rs` test ~655,
-   `scaling_tests/kernel/eval/memory_loads/tests.rs` 259/282), then delete it.
-4. **`decision.rs`.** The native simplifier (item 1); the fold arm at
-   ~2832/2835; float bit equality at ~988 (no float view yet); test helpers.
-5. `selected_conditions.rs` `memory_condition_match_tests::compound_memory_condition_candidates_preserve_states`
-   kind 2 (~490–500) can now move to roots. Build each offset as producers
-   do: `<AddressOffset as OffsetTree>::int32_scaled(eval::canonicalized_offset_index(MachineOperandView::Shared(&root)).unwrap(), 4)`.
-   `test_terms::scale_int32_root` and `scaled_int32_root` wrap with
-   `from_shared` and do not select reads; don't use them for this.
+#7081 deleted the written machine simplifier. The machine and floating
+simplifiers check retained predicates using the current branch. Keep
+`normalization_of_a_missing_atom_follows_later_equalities_in_its_branch`,
+`float_guard_selects_the_observed_sign_of_zero` and
+`floating_point_checks_visit_shared_arithmetic_once`.
+
+The condition-reasoning subtree now has zero direct references to
+`OldMachineTerm`. One indirect use remains in
+`decision.rs::decide_reflexive_float_comparison`. When syntax differs,
+the memory-resolution equality check still takes written float bits.
+Keep the finite-operand requirement when moving this check to roots.
 
 ### Other production areas
 

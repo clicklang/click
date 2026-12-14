@@ -232,3 +232,57 @@ fn pointer_index_collectors_keep_cold_dags_shared() {
         }
     }
 }
+
+#[test]
+fn nested_call_slots_keep_each_variable_scope_without_opening_the_word() {
+    use crate::kernel::WrittenWordSlot as Slot;
+    let mut work = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let [machine_variable, integer_variable, read_address] =
+            [991021, 991022, 991023].map(Variable);
+        let leaf = Slot::rewritten_argument(terms::int32_var(machine_variable)).unwrap();
+        let mut nested = leaf;
+        for _ in 0..depth {
+            nested = Slot::untyped_call("nested_index".into(), [nested]);
+        }
+        let read = crate::kernel::WrittenMachineRead::named(
+            ProgramPoint::starting_at(&SymbolicMemory::new()),
+            Box::new(Address::symbolic(read_address)),
+            LoadKind::Int32,
+        );
+        let call = KernelTerm::written_word_call(
+            ty,
+            "scoped_index".into(),
+            [
+                nested,
+                Slot::IntegerConversion(
+                    IntegerTerm::var(integer_variable).into(),
+                    ty,
+                    Default::default(),
+                ),
+                Slot::Read(read, Default::default()),
+            ],
+        );
+        let selected = machine(call.clone(), ty);
+        let expected = Expected {
+            integer: set([integer_variable]),
+            expression: set([machine_variable, integer_variable, read_address]),
+            capture: set([machine_variable, read_address]),
+            binders: (set([]), set([])),
+            maximum: read_address.0,
+        };
+        assert!(!call.node().written_call_has_native_output());
+        let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+            check_pointer_index_collectors(&selected, &expected);
+        });
+        assert!(!call.node().written_call_has_native_output());
+        work.push(cost);
+    }
+    assert!(
+        work.windows(2)
+            .all(|pair| pair[0] < pair[1] && pair[1] <= 5 * pair[0]),
+        "{work:?}"
+    );
+}

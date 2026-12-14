@@ -124,7 +124,7 @@ pub(super) fn collect_equality_capture_variables(
             seen,
         ),
         EqualityInput::Count(MachineOperandView::Old(word)) => {
-            collect_bitvector_capture_variables_seen(word, variables, seen)
+            WordVariables::Capture(variables, seen).written(word)
         }
         EqualityInput::Count(MachineOperandView::Shared(root)) => variables.extend(
             common_variables(
