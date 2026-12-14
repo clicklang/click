@@ -56,9 +56,9 @@ Production local-reference coverage is recorded in the
 Locks bind source/configuration, selected artifacts, compiler/extractor and
 adapter/model identity. Verification loads locked artifacts offline; refresh
 runs the compiler. Partial artifacts and incompatible identities are refused.
-Crate closure and dependency admission follow the current reference and
-[Rust delivery item](../../roadmap/rust-support.md), not the old single-file
-trial restrictions. Interpretation changes version their named profile entry
+See the [Rust reference](../../docs/reference/rust.md) for crate closure
+and the [dependency interface design](../rust-charon-assessment.md#dependency-interfaces)
+for third-party crates. Interpretation changes version their named profile entry
 and deliberately refresh affected locks.
 
 ## Fixture guide

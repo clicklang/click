@@ -3,7 +3,7 @@
 Click uses one specification language and checked engine for its supported
 C, C++ and Rust subsets. The languages have equal standing. Launch scope
 and open delivery requirements are owned by the
-[roadmap](../roadmap/README.md), including [Rust support](../roadmap/rust-support.md).
+[roadmap](../roadmap/README.md).
 
 ## Shared engine, language-specific admission
 
@@ -24,6 +24,46 @@ Compiler extraction and source-to-kernel translation belong to the trusted
 boundary. Rust's type/borrow checking establishes source legality; it does not
 prove functional postconditions or authenticate arbitrary sidecar authority.
 Adopting Charon does not adopt Aeneas's functional memory interpretation.
+
+## C++ and Rust frontend delivery
+
+Each Click version pins one version of each frontend and installs it
+beside the matching `click` under `CLICK_HOME`. Switching Click versions
+switches frontends. See [version management](../docs/reference/cli/versions.md#languages)
+for installation and listing commands.
+
+The runtime checks for a development override (`CLICK_CPP_EXPORTER` or
+`CLICK_CHARON`), then looks for the frontend installed for the running
+Click version. Project files cannot select executables. A missing
+frontend gets installation instructions. An identity mismatch fails
+before extraction. Both languages use the same diagnostic categories.
+
+The identity check compares the frontend's reported identity with the
+compiled-in pin. For Rust, `src/languages/rust/charon-profile.json`
+records the extractor revision and version, compiler commit, toolchain,
+flags and semantic versions. Each frontend contributes its release
+identity and semantic profile to the common [capture lock](../docs/reference/cli/capture.md#project-units).
+All three languages share `src/languages/envelope.rs` and
+`src/languages/inputs.rs`.
+
+## Frontend release checks
+
+The first tagged release must include both frontend bundles for Linux
+x86-64 GNU and Apple silicon macOS. On a clean installation on each host,
+run `click add cpp` and `click add rust` using the published assets.
+Other hosts report frontend unavailability. The archive regressions
+exercise installation independently of the repository build directory.
+
+- [C++ installation](../tests/cpp_release_install.rs) checks capture
+  against the committed lock.
+- [Rust installation](../tests/rust_release_install.rs) relocates
+  `CLICK_HOME`, reproduces the [basic Rust](../examples/basic-rust/README.md)
+  lock byte for byte and verifies with the frontend removed.
+
+Equal inputs must produce identical locks on both hosts. The Rust bundle
+on macOS carries the standard library for the fixed Linux x86-64 GNU
+verification target. Target-specific conditional compilation follows that
+target on both hosts.
 
 ## Authority, values and cleanup
 

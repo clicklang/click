@@ -3,11 +3,12 @@
 ## Active work
 
 The launch covers C, C++, and Rust, with Linux rbtree as the main
-demonstration. Reproduced false acceptances block launch.
+demonstration. Reproduced false acceptances block launch. Launch also
+requires a tagged release with C++ and Rust bundles and
+[clean installs on both launch hosts](../design/supporting-more-languages.md#frontend-release-checks).
 
 - [Migrate off `OldMachineTerm`](kernel-term-split.md) (highest priority)
 - [Verify the core sequential operations on pinned Linux rbtree source](rbtree-example.md)
-- [Ship Rust on both launch hosts and support crates with dependencies](rust-support.md)
 - [Deliver a Rust language baseline that ordinary small crates meet](rust-language-baseline.md)
 
 Use feedback from real projects to prioritize additional work after launch.
