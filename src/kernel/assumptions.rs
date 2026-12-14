@@ -2965,7 +2965,7 @@ fn collect_condition_atom_load_keys(
                 }
                 for pointer in [left, right] {
                     if let Some(PointerMetadata::ElementCount(count)) = pointer.metadata() {
-                        float_conversions::collect_predicate_operand_load_keys(count, keys);
+                        float_conversions::collect_load_keys(count, keys);
                     }
                 }
             }
@@ -2986,61 +2986,8 @@ fn collect_pointer_offset_memory_load_keys(
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
     offset.for_each_scaled_operand(|value| {
-        visit_machine_operand_scoped_leaves(value.operand_view(), |leaf| {
-            collect_scoped_leaf_memory_load_keys(leaf, keys)
-        })
+        float_conversions::collect_load_keys(&value.producer_root(), keys);
     });
-}
-
-fn collect_scoped_leaf_memory_load_keys(
-    leaf: MachineOperandView<'_>,
-    keys: &mut BTreeSet<(AddressBase, u64)>,
-) {
-    if let MachineOperandView::Shared(root) = leaf {
-        match root.node() {
-            KernelTermNode::IntegerToMachine { .. } | KernelTermNode::Match(_) => return,
-            KernelTermNode::MemoryLoad { kind, .. } => {
-                // Only floating reads use this index. The selected address
-                // suffices without materializing a machine leaf.
-                if matches!(kind, LoadKind::Float32 | LoadKind::Float64) {
-                    let (_, pointer, _) = root.written_read_descriptor().expect("read address");
-                    collect_float_read_load_keys(&pointer, keys);
-                }
-                return;
-            }
-            KernelTermNode::BoolCast { .. } => {
-                let (_, guard) = leaf.boolean_conversion().expect("stored Boolean cast");
-                return collect_stored_condition_memory_load_keys(&guard, keys);
-            }
-            _ => {}
-        }
-    }
-    if let MachineOperandView::Shared(root) = leaf
-        && matches!(root.node(), KernelTermNode::FloatConvert { .. })
-    {
-        float_conversions::collect_load_keys(root, keys);
-        return;
-    }
-    if let MachineOperandView::Shared(root) = leaf
-        && let Some(leaf) = crate::kernel::reasoning::conversion_leaf(root)
-    {
-        // Slice counts and typed calls name no memory load key.
-        if let crate::kernel::reasoning::ConversionLeaf::Address(pointer) = leaf {
-            collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
-        }
-        return;
-    }
-    if let MachineOperandView::Shared(root) = leaf
-        && let KernelTermNode::Fold(fold) = root.node()
-    {
-        for child in &fold.arguments {
-            visit_machine_operand_scoped_leaves(MachineOperandView::Shared(child), |leaf| {
-                collect_scoped_leaf_memory_load_keys(leaf, keys)
-            });
-        }
-    } else {
-        collect_bitvector_memory_load_keys(&leaf.read_source().expect("native scoped leaf"), keys);
-    }
 }
 
 fn collect_float_read_load_keys(pointer: &Address, keys: &mut BTreeSet<(AddressBase, u64)>) {
@@ -3049,75 +2996,6 @@ fn collect_float_read_load_keys(pointer: &Address, keys: &mut BTreeSet<(AddressB
         memory_blind_pointer_fingerprint(pointer),
     ));
     collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
-}
-
-fn collect_bitvector_memory_load_keys(
-    term: &OldMachineTerm,
-    keys: &mut BTreeSet<(AddressBase, u64)>,
-) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-        OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-            // Integer reads name fixed versions, just as the former reserved
-            // variables did. This legacy load-time transport index is only
-            // for the remaining non-integer read families. Rebuilding an
-            // integer descriptor must not launch history searches to retarget
-            // facts about it. Explicit transport and step-produced frame
-            // equalities retain their ordinary evidence routes.
-            if !matches!(kind, LoadKind::Float32 | LoadKind::Float64) {
-                return;
-            }
-            collect_float_read_load_keys(pointer, keys);
-        }
-        OldMachineTerm::IntegerAddress(pointer, _) => {
-            collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_stored_condition_memory_load_keys(condition, keys);
-            collect_bitvector_memory_load_keys(then_term, keys);
-            collect_bitvector_memory_load_keys(else_term, keys);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_bitvector_memory_load_keys(start, keys);
-            collect_bitvector_memory_load_keys(end, keys);
-            collect_bitvector_memory_load_keys(initial, keys);
-            collect_bitvector_memory_load_keys(body, keys);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_bitvector_memory_load_keys(argument, keys);
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_)
-        | OldMachineTerm::AlgebraicMatch { .. } => {}
-        OldMachineTerm::IntegerToMachine { .. } => {}
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_stored_condition_memory_load_keys(value, keys)
-        }
-        term => {
-            if let Some((_, left, right)) = term.as_binary() {
-                collect_bitvector_memory_load_keys(left, keys);
-                collect_bitvector_memory_load_keys(right, keys);
-            } else {
-                let (_, value) = term
-                    .as_unary()
-                    .expect("every other term is binary or unary");
-                collect_bitvector_memory_load_keys(value, keys);
-            }
-        }
-    }
 }
 
 /// Collect every current-state load nested in a lowered term.  This is the
@@ -15989,32 +15867,47 @@ mod pointer_index_walk_tests {
 
     #[test]
     fn a_match_in_a_conditional_index_remains_opaque_to_load_key_collection() {
-        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
-        let _session = VerificationSession::enter();
+        use crate::kernel::{KernelFloatType, KernelMatch, KernelType, test_terms as roots};
+        let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let word = OldMachineTerm::If {
-            condition: StoredConditionTerm::variable(Variable(1_006_668)),
-            then_term: Box::new(OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![],
-                    binding_names: Default::default(),
-                    body: OldMachineTerm::constant(1),
-                }],
-            }),
-            else_term: Box::new(OldMachineTerm::constant(0)),
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let selected = Address::symbolic(Variable(1_006_669));
+        let payload = |address: &Address| {
+            let read = KernelTerm::float_read(
+                KernelFloatType::Float32,
+                point.clone(),
+                address.shared().clone(),
+            );
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, read)
+                .unwrap()
         };
-        let root = KernelTermImport::default()
-            .machine_arithmetic(format, &word)
-            .unwrap();
-        let index = offset(SharedMachineIntegerTerm::from_shared(format, root).unwrap());
-        let mut expected = BTreeSet::new();
-        collect_bitvector_memory_load_keys(&word, &mut expected);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::test_arm(
+            scrutinee,
+            vec![],
+            Default::default(),
+            payload(&Address::symbolic(Variable(1_006_670))),
+        )
+        .into_term();
+        let branch = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_006_668)),
+                matched,
+                payload(&selected),
+            ],
+        );
+        let index = roots::scaled_int32_root(branch, 4);
         let exports = KernelTermExport::machine_export_count();
         let mut keys = BTreeSet::new();
         collect_pointer_offset_memory_load_keys(&index, &mut keys);
-        assert_eq!(keys, expected);
+        assert_eq!(
+            keys,
+            BTreeSet::from([(
+                selected.base.clone(),
+                memory_blind_pointer_fingerprint(&selected)
+            )])
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

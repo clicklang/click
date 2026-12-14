@@ -228,16 +228,6 @@ fn is_typed_carrier_leaf(root: &KernelTerm) -> bool {
         )
 }
 
-/// Existing native leaf collectors can inspect a selected read descriptor or
-/// opaque leaf without expanding the surrounding shared arithmetic DAG.
-/// Each collector retains its own registry, state and binder rules.
-pub(in crate::kernel) fn visit_machine_operand_scoped_leaves(
-    operand: MachineOperandView<'_>,
-    visit: impl FnMut(MachineOperandView<'_>),
-) {
-    visit_machine_operand_carrier_leaves(operand, visit);
-}
-
 /// The machine-variable collector's existing carrier rules on a retained
 /// operand. Written arithmetic contributes only its distinct variables and
 /// conversion leaves; registered loads are resolved in the current query.
