@@ -169,7 +169,9 @@ impl ShiftOperands {
             left,
             checked_count: count,
             word_count,
-            exact_word_count_format: wide.then_some(count_format),
+            // The native operator imports both narrow operands at the
+            // result width. The checked count retains its own domain.
+            exact_word_count_format: Some(if wide { count_format } else { format }),
             program_count_before_widening,
         })
     }
@@ -383,16 +385,17 @@ impl ShiftOperands {
     }
 
     pub(in crate::kernel) fn logical_result(self, op: MachineBinaryOp) -> KernelTerm {
-        // The native 32-bit operator observes both operands at its
-        // word type. The count's original type still determines the
-        // domain check above and remains on the cast itself.
-        logical_binary_with_right_format(
-            self.format,
-            op,
-            self.left,
-            self.word_count,
-            self.exact_word_count_format.unwrap_or(self.format),
-        )
+        if let Some(count_format) = self.exact_word_count_format {
+            logical_binary_with_right_format(
+                self.format,
+                op,
+                self.left,
+                self.word_count,
+                count_format,
+            )
+        } else {
+            logical_binary(self.format, op, self.left, self.word_count)
+        }
     }
 
     pub(in crate::kernel) fn execution_result(self, op: MachineBinaryOp) -> KernelTerm {
