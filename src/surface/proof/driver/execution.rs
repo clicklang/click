@@ -379,6 +379,17 @@ fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option
     Some(body)
 }
 
+fn return_fact_join(split: ProofTactic, assertions: &[ProofAssertion]) -> PostExecutionTactic {
+    PostExecutionTactic::ReturnJoin {
+        have: ProofHave {
+            name: None,
+            proposition: return_interface_facts(assertions),
+            proof: SourceProof::Script(vec![split]),
+        },
+        assertions: Arc::from(assertions),
+    }
+}
+
 fn return_if_fact_join(
     condition: &SyntaxProposition,
     ensuring: Option<&[ProofAssertion]>,
@@ -386,21 +397,13 @@ fn return_if_fact_join(
     else_branch: &InternalProofNode,
 ) -> Option<PostExecutionTactic> {
     let assertions = ensuring.unwrap_or_default();
-    let proposition = return_interface_facts(assertions);
     let split = ProofTactic::If(ProofIf {
         condition: condition.clone(),
         ensuring: None,
         then_tactics: return_fact_interface_arm(then_branch, ensuring.is_some())?,
         else_tactics: return_fact_interface_arm(else_branch, ensuring.is_some())?,
     });
-    Some(PostExecutionTactic::ReturnJoin {
-        have: ProofHave {
-            name: None,
-            proposition,
-            proof: SourceProof::Script(vec![split]),
-        },
-        assertions: Arc::from(assertions),
-    })
+    Some(return_fact_join(split, assertions))
 }
 
 fn return_cases_fact_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
@@ -444,14 +447,7 @@ fn return_cases_fact_join(
         return_cases_fact_arm(else_branch, ensuring.is_some())?,
     );
     let assertions = ensuring.unwrap_or_default();
-    Some(PostExecutionTactic::ReturnJoin {
-        have: ProofHave {
-            name: None,
-            proposition: return_interface_facts(assertions),
-            proof: SourceProof::Script(vec![ProofTactic::Cases(split)]),
-        },
-        assertions: Arc::from(assertions),
-    })
+    Some(return_fact_join(ProofTactic::Cases(split), assertions))
 }
 
 fn return_match_fact_join(
@@ -459,20 +455,15 @@ fn return_match_fact_join(
     arms: &[InternalProofNode],
 ) -> Option<PostExecutionTactic> {
     let assertions = source.ensuring.as_deref().unwrap_or_default();
-    let proposition = return_interface_facts(assertions);
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
         arm.tactics = return_fact_interface_arm(body, source.ensuring.is_some())?;
     }
-    Some(PostExecutionTactic::ReturnJoin {
-        have: ProofHave {
-            name: None,
-            proposition,
-            proof: SourceProof::Script(vec![ProofTactic::Match(Arc::new(split))]),
-        },
-        assertions: Arc::from(assertions),
-    })
+    Some(return_fact_join(
+        ProofTactic::Match(Arc::new(split)),
+        assertions,
+    ))
 }
 
 /// Defers a proof `if` or `cases` reached at function exit onto the outcome
