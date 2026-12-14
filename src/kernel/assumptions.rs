@@ -15402,14 +15402,15 @@ impl OrderFactsByLower {
 
     /// The `int32` order facts whose lower end has canonical form
     /// `canonical`.
-    pub(crate) fn canonical_from<'a>(
+    fn canonical_from<'a>(
         &'a self,
-        canonical: &OldMachineTerm,
-    ) -> impl Iterator<Item = &'a StoredConditionTerm> + 'a {
+        lower: MachineOperandView<'_>,
+    ) -> impl Iterator<Item = &'a StoredConditionTerm> + use<'a> {
+        let canonical = crate::kernel::eval::canonical_int32_operand(lower);
         self.canonical
             .get(&checked_scalar_facts::ScalarOperandKey::for_format(
                 MachineIntegerType::Int32,
-                crate::kernel::MachineOperandView::Old(canonical),
+                MachineOperandView::Shared(&canonical),
             ))
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)

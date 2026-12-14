@@ -1493,21 +1493,10 @@ impl SelectedFacts<'_> {
         };
         // A load and its load variable may name the same increment base.
         // The selected premise retains the exact spelling.
-        let increment_strictly_increases_evidence = match written_machine {
-            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [base, incremented]))
-                if incremented
-                    .add_const_base(1)
-                    .as_ref()
-                    .is_some_and(|increment_base| {
-                        crate::kernel::eval::terms_have_same_canonical_form(increment_base, base)
-                    }) =>
-            {
-                self.exact_direct_strict_upper_bound_step(base)
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases)
-            }
-            _ => None,
-        };
+        let increment_strictly_increases_evidence = strict_increment_base(proposition)
+            .and_then(|base| self.exact_direct_strict_upper_bound_step(base))
+            .map(Box::new)
+            .map(AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases);
         let one_plus_strictly_increases_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::LessThan, [value, sum])) => match sum
             {
@@ -2178,32 +2167,18 @@ impl SelectedFacts<'_> {
         }
         if let AtomicPropositionDerivationEvidence::Int32IncrementStrictlyIncreases(step) = evidence
         {
-            let Some((
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [base, incremented],
-                true,
-            )) = proposition.written_machine_comparison()
-            else {
+            let Some(base) = strict_increment_base(proposition) else {
                 return false;
             };
-            // The premise cites the exact fact; its tie to the goal's base
-            // is canonical, which is deterministic and so checks
-            // identically.
-            return incremented
-                .add_const_base(1)
-                .as_ref()
-                .is_some_and(|increment_base| {
-                    crate::kernel::eval::terms_have_same_canonical_form(increment_base, base)
-                })
-                && super::checked_scalar_facts::ScalarOperandKey::canonical(
-                    MachineIntegerType::Int32,
-                    step.lower_view(),
-                ) == super::checked_scalar_facts::ScalarOperandKey::canonical(
-                    MachineIntegerType::Int32,
-                    MachineOperandView::Old(base),
-                )
-                && step.strict
+            // The premise cites the exact fact. Compare its endpoint with
+            // the goal's base using the same canonical key as the index.
+            return super::checked_scalar_facts::ScalarOperandKey::canonical(
+                MachineIntegerType::Int32,
+                step.lower_view(),
+            ) == super::checked_scalar_facts::ScalarOperandKey::canonical(
+                MachineIntegerType::Int32,
+                base,
+            ) && step.strict
                 && self.checks_exact_order_step(step);
         }
         if let AtomicPropositionDerivationEvidence::Int32OnePlusStrictlyIncreases(step) = evidence {
@@ -2698,9 +2673,9 @@ impl PureFactContext {
 
     fn exact_direct_strict_upper_bound_step(
         &self,
-        base: &OldMachineTerm,
+        base: MachineOperandView<'_>,
     ) -> Option<SignedOrderDerivationStep> {
-        self.signed_order_bound_views(MachineOperandView::Old(base))
+        self.signed_order_bound_views(base)
             .filter(|(_, _, strict, forward)| *strict && *forward)
             .find_map(|(fact_endpoint, upper, _, _)| {
                 self.exact_direct_operand_order_step(fact_endpoint, upper, true)
@@ -2962,7 +2937,8 @@ impl PureFactContext {
         value: &OldMachineTerm,
     ) -> Option<Box<Int32IncrementBoundsEvidence>> {
         let lower_bound = self.exact_direct_order_step(lower, value, false)?;
-        let upper_bound = self.exact_direct_strict_upper_bound_step(value)?;
+        let upper_bound =
+            self.exact_direct_strict_upper_bound_step(MachineOperandView::Old(value))?;
         Some(Box::new(Int32IncrementBoundsEvidence {
             lower_bound,
             upper_bound,
@@ -2975,7 +2951,8 @@ impl PureFactContext {
         value: &OldMachineTerm,
     ) -> Option<Box<Int32IncrementBoundsEvidence>> {
         let lower_bound = self.exact_direct_order_step(lower, value, true)?;
-        let upper_bound = self.exact_direct_strict_upper_bound_step(value)?;
+        let upper_bound =
+            self.exact_direct_strict_upper_bound_step(MachineOperandView::Old(value))?;
         Some(Box::new(Int32IncrementBoundsEvidence {
             lower_bound,
             upper_bound,
@@ -4912,6 +4889,21 @@ mod constant_prefix_certificate_tests {
         let empty = PureFactContext::new();
         assert!(!empty.checks_exact_signed_order_path(&path, &1u32.into(), &upper, true));
     }
+}
+
+/// The base of a true `x < x + 1` goal. A registered load name and
+/// the read it denotes may occur on opposite sides.
+fn strict_increment_base(proposition: &Proposition) -> Option<MachineOperandView<'_>> {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (MachineIntegerType::Int32, CompareRelation::LessThan, [base, incremented]) =
+        condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    crate::kernel::eval::same_canonical_int32(incremented.int32_add_const_base(1)?, base)
+        .then_some(base)
 }
 
 fn word32_equality_path_operands(proposition: &Proposition) -> Option<[MachineOperandView<'_>; 2]> {

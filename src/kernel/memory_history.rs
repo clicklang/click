@@ -7403,22 +7403,22 @@ pub(super) fn store_machine_equation_at(
     let read = if let Some(version) = after.indexed_integer_version(pointer, kind)
         && version.read_version_id() == after.id()
     {
-        crate::kernel::eval::scalar_read_for_exact_cell_at(&version, pointer, kind, byte_width)
+        crate::kernel::eval::select_exact_scalar_cell(&version, pointer, kind, byte_width)
+            .written_read(kind)
     } else {
-        crate::kernel::eval::canonical_form_of_load_at(after, pointer.clone(), kind)
+        crate::kernel::eval::canonical_read_at(after, pointer, kind)
     };
     // Use the language comparison constructor as well as its width:
     // 64/128-bit equality has one sign-free, signed-format spelling.
-    let operands = [MachineOperandView::Old(&read), stored_bits];
+    let root = KernelTerm::from_owned_machine_read(format, read.clone());
+    let operands = [MachineOperandView::Shared(&root), stored_bits];
     let condition = if format == MachineIntegerType::Int64
         && let MachineOperandView::Shared(root) = stored_bits
         && let Some(held) = root.owned_integer_read()
-        && let OldMachineTerm::MemoryLoad(_, cell, written_kind) = &read
     {
         // For two registered reads the load and kind decide reflexivity.
         // The general comparison's shape queries ask for the signed word.
-        let (load, held_kind) = held.identity();
-        if cell.load() == &load && *written_kind == held_kind {
+        if read.borrowed_identity() == held.borrowed_identity() {
             StoredConditionTerm::constant(true)
         } else {
             StoredConditionTerm::written_machine_comparison_with_raw_reads(
