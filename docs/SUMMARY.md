@@ -6,6 +6,7 @@
 - [Frequently asked questions](faq.md)
 - [What Click proves](concepts/what-click-proves.md)
 - [What Click trusts](concepts/trust.md)
+- [Running Click on untrusted projects](concepts/security.md)
 - [Library interfaces](concepts/library-interfaces.md)
 - [Language coverage](reference/coverage.md)
 - [Your first proof](concepts/first-proof.md)
