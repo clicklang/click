@@ -256,36 +256,73 @@ pub(crate) fn missing_enumerated_obligation<'a>(
 /// Form the other orientation of a positive equality leaf. Swap its
 /// retained operands so the comparison keeps its exact type and program points.
 pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> {
+    if let Proposition::ConditionIs(condition, truth) = leaf {
+        if !truth {
+            return None;
+        }
+        match condition.root()?.node() {
+            KernelTermNode::BoolCompare { relation, .. } if *relation != CompareRelation::Equal => {
+                return None;
+            }
+            KernelTermNode::IntegerCompare { operator, .. }
+                if *operator != IntegerComparisonOperator::Equal =>
+            {
+                return None;
+            }
+            KernelTermNode::FloatCompare { operator, .. }
+                if *operator != ComparisonOperator::Equal =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    mirrored_comparison_leaf(leaf)
+}
+
+/// Exchange operands and mirror the relation without changing polarity.
+/// This also works for float orders with NaNs, unlike taking a complement.
+pub(crate) fn mirrored_comparison_leaf(leaf: &Proposition) -> Option<Proposition> {
     if let Proposition::Equal(left, right) = leaf {
         return Some(Proposition::Equal(right.clone(), left.clone()));
     }
-    let Proposition::ConditionIs(condition, true) = leaf else {
+    let Proposition::ConditionIs(condition, truth) = leaf else {
         return None;
     };
     let root = condition.root()?;
     let mirror = match root.node() {
         KernelTermNode::BoolCompare {
             format,
-            relation: CompareRelation::Equal,
-            arguments: [a, b],
-        } => KernelTerm::boolean_comparison_raw(
-            *format,
-            CompareRelation::Equal,
-            [b.clone(), a.clone()],
-        ),
-        KernelTermNode::IntegerCompare {
-            operator: IntegerComparisonOperator::Equal,
+            relation,
             arguments: [a, b],
         } => {
-            KernelTerm::integer_comparison(IntegerComparisonOperator::Equal, [b.clone(), a.clone()])
-                .ok()?
+            KernelTerm::boolean_comparison_raw(*format, relation.mirrored(), [b.clone(), a.clone()])
+        }
+        KernelTermNode::IntegerCompare {
+            operator,
+            arguments: [a, b],
+        } => {
+            use IntegerComparisonOperator::*;
+            let reversed = match operator {
+                Equal => Equal,
+                NotEqual => NotEqual,
+                LessThan => GreaterThan,
+                LessEqual => GreaterEqual,
+                GreaterThan => LessThan,
+                GreaterEqual => LessEqual,
+            };
+            KernelTerm::integer_comparison(reversed, [b.clone(), a.clone()]).ok()?
         }
         KernelTermNode::FloatCompare {
             format,
-            operator: ComparisonOperator::Equal,
+            operator,
             arguments: [a, b],
-        } => KernelTerm::float_compare(*format, ComparisonOperator::Equal, [b.clone(), a.clone()])
-            .ok()?,
+        } => KernelTerm::float_compare(
+            *format,
+            mirrored_float_operator(*operator),
+            [b.clone(), a.clone()],
+        )
+        .ok()?,
         KernelTermNode::FloatIdentity { .. } => root.mirrored_float_identity()?,
         KernelTermNode::BoolEqual { arguments: [a, b] } => {
             KernelTerm::boolean_equal_raw([b.clone(), a.clone()])
@@ -296,13 +333,13 @@ pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> 
         _ => {
             return Some(Proposition::condition_is(
                 condition.mirrored_pointer_equality()?,
-                true,
+                *truth,
             ));
         }
     };
     Some(Proposition::condition_is(
         StoredConditionTerm::from_root(mirror)?,
-        true,
+        *truth,
     ))
 }
 
