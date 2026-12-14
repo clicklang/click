@@ -79,9 +79,14 @@ fn conclusion_index_prefix_and_related_candidate_work_are_bounded() {
                 .candidates(goal, usize::MAX)
                 .map(|candidate| {
                     assert!(
-                        match_theorem_conclusion(template, candidate.ensure, goal)
-                            .next()
-                            .is_some()
+                        theorem_conclusion_matches(
+                            template,
+                            candidate.conclusion(template),
+                            goal,
+                            &[]
+                        )
+                        .next()
+                        .is_some()
                     );
                 })
                 .count()
@@ -134,7 +139,7 @@ fn premise_matching_stops_at_the_search_budget() {
     for count in [64, 256, 1024] {
         let premises = vec![goal.clone(); count];
         crate::instrumentation::with_run_work_limit(32, || {
-            let mut matches = theorem_conclusion_matches(theorem, 0, goal, &premises);
+            let mut matches = theorem_conclusion_matches(theorem, goal, goal, &premises);
             assert!(matches!(
                 matches.next(),
                 Some(TheoremConclusionMatch::Exhausted)
@@ -142,4 +147,56 @@ fn premise_matching_stops_at_the_search_budget() {
             assert!(matches.next().is_none());
         });
     }
+}
+
+#[test]
+fn conclusion_lookup_skips_unrelated_conjuncts() {
+    let file = parser::parse("function selected(x: Integer) -> Integer { x } theorem law(x: Integer) { ensures selected(x) == x; }").unwrap();
+    let template = &file.theorem_definitions()[0];
+    let Ensure::Proposition(goal) = template.ensures()[0].ensure() else {
+        panic!()
+    };
+    let mut samples = Vec::new();
+    for size in [4, 16, 64, 256] {
+        let mut theorem = template.clone();
+        let mut body = goal.clone();
+        for i in 0..size {
+            let mut sibling = goal.clone();
+            let SyntaxProposition::Comparison {
+                left: SyntaxTerm::Call { name, .. },
+                ..
+            } = &mut sibling
+            else {
+                panic!()
+            };
+            *name = format!("other{i}");
+            body = SyntaxProposition::And(Box::new(body), Box::new(sibling));
+        }
+        theorem.ensures[0].ensure = Ensure::Proposition(body);
+        let mut index = TheoremConclusionIndex::default();
+        index.insert(&theorem, 0);
+        let (hits, work) = crate::instrumentation::measure_deterministic_work(|| {
+            index
+                .candidates(goal, 1)
+                .filter(|candidate| {
+                    matches!(
+                        theorem_conclusion_matches(
+                            &theorem,
+                            candidate.conclusion(&theorem),
+                            goal,
+                            &[]
+                        )
+                        .next(),
+                        Some(TheoremConclusionMatch::Application(_))
+                    )
+                })
+                .count()
+        });
+        assert_eq!(hits, 1);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
 }
