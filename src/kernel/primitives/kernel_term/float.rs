@@ -134,7 +134,39 @@ pub(crate) enum FloatOperandView<'a> {
     Native(KernelFloatType, &'a OldMachineTerm),
     Shared(&'a KernelTerm),
 }
+impl<'a> MachineOperandView<'a> {
+    /// A float operation carried in an untyped word argument.
+    pub(crate) fn float_operation(self) -> Option<FloatOperandView<'a>> {
+        let input = match self {
+            Self::Old(input) => input,
+            Self::Shared(root) => root.retained_non_call_input()?,
+        };
+        let OldMachineTerm::FloatArithmetic(operation) = input else {
+            return None;
+        };
+        Some(FloatOperandView::Native(operation.format(), input))
+    }
+}
+
 impl<'a> FloatOperandView<'a> {
+    /// Follow a retained argument to its producer. A supplied scalar can
+    /// still carry a machine expression at a float operand position.
+    pub(crate) fn scalar_operand(mut self) -> Result<Self, MachineOperandView<'a>> {
+        while let Self::Shared(root) = self {
+            if let KernelTermNode::ImportedScalar(input) = root.node() {
+                return Err(input.value().into());
+            }
+            let Some(producer) = Self::argument_root(root) else {
+                break;
+            };
+            self = Self::Shared(producer);
+        }
+        match self {
+            Self::Native(_, word) => Err(word.into()),
+            Self::Shared(_) => Ok(self),
+        }
+    }
+
     pub(in crate::kernel) fn retained_operand(self) -> KernelTerm {
         match self {
             Self::Native(format, term) => {
