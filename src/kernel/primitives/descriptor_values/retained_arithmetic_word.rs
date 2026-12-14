@@ -151,7 +151,8 @@ pub(super) fn has_written_arithmetic_children_in(
             // An owned UInt64 read interned as its typed descriptor.
             KernelTermNode::MemoryLoad { .. } if root.owned_integer_read().is_some() => {}
             node if node.exact_written_call_key().is_some() => {}
-            KernelTermNode::Call { .. } if root.exact_written_scalar_atom().is_some() => {}
+            KernelTermNode::Call { .. } | KernelTermNode::FloatConvert { .. }
+                if root.exact_written_scalar_atom().is_some() => {}
             node => match node.written_word_slot() {
                 Some(WrittenWordSlot::Read(read, _))
                     if matches!(

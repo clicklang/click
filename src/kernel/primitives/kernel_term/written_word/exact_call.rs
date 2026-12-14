@@ -49,6 +49,7 @@ impl Field {
 }
 
 enum Children<'a> {
+    Roots(std::slice::Iter<'a, KernelTerm>),
     Slots(std::slice::Iter<'a, WrittenWordSlot>),
     Native(std::slice::Iter<'a, OldMachineTerm>),
 }
@@ -56,6 +57,7 @@ enum Children<'a> {
 impl<'a> Children<'a> {
     fn len(&self) -> usize {
         match self {
+            Self::Roots(roots) => roots.len(),
             Self::Slots(slots) => slots.len(),
             Self::Native(words) => words.len(),
         }
@@ -63,6 +65,7 @@ impl<'a> Children<'a> {
 
     fn next(&mut self) -> Option<Input<'a>> {
         match self {
+            Self::Roots(roots) => roots.next().map(Input::Root),
             Self::Slots(slots) => slots.next().map(Input::Slot),
             Self::Native(words) => words.next().map(Input::Native),
         }
@@ -70,11 +73,17 @@ impl<'a> Children<'a> {
 }
 
 enum Input<'a> {
+    Root(&'a KernelTerm),
     Slot(&'a WrittenWordSlot),
     Native(&'a OldMachineTerm),
 }
 
 impl ExactCallKey {
+    pub(super) fn from_conversion(root: &KernelTerm) -> Option<Self> {
+        let (name, operand) = root.numeric_conversion_parts()?;
+        Self::collect(&name, Children::Roots(std::slice::from_ref(operand).iter()))
+    }
+
     pub(super) fn from_call(call: &WrittenWordCall) -> Option<Self> {
         let (name, slots) = call.parts();
         Self::collect(name, Children::Slots(slots.iter()))
@@ -98,7 +107,38 @@ impl ExactCallKey {
                 continue;
             };
             crate::instrumentation::record_deterministic_work(1);
+            let input = if let Input::Root(mut root) = input {
+                while matches!(
+                    root.node(),
+                    KernelTermNode::CallArgument(_)
+                        | KernelTermNode::ObservedArgument(_)
+                        | KernelTermNode::NativeDescriptor(_)
+                ) && FloatOperandView::from_shared(root).is_some()
+                {
+                    root = FloatOperandView::argument_root(root)?;
+                }
+                match root.node() {
+                    KernelTermNode::ImportedScalar(value) => Input::Native(value.value()),
+                    _ => Input::Root(root),
+                }
+            } else {
+                input
+            };
             match input {
+                Input::Root(root) => {
+                    if let Some((name, operand)) = root.numeric_conversion_parts() {
+                        fields.push(header(&name, 1));
+                        pending.push(Children::Roots(std::slice::from_ref(operand).iter()));
+                    } else if let KernelTermNode::MachineWordCall { name, arguments } = root.node()
+                    {
+                        fields.push(header(name, arguments.len()));
+                        pending.push(Children::Roots(arguments.iter()));
+                    } else if FloatOperandView::from_shared(root).is_some() {
+                        fields.push(Field::Atom(super::exact_key::float_argument_key(root)?));
+                    } else {
+                        fields.push(Field::Atom(owned_atom_from_root(root)?));
+                    }
+                }
                 Input::Slot(WrittenWordSlot::Call(call)) => {
                     let (name, slots) = call.parts();
                     fields.push(header(name, slots.len()));

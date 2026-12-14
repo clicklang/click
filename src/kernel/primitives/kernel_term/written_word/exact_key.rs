@@ -83,6 +83,38 @@ impl ExactMixedCallKey {
         })
     }
 
+    /// A numeric conversion of a Click float call retains each argument
+    /// with the carrier chosen by the caller.
+    fn for_float_call(call: &KernelFloatCall) -> Option<Self> {
+        let mut export = KernelTermExport::default();
+        let arguments = call
+            .arguments
+            .iter()
+            .zip(&call.shared_machine_arguments)
+            .map(|(root, carrier)| {
+                if let Some(carrier) = carrier {
+                    return Some(PureFunctionArgument::SharedMachine(carrier.clone()));
+                }
+                if let Some(view) = FloatOperandView::from_shared(root) {
+                    return Some(PureFunctionArgument::Value(
+                        view.format().retain(root.clone()),
+                    ));
+                }
+                if let KernelType::Program(ty) = root.ty()
+                    && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                {
+                    return crate::kernel::wrap_machine_root(format, root)
+                        .map(PureFunctionArgument::Value);
+                }
+                Self::for_root(root, &mut export)
+            })
+            .collect::<Option<_>>()?;
+        Some(Self {
+            name: call.name.clone(),
+            arguments,
+        })
+    }
+
     fn for_roots(name: &str, arguments: &[KernelTerm]) -> Option<Self> {
         // Assemble boxed call arguments from their selected producers in
         // postorder. Nested calls can share argument roots across the DAG.
@@ -463,6 +495,35 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
     }
 }
 
+/// A floating argument of a numeric conversion. A literal's written
+/// carrier, a read's load identity and a variable's declaration determine
+/// their exact order and hash, independent of the result's signedness.
+pub(super) fn float_argument_key(root: &KernelTerm) -> Option<ExactWrittenKey<'static>> {
+    use ExactWrittenKey as Key;
+    match root.node() {
+        KernelTermNode::FloatLiteral { carrier, bits } => {
+            Some(Key::Word(WrittenOperandLeaf::Literal(SharedMachineLeaf(
+                KernelTerm::written_machine_literal(*carrier, *bits),
+            ))))
+        }
+        KernelTermNode::Variable(_) => Some(Key::Word(WrittenOperandLeaf::Variable(
+            RetainedMachineVariable(root.clone()),
+        ))),
+        KernelTermNode::FloatRead(read) => {
+            let kind = FloatOperandView::from_shared(root)?.format().load_kind();
+            let (load, kind) = read.written_read(kind).identity();
+            Some(Key::Read(load, kind))
+        }
+        KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+            Some(Key::FloatArithmetic(StoredFloatArithmetic::from_root(root)))
+        }
+        KernelTermNode::FloatCall(call) => {
+            ExactMixedCallKey::for_float_call(call).map(Key::MixedCall)
+        }
+        _ => None,
+    }
+}
+
 pub(in crate::kernel::primitives) fn owned_atom_from_root(
     mut root: &KernelTerm,
 ) -> Option<ExactWrittenKey<'static>> {
@@ -509,6 +570,15 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
             let read = root.owned_integer_read()?;
             let (load, kind) = read.borrowed_identity();
             ExactWrittenKey::Read(load.clone(), kind)
+        }
+        KernelTermNode::FloatConvert {
+            source,
+            destination,
+            ..
+        } if KernelFloatType::from_program_type(*source).is_some()
+            && MachineIntegerType::from_program_type(*destination).is_some() =>
+        {
+            ExactWrittenKey::Call(Cow::Owned(ExactCallKey::from_conversion(root)?))
         }
         KernelTermNode::IntegerToMachine {
             destination,

@@ -356,11 +356,11 @@ The old engine is `equality_rewrite.rs` `rewrite_term` (~1572),
   the only identity, with no mixed state. A probe found the native and
   shared keys agreed on 0 of 27,147 cases. This needs a
   [verifier-design](../.agents/skills/verifier-design/SKILL.md) check.
-- `RetainedWord64::from_operator_result` (descriptor_values.rs ~946) should
-  admit a `FloatConvert` root whose destination equals `FORMAT`, with one
-  identity with the written `c_float64_to_uint64` call (an `ExactCallKey`
-  constructor in `kernel_term/written_word/exact_call.rs`). The caller is
-  `float_to_integer_conversion_value` in `eval/expression`.
+- Symbolic float-to-integer casts now retain a `FloatConvert` at the
+  requested destination. `RetainedWord64::from_operator_result` uses the
+  exact C conversion call key. Keep both domain obligations and the
+  carrier, read and nested conversion cases in
+  `symbolic_float_casts_retain_the_source_and_both_domain_bounds`.
 - `machine_word_root` (`execution_value.rs`) is a total match on word kind.
   `FloatArithmetic` there still uses `owned_written_machine_operand`
   (`TODO(M5-delete): X`; `machine()` treats it as unreachable at integer
