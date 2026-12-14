@@ -2723,11 +2723,11 @@ fn analyze_resource_fact_read_authority(
         }
         if segment.base == read.base {
             if read.enclosing_range.as_ref().is_some_and(|(start, end)| {
-                symbolic_segment_covers_range(
+                symbolic_segment_covers(
                     &segment.start,
                     &segment.end,
                     start,
-                    end,
+                    Some(end),
                     assumptions,
                     contract_environment,
                     at,
@@ -2739,10 +2739,11 @@ fn analyze_resource_fact_read_authority(
                     notes,
                 };
             }
-            if symbolic_segment_covers_index(
+            if symbolic_segment_covers(
                 &segment.start,
                 &segment.end,
                 &read.index,
+                None,
                 assumptions,
                 contract_environment,
                 at,
@@ -2885,11 +2886,11 @@ fn captured_segment_bound(
     .then_some(bound)
 }
 
-fn symbolic_segment_covers_range(
+fn symbolic_segment_covers(
     available_start: &ProgramExpression,
     available_end: &ProgramExpression,
     required_start: &ProgramExpression,
-    required_end: &ProgramExpression,
+    required_end: Option<&ProgramExpression>,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     at: &crate::kernel::ProgramPoint,
@@ -2908,8 +2909,20 @@ fn symbolic_segment_covers_range(
     let Some(required_start) = evaluate(required_start) else {
         return false;
     };
-    let Some(required_end) = evaluate(required_end) else {
-        return false;
+    // An exclusive range end may equal the available end. A single
+    // index must be strictly below it, and needs only one capture.
+    let end = match required_end {
+        Some(expression) => {
+            let Some(end) = evaluate(expression) else {
+                return false;
+            };
+            Some(end)
+        }
+        None => None,
+    };
+    let (upper, relation) = match &end {
+        Some(end) => (end, KernelComparisonOperator::LessEqual),
+        None => (&required_start, KernelComparisonOperator::LessThan),
     };
     let Some(lower_bound) = available_start
         .comparison(KernelComparisonOperator::LessEqual, &required_start)
@@ -2918,51 +2931,7 @@ fn symbolic_segment_covers_range(
     else {
         return false;
     };
-    let Some(upper_bound) = required_end
-        .comparison(KernelComparisonOperator::LessEqual, &available_end)
-        .ok()
-        .flatten()
-    else {
-        return false;
-    };
-    crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
-        && crate::kernel::search::ProofSearch::proves(assumptions, &upper_bound)
-}
-
-fn symbolic_segment_covers_index(
-    start: &ProgramExpression,
-    end: &ProgramExpression,
-    index: &ProgramExpression,
-    assumptions: &PureFactContext,
-    contract_environment: ContractEnvironment<'_>,
-    at: &crate::kernel::ProgramPoint,
-    spec_definitions: SpecDefinitions<'_>,
-) -> bool {
-    let state = ExecutionState::at_point(at);
-    let evaluate = |expression| {
-        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
-    };
-    let Some(start) = evaluate(start) else {
-        return false;
-    };
-    let Some(end) = evaluate(end) else {
-        return false;
-    };
-    let Some(index) = evaluate(index) else {
-        return false;
-    };
-    let Some(lower_bound) = start
-        .comparison(KernelComparisonOperator::LessEqual, &index)
-        .ok()
-        .flatten()
-    else {
-        return false;
-    };
-    let Some(upper_bound) = index
-        .comparison(KernelComparisonOperator::LessThan, &end)
-        .ok()
-        .flatten()
-    else {
+    let Some(upper_bound) = upper.comparison(relation, &available_end).ok().flatten() else {
         return false;
     };
     crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
