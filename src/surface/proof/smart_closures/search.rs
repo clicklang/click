@@ -13584,6 +13584,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 search_input.named_fact(&premise.spelling).is_some()
                     && crate::kernel::proof::propositions_are_alpha_equal(&premise.kernel, goal)
             })
+            // A matching name proves the goal, but lowering the other
+            // citations did not establish that those facts are available.
+            && premises.iter().all(|premise| {
+                search_input
+                    .facts()
+                    .listed_premise_available(&premise.kernel, &[], false)
+            })
             && let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
         {
             return Some(closed);
