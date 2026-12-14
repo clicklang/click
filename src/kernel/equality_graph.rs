@@ -468,10 +468,10 @@ impl AffineOffset {
                 }
                 OffsetAtom::Variable(_) => return None,
                 OffsetAtom::Int32(value) => {
-                    AddressOffset::scaled_int32_node(value.value().clone(), coefficient)
+                    AddressOffset::int32_scaled(value.0.clone(), coefficient)
                 }
                 OffsetAtom::Int64 { value, unsigned } => {
-                    AddressOffset::scaled_int64_node(value.value().clone(), coefficient, *unsigned)
+                    AddressOffset::int64_scaled(value.0.clone(), coefficient, *unsigned)
                 }
             };
             term = AddressOffset::add(term, addend);
