@@ -1122,7 +1122,6 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
                     match node.written_word_slot() {
-                        Some(WrittenWordSlot::Count(application, _)) => return Some(application),
                         // Neither a read nor a written cast is a count, and
                         // neither exports its word to say so.
                         Some(WrittenWordSlot::Read(..) | WrittenWordSlot::BoolCast(..)) => {

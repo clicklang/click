@@ -1520,7 +1520,6 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
             && let Some(
                 slot @ (crate::kernel::WrittenWordSlot::MixedCall(_)
                 | crate::kernel::WrittenWordSlot::Address(..)
-                | crate::kernel::WrittenWordSlot::Count(..)
                 | crate::kernel::WrittenWordSlot::BoolCast(..)
                 | crate::kernel::WrittenWordSlot::IntegerConversion(..)),
             ) = root.node().written_word_slot()
@@ -2925,9 +2924,12 @@ fn alpha_written_word_slot_key<const ALLOW_LOADS: bool>(
             let (name, slots) = call.parts();
             alpha_written_mixed_call_key::<ALLOW_LOADS>(name, slots, bindings, next_binder)
         }
-        WrittenWordSlot::Count(application, _) => {
+        WrittenWordSlot::Produced(producer)
+            if let crate::kernel::KernelTermNode::ApplicationCount(count) =
+                producer.operand_root().node() =>
+        {
             alpha_work_checkpoint(bindings, 1)?;
-            alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder)
+            alpha_application_count_key::<ALLOW_LOADS>(&count.application, bindings, next_binder)
         }
         WrittenWordSlot::Read(read, _) => {
             alpha_work_checkpoint(bindings, 1)?;

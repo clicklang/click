@@ -61,9 +61,6 @@ impl<'a> PredicateWord<'a> {
                         return Some(Self::Root(root));
                     }
                     match node.written_word_slot() {
-                        Some(WrittenWordSlot::Count(application, _)) => {
-                            return Some(Self::Count(application));
-                        }
                         Some(WrittenWordSlot::Compound(compound))
                             if matches!(
                                 compound.parts().first(),

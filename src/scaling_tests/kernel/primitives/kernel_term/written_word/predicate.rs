@@ -156,10 +156,8 @@ fn stored_count_predicate_borrows_application_identity() {
                 .is_none()
         }));
         for roots in &roots {
-            let Some(WrittenWordSlot::Count(_, word)) = roots[1].node().written_word_slot() else {
-                panic!("written count slot");
-            };
-            assert!(word.get().is_none());
+            assert_eq!(roots[0], roots[1]);
+            assert!(!roots[1].has_cached_machine_leaf());
         }
     }
     assert_eq!(work_counts, vec![work_counts[0]; 3]);

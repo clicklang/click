@@ -357,11 +357,6 @@ impl ExactCastKey {
             WrittenCompoundPart::Leaf(WrittenWordSlot::MixedCall(call)) => {
                 ExactLeaf::MixedCall(ExactMixedCallKey::for_slots(call)?)
             }
-            WrittenCompoundPart::Leaf(WrittenWordSlot::Binary(operation, _)) => {
-                ExactLeaf::Arithmetic(
-                    RetainedArithmeticWord::from_cast_source(operation.operator_root()).ok()?,
-                )
-            }
             WrittenCompoundPart::Leaf(
                 slot @ (WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..)),
             ) => ExactLeaf::Scalar(Box::new(owned_atom_from_slot(slot)?)),

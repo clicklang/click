@@ -2735,7 +2735,7 @@ fn pointer_comparison_offset_canonicalization_keeps_count_output_cold() {
 }
 
 #[test]
-fn pointer_count_rewrite_reads_written_application_slots_directly() {
+fn pointer_count_rewrite_reads_retained_application_slots_directly() {
     let work = [4, 16, 64].map(|arity| {
         let _session = crate::kernel::VerificationSession::enter();
         let from = int32_var(Variable(1_006_501));
@@ -2746,10 +2746,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
             arity - 1,
         ));
         let application = SharedPureApplication::intern("rewrite_written_count".into(), args);
-        let count = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            OldMachineTerm::PureApplicationCount(application.clone()),
-        );
+        let count = KernelTerm::application_count(&application);
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_006_502)),
             ProgramType::UInt8Pointer,
@@ -2772,10 +2769,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
         );
         assert_eq!(application.arity(), arity);
         assert!(rewrite.refusal().is_none());
-        let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
-            panic!("original count slot");
-        };
-        assert!(written.get().is_none());
+        assert!(!count.has_cached_machine_leaf());
         work
     });
     assert!(work.windows(2).all(|pair| pair[1] <= 5 * pair[0]));

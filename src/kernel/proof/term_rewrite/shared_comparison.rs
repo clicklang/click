@@ -439,12 +439,10 @@ impl TermRewrite<'_> {
                 }
                 node if let Some(
                     slot @ (WrittenWordSlot::Leaf(..)
-                    | WrittenWordSlot::Count(..)
                     | WrittenWordSlot::Read(..)
                     | WrittenWordSlot::Address(..)
                     | WrittenWordSlot::IntegerConversion(..)
                     | WrittenWordSlot::BoolCast(..)
-                    | WrittenWordSlot::Binary(..)
                     | WrittenWordSlot::MixedCall(..)
                     | WrittenWordSlot::Produced(..)),
                 ) = match node {
@@ -742,9 +740,7 @@ impl TermRewrite<'_> {
                     }
                     WrittenWordSlot::IntegerConversion(_, format, _)
                     | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
-                    WrittenWordSlot::Count(..) | WrittenWordSlot::Address(..) => {
-                        input.opened(MachineIntegerType::UInt64)
-                    }
+                    WrittenWordSlot::Address(..) => input.opened(MachineIntegerType::UInt64),
                     WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
                     _ => {
                         let written = input.written();
@@ -2611,7 +2607,8 @@ mod call_tests {
                 WrittenWordSlot::rewritten_argument(from.clone()).unwrap(),
                 WrittenWordSlot::BoolCast(T::UInt8, guard.clone(), Default::default()),
                 WrittenWordSlot::IntegerConversion(value.clone(), T::Int64, Default::default()),
-                WrittenWordSlot::Count(application.clone(), Default::default()),
+                WrittenWordSlot::rewritten_argument(KernelTerm::application_count(&application))
+                    .unwrap(),
             ],
         );
         let before = KernelTermExport::machine_export_count();
@@ -2626,7 +2623,7 @@ mod call_tests {
                     _,
                     WrittenWordSlot::BoolCast(T::UInt8, condition, b),
                     WrittenWordSlot::IntegerConversion(integer, T::Int64, i),
-                    WrittenWordSlot::Count(count, c),
+                    WrittenWordSlot::Produced(producer),
                 ],
             )) = call.node().written_word_slots()
             else {
@@ -2634,8 +2631,11 @@ mod call_tests {
             };
             assert_eq!(condition, &guard);
             assert_eq!(integer, &value);
-            assert_eq!(count.payload_id(), application.payload_id());
-            assert!(b.get().is_none() && i.get().is_none() && c.get().is_none());
+            assert_eq!(
+                producer.operand_root(),
+                &KernelTerm::application_count(&application)
+            );
+            assert!(b.get().is_none() && i.get().is_none() && !producer.has_written_output());
             assert!(!call.node().written_call_has_native_output());
         }
         assert_eq!(KernelTermExport::machine_export_count(), before);

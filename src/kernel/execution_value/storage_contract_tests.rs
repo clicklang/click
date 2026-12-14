@@ -584,24 +584,26 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
 #[test]
 fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_leaf() {
     let _session = VerificationSession::enter();
-    let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
+    let literal = machine_literal(MachineIntegerType::UInt8, 0x101);
     let variable = int32_var(Variable(997551));
-    for [left, right] in [
-        [literal.clone(), old_word(&variable.clone())],
-        [old_word(&variable), literal],
-    ] {
-        let word = OldMachineTerm::written_binary(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineBinaryOp::Subtract,
-            left,
-            right,
-        );
+    let operator = MachineBinaryOp::Subtract;
+    let format = MachineIntegerType::Int32;
+    let carrier = MachineIntegerType::UInt32;
+    for operands in [[literal.clone(), variable.clone()], [variable, literal]] {
         let mut legacy_hash = std::hash::DefaultHasher::new();
         isize::from(storage_keys::scalar_carrier_rank(ProgramType::UInt32)).hash(&mut legacy_hash);
-        WrittenLeafBinary::from_word(&word)
-            .expect("legacy compact binary")
-            .hash_native(&mut legacy_hash);
-        let original = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word));
+        storage_keys::ScalarStorageKey::hash_written_binary(
+            operator,
+            format,
+            operands
+                .each_ref()
+                .map(|operand| MachineOperandView::Shared(operand).written_leaf().unwrap()),
+            &mut legacy_hash,
+        );
+        let original = machine_value(
+            carrier,
+            KernelTerm::machine_binary_shared_as(carrier, format, operator, operands),
+        );
         let stored = RetainedProgramValue::from(original.clone());
         let root = stored.root().expect("stored binary root");
         let (format, operator, _) = MachineOperandView::Shared(root)

@@ -212,10 +212,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
             "selected_count".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
         );
-        let count = KernelTerm::owned_written_machine_operand(
-            MachineIntegerType::UInt64,
-            OldMachineTerm::PureApplicationCount(application.clone()),
-        );
+        let count = KernelTerm::application_count(&application);
         let side = read.clone().with_replaced_element_count(count.clone());
         let exports = KernelTermExport::machine_export_count();
         let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -227,10 +224,7 @@ fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
             written_pointer.counted_application().unwrap().payload_id(),
             application.payload_id(),
         );
-        let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
-            panic!("written count slot");
-        };
-        assert!(written.get().is_none());
+        assert!(!count.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         work
     });

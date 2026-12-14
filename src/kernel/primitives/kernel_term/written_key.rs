@@ -8,7 +8,7 @@ use super::written_word::compound::WrittenCompound;
 use super::written_word::{WrittenWordCall, WrittenWordInput};
 use super::*;
 use crate::kernel::RetainedProgramValue;
-use crate::kernel::execution_value::{RetainedScalarKey, WrittenLeafBinary, WrittenOperandLeaf};
+use crate::kernel::execution_value::{RetainedScalarKey, WrittenOperandLeaf};
 use crate::kernel::primitives::integer::ApplicationSlot;
 
 /// The key of a written leaf ([`KernelWrittenMachine`]'s identity).
@@ -56,12 +56,10 @@ pub(super) enum SlotKey<'a> {
     Call(&'a WrittenWordCall),
     MixedCall(&'a WrittenMixedCall),
     Leaf(&'a WrittenOperandLeaf),
-    Count(&'a SharedPureApplication),
     Read(&'a WrittenMachineRead),
     Address(&'a Address, &'a AddressObjectClass),
     IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
     FloatArithmetic(&'a StoredFloatArithmetic),
-    Binary(&'a WrittenLeafBinary),
     Compound(&'a WrittenCompound),
     BoolCast(MachineIntegerType, &'a KernelTerm),
 }
@@ -73,14 +71,12 @@ impl<'a> SlotKey<'a> {
             WrittenWordSlot::Call(call) => Self::Call(call),
             WrittenWordSlot::MixedCall(call) => Self::MixedCall(call),
             WrittenWordSlot::Leaf(leaf, _) => Self::Leaf(leaf),
-            WrittenWordSlot::Count(call, _) => Self::Count(call),
             WrittenWordSlot::Read(read, _) => Self::Read(read),
             WrittenWordSlot::Address(address, class, _) => Self::Address(address, class),
             WrittenWordSlot::IntegerConversion(value, format, _) => {
                 Self::IntegerConversion(value, *format)
             }
             WrittenWordSlot::FloatArithmetic(operation, _) => Self::FloatArithmetic(operation),
-            WrittenWordSlot::Binary(operation, _) => Self::Binary(operation),
             WrittenWordSlot::Compound(compound) => Self::Compound(compound),
             WrittenWordSlot::BoolCast(format, condition, _) => Self::BoolCast(
                 *format,
@@ -108,7 +104,6 @@ impl PartialEq for SlotKey<'_> {
                         .all(|(left, right)| ArgumentKey::of(left) == ArgumentKey::of(right))
             }
             (Self::Leaf(left), Self::Leaf(right)) => left == right,
-            (Self::Count(left), Self::Count(right)) => left == right,
             (Self::Read(left), Self::Read(right)) => {
                 let (lp, la, lk) = left.written_read_parts();
                 let (rp, ra, rk) = right.written_read_parts();
@@ -128,7 +123,6 @@ impl PartialEq for SlotKey<'_> {
                 Self::IntegerConversion(right, right_format),
             ) => left_format == right_format && left == right,
             (Self::FloatArithmetic(left), Self::FloatArithmetic(right)) => left == right,
-            (Self::Binary(left), Self::Binary(right)) => left.parts() == right.parts(),
             (Self::Compound(left), Self::Compound(right)) => same_compound(left, right),
             (Self::BoolCast(left_format, left), Self::BoolCast(right_format, right)) => {
                 left_format == right_format && left == right
@@ -153,7 +147,6 @@ impl Hash for SlotKey<'_> {
                 }
             }
             Self::Leaf(leaf) => leaf.hash(state),
-            Self::Count(call) => call.hash(state),
             Self::Read(read) => {
                 let (point, address, kind) = read.written_read_parts();
                 read.load_id().hash(state);
@@ -172,7 +165,6 @@ impl Hash for SlotKey<'_> {
                 format.hash(state);
             }
             Self::FloatArithmetic(operation) => operation.hash(state),
-            Self::Binary(operation) => operation.parts().hash(state),
             Self::Compound(compound) => hash_compound(compound, state),
             Self::BoolCast(format, root) => {
                 format.hash(state);
