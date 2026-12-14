@@ -8627,7 +8627,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_200)), 1, false),
+            crate::kernel::test_terms::scale_int64_root(
+                crate::kernel::test_terms::int64_var(Variable(95_200)),
+                1,
+                false,
+            ),
         );
         let alias = Address::symbolic(Variable(95_201));
         let source = intern_memory_ref(&SymbolicMemory::new());
@@ -8684,7 +8688,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_230)), 1, false),
+            crate::kernel::test_terms::scale_int64_root(
+                crate::kernel::test_terms::int64_var(Variable(95_230)),
+                1,
+                false,
+            ),
         );
         let alias = Address::symbolic(Variable(95_231));
         let source = intern_memory_ref(&SymbolicMemory::new());
@@ -8747,7 +8755,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_220)), 1, false),
+            crate::kernel::test_terms::scale_int64_root(
+                crate::kernel::test_terms::int64_var(Variable(95_220)),
+                1,
+                false,
+            ),
         );
         let alias = Address::symbolic(Variable(95_221));
         let source = intern_memory_ref(&SymbolicMemory::new());
@@ -8832,7 +8844,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_100)), 1, false),
+            crate::kernel::test_terms::scale_int64_root(
+                crate::kernel::test_terms::int64_var(Variable(95_100)),
+                1,
+                false,
+            ),
         );
         let alias = Address::symbolic(Variable(95_101));
         let empty = PureFactContext::new();
@@ -9945,7 +9961,7 @@ mod tests {
         let parameter = |variable| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
             )
         };
         let (slot, alias) = (parameter(95_020), parameter(95_021));
@@ -10178,7 +10194,7 @@ mod tests {
         );
         let address = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(955_002)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(955_002), 4),
         );
         let alias = Address::symbolic(Variable(955_003));
         let current = base.memory().clone().materialize_named_cell(
@@ -10468,7 +10484,7 @@ mod tests {
         let pointer = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(944_021)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(944_021), 4),
                 AddressOffset::constant(16),
             ),
         );
@@ -11133,7 +11149,7 @@ mod tests {
                 }
                 let pointer = Address::new(
                     block,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(841)), 4),
+                    crate::kernel::test_terms::int32_var_offset(Variable(841), 4),
                 );
                 evaluate_memory_load_paths(
                     &memory,
@@ -11343,7 +11359,7 @@ mod tests {
             .expect("compact constant cells");
         let indexed = owner.with_offset(AddressOffset::add(
             owner.offset.clone(),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_011)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(95_011), 4),
         ));
         let alias = owner.with_offset(AddressOffset::variable(Variable(95_012)));
         let context = PureFactContext::new()
@@ -11394,7 +11410,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(95_000), 4),
         );
         let alias = Address::symbolic(Variable(95_001));
         let memory = SymbolicMemory::new();
@@ -11943,7 +11959,7 @@ mod tests {
         let cell = |index: u64| {
             Address::new(
                 "global:prefix-row".into(),
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 8),
+                crate::kernel::test_terms::int32_var_offset(Variable(index), 8),
             )
         };
         let (left, right) = (cell(210_181), cell(210_182));
@@ -12055,7 +12071,7 @@ mod tests {
         let table = Address::new("global:callback-table".into(), AddressOffset::constant(0));
         let argument = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(210_510)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(210_510), 4),
         );
         let target = Address::function("callback");
         let replacement = Address::function("replacement");

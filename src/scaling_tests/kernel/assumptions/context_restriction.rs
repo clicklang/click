@@ -88,7 +88,7 @@ fn memory_view_miss_does_not_scan_other_bases_in_one_block() {
         let pointer = |id| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
             )
         };
         let mut context = PureFactContext::new();

@@ -1163,7 +1163,7 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     let destination = Address::new(
         "local:variable-container".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(offset_variable), 4),
+        crate::kernel::test_terms::int32_var_offset(offset_variable, 4),
     );
     let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_memory(
         &raw,

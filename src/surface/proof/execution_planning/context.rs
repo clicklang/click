@@ -1760,8 +1760,8 @@ mod tests {
             && let Proposition::Implies(_, consequent) = body.as_mut()
             && let Proposition::MemoryLoadable { base, .. } = consequent.as_mut()
         {
-            base.set_offset(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(1 << 40)),
+            base.set_offset(crate::kernel::test_terms::int32_var_offset(
+                Variable(1 << 40),
                 1,
             ));
         }

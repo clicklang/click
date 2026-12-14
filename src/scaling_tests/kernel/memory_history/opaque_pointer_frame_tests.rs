@@ -11,7 +11,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
         let possible_write = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_301)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(9_880_301), 4),
         );
         let stored = Address::symbolic(Variable(9_880_302));
         let mut memory = SymbolicMemory::new();
@@ -55,7 +55,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
         let wide_address = field.offset_by_bytes(32);
         let write_alias = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_303)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(9_880_303), 4),
         );
         context = context.assume_condition_field(
             StoredConditionTerm::address_equal(&write_alias.clone(), &wide_address.clone()),

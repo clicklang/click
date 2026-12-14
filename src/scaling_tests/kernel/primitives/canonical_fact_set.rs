@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::{Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm};
+use crate::kernel::{Address, AddressBase, MemoryRange, OldMachineTerm};
 
 // Reading the pre-update tree is test setup, independent of how the producer
 // implements its update or prepares the resulting footprint.
@@ -74,8 +74,8 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
                 MemoryRange::new(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scaled_int32_node(
-                            OldMachineTerm::var(Variable(1_967_000 + index as u64)),
+                        crate::kernel::test_terms::int32_var_offset(
+                            Variable(1_967_000 + index as u64),
                             4,
                         ),
                     ),

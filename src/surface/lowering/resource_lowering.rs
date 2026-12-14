@@ -4344,10 +4344,7 @@ mod entry_cell_tests {
             let installed = entry.clone().with_function_entry_memory(memory);
             let symbolic_element = integer_base.with_offset(crate::kernel::AddressOffset::add(
                 integer_base.offset.clone(),
-                crate::kernel::AddressOffset::scale_int32(
-                    OldMachineTerm::var(crate::kernel::Variable(1_009_106)),
-                    4,
-                ),
+                crate::kernel::test_terms::int32_var_offset(crate::kernel::Variable(1_009_106), 4),
             ));
             assert_eq!(
                 installed

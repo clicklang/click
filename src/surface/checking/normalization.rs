@@ -1936,7 +1936,7 @@ mod tests {
         );
         let target = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(92)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(92), 4),
         );
         let field_load = |base: &Address, displacement| {
             crate::kernel::OldMachineTerm::read_named(
@@ -2008,8 +2008,8 @@ mod tests {
 
     #[test]
     fn rewrite_uses_pointer_offset_equalities_inside_pointer_goals() {
-        let left = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
-        let right = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
+        let left = crate::kernel::test_terms::int32_var_offset(Variable(41), 4);
+        let right = crate::kernel::test_terms::int32_var_offset(Variable(42), 4);
         let equality = Proposition::condition_is(
             StoredConditionTerm::written_offset_equal(&left.clone(), &right.clone()),
             true,
@@ -2095,7 +2095,7 @@ mod tests {
         let fixed = Resource::Memory(MemoryRange::new(
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(65)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(65), 4),
             ),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(4)),

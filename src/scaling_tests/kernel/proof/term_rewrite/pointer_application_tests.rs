@@ -175,7 +175,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
                 Pointer::new(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
+                        crate::kernel::test_terms::int32_var_offset(Variable(id), 1),
                     ),
                     ProgramType::UInt8Pointer,
                 )
@@ -193,7 +193,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
             let delta = (0..size).fold(AddressOffset::constant(0), |offset, index| {
                 AddressOffset::add(
                     offset,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(920_000 + index)), 1),
+                    crate::kernel::test_terms::int32_var_offset(Variable(920_000 + index), 1),
                 )
             });
             let input =

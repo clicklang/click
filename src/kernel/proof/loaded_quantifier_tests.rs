@@ -44,12 +44,10 @@ fn loaded_fact_of_format(
         Box::new(Address::new(
             "loaded-quantifier".into(),
             match format {
-                MachineIntegerType::Int32 => {
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(binder), 4)
-                }
+                MachineIntegerType::Int32 => crate::kernel::test_terms::int32_var_offset(binder, 4),
                 MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
-                    AddressOffset::scaled_int64_node(
-                        OldMachineTerm::var(binder),
+                    crate::kernel::test_terms::scaled_int64_root(
+                        crate::kernel::test_terms::int64_var(binder),
                         4,
                         format == MachineIntegerType::UInt64,
                     )
@@ -127,8 +125,8 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
         match change {
             3 => pointer.set_base("other-block".into()),
             4 => kind = LoadKind::UInt32,
-            5 => pointer.set_offset(AddressOffset::scaled_int32_node(
-                OldMachineTerm::var(Variable(920_003)),
+            5 => pointer.set_offset(crate::kernel::test_terms::int32_var_offset(
+                Variable(920_003),
                 4,
             )),
             _ => {}

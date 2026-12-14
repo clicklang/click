@@ -933,7 +933,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
     let base = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let parameters = vec![
@@ -963,7 +963,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
         AddressBase::ExternalArgument,
         AddressOffset::raw_add(
             base(100_001).offset.clone(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1_000_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(1_000_000), 4),
         ),
     );
     assert_eq!(
@@ -981,7 +981,7 @@ fn an_unnamed_store_index_is_spelled_through_its_own_base() {
 fn exact_struct_field_offsets_remain_resolvable_after_deadline() {
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100000)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(100000), 4),
     );
     let field = base.offset_by_bytes(4);
 
@@ -5262,7 +5262,7 @@ fn a_wide_range_bound_read_raises_the_same_rootless_or_rooted() {
     let parameter = |variable: u64| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let parameters = vec![

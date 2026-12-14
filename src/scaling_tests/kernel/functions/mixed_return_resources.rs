@@ -6,13 +6,13 @@ fn executed_body_return_axis(axis: &str) {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100), 4),
         );
         let other = |index| {
             if axis == "same-block aliases" {
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_910_000 + index)), 4),
+                    crate::kernel::test_terms::int32_var_offset(Variable(9_910_000 + index), 4),
                 )
             } else {
                 Address::symbolic(Variable(9_910_000 + index))
@@ -223,7 +223,7 @@ fn early_return_group_alias_work(symbolic_end: bool) -> Vec<[usize; 3]> {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(100)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(100), 4),
             );
             let neighbor = Address::symbolic(Variable(9_810_000));
             let mut facts = PureFactContext::new();

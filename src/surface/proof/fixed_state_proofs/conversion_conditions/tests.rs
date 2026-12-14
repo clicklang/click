@@ -17,7 +17,7 @@ fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
     let pointer = ProgramValue::typed_pointer(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100_000), 4),
         ),
         ProgramType::Int32Pointer,
     );
@@ -45,8 +45,8 @@ fn indexed_cell(values: &ProgramValueBindings) -> Address {
     Address::new(
         pointer_base(values).base.clone(),
         AddressOffset::raw_add(
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(1)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100_000), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(1), 4),
         ),
     )
 }

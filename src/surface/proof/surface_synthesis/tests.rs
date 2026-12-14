@@ -2116,7 +2116,7 @@ fn strlen_constant_element_range_falls_back_to_general_synthesis() {
     assert_eq!(
         base.offset,
         AddressOffset::raw_add(
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(100_000), 1),
             AddressOffset::constant(3)
         )
     );
@@ -2694,7 +2694,7 @@ fn named_element_ranges_preserve_nonzero_starts_and_folded_byte_counts() {
     assert_eq!(
         base.offset,
         AddressOffset::raw_add(
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100_000), 4),
             AddressOffset::constant(12)
         )
     );

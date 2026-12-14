@@ -223,10 +223,7 @@ fn solve_retains_common_base_pointer_equality_for_load_congruence() {
         let pointer = |index| {
             Address::new(
                 "indexed".into(),
-                AddressOffset::scaled_int32_node(
-                    OldMachineTerm::var(Variable(9_340_000 + index)),
-                    4,
-                ),
+                crate::kernel::test_terms::int32_var_offset(Variable(9_340_000 + index), 4),
             )
         };
         let equality = |left, right| {

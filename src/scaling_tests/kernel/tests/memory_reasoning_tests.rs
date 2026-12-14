@@ -12,7 +12,7 @@ fn checked_loadability_ignores_unrelated_free_history() {
     let external = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
@@ -355,7 +355,7 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
     let parameter = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let write_base = parameter(95_001);
@@ -1047,7 +1047,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
 
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(99_700)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(99_700), 4),
     );
     let index = OldMachineTerm::var(Variable(99_701));
     let write = base.offset_by_bytes(12);
@@ -1124,7 +1124,7 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_893_000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(9_893_000), 4),
         );
         let outer = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 6);
         let inner = crate::kernel::test_terms::int32_literal_range(base, 2, 4);
@@ -1132,11 +1132,11 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         for index in 0..size {
             let a = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_000 + index * 2)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(9_894_000 + index * 2), 4),
             );
             let b = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(9_894_001 + index * 2), 4),
             );
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(

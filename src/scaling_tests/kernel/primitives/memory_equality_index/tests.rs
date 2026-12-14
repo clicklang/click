@@ -12,7 +12,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_200)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(989_200), 1),
         );
         let prefix = OldMachineTerm::var(Variable(989_201));
         let local = OldMachineTerm::var(Variable(989_202));
@@ -215,7 +215,7 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         let _session = crate::kernel::VerificationSession::enter();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(988_400)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(988_400), 1),
         );
         let cursor = Address::symbolic(Variable(988_402));
         let remaining = OldMachineTerm::var(Variable(988_403));
@@ -392,15 +392,15 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
         let model = Address::symbolic(Variable(950_001));
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(950_002)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(950_002), 4),
         );
-        let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::var(Variable(950_003)),
+        let old_read = parent.with_offset(crate::kernel::test_terms::int32_var_offset(
+            Variable(950_003),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(950_004)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(950_004), 4),
         );
         let prefix = PureFactContext::new()
             .assume_condition_field(
@@ -473,15 +473,15 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
         let model = Address::symbolic(Variable(940_001));
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_002)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(940_002), 4),
         );
-        let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::var(Variable(940_003)),
+        let old_read = parent.with_offset(crate::kernel::test_terms::int32_var_offset(
+            Variable(940_003),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_004)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(940_004), 4),
         );
         let prefix = PureFactContext::new()
             .assume_condition_field(
@@ -874,7 +874,7 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
         let query = Address::loaded_value(&memory, &field);
         let held = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_980_001)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(9_980_001), 4),
         );
         let mut facts = PureFactContext::new();
         for index in 0..count {
