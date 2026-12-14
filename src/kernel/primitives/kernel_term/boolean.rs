@@ -678,6 +678,23 @@ impl<'a> BooleanOperandView<'a> {
         Some((*relation, MachineOperandView::Shared(left)))
     }
 
+    /// Borrow the producer children for traversal. A graph lookup can
+    /// separately select its numeric reading of each operand.
+    pub(in crate::kernel) fn comparison_roots(
+        self,
+    ) -> Option<(MachineIntegerType, CompareRelation, [&'a KernelTerm; 2])> {
+        let Self::Shared(root) = self;
+        let KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        Some((*format, *relation, arguments.each_ref()))
+    }
+
     pub(crate) fn comparison(
         self,
     ) -> Option<(
@@ -685,24 +702,13 @@ impl<'a> BooleanOperandView<'a> {
         CompareRelation,
         [MachineOperandView<'a>; 2],
     )> {
-        match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolCompare {
-                    format,
-                    relation,
-                    arguments,
-                } => Some((
-                    *format,
-                    *relation,
-                    arguments.each_ref().map(|root| {
-                        root.predicate_operand_view(crate::kernel::BitvectorComparisonOp::Compare(
-                            *format, *relation,
-                        ))
-                    }),
-                )),
-                _ => None,
-            },
-        }
+        let (format, relation, roots) = self.comparison_roots()?;
+        let operator = crate::kernel::BitvectorComparisonOp::Compare(format, relation);
+        Some((
+            format,
+            relation,
+            roots.map(|root| root.predicate_operand_view(operator)),
+        ))
     }
 }
 

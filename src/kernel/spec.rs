@@ -11400,38 +11400,6 @@ fn native_boolean_conditional(
     ))
 }
 
-/// Written reference for the specification conditional parity tests.
-#[cfg(test)]
-pub(super) fn conditional_spec_value(
-    proposition: &Proposition,
-    then_value: ProgramValue,
-    else_value: ProgramValue,
-) -> Option<ProgramValue> {
-    if then_value == else_value {
-        return Some(then_value);
-    }
-    let integer_arm = |value: ProgramValue| {
-        let format = MachineIntegerType::from_program_type(value.program_type())?;
-        Some((format, program_value_bitvector_term(&value)?))
-    };
-    match (then_value, else_value) {
-        (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, &yes, &no)
-        }
-        (left, right) => {
-            let (left_format, yes) = integer_arm(left)?;
-            let (right_format, no) = integer_arm(right)?;
-            let format = conditional_machine_format(left_format, right_format)?;
-            let (condition, expected) = conditional_guard(proposition)?;
-            let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            crate::kernel::wrap_exact_machine_value(
-                format,
-                OldMachineTerm::if_then_else_stored(condition, yes, no),
-            )
-        }
-    }
-}
-
 // A single-condition probe retains the producer handles. Only consumers that
 // need the native spelling pay for the operand trees.
 pub(super) enum SingleCondition {
