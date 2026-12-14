@@ -15304,6 +15304,36 @@ impl Parser {
         }
     }
 
+    fn lower_loop_test_calls(
+        &mut self,
+        test: Option<Box<CStatement>>,
+        condition: CExpression,
+        site: &CSite,
+    ) -> Result<(Option<Box<CStatement>>, CExpression), CSyntaxError> {
+        let start = self.aggregate_expression_steps.len();
+        let (prefix, condition) = self.lower_expression_calls(condition)?;
+        let aggregate_steps = self
+            .aggregate_expression_steps
+            .drain(start..)
+            .collect::<Vec<_>>();
+        let (test, condition) = if prefix.is_empty() {
+            (test, condition)
+        } else {
+            (
+                Some(Box::new(prepend_statements(
+                    prefix,
+                    CStatement::LoopTest {
+                        aggregate_steps,
+                        condition,
+                        site: site.clone(),
+                    },
+                ))),
+                CExpression::Int32Literal(1),
+            )
+        };
+        Ok((test, condition))
+    }
+
     /// Lowers embedded calls in a statement. Only the arms that nest
     /// statements recurse; every other statement is lowered by
     /// [`Self::lower_flat_statement_calls`], kept out of line so that each
@@ -15361,28 +15391,8 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::While {
                     test,
                     condition,
@@ -15396,28 +15406,8 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::DoWhile {
                     test,
                     condition,
@@ -15433,30 +15423,10 @@ impl Parser {
                 body,
                 site,
             } => {
-                let start = self.aggregate_expression_steps.len();
-                let (prefix, condition) = self.lower_expression_calls(condition)?;
-                let aggregate_steps = self
-                    .aggregate_expression_steps
-                    .drain(start..)
-                    .collect::<Vec<_>>();
+                let (test, condition) = self.lower_loop_test_calls(test, condition, &site)?;
                 let initializer = self.lower_statement_calls(*initializer)?;
                 let step = self.lower_statement_calls(*step)?;
                 let body = self.lower_statement_calls(*body)?;
-                let (test, condition) = if prefix.is_empty() {
-                    (test, condition)
-                } else {
-                    (
-                        Some(Box::new(prepend_statements(
-                            prefix,
-                            CStatement::LoopTest {
-                                aggregate_steps,
-                                condition,
-                                site: site.clone(),
-                            },
-                        ))),
-                        CExpression::Int32Literal(1),
-                    )
-                };
                 Ok(CStatement::For {
                     test,
                     initializer: Box::new(initializer),
