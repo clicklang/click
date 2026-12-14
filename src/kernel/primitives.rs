@@ -2983,7 +2983,17 @@ impl Pointer {
         &self,
         map: impl FnMut(&Address) -> Address,
     ) -> Self {
-        let mapped = self.map_address_fields(map);
+        self.with_rewritten_addresses(self.map_address_fields(map))
+    }
+
+    pub(in crate::kernel) fn try_map_addresses_only(
+        &self,
+        map: impl FnMut(&Address) -> Option<Address>,
+    ) -> Option<Self> {
+        Some(self.with_rewritten_addresses(self.try_map_address_fields(map)?))
+    }
+
+    fn with_rewritten_addresses(&self, mapped: Self) -> Self {
         let array = mapped
             .array_object()
             .with_owner(self.array_object().owner().cloned());
@@ -5477,38 +5487,6 @@ impl Ord for AlgebraicArgument {
             return std::cmp::Ordering::Equal;
         }
         self.storage_key().cmp(other.storage_key())
-    }
-}
-
-/// A condition rewritten by a rewrite of scalar terms: as the condition of
-/// `if condition { 1 } else { 0 }`, so a rewrite that decides it leaves the
-/// constant it decided.
-pub(crate) fn rewrite_condition_through_bits(
-    condition: &StoredConditionTerm,
-    rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-) -> StoredConditionTerm {
-    let carrier = OldMachineTerm::If {
-        condition: condition.clone(),
-        then_term: Box::new(OldMachineTerm::constant(1)),
-        else_term: Box::new(OldMachineTerm::constant(0)),
-    };
-    match rewrite(&carrier) {
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } if *then_term == OldMachineTerm::constant(1)
-            && *else_term == OldMachineTerm::constant(0) =>
-        {
-            condition
-        }
-        literal_word if let Some(1) = literal_word.written_word32_bits() => {
-            StoredConditionTerm::constant(true)
-        }
-        literal_word if let Some(0) = literal_word.written_word32_bits() => {
-            StoredConditionTerm::constant(false)
-        }
-        _ => condition.clone(),
     }
 }
 

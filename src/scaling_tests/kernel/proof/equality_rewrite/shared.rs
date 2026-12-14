@@ -15,14 +15,13 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                         KernelTerm::variable(KernelType::Program(ty.program_type()), y);
                     let goal = |root: KernelTerm| {
                         let value = if fold {
-                            let start = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(x))
-                                // The endpoint wrapper currently uses an Int32
-                                // observation tag even for UInt64 fold syntax.
-                                .with_shared_operand(root.with_machine_observation_type(T::Int32))
-                                .unwrap();
-                            let end = SharedIntegerRangeEndpoint::intern(OldMachineTerm::var(
-                                Variable(1006303),
-                            ));
+                            let start = SharedIntegerRangeEndpoint::from_shared(
+                                root.with_machine_observation_type(T::Int32),
+                            )
+                            .unwrap();
+                            let end =
+                                SharedIntegerRangeEndpoint::from_shared(int32_variable(1006303))
+                                    .unwrap();
                             IntegerTerm::RangeFold {
                                 index: if ty == T::Int32 {
                                     IntegerRangeFoldIndex::Int32 { start, end }
@@ -47,14 +46,17 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                             true,
                         )
                     };
+                    let format = if ty == T::Int32 { T::Int32 } else { T::Int64 };
+                    let operands = [x, y].map(|id| {
+                        KernelTerm::variable(KernelType::Program(format.program_type()), id)
+                    });
                     let equality = Proposition::condition_is(
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                            if ty == T::Int32 { T::Int32 } else { T::Int64 },
+                            format,
                             CompareRelation::Equal,
-                            [
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(x)),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(y)),
-                            ],
+                            operands
+                                .each_ref()
+                                .map(crate::kernel::MachineOperandView::Shared),
                         ),
                         true,
                     );
