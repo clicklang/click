@@ -6964,7 +6964,7 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
     for change in base.blocks.diff(&memory.blocks) {
         let block = change.key();
         if let Some(contents) = memory.blocks.get(block) {
-            variables.extend(block_variables(block, contents));
+            collect_block_variables(block, contents, &mut variables);
         }
     }
     for (before, after) in [
@@ -7204,12 +7204,21 @@ fn add_counts(counts: &mut VariableCounts, mentioned: BTreeSet<Variable>, sign: 
 
 fn block_variables(block: &AddressBase, contents: &MemoryBlock) -> BTreeSet<Variable> {
     let mut variables = BTreeSet::new();
+    collect_block_variables(block, contents, &mut variables);
+    variables
+}
+
+fn collect_block_variables(
+    block: &AddressBase,
+    contents: &MemoryBlock,
+    variables: &mut BTreeSet<Variable>,
+) {
     match block {
         AddressBase::PureFunctionApplication(application) => {
             for argument in application.arguments() {
                 collect_capture_variables_in_pure_argument(
                     argument,
-                    &mut variables,
+                    variables,
                     &mut SeenTerms::default(),
                 );
             }
@@ -7248,12 +7257,7 @@ fn block_variables(block: &AddressBase, contents: &MemoryBlock) -> BTreeSet<Vari
             variables.insert(Variable(index));
         }
     }
-    collect_machine_term_variables(
-        contents.allocation_size().byte_operand(),
-        false,
-        &mut variables,
-    );
-    variables
+    collect_machine_term_variables(contents.allocation_size().byte_operand(), false, variables);
 }
 
 fn object_address_variables(pointer: &Address) -> BTreeSet<Variable> {
@@ -7580,51 +7584,7 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
     }
 
     for (block, contents) in memory.blocks.iter() {
-        match block {
-            AddressBase::PureFunctionApplication(application) => {
-                for argument in application.arguments() {
-                    collect_capture_variables_in_pure_argument(
-                        argument,
-                        variables,
-                        &mut SeenTerms::default(),
-                    );
-                }
-            }
-            AddressBase::Symbolic(variable)
-            | AddressBase::FunctionSymbolic(variable)
-            | AddressBase::ExternalObject(variable) => {
-                variables.insert(*variable);
-            }
-            AddressBase::ContractResult
-            | AddressBase::ContractException
-            | AddressBase::AggregateReturn { .. }
-            | AddressBase::StaticObject { .. }
-            | AddressBase::AutomaticLocal { .. }
-            | AddressBase::ReferenceCarrier { .. }
-            | AddressBase::Concrete(_)
-            | AddressBase::StringLiteral { .. }
-            | AddressBase::Function(_)
-            | AddressBase::ExternalArgument
-            | AddressBase::Load(_)
-            | AddressBase::SliceData(_)
-            | AddressBase::Heap(_)
-            | AddressBase::Temporary(_) => {}
-        }
-        // A memory-havoc marker spells the identity it was minted with in its
-        // block name instead of carrying it in a term, so a scan of the
-        // state's terms alone does not see it. Reserving it here is what lets
-        // every caller that must avoid what a state already mentions -- a
-        // branch join's abstraction, a loop head's stream, a constructor
-        // witness -- see it without harvesting block names by hand.
-        for prefix in ["havoc:", "call-havoc:"] {
-            if let Some(index) = block
-                .strip_prefix(prefix)
-                .and_then(|index| index.parse::<u64>().ok())
-            {
-                variables.insert(Variable(index));
-            }
-        }
-        collect_machine_term_variables(contents.allocation_size().byte_operand(), false, variables);
+        collect_block_variables(block, contents, variables);
     }
     for pointer in memory
         .heap
