@@ -247,62 +247,6 @@ pub(super) fn signed_byte_load_operand(term: &OldMachineTerm) -> Option<&OldMach
     (read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8).then_some(operand)
 }
 
-/// Folds an arithmetic term from its operands' resolutions: `Ambiguous` if
-/// any operand is, the evaluated constant if every operand is known, and
-/// `Unknown` otherwise (including a term that is not arithmetic).
-pub(in crate::kernel) fn fold_arithmetic(
-    term: &OldMachineTerm,
-    mut operand: impl FnMut(&OldMachineTerm) -> SignedConstantResolution,
-) -> SignedConstantResolution {
-    // TODO(M5-delete): W2/X: written-word arithmetic folding; deleted with
-    // `MachineOperandView::Old`, not ported.
-    // Literal operands need no contextual class query or recursion guard.
-    let mut operand = |term: &OldMachineTerm| {
-        signed_bitvector_constant(term)
-            .map(SignedConstantResolution::Known)
-            .unwrap_or_else(|| operand(term))
-    };
-    if let Some((operator, left, right)) = term.as_binary()
-        && operator.is_bitvector32()
-    {
-        return match (operand(left), operand(right)) {
-            (SignedConstantResolution::Ambiguous, _) | (_, SignedConstantResolution::Ambiguous) => {
-                SignedConstantResolution::Ambiguous
-            }
-            (SignedConstantResolution::Known(left), SignedConstantResolution::Known(right)) => {
-                SignedConstantResolution::from_term(operator.build(
-                    OldMachineTerm::constant(left as i32 as u32),
-                    OldMachineTerm::constant(right as i32 as u32),
-                ))
-            }
-            _ => SignedConstantResolution::Unknown,
-        };
-    }
-    match term {
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0.format().bits() == 32 =>
-        {
-            let value = unary.written_child();
-            operand(value).map(|value| {
-                OldMachineTerm::bitwise_not(OldMachineTerm::constant(value as i32 as u32))
-            })
-        }
-        // The conversion's own constant fold: a byte constant `c` in
-        // `0..=255` converts to its two's-complement value, and a constant
-        // outside the byte range stays unfolded (`Unknown`).
-        term => match word_cast_operand(term) {
-            Some((value, source, destination)) => operand(value).map(|value| {
-                OldMachineTerm::machine_integer_cast(
-                    source,
-                    destination,
-                    OldMachineTerm::constant(value as i32 as u32),
-                )
-            }),
-            None => SignedConstantResolution::Unknown,
-        },
-    }
-}
-
 impl TermClasses {
     pub(super) fn mark_scalar_conflict(&mut self, id: u64) {
         let mut pending = vec![id];

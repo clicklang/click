@@ -483,24 +483,6 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         }
     }
 
-    /// Substitute the selected scalar operands, then apply the executable
-    /// predicate's closed-value rule. Symbolic operands retain their spelling.
-    pub(in crate::kernel) fn map_evaluated(
-        self,
-        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
-    ) -> StoredConditionTerm {
-        self.map_evaluated_operands(|operand| {
-            let written = operand.written_operand()?;
-            let mapped = map(written);
-            Some(if &mapped == written {
-                operand.retained_operand()
-            } else {
-                FloatOperandView::Native(operand.format(), &mapped).retained_operand()
-            })
-        })
-        .expect("rewriting preserves both float operand types")
-    }
-
     pub(in crate::kernel) fn map_evaluated_operands(
         self,
         map: impl FnMut(FloatOperandView<'a>) -> Option<KernelTerm>,
@@ -532,19 +514,6 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
             return Some(StoredConditionTerm::constant(value));
         }
         StoredConditionTerm::from_root(root)
-    }
-
-    /// A scalar worklist visits the written operands left to right and leaves
-    /// their results in that order above its saved stack position.
-    pub(in crate::kernel) fn rebuild_written(
-        self,
-        mut results: impl Iterator<Item = OldMachineTerm>,
-    ) -> StoredConditionTerm {
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let root = self
-            .try_rewrite(|operand| Some(import.float(operand.format(), &results.next()?)))
-            .expect("one rewritten term per float predicate operand");
-        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
     }
 }
 

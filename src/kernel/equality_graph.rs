@@ -110,7 +110,6 @@ mod separation_tests;
 #[cfg(test)]
 mod shared_index_tests;
 mod terms;
-pub(in crate::kernel) use terms::constants::fold_arithmetic;
 
 /// A retained, interned machine atom. Equality and ordering use the stable
 /// ID; the original term is retained for exact premise support and spelling

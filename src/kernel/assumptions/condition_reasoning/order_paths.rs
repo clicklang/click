@@ -1775,22 +1775,15 @@ impl PureFactContext {
         if !strict && (literal(right, i32::MAX) || literal(left, i32::MIN)) {
             return true;
         }
-        // Use the common checking simplifier; it retains shared operands and
-        // consults the ordinary equality/constant indexes for these endpoints.
-        let native = [left, right].map(|view| match view {
-            V::Old(term) => Some(self.simplify_bitvector_under_assumptions(term)),
-            V::Shared(_) => None,
+        // Use the checking form of each endpoint for the indexed order query.
+        let [lower, upper] = [left, right].map(|view| match view {
+            V::Shared(root) => self.checking_word32_shared_root(root),
+            V::Old(_) => self
+                .simplify_machine_operand_under_assumptions(view, MachineIntegerType::Int32)
+                .producer_root()
+                .into_owned(),
         });
-        let shared = [left, right].map(|view| match view {
-            V::Shared(root) => Some(self.checking_word32_shared_root(root)),
-            V::Old(_) => None,
-        });
-        let [lower, upper] = std::array::from_fn(|i| {
-            native[i].as_ref().map(V::Old).unwrap_or_else(|| {
-                V::Shared(shared[i].as_ref().expect("one operand representation"))
-            })
-        });
-        if self.difference_graph_proves_order_views(lower, upper, strict) {
+        if self.difference_graph_proves_order_views(V::Shared(&lower), V::Shared(&upper), strict) {
             return true;
         }
         // The successor rules keep the written endpoints and run after the
