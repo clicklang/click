@@ -1026,21 +1026,13 @@ impl CppCondition {
 
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
-            Self::Expression(value) => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Expression(value) => value.validate_constant_references(refs),
             Self::Call { call } => {
                 for argument in &call.arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -1730,10 +1722,13 @@ impl CppExport {
                 self.profile.exceptions,
                 self.exception_behavior,
             )?;
-            source.validate_constant_references(
-                &source.span.file,
-                &constants,
-                &mut referenced_constants,
+            validate_statement_constant_references(
+                &source.body,
+                &mut ConstantReferences {
+                    logical_source: &source.span.file,
+                    constants: &constants,
+                    referenced: &mut referenced_constants,
+                },
             )?;
             if functions
                 .insert(source.declaration_id.clone(), source)
@@ -7240,27 +7235,15 @@ fn evaluate_int32_literal(expression: &CppExpression, logical_source: &str) -> R
         .map_err(|_| format!("unsupported C++ integer literal `{value}`"))
 }
 
-impl CppFunction {
-    fn validate_constant_references(
-        &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
-    ) -> Result<(), String> {
-        validate_statement_constant_references(
-            &self.body,
-            logical_source,
-            constants,
-            referenced_constants,
-        )
-    }
+struct ConstantReferences<'a> {
+    logical_source: &'a str,
+    constants: &'a BTreeMap<String, &'a CppConstant>,
+    referenced: &'a mut BTreeSet<String>,
 }
 
 fn validate_statement_constant_references(
     statements: &[CppStatement],
-    logical_source: &str,
-    constants: &BTreeMap<String, &CppConstant>,
-    referenced_constants: &mut BTreeSet<String>,
+    refs: &mut ConstantReferences<'_>,
 ) -> Result<(), String> {
     for statement in statements {
         match statement {
@@ -7271,11 +7254,7 @@ fn validate_statement_constant_references(
             | CppStatement::ReturnRecord { .. }
             | CppStatement::ReturnVoid { .. } => {}
             CppStatement::Declare { initializer, .. } => {
-                initializer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                initializer.validate_constant_references(refs)?;
             }
             CppStatement::Assign { value, .. }
             | CppStatement::MemberStore { value, .. }
@@ -7287,64 +7266,29 @@ fn validate_statement_constant_references(
             | CppStatement::LibraryAssert {
                 condition: value, ..
             } => {
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                value.validate_constant_references(refs)?;
             }
             CppStatement::NewObject { fields, .. }
             | CppStatement::ThrowAggregate { fields, .. } => {
                 for field in fields {
-                    field.value.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    field.value.validate_constant_references(refs)?;
                 }
             }
             CppStatement::DeleteObject { pointer, .. } => {
-                pointer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                pointer.validate_constant_references(refs)?;
             }
             CppStatement::Store { pointer, value, .. } => {
-                pointer.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                pointer.validate_constant_references(refs)?;
+                value.validate_constant_references(refs)?;
             }
             CppStatement::Scope { body, .. } => {
-                validate_statement_constant_references(
-                    body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                validate_statement_constant_references(body, refs)?;
             }
             CppStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
-                validate_statement_constant_references(
-                    try_body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    handler,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                validate_statement_constant_references(try_body, refs)?;
+                validate_statement_constant_references(handler, refs)?;
             }
             CppStatement::If {
                 condition,
@@ -7352,38 +7296,15 @@ fn validate_statement_constant_references(
                 else_branch,
                 ..
             } => {
-                condition.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    then_branch,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    else_branch,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                condition.validate_constant_references(refs)?;
+                validate_statement_constant_references(then_branch, refs)?;
+                validate_statement_constant_references(else_branch, refs)?;
             }
             CppStatement::While {
                 condition, body, ..
             } => {
-                condition.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
-                validate_statement_constant_references(
-                    body,
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                condition.validate_constant_references(refs)?;
+                validate_statement_constant_references(body, refs)?;
             }
             CppStatement::ReturnConstruct { arguments, .. }
             | CppStatement::AssignConstructionCall { arguments, .. }
@@ -7393,28 +7314,16 @@ fn validate_statement_constant_references(
             | CppStatement::MemberConstruct { arguments, .. }
             | CppStatement::BaseConstruct { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
             }
             CppStatement::CallStore {
                 arguments, value, ..
             } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
-                value.validate_constant_references(
-                    logical_source,
-                    constants,
-                    referenced_constants,
-                )?;
+                value.validate_constant_references(refs)?;
             }
         }
     }
@@ -7424,34 +7333,22 @@ fn validate_statement_constant_references(
 impl CppInitializer {
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
             Self::Uninitialized => Ok(()),
-            Self::Value { value } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Value { value } => value.validate_constant_references(refs),
             Self::ConstructionCall { arguments, .. }
             | Self::Call { arguments, .. }
             | Self::Constructor { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
             Self::Aggregate { fields, .. } => {
                 for field in fields {
-                    field.value.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    field.value.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7473,21 +7370,13 @@ impl CppCallArgument {
     }
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
-            Self::Value { value } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            Self::Value { value } => value.validate_constant_references(refs),
             Self::Call { arguments, .. } | Self::Construct { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7499,29 +7388,19 @@ impl CppCallArgument {
 impl CppExpression {
     fn validate_constant_references(
         &self,
-        logical_source: &str,
-        constants: &BTreeMap<String, &CppConstant>,
-        referenced_constants: &mut BTreeSet<String>,
+        refs: &mut ConstantReferences<'_>,
     ) -> Result<(), String> {
         match self {
             Self::FunctionAddress { .. } => Ok(()),
             Self::ClosureInstance { captures, .. } => {
                 for capture in captures {
-                    capture.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    capture.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
             Self::ObserverCall { arguments, .. } => {
                 for argument in arguments {
-                    argument.validate_constant_references(
-                        logical_source,
-                        constants,
-                        referenced_constants,
-                    )?;
+                    argument.validate_constant_references(refs)?;
                 }
                 Ok(())
             }
@@ -7530,13 +7409,16 @@ impl CppExpression {
                 value_type,
                 ..
             } => {
-                constant.span.validate(logical_source)?;
-                let resolved = constants.get(&constant.declaration_id).ok_or_else(|| {
-                    format!(
-                        "C++ expression refers to unknown constant declaration `{}`",
-                        constant.declaration_id
-                    )
-                })?;
+                constant.span.validate(refs.logical_source)?;
+                let resolved = refs
+                    .constants
+                    .get(&constant.declaration_id)
+                    .ok_or_else(|| {
+                        format!(
+                            "C++ expression refers to unknown constant declaration `{}`",
+                            constant.declaration_id
+                        )
+                    })?;
                 if resolved.name != constant.name {
                     return Err(format!(
                         "C++ constant declaration `{}` is named `{}`, not `{}`",
@@ -7549,28 +7431,22 @@ impl CppExpression {
                         constant.name
                     ));
                 }
-                referenced_constants.insert(constant.declaration_id.clone());
+                refs.referenced.insert(constant.declaration_id.clone());
                 Ok(())
             }
             Self::Dereference { pointer, .. }
             | Self::ReferenceBinding {
                 address: pointer, ..
-            } => pointer.validate_constant_references(
-                logical_source,
-                constants,
-                referenced_constants,
-            ),
+            } => pointer.validate_constant_references(refs),
             Self::LogicalNot { value, .. }
             | Self::IntegralCast { value, .. }
             | Self::EnumCast { value, .. }
             | Self::PointerQualification { value, .. }
             | Self::VoidPointerCast { value, .. }
-            | Self::BytePointerCast { value, .. } => {
-                value.validate_constant_references(logical_source, constants, referenced_constants)
-            }
+            | Self::BytePointerCast { value, .. } => value.validate_constant_references(refs),
             Self::Binary { left, right, .. } => {
-                left.validate_constant_references(logical_source, constants, referenced_constants)?;
-                right.validate_constant_references(logical_source, constants, referenced_constants)
+                left.validate_constant_references(refs)?;
+                right.validate_constant_references(refs)
             }
             Self::IntegerLiteral { .. }
             | Self::NullPointer { .. }
