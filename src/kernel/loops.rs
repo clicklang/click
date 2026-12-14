@@ -2134,11 +2134,7 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
     let _session = VerificationSession::enter();
     let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
     let read = |id| {
-        int32(OldMachineTerm::read_named(
-            point.clone(),
-            Address::symbolic(Variable(id)),
-            LoadKind::Int32,
-        ))
+        crate::kernel::test_terms::int32_read_value(point.clone(), Address::symbolic(Variable(id)))
     };
     let left = read(897_410);
     let same = ProgramValue::int32_variable(Variable(897_411));
