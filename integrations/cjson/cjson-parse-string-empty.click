@@ -60,6 +60,7 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
             have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
             apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, input_buffer->length, input_buffer->offset + 1u64));
             have program::input_pointer != 0 by { close(); }
+            have same_allocation(program::input_pointer, old(input_buffer->content)) by { close(); }
             step_until(function.exit);
         }
         false => {
