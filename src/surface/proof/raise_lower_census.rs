@@ -299,7 +299,7 @@ mod tests {
             .unwrap();
         let click = click.replace(
             "    step();\n    close();",
-            "    have p->left == p->left;\n    step();\n    close();",
+            "    have p != 0 implies p->left == p->left by { intro() { close(); } }\n    step();\n    close();",
         );
         let lines = capture(|| {
             let error = crate::surface::verify_c_sources(

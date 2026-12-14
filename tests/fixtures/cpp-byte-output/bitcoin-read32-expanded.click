@@ -59,7 +59,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     step();
     step() by {
         have 0u64 < old(dst->_M_extent._M_extent_value) by {
-            rewrite(at(region(0).entry, old(dst->_M_extent._M_extent_value)), 4u64);
+            rewrite(old(dst->_M_extent._M_extent_value), 4u64);
             close();
         }
         close();

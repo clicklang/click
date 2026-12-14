@@ -5086,10 +5086,8 @@ fn apply_fact_expands_antecedent_proofs_without_extract_or_search() {
     verify_click_theorems(source).expect("bare fact application proves its antecedent");
     let expanded =
         expand_pure_theorem_source(source, &[], "demo", 0).expect("fact application expands");
-    assert!(
-        expanded.contains("apply(x > 0 implies y > 0);"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("have x > 0 by"), "{expanded}");
+    assert!(expanded.contains("apply(h);"), "{expanded}");
     assert!(!expanded.contains("extract("), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded))
         .expect("expanded fact application checks without search");

@@ -412,15 +412,15 @@ fn uint32_and_int32_chains_cost_alike() {
                 let mut term = base;
                 for index in 0..size {
                     let op = ops[index as usize % ops.len()];
-                    term = binary(format, op, &term, &var(Ty::Int32, 188_010 + index));
+                    term = binary(format, op, &term, &var(format, 188_010 + index));
                 }
                 term
             };
-            let (a, b) = (var(Ty::Int32, 188_000), var(Ty::Int32, 188_001));
+            let (a, b) = (var(format, 188_000), var(format, 188_001));
             let (left, right) = (chain(a.clone()), chain(b.clone()));
             let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
                 let mut graph = EqualityGraph::default();
-                graph.add_int32_equality(&a, &b);
+                graph.add_machine_equality(format, [V::Shared(&a), V::Shared(&b)]);
                 assert!(
                     graph.are_int32_equal(&left, &right),
                     "{format:?} size {size}"

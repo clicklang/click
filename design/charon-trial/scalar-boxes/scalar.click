@@ -8,6 +8,11 @@ verifying "scalar.rs";
 fn scalar_boxes::boxed(x: u32) -> u32 {
     requires x < 100u32;
     ensures result == x + 1u32;
+} by {
+    step_until(function.exit);
+    have result == ((x + 1u32) as u32) by { close(); }
+    rewrite(result, ((x + 1u32) as u32));
+    close();
 }
 
 fn scalar_boxes::written(x: u32) -> u32 {

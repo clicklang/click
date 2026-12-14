@@ -81,14 +81,16 @@ int32 id(int32 x) { ensures result == x; } by {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.4s in the parallel gate"]
 fn field_copy_and_array_loop_expand_without_fact_transport() {
-    for (fixture, claim) in [
+    for (fixture, claim, evidence) in [
         (
             "mdtests/a_struct_equality_compares_every_field.md",
             "    ensures *dst == *src;\n‸}",
+            "separate(memory((byte_offset(dst, 4) as (int32 *))[0..1]), memory((src as (int32 *))[0..2]))",
         ),
         (
             "mdtests/fill3_array_loop.md",
             "    ensures returns_third: result == 2;\n} ‸by",
+            "separate(loop(0).statement(0).footprint, memory(p[k]))",
         ),
     ] {
         let (source, sources) = mdtest_sources(fixture);
@@ -98,7 +100,7 @@ fn field_copy_and_array_loop_expand_without_fact_transport() {
             .collect::<Vec<_>>();
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-        assert!(expanded.contains(".footprint"), "{expanded}");
+        assert!(expanded.contains(evidence), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
         crate::surface::check_audit_claim(
             &crate::surface::claim_labels::claim_after_expansion(
@@ -2593,7 +2595,7 @@ fn tactic_argument_obligation_expands_and_replays_without_implicit_solve() {
             &crate::surface::claim_labels::claim(
                 &source,
                 &sources,
-                "let { c: c } = create(n + 1) by { close(); }",
+                "let { c: c } = make_counter(n + 1) by { close(); }",
             ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
@@ -6364,14 +6366,16 @@ fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
 #[ignore = "nightly: 4s in the parallel gate"]
 fn initialize_closer_expansion_names_an_invariant_once_per_owed_goal() {
     let anchor = "            }\n            close();\n        }\n        maintain";
-    let quantified = "have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {\n                have";
+    let quantified = "have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {\n                intro()";
     for fixture in [
         "mdtests/loop_initialize_narrows_a_held_range_under_a_universal.md",
         "mdtests/loop_quantified_viewable_invariant_bounded_by_its_views_clause.md",
     ] {
         let expanded =
             expand_mdtest_site_and_reverify(fixture, anchor, "            }\n            ".len());
-        assert_eq!(expanded.matches(quantified).count(), 2, "{expanded}");
+        let (_, initialization) = expanded.split_once("initialize by {").unwrap();
+        let (initialization, _) = initialization.split_once("maintain by {").unwrap();
+        assert_eq!(initialization.matches(quantified).count(), 2, "{expanded}");
     }
 }
 
@@ -31506,7 +31510,11 @@ fn branch_join_expands_returned_read_with_preservation() {
         "have separate(memory((out as (uint8 *))[0..4]), memory(input[0..1])) by { close(); }",
     );
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-    assert!(expanded.contains("memory(input[0])"), "{expanded}");
+    assert!(expanded.contains("memory(input[0..1])"), "{expanded}");
+    assert!(
+        expanded.contains("have result == old(input[0])"),
+        "{expanded}"
+    );
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(

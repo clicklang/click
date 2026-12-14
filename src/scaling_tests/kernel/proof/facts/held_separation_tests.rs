@@ -65,8 +65,9 @@ fn held_separation_transitive_alias_uses_the_shared_resource_index() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut samples = Vec::new();
     for size in [4u64, 16, 64, 256] {
-        // Keep term-bridge imports cold at every sample size.
+        // Start each size with the same cold keys as the field test above.
         crate::kernel::clear_machine_observation_memo();
+        crate::kernel::proof::fact_keys::clear_state_operand_keys();
         let pointer = |index| {
             let Resource::Memory(range) = cell(index) else {
                 unreachable!()
