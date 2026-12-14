@@ -1343,14 +1343,6 @@ impl SignedOrderDerivationStep {
         Self::endpoint_matches(&self.upper, value)
     }
 
-    pub(in crate::kernel) fn lower_is(&self, value: &OldMachineTerm) -> bool {
-        self.lower_matches_view(MachineOperandView::Old(value))
-    }
-
-    pub(in crate::kernel) fn upper_is(&self, value: &OldMachineTerm) -> bool {
-        self.upper_matches_view(MachineOperandView::Old(value))
-    }
-
     pub fn is_strict(&self) -> bool {
         self.strict
     }
