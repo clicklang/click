@@ -63,38 +63,30 @@ trait VariableSubstitution {
         if let Some(root) = rewritten.shared()
             && let KernelTermNode::MachineLiteral(literal) = root.node()
             && let Some(format) = MachineIntegerType::from_program_type(rewritten.program_type())
+            && value.shared() != Some(root)
+            && let Some(bits) = MachineOperandView::Shared(root).written_word32()
         {
-            if value.shared() != Some(root)
-                && let Some(bits) = MachineOperandView::Shared(root).written_word32()
-            {
-                match format {
-                    MachineIntegerType::Int8 if i8::try_from(bits as i32).is_ok() => {
-                        return KernelTerm::written_machine_literal(format, u128::from(bits as u8))
-                            .into();
-                    }
-                    MachineIntegerType::UInt8 if u8::try_from(bits).is_ok() => {
-                        return KernelTerm::written_machine_literal(format, u128::from(bits))
-                            .into();
-                    }
-                    MachineIntegerType::Int16 if i16::try_from(bits as i32).is_ok() => {
-                        return KernelTerm::written_machine_literal(
-                            format,
-                            u128::from(bits as u16),
-                        )
+            match format {
+                MachineIntegerType::Int8 if i8::try_from(bits as i32).is_ok() => {
+                    return KernelTerm::written_machine_literal(format, u128::from(bits as u8))
                         .into();
-                    }
-                    MachineIntegerType::UInt32
-                        if matches!(literal.written_bits(), (MachineIntegerType::Int32, _)) =>
-                    {
-                        return KernelTerm::written_machine_literal(format, u128::from(bits))
-                            .into();
-                    }
-                    MachineIntegerType::UInt16 if u16::try_from(bits).is_ok() => {
-                        return KernelTerm::written_machine_literal(format, u128::from(bits))
-                            .into();
-                    }
-                    _ => {}
                 }
+                MachineIntegerType::UInt8 if u8::try_from(bits).is_ok() => {
+                    return KernelTerm::written_machine_literal(format, u128::from(bits)).into();
+                }
+                MachineIntegerType::Int16 if i16::try_from(bits as i32).is_ok() => {
+                    return KernelTerm::written_machine_literal(format, u128::from(bits as u16))
+                        .into();
+                }
+                MachineIntegerType::UInt32
+                    if matches!(literal.written_bits(), (MachineIntegerType::Int32, _)) =>
+                {
+                    return KernelTerm::written_machine_literal(format, u128::from(bits)).into();
+                }
+                MachineIntegerType::UInt16 if u16::try_from(bits).is_ok() => {
+                    return KernelTerm::written_machine_literal(format, u128::from(bits)).into();
+                }
+                _ => {}
             }
         }
         rewritten
