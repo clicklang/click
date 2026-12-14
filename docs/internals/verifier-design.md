@@ -289,6 +289,21 @@ tactics](../concepts/smart-and-simple-tactics.md) defines the tactic classes
 including `close()`, `step_until`, the implicit tail and closer, and searches
 that fill elided arguments.
 
+### Finding a library theorem by statement
+
+Design [`deduce`](../reference/tactics/index.md#simplification-with-selected-premises)
+for a proof author who knows one logical step but remembers only the
+approximate interface of a large library. The goal and cited facts should
+suffice to find a single visible theorem within the supported matching
+fragment. Allow inexpensive variations in how the library states that step,
+such as mirrored comparisons and grouped premises. Leave general search
+over facts in scope to `close()`.
+
+Protect that use case when adding search strategies. Measure the work to
+find a direct match as unrelated libraries grow, and separately as more
+theorems share the same conclusion but require different premises. Expansion
+should show the chosen theorem and any steps that adapt it to the goal.
+
 ## Design check
 
 Answer these before proposing a verifier change that adds work.
