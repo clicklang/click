@@ -1917,20 +1917,18 @@ pub(in crate::surface) fn lower_resource_clause(
     parameter_binding: ParameterBinding<'_>,
     memory: &SymbolicMemory,
 ) -> Result<ResourceFact, ClickError> {
-    if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lower_resource_clause_facts(resource, parameter_binding, memory)?;
-        if facts.len() != 1 {
-            return Err(ClickError::new(format!(
-                "resource clause expands to {} typed memory facts where one fact is required",
-                facts.len()
-            )));
-        }
-        return Ok(facts.pop().expect("resource clause fact count was checked"));
-    }
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
     // A clause lowered against a bare memory stands at its own root point.
     let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(memory));
-    lower_resource_clause_with_values(resource, parameter_binding, &values, &state, None)
+    lower_single_proof_clause(
+        resource,
+        &ClauseParameters::new(parameter_binding.parameters, &values, &state)
+            .with_index(parameter_binding.index),
+        &state,
+        &state,
+        None,
+        &PureFactContext::new(),
+    )
 }
 
 #[cfg(test)]
@@ -1941,7 +1939,7 @@ pub(in crate::surface) fn lower_resource_clause_facts(
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
     let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(memory));
-    lower_resource_clause_facts_with_values(resource, parameter_binding, &values, &state, None)
+    lower_resource_clause_facts_with_values(resource, parameter_binding, &values, &state)
 }
 
 pub(in crate::surface) fn lower_resource_clause_at_state(
@@ -1949,18 +1947,14 @@ pub(in crate::surface) fn lower_resource_clause_at_state(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Result<ResourceFact, ClickError> {
-    if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lower_resource_clause_facts_at_state(resource, parameter_binding, state)?;
-        if facts.len() != 1 {
-            return Err(ClickError::new(format!(
-                "resource clause expands to {} typed memory facts where one fact is required",
-                facts.len()
-            )));
-        }
-        return Ok(facts.pop().expect("resource clause fact count was checked"));
-    }
-    let values = resource_clause_parameter_values(resource, parameter_binding)?;
-    lower_resource_clause_with_values(resource, parameter_binding, &values, state, None)
+    lower_resource_clause_at_state_with_assumptions(
+        resource,
+        parameter_binding,
+        state,
+        None,
+        &PureFactContext::new(),
+        None,
+    )
 }
 
 pub(in crate::surface) fn lower_resource_clause_facts_at_state(
@@ -1969,7 +1963,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state(
     state: &ExecutionState,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
-    lower_resource_clause_facts_with_values(resource, parameter_binding, &values, state, None)
+    lower_resource_clause_facts_with_values(resource, parameter_binding, &values, state)
 }
 
 pub(in crate::surface) fn lower_resource_clause_at_state_with_result(
@@ -2192,44 +2186,6 @@ impl<'a> ClauseParameters<'a> {
             array_refs_for_values(binding, self.values, &self.state.program_point())
         })
     }
-}
-
-fn lower_resource_clause_with_values(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    values: &ProgramValueBindings,
-    state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-) -> Result<ResourceFact, ClickError> {
-    lower_resource_clause_with_values_mode(
-        resource,
-        parameter_binding,
-        values,
-        state,
-        result,
-        false,
-    )
-}
-
-fn lower_resource_clause_with_values_mode(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    values: &ProgramValueBindings,
-    state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    allow_symbolic_resource_arguments: bool,
-) -> Result<ResourceFact, ClickError> {
-    let base_assumptions = PureFactContext::new();
-    lower_resource_clause_with_values_mode_at_entry(
-        resource,
-        &ClauseParameters::new(parameter_binding.parameters, values, state)
-            .with_index(parameter_binding.index),
-        state,
-        state,
-        result,
-        allow_symbolic_resource_arguments,
-        &base_assumptions,
-    )
 }
 
 fn lower_resource_clause_with_values_mode_at_entry(
@@ -2817,25 +2773,6 @@ fn lower_resource_clause_facts_with_values(
     parameter_binding: ParameterBinding<'_>,
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-) -> Result<Vec<ResourceFact>, ClickError> {
-    lower_resource_clause_facts_with_values_mode(
-        resource,
-        parameter_binding,
-        values,
-        state,
-        result,
-        false,
-    )
-}
-
-fn lower_resource_clause_facts_with_values_mode(
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    values: &ProgramValueBindings,
-    state: &ExecutionState,
-    result: Option<FixedStateResult<'_>>,
-    allow_symbolic_resource_arguments: bool,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let base_assumptions = PureFactContext::new();
     lower_resource_clause_facts_with_values_mode_at_entry(
@@ -2844,8 +2781,8 @@ fn lower_resource_clause_facts_with_values_mode(
             .with_index(parameter_binding.index),
         state,
         state,
-        result,
-        allow_symbolic_resource_arguments,
+        None,
+        false,
         &base_assumptions,
     )
 }
@@ -4341,14 +4278,9 @@ mod input_identity_tests {
                 }),
             };
             let exports = KernelTermExport::machine_export_count();
-            let fact = lower_resource_clause_with_values(
-                &resource,
-                ParameterBinding::default(),
-                &ProgramValueBindings::new(),
-                &state,
-                None,
-            )
-            .unwrap();
+            let fact =
+                lower_resource_clause_at_state(&resource, ParameterBinding::default(), &state)
+                    .unwrap();
             let ResourceFact::Own(Resource::Token { arguments, .. }, quantity) = fact else {
                 panic!("owned token")
             };
