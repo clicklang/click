@@ -791,3 +791,88 @@ fn cargo_aliases_recapture_two_registry_versions() {
     );
     assert_eq!(original, fs::read_to_string(lock).unwrap());
 }
+
+#[test]
+#[ignore = "requires Cargo and the pinned Rust frontend"]
+fn cargo_refusals_name_only_reached_items_and_derived_methods() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    examples::committed_project(&root, WORKSPACE_PROJECT);
+    fs::write(root.join("value.click"), "verifying \"app/src/lib.rs\";").unwrap();
+    fs::write(
+        root.join("math/src/lib.rs"),
+        "pub struct Token(pub u32); impl Token { pub fn val() -> u32 { 42 } } pub fn answer() -> u32 { 42 }",
+    )
+    .unwrap();
+    let capture = |source: &str| {
+        fs::write(root.join("app/src/lib.rs"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["click", "capture", "value.click"])
+            .output()
+            .unwrap()
+    };
+    success(capture(
+        "pub fn value()->u32{42} pub fn unused(x:&math::Token)->u32{math::answer()+x.0}",
+    ));
+    let refusal = |source: &str| {
+        let out = capture(source);
+        assert!(!out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let error = refusal("pub fn value()->u32{math::answer()}");
+    assert!(
+        error.contains("math::answer") && error.contains(".interface.click"),
+        "{error}"
+    );
+    let error = refusal("pub fn value()->u32{math::Token::val()}");
+    assert!(error.contains("math::Token::val"), "{error}");
+    let error = refusal("pub fn value(x:&math::Token)->u32{x.0}");
+    assert!(error.contains("dependency type `math::Token`"), "{error}");
+    let error =
+        refusal("#[derive(PartialEq)] pub struct A(u32); pub fn value()->bool{A(42)==A(1)}");
+    assert!(
+        error.contains("derived `PartialEq::eq`") && error.contains("trait method"),
+        "{error}"
+    );
+    let error = refusal(
+        "pub struct A(u32); impl PartialEq for A {fn eq(&self,r:&Self)->bool{self.0==r.0}} pub fn value()->bool{A(42)==A(1)}",
+    );
+    assert!(
+        error.contains("trait method") && !error.contains("derived"),
+        "{error}"
+    );
+}
+
+#[test]
+#[ignore = "requires Cargo, cached Serde dependencies and the pinned Rust frontend"]
+fn cargo_derive_refusal_identifies_generated_helper() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, SERDE_PROJECT);
+    fs::write(
+        root.join("src/lib.rs"),
+        r#"#[derive(serde::Deserialize)]
+pub struct Reading { pub value: u32 }
+pub fn read() -> u32 {
+    let d = serde::de::value::U32Deserializer::<serde::de::value::Error>::new(0);
+    serde::Deserialize::deserialize(d).map(|r: Reading| r.value).unwrap_or(0)
+}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+        .current_dir(&root)
+        .env("CARGO_NET_OFFLINE", "true")
+        .args(["click", "capture", "read.click"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success()
+            && error.contains("src/lib.rs:1")
+            && error.contains("derived `Deserialize::deserialize`")
+            && error.contains("enum in a crate unit"),
+        "{error}"
+    );
+}
