@@ -1070,7 +1070,7 @@ fn pointers_proven_equal_for_memory_resolution_unmemoized(
         return true;
     }
     // Blocks the system proves distinct (distinct heap identities, distinct
-    // concrete names, string literals with different bytes, locals versus
+    // concrete names, locals versus
     // arguments) can never denote one address. No assumption may override
     // that structural fact: consulting assumptions here would let a
     // contradictory `Constant(false)` fact, or any bogus equality, merge

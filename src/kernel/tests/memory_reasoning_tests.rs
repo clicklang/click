@@ -4266,22 +4266,18 @@ fn a_verifier_temporary_is_proven_distinct_from_every_named_block() {
     assert!(temporary.observable_by_load(&symbolic));
 }
 
-/// Two string literal occurrences with different bytes cannot be one object;
-/// equal bytes may have been merged by the implementation, so they stay
-/// observable by each other. Only literals may be merged (C11 6.4.5p7): a
-/// literal is never a declared object, but a pointer the caller passed may
-/// still point into one.
+/// The implementation may pool identical literals or share a suffix.
 #[test]
-fn string_literal_blocks_separate_only_by_their_bytes() {
+fn string_literal_blocks_may_overlap_other_literals() {
     let literal = |identity: &str, bytes: &[u8]| AddressBase::StringLiteral {
         identity: StringLiteralId::new(identity, 0),
         bytes: bytes.to_vec(),
     };
     let ok = literal("first", b"ok");
-    let no = literal("second", b"no");
+    let suffix = literal("second", b"k");
     let merged = literal("third", b"ok");
-    assert!(ok.proven_distinct(&no));
-    assert!(!ok.observable_by_load(&no));
+    assert!(!ok.proven_distinct(&suffix));
+    assert!(ok.observable_by_load(&suffix));
     assert!(!ok.proven_distinct(&merged));
     assert!(ok.observable_by_load(&merged));
     let global = AddressBase::Concrete("global:g".to_string());

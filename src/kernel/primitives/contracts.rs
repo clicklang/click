@@ -827,6 +827,11 @@ impl StringLiteral {
             Some(&0),
             "C string literals require a NUL terminator"
         );
+        Self::from_bytes(identity, bytes)
+    }
+
+    /// Exact read-only storage. The frontend supplies any terminator.
+    pub fn from_bytes(identity: StringLiteralId, bytes: Vec<u8>) -> Self {
         Self {
             identity,
             bytes,

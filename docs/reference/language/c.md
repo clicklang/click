@@ -1998,6 +1998,10 @@ pointer, the literal may also initialize, be assigned to, or be returned as a
 (`mdtests/a_string_literal_returned_as_a_uint8_pointer_reads_its_bytes.md`,
 `mdtests/a_string_literal_initializing_a_uint8_pointer_reads_its_bytes.md`,
 `mdtests/a_string_literal_assigned_to_a_uint8_pointer_reads_its_bytes.md`).
+Separate occurrences can share storage, including a common suffix.
+For example, `"hello" + 1` and `"ello"` may compare equal or unequal
+(`mdtests/overlapping_string_literals_undecided.md`). Each literal retains
+its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is an object of its own,
