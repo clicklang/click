@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::OldMachineTerm;
-use crate::kernel::binary_term;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
 use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
@@ -819,7 +818,7 @@ pub(in crate::kernel) fn apply_program_add(
     let (left, right) = promote_program_bool_scalar_operands(left, right);
     if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
         return retain_tagged_representation(
-            WideArithmetic::Add.apply(left, right, width, facts, obligations, assumptions),
+            ScalarArithmetic::Add.apply(left, right, width, facts, obligations, assumptions),
             tag_source,
         );
     }
@@ -1131,9 +1130,9 @@ fn apply_program_scalar_terms(
     Some((left_term, right_term, width))
 }
 
-/// A 64-bit arithmetic operator, applied by `WideArithmetic::apply`.
+/// Integer arithmetic shared by the 32-bit and 64-bit paths.
 #[derive(Clone, Copy)]
-enum WideArithmetic {
+enum ScalarArithmetic {
     Add,
     Subtract,
     Multiply,
@@ -1141,7 +1140,49 @@ enum WideArithmetic {
     Remainder,
 }
 
-impl WideArithmetic {
+impl ScalarArithmetic {
+    fn operator(self) -> MachineBinaryOp {
+        match self {
+            Self::Add => MachineBinaryOp::Add,
+            Self::Subtract => MachineBinaryOp::Subtract,
+            Self::Multiply => MachineBinaryOp::Multiply,
+            Self::Divide => MachineBinaryOp::Divide,
+            Self::Remainder => MachineBinaryOp::Remainder,
+        }
+    }
+
+    fn apply_scalar(
+        self,
+        left: ProgramValue,
+        right: ProgramValue,
+        facts: ExecutionFacts,
+        obligations: Vec<ProofObligation>,
+        assumptions: &PureFactContext,
+    ) -> Vec<ExpressionPath> {
+        let (left, right) = promote_program_bool_scalar_operands(left, right);
+        if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) =
+            scalar_width(&left, &right)
+        {
+            return self.apply(left, right, width, facts, obligations, assumptions);
+        }
+        let scalar_left = matches!(left, crate::kernel::integer32_c_value!(_));
+        let scalar_right = matches!(right, crate::kernel::integer32_c_value!(_));
+        if !scalar_left || !scalar_right {
+            return vec![program_type_mismatch_expression_path(facts, obligations)];
+        }
+        let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
+            return Vec::new();
+        };
+        apply_program_word32_operator(
+            self.operator(),
+            left,
+            right,
+            facts,
+            obligations,
+            assumptions,
+        )
+    }
+
     fn apply(
         self,
         left: ProgramValue,
@@ -1151,13 +1192,7 @@ impl WideArithmetic {
         obligations: Vec<ProofObligation>,
         assumptions: &PureFactContext,
     ) -> Vec<ExpressionPath> {
-        let op = match self {
-            Self::Add => MachineBinaryOp::Add,
-            Self::Subtract => MachineBinaryOp::Subtract,
-            Self::Multiply => MachineBinaryOp::Multiply,
-            Self::Divide => MachineBinaryOp::Divide,
-            Self::Remainder => MachineBinaryOp::Remainder,
-        };
+        let op = self.operator();
         match width {
             ScalarWidth::Int64 => {
                 apply_retained_int64_binary(left, right, op, facts, obligations, assumptions)
@@ -1295,27 +1330,7 @@ pub(in crate::kernel) fn apply_program_multiply(
             obligations,
         );
     }
-    let (left, right) = promote_program_bool_scalar_operands(left, right);
-    if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
-        return WideArithmetic::Multiply.apply(left, right, width, facts, obligations, assumptions);
-    }
-    let scalar_left = matches!(left, crate::kernel::integer32_c_value!(_));
-    let scalar_right = matches!(right, crate::kernel::integer32_c_value!(_));
-    if !scalar_left || !scalar_right {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    }
-    let facts = facts;
-    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
-        return Vec::new();
-    };
-    apply_program_word32_operator(
-        MachineBinaryOp::Multiply,
-        left,
-        right,
-        facts,
-        obligations,
-        assumptions,
-    )
+    ScalarArithmetic::Multiply.apply_scalar(left, right, facts, obligations, assumptions)
 }
 
 /// Signed wide multiplication is exact multiplication followed by the shared
@@ -1985,27 +2000,7 @@ pub(in crate::kernel) fn apply_program_divide(
             obligations,
         );
     }
-    let (left, right) = promote_program_bool_scalar_operands(left, right);
-    if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
-        return WideArithmetic::Divide.apply(left, right, width, facts, obligations, assumptions);
-    }
-    let scalar_left = matches!(left, crate::kernel::integer32_c_value!(_));
-    let scalar_right = matches!(right, crate::kernel::integer32_c_value!(_));
-    if !scalar_left || !scalar_right {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    }
-    let facts = facts;
-    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
-        return Vec::new();
-    };
-    apply_program_word32_operator(
-        MachineBinaryOp::Divide,
-        left,
-        right,
-        facts,
-        obligations,
-        assumptions,
-    )
+    ScalarArithmetic::Divide.apply_scalar(left, right, facts, obligations, assumptions)
 }
 
 pub(in crate::kernel) fn apply_program_remainder(
@@ -2028,34 +2023,7 @@ pub(in crate::kernel) fn apply_program_remainder(
         );
     }
 
-    let (left, right) = promote_program_bool_scalar_operands(left, right);
-    if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
-        return WideArithmetic::Remainder.apply(
-            left,
-            right,
-            width,
-            facts,
-            obligations,
-            assumptions,
-        );
-    }
-    let scalar_left = matches!(left, crate::kernel::integer32_c_value!(_));
-    let scalar_right = matches!(right, crate::kernel::integer32_c_value!(_));
-    if !scalar_left || !scalar_right {
-        return vec![program_type_mismatch_expression_path(facts, obligations)];
-    }
-    let facts = facts;
-    let Some((left, right, _)) = apply_program_scalar_terms(left, right) else {
-        return Vec::new();
-    };
-    apply_program_word32_operator(
-        MachineBinaryOp::Remainder,
-        left,
-        right,
-        facts,
-        obligations,
-        assumptions,
-    )
+    ScalarArithmetic::Remainder.apply_scalar(left, right, facts, obligations, assumptions)
 }
 
 /// Whether `word & mask` is zero by construction, without any fact. Evaluation
@@ -2606,7 +2574,7 @@ fn apply_pointer_difference(
             } else {
                 assumptions
             };
-            WideArithmetic::Subtract.apply(
+            ScalarArithmetic::Subtract.apply(
                 ProgramValue::Int64(left),
                 ProgramValue::Int64(right),
                 ScalarWidth::Int64,
@@ -3219,7 +3187,14 @@ pub(in crate::kernel) fn apply_program_subtract(
     }
     let (left, right) = promote_program_bool_scalar_operands(left, right);
     if let Some(width @ (ScalarWidth::Int64 | ScalarWidth::UInt64)) = scalar_width(&left, &right) {
-        return WideArithmetic::Subtract.apply(left, right, width, facts, obligations, assumptions);
+        return ScalarArithmetic::Subtract.apply(
+            left,
+            right,
+            width,
+            facts,
+            obligations,
+            assumptions,
+        );
     }
     match (left, right) {
         (
