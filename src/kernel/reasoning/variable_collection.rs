@@ -62,7 +62,9 @@ fn collect_machine_operand_carrier_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     visit_machine_operand_carrier_leaves_selected(operand, true, ceiling_only, |leaf| match leaf {
-        CarrierLeaf::Operand(operand) => collect_operand_bitvector_variables(operand, variables),
+        CarrierLeaf::Operand(operand) => {
+            collect_carrier_leaf_bitvector_variables(operand, variables)
+        }
         CarrierLeaf::Variable(variable) => collect_machine_variable(variable, variables),
     });
 }
@@ -243,10 +245,19 @@ pub(in crate::kernel) fn collect_machine_bitvector_variables(
     machine: &SharedMachineIntegerTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    collect_machine_term_variables(machine.operand_view_preserving_casts(), false, variables);
+    collect_operand_bitvector_variables(machine.operand_view_preserving_casts(), variables);
 }
 
+/// A witness or a bound can be a whole expression, including a bare variable.
+/// Enter the same traversal as a machine observation before handling its leaves.
 pub(in crate::kernel) fn collect_operand_bitvector_variables(
+    operand: MachineOperandView<'_>,
+    variables: &mut BTreeSet<Variable>,
+) {
+    collect_machine_term_variables(operand, false, variables);
+}
+
+fn collect_carrier_leaf_bitvector_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
