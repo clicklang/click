@@ -1370,6 +1370,7 @@ fn lower_function(
         })
         .collect();
     let mut cx = Context {
+        literals: BTreeMap::new(),
         bindings,
         scalar_operands: BTreeMap::new(),
         declaration_sites: Vec::new(),
@@ -1448,7 +1449,8 @@ fn lower_function(
         &f.name,
         kernel_parameters,
         body,
-    );
+    )
+    .with_string_literals(std::mem::take(&mut cx.literals).into_values().collect());
     if let Some((_, layout)) = return_layout {
         kernel = kernel.with_return_aggregate_layout(layout.to_kernel_aggregate_layout());
     }
@@ -1530,6 +1532,7 @@ fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramT
 }
 
 struct Context<'a> {
+    literals: BTreeMap<u32, crate::kernel::StringLiteral>,
     /// The binding of each local whose source name is bound more than
     /// once, by its MIR key; every other local is bound by its name.
     bindings: BTreeMap<MirLocalId, BindingName>,
@@ -2465,7 +2468,7 @@ impl Context<'_> {
     /// slice of an array.
     pub(super) fn shared_byte_slice(&self, slice: &E) -> bool {
         match slice {
-            E::ArrayToSlice { mutable: false, .. } => true,
+            E::StringLiteral { .. } | E::ArrayToSlice { mutable: false, .. } => true,
             slice if tuples::shared_slice_component(slice) => true,
             slice => shared_slice_local(slice)
                 .is_some_and(|name| self.slices.get(name).is_some_and(|constant| *constant)),
@@ -2473,6 +2476,17 @@ impl Context<'_> {
     }
 
     fn slice_parts(&mut self, e: &E) -> Result<(ProgramExpression, ProgramExpression), String> {
+        if let E::StringLiteral { ordinal, text } = e {
+            let literal = self.literals.entry(*ordinal).or_insert_with(|| {
+                let id = crate::kernel::StringLiteralId::new(self.function, *ordinal)
+                    .with_source(self.source);
+                crate::kernel::StringLiteral::from_bytes(id, text.as_bytes().to_vec())
+            });
+            return Ok((
+                ProgramExpression::StringLiteral(literal.identity().clone()),
+                crate::kernel::program_expression::uint64_literal(text.len() as u64),
+            ));
+        }
         if let E::ChunkOptionSlice { option } = e {
             return Ok(slice_components(
                 crate::kernel::program_expression::variable(&self.chunk_option(option)?.slice),
@@ -2911,6 +2925,15 @@ impl Context<'_> {
                 }
                 _ => Err("signed literal needs a signed Rust type".into()),
             },
+            E::StringLiteral { .. } => {
+                let (pointer, length) = self.slice_parts(e)?;
+                Ok(slice_value(
+                    pointer,
+                    ProgramType::UInt8Pointer,
+                    length,
+                    true,
+                ))
+            }
             E::Boolean { value } => Ok(crate::kernel::program_expression::int32_literal(
                 u32::from(*value),
             )),

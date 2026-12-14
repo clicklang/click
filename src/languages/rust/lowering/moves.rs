@@ -2162,6 +2162,7 @@ mod tests {
             let records = BTreeMap::new();
             let functions = BTreeMap::new();
             let mut cx = Context {
+                literals: BTreeMap::new(),
                 scalar_operands: BTreeMap::new(),
                 bindings: BTreeMap::new(),
                 declaration_sites: Vec::new(),

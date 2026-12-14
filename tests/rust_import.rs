@@ -4598,6 +4598,33 @@ fn charon_slice_returns_are_one_slice() {
     }
 }
 
+#[test]
+fn charon_str_literals_use_exact_utf8_storage() {
+    let sidecar = include_str!("fixtures/rust-verification/str-literals/literals.click");
+    let p = Project::from_fixture("tests/fixtures/rust-verification/str-literals");
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, before, after) in [
+        ("text", "[4] == 33u8", "[5] == 0u8"),
+        ("size", "result == 5u64", "result == 4u64"),
+        ("byte", "result == 169u8", "result == 0u8"),
+        ("empty", "result.len() == 0u64", "result.len() == 1u64"),
+    ] {
+        assert!(sidecar.contains(before));
+        let invalid = sidecar.replacen(before, after, 1);
+        let error =
+            verify_rust_proof_after(&invalid, &prepared, &format!("fn literals::{function}"))
+                .expect_err("a literal has exactly its UTF-8 bytes");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error}"
+        );
+    }
+}
+
 const STR_BYTES_SIDECAR: &str = include_str!("fixtures/rust-verification/str-bytes/bytes.click");
 
 // `s.as_bytes()` calls the library's `str::as_bytes`, whose contract gives
