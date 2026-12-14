@@ -981,53 +981,7 @@ fn validate_contract_applications_in_proposition_one(
     match proposition {
         SyntaxProposition::Value(_) => Ok(()),
         SyntaxProposition::PredicateCall { name, arguments } => {
-            if name == "held" {
-                let [mutex] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "held expects one mutex pointer in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                let actual =
-                    infer_contract_expression_type(mutex, variables, click_functions, context)?;
-                if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                    return Err(ClickError::new(format!(
-                        "held expects a mutex pointer in {context}"
-                    )));
-                }
-                return Ok(());
-            }
-            if name == "little_endian" {
-                return if arguments.is_empty() {
-                    Ok(())
-                } else {
-                    Err(ClickError::new("little_endian expects no arguments"))
-                };
-            }
-            if name == "same_allocation" {
-                let [left, right] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "same_allocation expects two pointer arguments in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                for argument in [left, right] {
-                    let actual = infer_contract_expression_type(
-                        argument,
-                        variables,
-                        click_functions,
-                        context,
-                    )?;
-                    if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                        return Err(ClickError::new(format!(
-                            "same_allocation expects pointer arguments in {context}, got {}",
-                            actual.map_or_else(
-                                || "an unknown type".to_string(),
-                                describe_interface_type
-                            )
-                        )));
-                    }
-                }
+            if validate_builtin_predicate(name, arguments, variables, click_functions, context)? {
                 return Ok(());
             }
             let Some((expected, contract)) = contracts.get(name) else {

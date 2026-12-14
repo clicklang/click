@@ -89,6 +89,59 @@ pub(super) fn validate_proposition_expression_types(
     Ok(())
 }
 
+/// Returns whether the predicate was handled. Other calls have different
+/// validation rules in definitions and ordinary propositions.
+pub(super) fn validate_builtin_predicate(
+    name: &str,
+    arguments: &[SyntaxTerm],
+    variables: &BinderMap<InterfaceType>,
+    click_functions: &BinderMap<ClickFunctionType>,
+    context: &str,
+) -> Result<bool, ClickError> {
+    if name == "held" {
+        let [mutex] = arguments else {
+            return Err(ClickError::new(format!(
+                "held expects one mutex pointer in {context}, got {}",
+                arguments.len()
+            )));
+        };
+        let actual = infer_contract_expression_type(mutex, variables, click_functions, context)?;
+        if !actual.is_some_and(InterfaceType::is_object_pointer) {
+            return Err(ClickError::new(format!(
+                "held expects a mutex pointer in {context}"
+            )));
+        }
+        return Ok(true);
+    }
+    if name == "little_endian" {
+        return if arguments.is_empty() {
+            Ok(true)
+        } else {
+            Err(ClickError::new("little_endian expects no arguments"))
+        };
+    }
+    if name == "same_allocation" {
+        let [left, right] = arguments else {
+            return Err(ClickError::new(format!(
+                "same_allocation expects two pointer arguments in {context}, got {}",
+                arguments.len()
+            )));
+        };
+        for argument in [left, right] {
+            let actual =
+                infer_contract_expression_type(argument, variables, click_functions, context)?;
+            if !actual.is_some_and(InterfaceType::is_object_pointer) {
+                return Err(ClickError::new(format!(
+                    "same_allocation expects pointer arguments in {context}, got {}",
+                    actual.map_or_else(|| "an unknown type".to_string(), describe_interface_type)
+                )));
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn validate_proposition_expression_types_one(
     proposition: &SyntaxProposition,
     variables: &BinderMap<InterfaceType>,
@@ -250,28 +303,8 @@ fn validate_proposition_expression_types_one(
             validate_proposition_expression_types(body, &body_variables, click_functions, context)
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
-            if name == "held" {
-                let [mutex] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "held expects one mutex pointer in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                let actual =
-                    infer_contract_expression_type(mutex, variables, click_functions, context)?;
-                if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                    return Err(ClickError::new(format!(
-                        "held expects a mutex pointer in {context}"
-                    )));
-                }
+            if validate_builtin_predicate(name, arguments, variables, click_functions, context)? {
                 return Ok(());
-            }
-            if name == "little_endian" {
-                return if arguments.is_empty() {
-                    Ok(())
-                } else {
-                    Err(ClickError::new("little_endian expects no arguments"))
-                };
             }
             if name == "ieee_eq" {
                 return validate_ieee_float_equality(
@@ -280,32 +313,6 @@ fn validate_proposition_expression_types_one(
                     click_functions,
                     context,
                 );
-            }
-            if name == "same_allocation" {
-                let [left, right] = arguments.as_slice() else {
-                    return Err(ClickError::new(format!(
-                        "same_allocation expects two pointer arguments in {context}, got {}",
-                        arguments.len()
-                    )));
-                };
-                for argument in [left, right] {
-                    let actual = infer_contract_expression_type(
-                        argument,
-                        variables,
-                        click_functions,
-                        context,
-                    )?;
-                    if !actual.is_some_and(InterfaceType::is_object_pointer) {
-                        return Err(ClickError::new(format!(
-                            "same_allocation expects pointer arguments in {context}, got {}",
-                            actual.map_or_else(
-                                || "an unknown type".to_string(),
-                                describe_interface_type
-                            )
-                        )));
-                    }
-                }
-                return Ok(());
             }
             for argument in arguments {
                 let _ = infer_spec_value_type(argument, variables, click_functions, context)?;
