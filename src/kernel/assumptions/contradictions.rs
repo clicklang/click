@@ -13,7 +13,7 @@
 //! - a variable whose constant bounds leave no admissible value.
 //!
 //! An equality class is a union-find over order-endpoint keys
-//! (`order_endpoint_key`), joined by the scalar evidence edges of the
+//! (`EndpointKeys`), joined by the scalar evidence edges of the
 //! context's equalities (`offset_evidence_pair`). Order edges are filed
 //! under their endpoints' class roots; a merge moves the smaller class's
 //! edges to the larger root, so each edge moves at most logarithmically
@@ -342,25 +342,18 @@ impl Contradictions {
 
     /// An endpoint and its key name one value, so they share a class.
     fn register(&mut self, endpoint: V<'_>) -> Key {
-        let (graph_key, key) = match endpoint {
-            V::Old(term) => {
-                let graph = super::equality_graph_term_key(term);
-                if let Some(root) = crate::kernel::KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::Int32, &graph)
-                {
-                    (
-                        Key::new(V::Shared(&root)),
-                        self.endpoints.key(V::Shared(&root)),
-                    )
-                } else {
-                    (
-                        Key::written(&graph),
-                        Key::written(&super::proposition_reasoning::order_endpoint_key(term)),
-                    )
-                }
-            }
-            V::Shared(_) => (Key::new(endpoint), self.endpoints.key(endpoint)),
-        };
+        // A variable has no sum to normalize. Project it directly at the
+        // index width so its original signedness needs no extra observation.
+        // Registered names still have to select their read first.
+        if let V::Old(_) = endpoint
+            && let Some(variable) = endpoint.variable()
+            && crate::kernel::eval::registered_load_kind_for_variable(variable).is_none()
+        {
+            return Key::new(endpoint);
+        }
+        let root = super::indexed_endpoint(MachineIntegerType::Int32, endpoint);
+        let graph_key = Key::new(V::Shared(&root));
+        let key = self.endpoints.key(&root);
         if graph_key == key {
             return key;
         }

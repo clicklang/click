@@ -1194,8 +1194,18 @@ pub(in crate::kernel) fn load_state_and_pointer<'a>(
     ))
 }
 
-pub(in crate::kernel) fn equality_graph_term_key(term: &OldMachineTerm) -> OldMachineTerm {
-    crate::kernel::eval::canonical_term(term)
+/// A retained endpoint already names the producer selected by the premise.
+/// Select reads in written inputs once, using the format of the index.
+pub(in crate::kernel) fn indexed_endpoint(
+    format: MachineIntegerType,
+    term: MachineOperandView<'_>,
+) -> Cow<'_, KernelTerm> {
+    match term {
+        MachineOperandView::Shared(root) => Cow::Borrowed(root),
+        MachineOperandView::Old(_) => {
+            Cow::Owned(crate::kernel::eval::canonical_machine_operand(format, term))
+        }
+    }
 }
 
 thread_local! {
@@ -8011,14 +8021,10 @@ impl PureFactContext {
         if view.overflow().is_some() {
             return self.fast_overflow_decision(view);
         }
-        if let Some((format, relation, operands)) = view.comparison()
-            && literal_machine_match_operand(format, relation, operands).is_some()
-        {
-            // The literal and the opaque match are unchanged by native read
-            // canonicalization. The graph accepts their retained endpoints.
-            return graph().decide_comparison_operands(format, relation, operands);
-        }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+        if let Some((format, relation, operands)) = view.comparison() {
+            if literal_machine_match_operand(format, relation, operands).is_some() {
+                return graph().decide_comparison_operands(format, relation, operands);
+            }
             return self
                 .fast_machine_comparison(view, format, relation, operands, graph)
                 .or_else(|| self.tagged_comparison_decision(format, relation, operands));
@@ -8098,40 +8104,35 @@ impl PureFactContext {
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
         graph: impl FnOnce() -> Cow<'a, DifferenceGraph>,
     ) -> Option<bool> {
         let [left, right] = operands;
         if format == MachineIntegerType::Int64
             && relation == CompareRelation::Equal
-            && left.address_pointer().is_some()
-            && right.address_pointer().is_some()
+            && left.integer_address().is_some()
+            && right.integer_address().is_some()
         {
             if self.equality_graph.are_uint64_equal(left, right) {
                 return Some(true);
             }
-            if self.equality_graph.knows_machine_comparison(
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-                false,
-            ) || self.indexed_address_separation(view)
+            if self
+                .equality_graph
+                .knows_machine_comparison(format, relation, operands, false)
+                || self.indexed_address_separation(view)
             {
                 return Some(false);
             }
         }
         let graph = graph();
         graph
-            .decide_comparison_operands(format, relation, operands.map(MachineOperandView::Old))
+            .decide_comparison_operands(format, relation, operands)
             .or_else(|| {
-                let canonical = operands.map(crate::kernel::eval::canonical_term);
-                if canonical.each_ref() == operands {
-                    return None;
-                }
+                let canonical = canonical_graph_operands(format, operands)?;
                 graph.decide_comparison_operands(
                     format,
                     relation,
-                    canonical.each_ref().map(MachineOperandView::Old),
+                    canonical.each_ref().map(MachineOperandView::Shared),
                 )
             })
     }
@@ -8141,17 +8142,13 @@ impl PureFactContext {
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         if format != MachineIntegerType::Int64 || relation != CompareRelation::Equal {
             return None;
         }
         let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
-        self.decide_pointer_word_equality_citing(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-            &mut used,
-        )
+        self.decide_pointer_word_equality_citing(left, right, &mut used)
     }
 
     pub(in crate::kernel) fn fast_overflow_decision(
@@ -8175,22 +8172,15 @@ impl PureFactContext {
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         // Keep the exact names used by the division fact and alias registries.
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        let written = written.each_ref().map(|operand| operand.as_ref());
-        let operands = written.map(MachineOperandView::Old);
         graph
             .decide_overflow_operands(format, operation, operands)
             .or_else(|| {
-                let canonical = written.map(crate::kernel::eval::canonical_term);
-                if canonical.each_ref() == written {
-                    return None;
-                }
-                let canonical = StoredConditionTerm::written_overflow(
+                let canonical = canonical_graph_operands(format, operands)?;
+                graph.decide_overflow_operands(
                     format,
                     operation,
-                    canonical.each_ref().map(MachineOperandView::Old),
-                );
-                graph.decide_stored(&canonical)
+                    canonical.each_ref().map(MachineOperandView::Shared),
+                )
             })
             .or_else(|| {
                 (format == MachineIntegerType::Int32
@@ -13338,6 +13328,21 @@ mod dynamic_current_load_tests {
     }
 }
 
+/// The graph can hold either the cited expression or the result of
+/// selecting its reads. Only query a second key when selection changed it.
+fn canonical_graph_operands(
+    format: MachineIntegerType,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<[KernelTerm; 2]> {
+    let canonical =
+        operands.map(|operand| crate::kernel::eval::canonical_machine_operand(format, operand));
+    let unchanged = canonical
+        .iter()
+        .zip(operands)
+        .all(|(root, operand)| MachineOperandView::Shared(root).same_predicate_operand(operand));
+    (!unchanged).then_some(canonical)
+}
+
 /// An arithmetic overflow question whose two operands are load variables
 /// reading one cell, as `a -= a` reads `this->size` and `other.size` when
 /// `other` is `*this`: the operands are one value, so the question is asked
@@ -13397,8 +13402,7 @@ fn aliased_overflow_operands(
     {
         return None;
     }
-    let itself = StoredConditionTerm::written_overflow(ty, operation.overflow_kind(), [a, a]);
-    graph.decide_stored(&itself)
+    graph.decide_overflow_operands(ty, operation.overflow_kind(), [a, a])
 }
 
 /// `proposition` with exact machine observations read in their native carrier.
@@ -17414,6 +17418,20 @@ mod promotion_key_tests {
                 Some(Key::OverflowAdd([7, 13].map(|n| NumericWordKey::Atom(
                     ScalarAtom::Constant(Ty::Int32, n)
                 ))))
+            );
+        }
+        let facts = PureFactContext::new();
+        let less = test_terms::conditions::signed_less_than(read.clone(), bound.clone());
+        let overflow =
+            test_terms::conditions::overflows(Ty::Int32, OverflowOperation::Add, &read, &bound);
+        for condition in [less, overflow] {
+            assert_eq!(facts.stored_difference_decision(&condition), Some(false));
+            assert!(
+                condition
+                    .producer_view()
+                    .root()
+                    .cached_predicate_operands()
+                    .is_none()
             );
         }
         assert!(!read.has_cached_machine_leaf());
