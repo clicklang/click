@@ -27,43 +27,15 @@
 //!
 //! Every other token is kept, with its position.
 
+use super::object_model::{
+    Interface, ObjectModel, Spanned, at, field_read, ident, instance_clause, memory_clause,
+    object_declaration, object_resource, preservation_clause,
+};
 use super::rust_trait_objects::{
-    Spanned, at, error_at, field_read, ident, inherited_ensure, is_ident, mark_refinement,
-    matching, object_resource, rename, rewrite_calls, same_tokens, split_clauses,
+    error_at, inherited_ensure, is_ident, matching, rename, rewrite_calls, same_tokens,
+    split_clauses,
 };
 use super::*;
-
-/// A class whose object carries state.
-#[derive(Clone)]
-pub(super) struct ObjectClass {
-    family: String,
-    /// The type arguments a use names the family at, `Holder<int>::object`:
-    /// none for a class that is not a template's.
-    arguments: Vec<String>,
-    /// The type parameters of the resource this block declares, none for a
-    /// class that is not generic; `None` for an instance of a generic block,
-    /// which declares it.
-    declares: Option<Vec<String>>,
-    functions: Vec<(String, Vec<Spanned>)>,
-    methods: BTreeMap<String, Interface>,
-}
-
-impl ObjectClass {
-    pub(super) fn resource_instance(&self) -> Option<(&str, &[String])> {
-        (!self.arguments.is_empty()).then_some((self.family.as_str(), self.arguments.as_slice()))
-    }
-
-    pub(super) fn import_methods(&mut self, other: &Self) {
-        self.methods.extend(other.methods.clone());
-    }
-}
-
-/// An object class method's interface, as its sidecar contract writes it.
-#[derive(Clone)]
-struct Interface {
-    parameters: Vec<String>,
-    clauses: Vec<Vec<Spanned>>,
-}
 
 /// A class that defines an object class's functions on its own memory.
 struct DefiningClass {
@@ -139,7 +111,7 @@ pub(super) fn object_resource_instance(family: &str, arguments: &[String]) -> Op
 /// expansion as the family `Holder::object` applied to `int`.
 fn rewrite_resource_paths(
     source: Vec<Spanned>,
-    objects: &BTreeMap<String, ObjectClass>,
+    objects: &BTreeMap<String, ObjectModel>,
 ) -> Vec<Spanned> {
     let families = objects
         .values()
@@ -253,7 +225,7 @@ fn substituted(tokens: &[Spanned], substitution: &BTreeMap<String, String>) -> V
 }
 
 /// A use of `object`'s resource, `Holder<int>::object`, before its `(`.
-fn family_use(object: &ObjectClass, position: &SourcePosition) -> Vec<Spanned> {
+fn family_use(object: &ObjectModel, position: &SourcePosition) -> Vec<Spanned> {
     let mut tokens = vec![(ident(&object.family), position.clone())];
     if !object.arguments.is_empty() {
         tokens.push((Token::LessThan, position.clone()));
@@ -321,13 +293,13 @@ pub(super) fn rewrite_class_objects(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
     records: &BTreeMap<String, String>,
-    imported: &BTreeMap<String, ObjectClass>,
+    imported: &BTreeMap<String, ObjectModel>,
 ) -> Result<
     (
         Vec<Token>,
         Vec<SourcePosition>,
         ObjectMethods,
-        BTreeMap<String, ObjectClass>,
+        BTreeMap<String, ObjectModel>,
     ),
     ClickError,
 > {
@@ -542,7 +514,11 @@ pub(super) fn rewrite_class_objects(
                 .collect::<BTreeSet<_>>();
             for class in std::iter::once(&class).chain(&instances) {
                 if local.contains(class) {
-                    output.extend(object_declaration(&objects[class], position));
+                    output.extend(object_declaration(
+                        &objects[class],
+                        position,
+                        [ident("int32"), Token::Star],
+                    ));
                 } else if let Some(definer) = defining.get(class)
                     && !definer.generic
                 {
@@ -631,10 +607,10 @@ pub(super) fn rewrite_class_objects(
 fn classes(
     source: &[Spanned],
     records: &BTreeMap<String, String>,
-    imported: &BTreeMap<String, ObjectClass>,
+    imported: &BTreeMap<String, ObjectModel>,
 ) -> Result<
     (
-        BTreeMap<String, ObjectClass>,
+        BTreeMap<String, ObjectModel>,
         BTreeMap<String, DefiningClass>,
         BTreeSet<String>,
     ),
@@ -859,7 +835,7 @@ fn classes(
                 local.insert(class.clone());
                 objects.insert(
                     class.clone(),
-                    ObjectClass {
+                    ObjectModel {
                         family: object_family(&class),
                         declares: match &block.parameters {
                             Some(parameters) => Some(parameters.clone()),
@@ -1194,9 +1170,9 @@ fn referenced_class(parameter: &Parameter) -> Option<(bool, String)> {
 /// and whether the reference is `const`, which keeps the object's state.
 fn object_parameter<'a>(
     parameter: &Parameter,
-    objects: &'a BTreeMap<String, ObjectClass>,
+    objects: &'a BTreeMap<String, ObjectModel>,
     references: &BTreeMap<String, String>,
-) -> Option<(&'a ObjectClass, bool)> {
+) -> Option<(&'a ObjectModel, bool)> {
     let (constant, class) = referenced_class(parameter)?;
     let root = references.get(&class)?;
     objects.get(root).map(|object| (object, constant))
@@ -1207,7 +1183,7 @@ fn object_parameter<'a>(
 /// `kept`, that it keeps its fields.
 fn object_clauses(
     holder: &str,
-    object: &ObjectClass,
+    object: &ObjectModel,
     kept: bool,
     position: &SourcePosition,
 ) -> (Vec<Spanned>, Vec<Spanned>) {
@@ -1237,51 +1213,6 @@ fn object_clauses(
     (owns, keeps)
 }
 
-/// `abstract resource Family(object: int32*) { field f: T; ... }`, or a
-/// generic block's `abstract resource Family<T>(...)`; nothing for an
-/// instance of a generic block.
-fn object_declaration(object: &ObjectClass, position: &SourcePosition) -> Vec<Spanned> {
-    let Some(parameters) = &object.declares else {
-        return Vec::new();
-    };
-    let mut tokens = at(
-        position,
-        vec![ident("abstract"), ident("resource"), ident(&object.family)],
-    );
-    if !parameters.is_empty() {
-        tokens.push((Token::LessThan, position.clone()));
-        for (index, parameter) in parameters.iter().enumerate() {
-            if index > 0 {
-                tokens.push((Token::Comma, position.clone()));
-            }
-            tokens.push((ident(parameter), position.clone()));
-        }
-        tokens.push((Token::GreaterThan, position.clone()));
-    }
-    tokens.extend(at(
-        position,
-        vec![
-            Token::LParen,
-            ident("object"),
-            Token::Colon,
-            ident("int32"),
-            Token::Star,
-            Token::RParen,
-            Token::LBrace,
-        ],
-    ));
-    for (function, result) in &object.functions {
-        tokens.extend(at(
-            position,
-            vec![ident("field"), ident(function), Token::Colon],
-        ));
-        tokens.extend(result.iter().cloned());
-        tokens.extend(at(position, vec![Token::Semicolon]));
-    }
-    tokens.extend(at(position, vec![Token::RBrace]));
-    tokens
-}
-
 /// `size(this)` read as `(definition)`.
 fn on_memory(
     clause: &[Spanned],
@@ -1302,7 +1233,7 @@ fn on_memory(
 fn rewrite_function(
     source: &[Spanned],
     head: &Head,
-    objects: &BTreeMap<String, ObjectClass>,
+    objects: &BTreeMap<String, ObjectModel>,
     defining: &BTreeMap<String, DefiningClass>,
     references: &BTreeMap<String, String>,
     output: &mut Vec<Spanned>,
@@ -1407,31 +1338,7 @@ fn rewrite_function(
         }
         if head.is_const {
             for (function, definition) in &functions {
-                let mut clause = at(&position, vec![ident("ensures"), Token::LParen]);
-                clause.extend(definition.iter().cloned());
-                clause.extend(at(
-                    &position,
-                    vec![
-                        Token::RParen,
-                        Token::EqualEqual,
-                        ident("old"),
-                        Token::LParen,
-                        Token::LParen,
-                    ],
-                ));
-                clause.extend(definition.iter().cloned());
-                clause.extend(at(&position, vec![Token::RParen, Token::RParen]));
-                let mut inherited = clause.clone();
-                mark_refinement(
-                    &mut inherited,
-                    RefinementClaimOrigin::Preserves {
-                        member: function.clone(),
-                        position: definition
-                            .first()
-                            .map_or_else(|| position.clone(), |(_, source)| source.clone()),
-                    },
-                );
-                interface_clauses.push((clause, inherited));
+                interface_clauses.push(preservation_clause(&position, function, definition));
             }
         }
         // The resources holding the rest of the object's state are held
@@ -1537,7 +1444,7 @@ fn dispatch_contracts(
     found: &[Head],
     class: &str,
     definer: &DefiningClass,
-    objects: &BTreeMap<String, ObjectClass>,
+    objects: &BTreeMap<String, ObjectModel>,
     defining: &BTreeMap<String, DefiningClass>,
     references: &BTreeMap<String, String>,
 ) -> Result<Vec<Spanned>, ClickError> {
@@ -1656,7 +1563,7 @@ fn coercion_contracts(
     class: &str,
     target: &str,
     definer: &DefiningClass,
-    object: &ObjectClass,
+    object: &ObjectModel,
     records: &BTreeMap<String, String>,
     position: &SourcePosition,
 ) -> Vec<Spanned> {
@@ -1692,28 +1599,8 @@ fn coercion_contracts(
             ],
         )
     };
-    let instance = |verb: &str| {
-        let mut tokens = at(position, vec![ident(verb)]);
-        tokens.extend(object_resource(None, position));
-        tokens.push((Token::Colon, position.clone()));
-        tokens.extend(family_use(object, position));
-        tokens.extend(at(
-            position,
-            vec![
-                Token::LParen,
-                ident("object"),
-                Token::RParen,
-                Token::Semicolon,
-            ],
-        ));
-        tokens
-    };
-    let memory = |verb: &str| {
-        at(
-            position,
-            vec![ident(verb), Token::Star, ident("object"), Token::Semicolon],
-        )
-    };
+    let instance = |verb: &str| instance_clause(verb, family_use(object, position), position);
+    let memory = |verb: &str| memory_clause(verb, position);
     // The resources holding the rest of the object's state go into the
     // object with the memory, and come back out with it.
     let resources = |verb: &str| {

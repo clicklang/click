@@ -4,6 +4,7 @@ mod cpp_model;
 mod cpp_syntax;
 mod float_bits;
 mod name_table;
+mod object_model;
 mod rust_generic_functions;
 mod rust_generic_resources;
 mod rust_generic_traits;
@@ -723,8 +724,8 @@ pub(in crate::surface) enum ImportedCallee<'a> {
 /// source scope used to parse references when inherited by an implementation.
 #[derive(Default)]
 pub(super) struct ObjectModels {
-    cpp: BTreeMap<String, cpp_class_objects::ObjectClass>,
-    rust: BTreeMap<String, rust_trait_objects::ObjectTrait>,
+    cpp: BTreeMap<String, object_model::ObjectModel>,
+    rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
 }
 
@@ -734,13 +735,9 @@ impl ObjectModels {
             .cpp
             .values()
             .chain(imported.cpp.values())
-            .filter_map(cpp_class_objects::ObjectClass::resource_instance)
-            .chain(
-                self.rust
-                    .values()
-                    .chain(imported.rust.values())
-                    .filter_map(rust_trait_objects::ObjectTrait::resource_instance),
-            );
+            .chain(self.rust.values())
+            .chain(imported.rust.values())
+            .filter_map(object_model::ObjectModel::resource_instance);
         let mut families = BTreeMap::<String, BTreeSet<Vec<String>>>::new();
         for (family, arguments) in instances {
             families
@@ -8666,7 +8663,7 @@ impl Parser {
             return Ok(ResourceSubject::Emp);
         }
         if let Some((receiver, width)) = self.object_resource_selector() {
-            let name = rust_trait_objects::object_resource_spelling(receiver);
+            let name = object_model::object_resource_spelling(receiver);
             if let Some(identity) = self
                 .names
                 .resource_bindings
@@ -18841,7 +18838,7 @@ impl Parser {
         }
 
         if let Some((receiver, width)) = self.object_resource_field_selector() {
-            let owner = rust_trait_objects::object_resource_spelling(receiver);
+            let owner = object_model::object_resource_spelling(receiver);
             if let Some((identity, resource_name)) =
                 self.names.resource_bindings.get(&owner).cloned()
             {
@@ -20119,7 +20116,7 @@ impl Parser {
     /// A receiver's modeled resource, or the distinguished resource slot in
     /// the contract of a pack or unpack call.
     fn object_resource_selector(&self) -> Option<(Option<&str>, usize)> {
-        if self.peek_ident() != Some(rust_trait_objects::OBJECT_RESOURCE)
+        if self.peek_ident() != Some(object_model::OBJECT_RESOURCE)
             || self.peek_next() != Some(&Token::LParen)
         {
             return None;
@@ -20141,7 +20138,7 @@ impl Parser {
 
     fn expect_resource_binder(&mut self, expected: &str) -> Result<String, ClickError> {
         if let Some((receiver, width)) = self.object_resource_selector() {
-            let spelling = rust_trait_objects::object_resource_spelling(receiver);
+            let spelling = object_model::object_resource_spelling(receiver);
             self.position += width;
             Ok(spelling)
         } else {
