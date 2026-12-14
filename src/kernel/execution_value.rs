@@ -2471,17 +2471,6 @@ impl RetainedProgramValue {
         Self::from_payload(StoredProgramPayload::from_written_read(carrier, read))
     }
 
-    pub(in crate::kernel) fn written_arithmetic(&self) -> Option<crate::kernel::PredicateWord<'_>> {
-        use crate::kernel::PredicateWord;
-
-        match &self.0.value {
-            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
-                PredicateWord::from_view(MachineOperandView::Shared(root))
-            }
-            _ => None,
-        }
-    }
-
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
     }

@@ -1665,24 +1665,15 @@ impl Ord for StoredMachineTerm {
 }
 impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        if let Some((MachineIntegerType::UInt64, read)) = self.0.written_machine_read() {
-            let (load, kind) = read.identity();
-            ExactWrittenKey::Read(load, kind).hash(h);
-        } else if self.format() == MachineIntegerType::UInt64
-            && let Some(read) = self.root().and_then(KernelTerm::owned_integer_read)
-        {
-            // A read stored as its root hashes as the read it names.
-            let (load, kind) = read.borrowed_identity();
-            ExactWrittenKey::Read(load.clone(), kind).hash(h);
-        } else if let Some(atom) = self.0.written_machine_atom() {
+        // Simple operands already have a complete key. Building a second
+        // key for a shared literal charges different work on a warm root.
+        if let Some(atom) = self.0.written_machine_atom() {
             atom.hash(h);
-        } else if let Some(arithmetic) = self.0.written_arithmetic() {
-            arithmetic.hash(h);
         } else if !self
             .root()
             .is_some_and(|root| root.hash_leaf_binary_as_word(h))
         {
-            self.old_form().hash(h);
+            self.storage_key().hash_stored_word(h);
         }
     }
 }
@@ -2019,6 +2010,55 @@ mod tests {
                 assert_eq!(at.is_exact_read(), exact);
             }
         }
+    }
+
+    #[test]
+    fn hashing_a_stored_call_keeps_the_selected_read_and_symbolic_width_cold() {
+        use crate::kernel::test_terms as t;
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let point = crate::kernel::ExecutionState::new().program_point();
+        let cell = Address::symbolic(Variable(9_943_202));
+        let width = KernelTerm::machine_word_call(format, "size_of_T".into(), vec![]);
+        let selected = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        let reads = selected
+            .each_ref()
+            .map(|at| t::read_root(format, at.clone(), cell.clone(), LoadKind::Bits64));
+        let call = |arguments| {
+            StoredMachineTerm::new(
+                format,
+                KernelTerm::machine_word_call(format, "span".into(), arguments),
+            )
+        };
+        let [exact, indexed] = reads
+            .each_ref()
+            .map(|read| call(vec![width.clone(), read.clone()]));
+        let swapped = call(vec![reads[0].clone(), width.clone()]);
+        let exports = KernelTermExport::machine_export_count();
+        let hash = |term: &StoredMachineTerm| {
+            let mut state = std::hash::DefaultHasher::new();
+            term.hash(&mut state);
+            state.finish()
+        };
+        assert_ne!(exact.operand_root(), indexed.operand_root());
+        assert_eq!(exact, indexed);
+        assert_eq!(hash(&exact), hash(&indexed));
+        assert_ne!(exact, swapped);
+        let mut set = std::collections::HashSet::new();
+        assert!(set.insert(exact.clone()));
+        assert!(!set.insert(indexed.clone()));
+        assert!(set.insert(swapped.clone()));
+        for descriptor in [&exact, &indexed, &swapped] {
+            assert!(!descriptor.has_written_output());
+        }
+        for read in reads {
+            assert!(!read.has_cached_machine_leaf());
+        }
+        assert!(!width.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

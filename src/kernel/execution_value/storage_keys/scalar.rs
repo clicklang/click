@@ -360,6 +360,26 @@ impl ScalarStorageKey {
         }
     }
 
+    /// Hash a stored descriptor using its ordering key. A binary word
+    /// contributes its operator, format and the immediate child keys, so
+    /// sharing a deep subtree never expands its hash into a tree walk.
+    pub(in crate::kernel) fn hash_stored_word(&self, state: &mut impl Hasher) {
+        match &self.0.shape {
+            ScalarShape::WordBinary(op, format, [left, right]) => {
+                isize::from(WORD_BINARY_RANK).hash(state);
+                op.hash(state);
+                format.hash(state);
+                left.hash_word_operand(state);
+                right.hash_word_operand(state);
+            }
+            ScalarShape::WordUnary(..) => {
+                isize::from(self.written_rank()).hash(state);
+                self.hash(state);
+            }
+            _ => self.hash_word_operand(state),
+        }
+    }
+
     /// Preserve the historical memory hash of a compact 32-bit binary word.
     pub(in crate::kernel) fn hash_word32_operand(&self, state: &mut impl Hasher) {
         if let ScalarShape::WordBinary(op, format, [left, right]) = &self.0.shape
