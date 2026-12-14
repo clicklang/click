@@ -17,42 +17,24 @@ pub(super) fn shares_address_with_distinct_bounds(pointer: &Pointer, source: &Po
 
 fn rewrite_retained_word64<const SIGNED: bool>(
     word: &crate::kernel::primitives::RetainedWord64<SIGNED>,
-    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-) -> crate::kernel::primitives::RetainedWord64<SIGNED> {
-    use crate::kernel::primitives::RetainedWord64;
-    let root = word.operand_root();
-    let Some(operand) =
-        SharedMachineIntegerTerm::from_shared(RetainedWord64::<SIGNED>::FORMAT, root.clone())
-    else {
-        return word.clone();
-    };
-    let rewritten = rewrite(&operand);
-    let Some(rewritten) = rewritten
-        .shared_operand()
-        .filter(|rewritten| *rewritten != root)
-    else {
-        return word.clone();
-    };
-    RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
+    rewrite: impl FnOnce(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<crate::kernel::primitives::RetainedWord64<SIGNED>> {
+    let next = rewrite(word.operand_root())?;
+    if &next == word.operand_root() {
+        return Some(word.clone());
+    }
+    crate::kernel::primitives::RetainedWord64::from_operator_result(next).ok()
 }
 
 fn rewrite_retained_integer<const SIGNED: bool, const BITS: u8>(
     word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
-    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-) -> crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS> {
-    use crate::kernel::primitives::RetainedWrittenInteger;
-    let Some(operand) = SharedMachineIntegerTerm::from_shared(
-        RetainedWrittenInteger::<SIGNED, BITS>::FORMAT,
-        word.operand_root().clone(),
-    ) else {
-        return word.clone();
-    };
-    let rewritten = rewrite(&operand);
-    rewritten
-        .shared_operand()
-        .filter(|root| *root != word.operand_root())
-        .and_then(RetainedWrittenInteger::from_exact_root)
-        .unwrap_or_else(|| word.clone())
+    rewrite: impl FnOnce(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>> {
+    let next = rewrite(word.operand_root())?;
+    if &next == word.operand_root() {
+        return Some(word.clone());
+    }
+    crate::kernel::primitives::RetainedWrittenInteger::from_exact_root(&next)
 }
 
 fn rewrite_pointer_index<'a>(
@@ -179,11 +161,10 @@ pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_
 use super::fact_reasoning::exactly_available_fact;
 use super::{PropositionObligation, PureFactStore};
 use crate::kernel::CompareRelation;
-use crate::kernel::OldMachineTerm;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
+#[cfg(test)]
+use crate::kernel::{OldMachineTerm, binary_node};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -979,7 +960,7 @@ fn rewrite_with_admitted_equality_reading(
 /// One byte, one name: an admitted `int8(u) == k`, with `u` a byte load and
 /// `k` in `-128..=127`, rewrites as `u == k mod 256`.
 ///
-/// A signed byte read is `OldMachineTerm::signed_byte(u)`, the conversion
+/// A signed byte read is `int8(u)`, the conversion
 /// of the byte's single (unsigned) name `u`, so every occurrence of the
 /// signed read contains `u`. Substituting `u` therefore rewrites both the
 /// signed reads (`int8(k mod 256)` folds back to `k`) and the unsigned reads
@@ -1017,20 +998,13 @@ fn signed_byte_equality_as_byte_equality(equality: &Proposition) -> Option<Propo
     }
     let signed = i8::try_from(to.word32_constant()? as i32).ok()?;
     let format = MachineIntegerType::Int32;
-    let literal = OldMachineTerm::constant(u32::from(signed as u8));
+    let literal = KernelTerm::written_machine_literal(format, u128::from(signed as u8));
     // A registered variable and the read it names are distinct substitution patterns.
     let byte = match byte.variable() {
         Some(var) => KernelTerm::variable(KernelType::Program(format.program_type()), *var),
         None => KernelTerm::retained_machine_operand(format, byte),
     };
-    let root = KernelTerm::boolean_comparison_raw(
-        format,
-        CompareRelation::Equal,
-        [
-            byte,
-            KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&literal)),
-        ],
-    );
+    let root = KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, [byte, literal]);
     Some(Proposition::condition_is(
         StoredConditionTerm::from_root(root).expect("machine equality is Boolean"),
         true,
@@ -1110,8 +1084,7 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
     }
 }
 
-/// Whether `cast` is a generic σ of `operand`, read from the operand views
-/// as [`OldMachineTerm::is_sign_cast32_of`] reads written words.
+/// Whether `cast` is a generic sign cast of the selected 32-bit operand.
 fn view_is_sign_cast32_of(cast: MachineOperandView<'_>, operand: MachineOperandView<'_>) -> bool {
     cast.cast()
         .is_some_and(|(encoding, source, destination, child)| {
@@ -1121,50 +1094,18 @@ fn view_is_sign_cast32_of(cast: MachineOperandView<'_>, operand: MachineOperandV
         })
 }
 
-/// `rewrite` looks through a load variable: the rewritten term may occur
-/// inside the address of the load the variable stands for. Rewriting that
-/// address and taking the canonical form of the rewritten load gives the
-/// load variable (or recorded value) for the rewritten read — equality
-/// substitution is congruent through a load whether the load is written as a
-/// term or named by its variable. Deterministic: the registry view and the
-/// canonical form are the same on check.
-fn rewrite_through_load_variable(
-    term: &OldMachineTerm,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-) -> Option<OldMachineTerm> {
-    rewrite_named_scalar_read(term.written_variable()?, rewrite_pointer)
-        .map(WrittenMachineRead::into_word)
-}
-
-fn rewrite_named_scalar_read(
-    variable: &Variable,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-) -> Option<WrittenMachineRead> {
-    if !crate::kernel::is_load_variable(variable) {
+/// Use the observation's origin when the address changes. A projected
+/// point represents the original cell, but can omit the history of the new one.
+fn named_scalar_read(variable: &Variable) -> Option<(ProgramPoint, Address, LoadKind, u32)> {
+    if !is_load_variable(variable) {
         return None;
     }
-    // Rewrite the address at the state where this load was observed.
-    // Its canonical state may be a projected placeholder: it preserves
-    // the original cell's value, but need not preserve a different address
-    // exposed by the equality. The current epoch's origin retains that
-    // execution history, just as it does for checked load transport.
-    // Without a live origin, keep the variable's defining state.
-    let (point, pointer) = crate::kernel::eval::registered_load_origin_point_for_variable(variable)
-        .or_else(|| crate::kernel::eval::registered_load_point_for_variable(variable))?;
-    let kind = crate::kernel::registered_load_kind_for_variable(variable)?;
-    let rewritten = rewrite_pointer(&pointer);
-    if rewritten == pointer {
-        return None;
-    }
-    // Address substitution preserves this observation's byte dependency:
-    // the read at the new address accesses what the original read did.
-    let bytes = crate::kernel::registered_load_bytes_for_variable(variable)?;
-    // The read at the rewritten address is named as lowering names it: by
-    // its version, never by a value its cell holds, so the rewritten goal
-    // is the one writing the new address gives (`a[j]` to `a[i]`, not to
-    // what `a[i]` stores).
-    Some(crate::kernel::eval::canonical_written_read_at_width(
-        &point, &rewritten, kind, bytes,
+    let read = crate::kernel::eval::named_scalar_read_observation(variable)?;
+    Some((
+        read.origin.unwrap_or(read.point),
+        read.pointer,
+        read.kind,
+        read.bytes,
     ))
 }
 
@@ -1214,17 +1155,8 @@ fn rewrite_through_loaded_address_base(
             // A load variable's read is made at its origin point, or where it
             // was registered when it has no recorded origin.
             AddressBase::Symbolic(variable) if crate::kernel::is_load_variable(variable) => {
-                let term = OldMachineTerm::var(*variable);
-                crate::kernel::eval::scalar_read_observation(
-                    crate::kernel::MachineOperandView::Old(&term),
-                )
-                .map(|read| {
-                    (
-                        read.origin.unwrap_or(read.point),
-                        read.pointer,
-                        Some((read.kind, read.bytes)),
-                    )
-                })
+                named_scalar_read(variable)
+                    .map(|(point, address, kind, bytes)| (point, address, Some((kind, bytes))))
             }
             _ => None,
         };
@@ -1353,96 +1285,89 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     }
     matches!((key(left), key(right)), (Some(a), Some(b)) if a == b)
 }
-/// Rebuild only a selected read's address, preserving its observation width.
-fn rewrite_read_address(term: &OldMachineTerm, address: Address) -> OldMachineTerm {
-    let read =
-        crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))
-            .expect("selected read");
-    crate::kernel::eval::scalar_read_for_exact_cell_at(&read.point, &address, read.kind, read.bytes)
-}
+const POINTER_REWRITE_REFUSAL: &str = "pointer read rewrite exceeded its supported scope";
 
 fn rewrite_shared_pointer_reads(
     value: &SharedMachineIntegerTerm,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-    rewrite_word: impl Fn(&OldMachineTerm) -> OldMachineTerm,
+    scope: PointerRewriteScope,
+    rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
 ) -> Option<SharedMachineIntegerTerm> {
-    crate::kernel::memory_history::map_shared_pointer_index_with_written_reads(
-        value,
-        |word| Some(rewrite_word(word)),
-        rebuild_transported_machine_node,
-        |root| rewrite_pointer_read(root, rewrite_pointer),
-    )
+    let root = value.producer_root();
+    let scope = if value.shared_operand().is_some() {
+        scope.shared()
+    } else {
+        scope
+    };
+    let mapped = rewrite_pointer_reads(&root, scope, rewrite_pointer)?;
+    if mapped == *root {
+        return Some(value.clone());
+    }
+    SharedMachineIntegerTerm::from_shared(value.ty(), mapped)
 }
 
-/// A count is a child of the pointer, independent of its address and
-/// provenance. Keep its selected producer, including on a no-op rewrite.
 /// A Boolean cast or match is opaque to pointer equality. A raw read
 /// keeps its byte carrier even when the load kind has a different spelling.
 fn rewrite_boolean_pointer_reads(
     word: &RetainedBool,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-    rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
-) -> Result<RetainedBool, AtomicRewriteRefusal> {
+    scope: PointerRewriteScope,
+    rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
+) -> Option<RetainedBool> {
     let root = word.operand_root();
-    let byte = MachineIntegerType::UInt8;
-    let next = if let Some(variable) = word.written_variable() {
-        let Some(read) = rewrite_named_scalar_read(variable, rewrite_pointer) else {
-            return Ok(word.clone());
-        };
-        KernelTerm::from_owned_machine_read(byte, read)
-    } else if word.operand_view().written_read_parts().is_some() {
-        let read = crate::kernel::eval::scalar_read_observation(word.operand_view())
-            .expect("selected Boolean read");
-        let address = rewrite_pointer(&read.pointer);
-        let cell = crate::kernel::eval::select_exact_scalar_cell(
-            &read.point,
-            &address,
-            read.kind,
-            read.bytes,
-        );
-        KernelTerm::from_owned_machine_read(byte, cell.written_read(read.kind))
+    if matches!(root.node(), KernelTermNode::If { .. }) {
+        return Some(word.clone());
+    }
+    let mapped = rewrite_pointer_reads(root, scope.shared(), rewrite_pointer)?;
+    Some(if &mapped == root {
+        word.clone()
     } else {
-        match root.node() {
-            KernelTermNode::MachineBinary { .. }
-            | KernelTermNode::MachineUnary { .. }
-            | KernelTermNode::MachineCast { .. }
-            | KernelTermNode::MachineWordCall { .. }
-            | KernelTermNode::WrittenMachine(_)
-            | KernelTermNode::IntegerAddress { .. } => {
-                crate::kernel::memory_history::map_machine_root_with_written_reads(
-                    root,
-                    |leaf| Some(rewrite_leaf(leaf)),
-                    rebuild_transported_machine_node,
-                    |node| rewrite_pointer_read(node, rewrite_pointer),
-                )
-                .ok_or_else(|| {
-                    AtomicRewriteRefusal::Refused(
-                        "Boolean byte rewrite exceeded its supported scope".into(),
-                    )
-                })?
-            }
-            _ => return Ok(word.clone()),
-        }
-    };
-    Ok(word.rewritten(next))
+        word.rewritten(mapped)
+    })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A selected integer expression exposes its operators and both value
+/// branches. An unsized input and a comparison expose only the operations
+/// admitted by the cited equality. Neither form exposes an If guard.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum PointerRewriteScope {
     Address,
     Offset,
+    SharedAddress,
+    SharedOffset,
 }
 
 impl PointerRewriteScope {
-    // Address equality names a read or a supported 32-bit address calculation.
-    // Offset equality also acts under arithmetic and pure conversion calls.
-    // Neither rewrite opens a branch, binder or declared call.
+    fn shared(self) -> Self {
+        match self {
+            Self::Address | Self::SharedAddress => Self::SharedAddress,
+            Self::Offset | Self::SharedOffset => Self::SharedOffset,
+        }
+    }
+
+    fn scalar(self) -> Self {
+        match self {
+            Self::Address | Self::SharedAddress => Self::Address,
+            Self::Offset | Self::SharedOffset => Self::Offset,
+        }
+    }
+
     fn follows(self, node: &KernelTermNode) -> bool {
         use KernelTermNode as Node;
         use MachineBinaryOp as Op;
         use MachineIntegerType as T;
+        if matches!(self, Self::SharedAddress | Self::SharedOffset)
+            && matches!(
+                node,
+                Node::MachineUnary { .. }
+                    | Node::MachineBinary { .. }
+                    | Node::MachineCast { .. }
+                    | Node::MachineWordCall { .. }
+                    | Node::If { .. }
+            )
+        {
+            return true;
+        }
         match self {
-            Self::Address => matches!(
+            Self::Address | Self::SharedAddress => matches!(
                 node,
                 Node::MachineBinary {
                     format: T::Int32 | T::UInt32,
@@ -1454,7 +1379,7 @@ impl PointerRewriteScope {
                     ..
                 }
             ),
-            Self::Offset => matches!(
+            Self::Offset | Self::SharedOffset => matches!(
                 node,
                 Node::FloatNegate { .. }
                     | Node::FloatBinary { .. }
@@ -1468,11 +1393,11 @@ impl PointerRewriteScope {
     }
 }
 
-fn rewrite_float_pointer_reads(
+fn rewrite_pointer_reads(
     root: &KernelTerm,
     scope: PointerRewriteScope,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-) -> Result<KernelTerm, AtomicRewriteRefusal> {
+    rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
+) -> Option<KernelTerm> {
     fn read_operand(ty: ProgramType, read: WrittenMachineRead) -> KernelTerm {
         if let Some(format) = MachineIntegerType::from_program_type(ty) {
             KernelTerm::from_owned_machine_read(format, read)
@@ -1487,8 +1412,8 @@ fn rewrite_float_pointer_reads(
     fn map(
         root: &KernelTerm,
         scope: PointerRewriteScope,
-        rewrite_pointer: &impl Fn(&Address) -> Address,
-        mapped: &mut HashMap<u64, KernelTerm>,
+        rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
+        mapped: &mut HashMap<(u64, PointerRewriteScope), KernelTerm>,
     ) -> Option<KernelTerm> {
         use KernelTermNode as Node;
         let mut pending = vec![(root, false)];
@@ -1496,56 +1421,75 @@ fn rewrite_float_pointer_reads(
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
-            if mapped.contains_key(&term.id()) {
+            if mapped.contains_key(&(term.id(), scope)) {
                 continue;
             }
             let KernelType::Program(ty) = term.ty() else {
                 return None;
             };
             let next = if scope.follows(term.node()) {
+                let children = match term.node() {
+                    Node::If { arguments } => &arguments[1..],
+                    _ => term.children(),
+                };
                 if !ready {
                     pending.push((term, true));
-                    pending.extend(term.children().iter().rev().map(|child| (child, false)));
+                    pending.extend(children.iter().rev().map(|child| (child, false)));
                     continue;
                 }
-                let result = |child: &KernelTerm| mapped[&child.id()].clone();
+                let result = |child: &KernelTerm| mapped[&(child.id(), scope)].clone();
                 match term.node() {
                     Node::FloatBinary { .. }
                     | Node::FloatNegate { .. }
                     | Node::FloatConvert { .. } => term.rebuild_float_operation(result),
                     _ => rebuild_transported_machine_node(
                         term,
-                        &term.children().iter().map(result).collect::<Vec<_>>(),
+                        &children.iter().map(result).collect::<Vec<_>>(),
                     )?,
                 }
             } else if let Node::Variable(variable) = term.node() {
-                match rewrite_named_scalar_read(variable, rewrite_pointer) {
-                    Some(read) => read_operand(*ty, read),
-                    None => term.clone(),
+                if let Some((point, address, kind, bytes)) = named_scalar_read(variable) {
+                    let rewritten = rewrite_pointer(&address)?;
+                    if rewritten == address {
+                        term.clone()
+                    } else {
+                        read_operand(
+                            *ty,
+                            crate::kernel::eval::canonical_written_read_at_width(
+                                &point, &rewritten, kind, bytes,
+                            ),
+                        )
+                    }
+                } else {
+                    term.clone()
                 }
             } else if let Some(parts) = term.float_read_parts().or_else(|| {
                 term.integer_read_form()?;
                 MachineOperandView::Shared(term).read_point()
             }) {
                 let read = crate::kernel::eval::read_observation_at(parts);
-                let address = rewrite_pointer(&read.pointer);
-                let selected = crate::kernel::eval::select_exact_scalar_cell(
-                    &read.point,
-                    &address,
-                    read.kind,
-                    read.bytes,
-                );
-                read_operand(*ty, selected.written_read(read.kind))
+                let address = rewrite_pointer(&read.pointer)?;
+                if address == read.pointer {
+                    term.clone()
+                } else {
+                    let selected = crate::kernel::eval::select_exact_scalar_cell(
+                        &read.point,
+                        &address,
+                        read.kind,
+                        read.bytes,
+                    );
+                    read_operand(*ty, selected.written_read(read.kind))
+                }
             } else {
                 match term.node() {
                     Node::IntegerAddress {
                         address,
                         object_class,
                         ..
-                    } if scope == PointerRewriteScope::Offset => {
+                    } if scope.scalar() == PointerRewriteScope::Offset => {
                         KernelTerm::rewritten_integer_address(
                             MachineIntegerType::from_program_type(*ty)?,
-                            &rewrite_pointer(address.written().ok()?),
+                            &rewrite_pointer(address.written().ok()?)?,
                             object_class.clone(),
                         )
                     }
@@ -1562,89 +1506,55 @@ fn rewrite_float_pointer_reads(
                         }
                     }
                     Node::ImportedScalar(_) | Node::WrittenMachine(_)
-                        if scope == PointerRewriteScope::Offset
+                        if scope.scalar() == PointerRewriteScope::Offset
                             || term.node().written_word_slots().is_none() =>
                     {
                         term.map_word_slot_roots(|input| {
-                            map(input, scope, rewrite_pointer, mapped)
+                            map(input, scope.scalar(), rewrite_pointer, mapped)
                         })?
                     }
                     _ => term.clone(),
                 }
             };
-            mapped.insert(term.id(), next);
+            mapped.insert((term.id(), scope), next);
         }
-        mapped.get(&root.id()).cloned()
+        mapped.get(&(root.id(), scope)).cloned()
     }
-    map(root, scope, rewrite_pointer, &mut HashMap::new()).ok_or_else(|| {
-        AtomicRewriteRefusal::Refused(
-            "floating-point read rewrite exceeded its supported scope".into(),
-        )
-    })
+    map(root, scope, rewrite_pointer, &mut HashMap::new())
 }
 
+/// The count is independent of the address, provenance and array owner.
 fn rewrite_pointer_count(
     pointer: Pointer,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-    rewrite_word: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
-) -> Result<Pointer, AtomicRewriteRefusal> {
+    scope: PointerRewriteScope,
+    rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
+) -> Option<Pointer> {
     let Some(count) = pointer.element_count() else {
-        return Ok(pointer);
+        return Some(pointer);
     };
-    let mapped = crate::kernel::memory_history::map_machine_root_with_written_reads(
-        count,
-        |word| Some(rewrite_word(word)),
-        rebuild_transported_machine_node,
-        |root| rewrite_pointer_read(root, rewrite_pointer),
-    )
-    .ok_or_else(|| {
-        AtomicRewriteRefusal::Refused(
-            "pointer element count rewrite exceeded its supported scope".into(),
-        )
-    })?;
-    Ok(if &mapped == count {
+    let mapped = rewrite_pointer_reads(count, scope.shared(), rewrite_pointer)?;
+    Some(if &mapped == count {
         pointer
     } else {
         pointer.with_replaced_element_count(mapped)
     })
 }
 
-fn rewrite_pointer_read(
-    root: &KernelTerm,
-    rewrite_pointer: &impl Fn(&Address) -> Address,
-) -> Option<KernelTerm> {
-    if matches!(root.node(), KernelTermNode::ApplicationCount(_)) {
-        return Some(root.clone());
-    }
-    let read = root.owned_integer_read()?;
-    let KernelType::Program(ty) = root.ty() else {
-        return None;
+fn rewrite_comparison_reads(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [&KernelTerm; 2],
+    scope: PointerRewriteScope,
+    rewrite_pointer: impl Fn(&Address) -> Option<Address>,
+) -> Result<StoredConditionTerm, AtomicRewriteRefusal> {
+    let rewrite = |operand| {
+        rewrite_pointer_reads(operand, scope, &rewrite_pointer).ok_or(POINTER_REWRITE_REFUSAL)
     };
-    let format = MachineIntegerType::from_program_type(*ty)?;
-    if format.format().bits() > 64 || !read.is_registered_at_format(format) {
-        return None;
-    }
-
-    let readback = crate::kernel::eval::read_observation_at(read.written_read_parts());
-    let rewritten = rewrite_pointer(&readback.pointer);
-    let address = KernelTerm::scalar_read_address(&rewritten);
-    let selected = crate::kernel::eval::select_exact_scalar_cell(
-        &readback.point,
-        &rewritten,
-        readback.kind,
-        readback.bytes,
-    );
-    // Preserve the legacy load-identity comparison and registration
-    // without producing a word for either side.
-    if selected.written_read(readback.kind).borrowed_identity() == read.borrowed_identity() {
-        return Some(root.clone());
-    }
-
-    Some(KernelTerm::shared_scalar_read_descriptor(
+    let operands = [rewrite(left)?, rewrite(right)?];
+    Ok(StoredConditionTerm::from_written_machine_comparison(
         format,
-        selected.parts().0,
-        &address,
-        readback.kind,
+        relation,
+        operands.each_ref().map(MachineOperandView::Shared),
     ))
 }
 
@@ -1730,12 +1640,12 @@ fn rewrite_atomic_by_word_equality(
 fn rewrite_address_goal(
     [left, right]: [SharedAddress; 2],
     polarity: bool,
-    rewrite: impl Fn(&Address) -> Address,
+    rewrite: impl Fn(&Address) -> Option<Address>,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     let left_point = left.written()?;
     let right_point = right.written()?;
-    let left = rewrite(left_point);
-    let right = rewrite(right_point);
+    let left = rewrite(left_point).ok_or(POINTER_REWRITE_REFUSAL)?;
+    let right = rewrite(right_point).ok_or(POINTER_REWRITE_REFUSAL)?;
     // Once both operands are written as ordinary object pointers, the
     // comparison lowers as a numeric pointer comparison. Preserve the
     // address-only meaning of the original null test.
@@ -1780,11 +1690,15 @@ fn rewrite_address_goal(
 fn rewrite_offset_goal(
     [left, right]: [SharedAddressOffset; 2],
     polarity: bool,
-    rewrite: impl Fn(&AddressOffset) -> AddressOffset,
+    rewrite: impl Fn(&AddressOffset) -> Option<AddressOffset>,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     let root = KernelTerm::address_offset_equal_raw([
-        rewrite(AddressOffset::try_from_ref(&left)?).into_shared(),
-        rewrite(AddressOffset::try_from_ref(&right)?).into_shared(),
+        rewrite(AddressOffset::try_from_ref(&left)?)
+            .ok_or(POINTER_REWRITE_REFUSAL)?
+            .into_shared(),
+        rewrite(AddressOffset::try_from_ref(&right)?)
+            .ok_or(POINTER_REWRITE_REFUSAL)?
+            .into_shared(),
     ]);
     Ok(Proposition::condition_is(
         StoredConditionTerm::from_root(root).expect("offset equality is Boolean"),
@@ -1971,13 +1885,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
     }
     fn rewrite_program_value(
         value: &ProgramValue,
-        rewrite_term: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
-        rewrite_pointer: &impl Fn(&Address) -> Address,
+        rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
         scope: PointerRewriteScope,
     ) -> Result<ProgramValue, AtomicRewriteRefusal> {
-        let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-            rewrite_shared_pointer_reads(value, rewrite_pointer, rewrite_term)
-                .unwrap_or_else(|| value.clone())
+        let rewrite_shared =
+            |root: &KernelTerm| rewrite_pointer_reads(root, scope.shared(), rewrite_pointer);
+        let pointer_value = |pointer: &Pointer| {
+            let next = pointer.try_map_addresses_only(rewrite_pointer)?;
+            rewrite_pointer_count(next, scope, rewrite_pointer)
         };
         Ok(match value {
             ProgramValue::PointerInteger(record) => {
@@ -1985,77 +1900,69 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     kind: record.kind.clone(),
                     numeric: Box::new(rewrite_program_value(
                         &record.numeric,
-                        rewrite_term,
                         rewrite_pointer,
                         scope,
                     )?),
-                    pointer: Box::new(rewrite_pointer_count(
-                        record.pointer.map_addresses_only(rewrite_pointer),
-                        rewrite_pointer,
-                        rewrite_term,
-                    )?),
+                    pointer: Box::new(
+                        pointer_value(&record.pointer).ok_or(POINTER_REWRITE_REFUSAL)?,
+                    ),
                 })
             }
-            ProgramValue::Parameter(term) => ProgramValue::Parameter(Box::new(rewrite_algebraic(
-                term,
-                rewrite_term,
-                rewrite_pointer,
-                scope,
-            )?)),
+            ProgramValue::Parameter(term) => {
+                ProgramValue::Parameter(Box::new(rewrite_algebraic(term, rewrite_pointer, scope)?))
+            }
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_boolean_pointer_reads(
-                term,
-                rewrite_pointer,
-                rewrite_term,
-            )?),
-            ProgramValue::Int8(term) => {
-                ProgramValue::Int8(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::Int16(term) => {
-                ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::Int32(term) => {
-                ProgramValue::Int32(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::UInt8(term) => {
-                ProgramValue::UInt8(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::UInt16(term) => {
-                ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::UInt32(term) => {
-                ProgramValue::UInt32(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::Int64(term) => {
-                ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
-            }
-            ProgramValue::UInt64(term) => {
-                ProgramValue::UInt64(rewrite_retained_word64(term, rewrite_shared))
-            }
-            ProgramValue::Int128(term) => {
-                ProgramValue::Int128(rewrite_retained_integer(term, rewrite_shared))
-            }
-            ProgramValue::UInt128(term) => {
-                ProgramValue::UInt128(rewrite_retained_integer(term, rewrite_shared))
-            }
+            ProgramValue::Bool(term) => ProgramValue::Bool(
+                rewrite_boolean_pointer_reads(term, scope, rewrite_pointer)
+                    .ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::Int8(term) => ProgramValue::Int8(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::Int16(term) => ProgramValue::Int16(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::Int32(term) => ProgramValue::Int32(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::UInt8(term) => ProgramValue::UInt8(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::UInt16(term) => ProgramValue::UInt16(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::UInt32(term) => ProgramValue::UInt32(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::Int64(term) => ProgramValue::Int64(
+                rewrite_retained_word64(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::UInt64(term) => ProgramValue::UInt64(
+                rewrite_retained_word64(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::Int128(term) => ProgramValue::Int128(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
+            ProgramValue::UInt128(term) => ProgramValue::UInt128(
+                rewrite_retained_integer(term, rewrite_shared).ok_or(POINTER_REWRITE_REFUSAL)?,
+            ),
             ProgramValue::Float32(term) => KernelFloatType::Float32.retain(
-                rewrite_float_pointer_reads(term.root(), scope, rewrite_pointer)?,
+                rewrite_pointer_reads(term.root(), scope, rewrite_pointer)
+                    .ok_or(POINTER_REWRITE_REFUSAL)?,
             ),
             ProgramValue::Float64(term) => KernelFloatType::Float64.retain(
-                rewrite_float_pointer_reads(term.root(), scope, rewrite_pointer)?,
+                rewrite_pointer_reads(term.root(), scope, rewrite_pointer)
+                    .ok_or(POINTER_REWRITE_REFUSAL)?,
             ),
-            ProgramValue::Pointer(pointer) => ProgramValue::Pointer(rewrite_pointer_count(
-                pointer.map_addresses_only(rewrite_pointer),
-                rewrite_pointer,
-                rewrite_term,
-            )?),
+            ProgramValue::Pointer(pointer) => {
+                ProgramValue::Pointer(pointer_value(pointer).ok_or(POINTER_REWRITE_REFUSAL)?)
+            }
         })
     }
 
     fn rewrite_algebraic(
         term: &AlgebraicTerm,
-        rewrite_term: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
-        rewrite_pointer: &impl Fn(&Address) -> Address,
+        rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
         scope: PointerRewriteScope,
     ) -> Result<AlgebraicTerm, AtomicRewriteRefusal> {
         let node = match &term.node {
@@ -2065,24 +1972,17 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 pointer,
             } => AlgebraicTermNode::MemoryLoad {
                 point: memory.clone(),
-                pointer: Box::new(rewrite_pointer(pointer)),
+                pointer: Box::new(rewrite_pointer(pointer).ok_or(POINTER_REWRITE_REFUSAL)?),
             },
             AlgebraicTermNode::Constructor { variant, fields } => AlgebraicTermNode::Constructor {
                 variant: variant.clone(),
                 fields: fields
                     .iter()
-                    .map(|field| {
-                        rewrite_algebraic_value(field, rewrite_term, rewrite_pointer, scope)
-                    })
+                    .map(|field| rewrite_algebraic_value(field, rewrite_pointer, scope))
                     .collect::<Result<_, AtomicRewriteRefusal>>()?,
             },
             AlgebraicTermNode::Match { scrutinee, arms } => AlgebraicTermNode::Match {
-                scrutinee: Box::new(rewrite_algebraic(
-                    scrutinee,
-                    rewrite_term,
-                    rewrite_pointer,
-                    scope,
-                )?),
+                scrutinee: Box::new(rewrite_algebraic(scrutinee, rewrite_pointer, scope)?),
                 arms: arms
                     .iter()
                     .map(|arm| {
@@ -2093,20 +1993,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 .bindings
                                 .iter()
                                 .map(|binding| {
-                                    rewrite_algebraic_value(
-                                        binding,
-                                        rewrite_term,
-                                        rewrite_pointer,
-                                        scope,
-                                    )
+                                    rewrite_algebraic_value(binding, rewrite_pointer, scope)
                                 })
                                 .collect::<Result<_, AtomicRewriteRefusal>>()?,
-                            body: rewrite_algebraic(
-                                &arm.body,
-                                rewrite_term,
-                                rewrite_pointer,
-                                scope,
-                            )?,
+                            body: rewrite_algebraic(&arm.body, rewrite_pointer, scope)?,
                         })
                     })
                     .collect::<Result<_, AtomicRewriteRefusal>>()?,
@@ -2120,26 +2010,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
                             Ok(match argument {
                                 PureFunctionArgument::SharedMachine(value) => {
                                     PureFunctionArgument::SharedMachine(
-                                        rewrite_shared_pointer_reads(
-                                            value,
-                                            rewrite_pointer,
-                                            rewrite_term,
-                                        )
-                                        .unwrap_or_else(|| value.clone()),
+                                        rewrite_shared_pointer_reads(value, scope, rewrite_pointer)
+                                            .ok_or(POINTER_REWRITE_REFUSAL)?,
                                     )
                                 }
-                                PureFunctionArgument::Value(value) => {
-                                    PureFunctionArgument::Value(rewrite_program_value(
-                                        value,
-                                        rewrite_term,
-                                        rewrite_pointer,
-                                        scope,
-                                    )?)
-                                }
+                                PureFunctionArgument::Value(value) => PureFunctionArgument::Value(
+                                    rewrite_program_value(value, rewrite_pointer, scope)?,
+                                ),
                                 PureFunctionArgument::Algebraic(value) => {
                                     PureFunctionArgument::algebraic(rewrite_algebraic(
                                         value,
-                                        rewrite_term,
                                         rewrite_pointer,
                                         scope,
                                     )?)
@@ -2155,7 +2035,6 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                     point: point.clone(),
                                     pointer: rewrite_program_value(
                                         pointer,
-                                        rewrite_term,
                                         rewrite_pointer,
                                         scope,
                                     )?,
@@ -2172,9 +2051,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 else_term,
             } => {
                 return Ok(AlgebraicTerm::if_then_else_stored(
-                    crate::kernel::rewrite_condition_through_bits(condition, rewrite_term),
-                    rewrite_algebraic(then_term, rewrite_term, rewrite_pointer, scope)?,
-                    rewrite_algebraic(else_term, rewrite_term, rewrite_pointer, scope)?,
+                    // Pointer congruence rewrites the selected values only.
+                    condition.clone(),
+                    rewrite_algebraic(then_term, rewrite_pointer, scope)?,
+                    rewrite_algebraic(else_term, rewrite_pointer, scope)?,
                 ));
             }
         };
@@ -2186,24 +2066,17 @@ fn rewrite_atomic_proposition_by_exact_equality(
 
     fn rewrite_algebraic_value(
         value: &AlgebraicValue,
-        rewrite_term: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
-        rewrite_pointer: &impl Fn(&Address) -> Address,
+        rewrite_pointer: &impl Fn(&Address) -> Option<Address>,
         scope: PointerRewriteScope,
     ) -> Result<AlgebraicValue, AtomicRewriteRefusal> {
         Ok(match value {
-            AlgebraicValue::Program(value) => AlgebraicValue::Program(rewrite_program_value(
-                value,
-                rewrite_term,
-                rewrite_pointer,
-                scope,
-            )?),
+            AlgebraicValue::Program(value) => {
+                AlgebraicValue::Program(rewrite_program_value(value, rewrite_pointer, scope)?)
+            }
             AlgebraicValue::Integer(value) => AlgebraicValue::Integer(value.clone()),
-            AlgebraicValue::Algebraic(value) => AlgebraicValue::Algebraic(rewrite_algebraic(
-                value,
-                rewrite_term,
-                rewrite_pointer,
-                scope,
-            )?),
+            AlgebraicValue::Algebraic(value) => {
+                AlgebraicValue::Algebraic(rewrite_algebraic(value, rewrite_pointer, scope)?)
+            }
         })
     }
 
@@ -2254,18 +2127,18 @@ fn rewrite_atomic_proposition_by_exact_equality(
             offset: &AddressOffset,
             left: &AddressOffset,
             right: &AddressOffset,
-        ) -> AddressOffset {
+        ) -> Option<AddressOffset> {
             if offset == left
                 // Load variables and load terms of one atom are
                 // the same occurrence.
                 || crate::kernel::offsets_have_same_canonical_form(offset, left)
             {
-                return right.clone();
+                return Some(right.clone());
             }
-            match offset.view() {
+            Some(match offset.view() {
                 OffsetView::Add(first, second) => AddressOffset::add(
-                    rewrite_offset(first, left, right),
-                    rewrite_offset(second, left, right),
+                    rewrite_offset(first, left, right)?,
+                    rewrite_offset(second, left, right)?,
                 ),
                 // A scaled index may be a load variable whose own address
                 // names the rewritten offset (`p->q->cells[i]` under
@@ -2277,12 +2150,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 } => {
                     let rewritten = rewrite_shared_pointer_reads(
                         &value,
+                        PointerRewriteScope::Offset,
                         &|pointer| {
-                            pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
+                            Some(pointer.with_offset(rewrite_offset(&pointer.offset, left, right)?))
                         },
-                        |leaf| rewrite_term_offset(leaf, left, right),
-                    )
-                    .unwrap_or_else(|| value.clone());
+                    )?;
                     if crate::kernel::memory_history::pointer_index_syntax_equal(&value, &rewritten)
                     {
                         offset.clone()
@@ -2299,12 +2171,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 } => {
                     let rewritten = rewrite_shared_pointer_reads(
                         &value,
+                        PointerRewriteScope::Offset,
                         &|pointer| {
-                            pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
+                            Some(pointer.with_offset(rewrite_offset(&pointer.offset, left, right)?))
                         },
-                        |leaf| rewrite_term_offset(leaf, left, right),
-                    )
-                    .unwrap_or_else(|| value.clone());
+                    )?;
                     if crate::kernel::memory_history::pointer_index_syntax_equal(&value, &rewritten)
                     {
                         offset.clone()
@@ -2317,88 +2188,39 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     }
                 }
                 OffsetView::Constant(_) | OffsetView::Variable(_) => offset.clone(),
-            }
-        }
-        fn rewrite_term_offset(
-            term: &OldMachineTerm,
-            left: &AddressOffset,
-            right: &AddressOffset,
-        ) -> OldMachineTerm {
-            let rewrite_pointer = |pointer: &Address| {
-                pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
-            };
-            match term {
-                OldMachineTerm::SharedLeaf(_) => term.clone(),
-                OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                    OldMachineTerm::rebuild_pure_application(
-                        name.clone(),
-                        arguments
-                            .iter()
-                            .map(|argument| rewrite_term_offset(argument, left, right))
-                            .collect(),
-                    )
-                }
-                OldMachineTerm::MemoryLoad(_, pointer, _) => {
-                    rewrite_read_address(term, rewrite_pointer(pointer))
-                }
-                OldMachineTerm::IntegerAddress(pointer, class) => {
-                    crate::kernel::KernelTerm::written_object_pointer_word(
-                        MachineIntegerType::UInt64,
-                        &rewrite_pointer(pointer),
-                        class.class(),
-                    )
-                }
-                OldMachineTerm::RetainedVariable(_) => {
-                    rewrite_through_load_variable(term, &rewrite_pointer)
-                        .unwrap_or_else(|| term.clone())
-                }
-                OldMachineTerm::If { .. }
-                | OldMachineTerm::BoolCast { .. }
-                | OldMachineTerm::RangeFold { .. }
-                | OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::PureApplicationCount(_)
-                | OldMachineTerm::AlgebraicMatch { .. }
-                | OldMachineTerm::IntegerToMachine { .. }
-                | OldMachineTerm::RetainedLiteral(_) => term.clone(),
-                term => match (term.as_binary(), term.as_unary()) {
-                    // The 32-bit word operators are rebuilt as bare nodes, the rest
-                    // through their smart constructors.
-                    (Some((op, lhs, rhs)), _) if op.is_bitvector32() => op.build_raw(
-                        rewrite_term_offset(lhs, left, right),
-                        rewrite_term_offset(rhs, left, right),
-                    ),
-                    (Some((op, lhs, rhs)), _) => op.build(
-                        rewrite_term_offset(lhs, left, right),
-                        rewrite_term_offset(rhs, left, right),
-                    ),
-                    (_, Some((op, operand))) if op.is_bitvector32() => {
-                        op.build_raw(rewrite_term_offset(operand, left, right))
-                    }
-                    (_, Some((op, operand))) => op.build(rewrite_term_offset(operand, left, right)),
-                    _ => unreachable!("every other variant has its own arm"),
-                },
-            }
+            })
         }
         fn rewrite_resource_offset(
             resource: &Resource,
             left: &AddressOffset,
             right: &AddressOffset,
-        ) -> Resource {
-            match resource {
+        ) -> Result<Resource, AtomicRewriteRefusal> {
+            Ok(match resource {
                 Resource::Star(pair) => Resource::star(
-                    rewrite_resource_offset(&pair.0, left, right),
-                    rewrite_resource_offset(&pair.1, left, right),
+                    rewrite_resource_offset(&pair.0, left, right)?,
+                    rewrite_resource_offset(&pair.1, left, right)?,
                 ),
                 Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp => resource.clone(),
-                Resource::Memory(range) => Resource::Memory(
-                    range.with_bounds(
-                        range
-                            .base()
-                            .with_offset(rewrite_offset(&range.base().offset, left, right)),
-                        rewrite_term_offset(range.bound_terms().0, left, right),
-                        rewrite_term_offset(range.bound_terms().1, left, right),
-                    ),
-                ),
+                Resource::Memory(range) => {
+                    let address = |address: &Address| {
+                        Some(address.with_offset(rewrite_offset(&address.offset, left, right)?))
+                    };
+                    let bound = |value: &StoredMachineTerm| {
+                        let source = value.operand_root();
+                        let next =
+                            rewrite_pointer_reads(source, PointerRewriteScope::Offset, &address)?;
+                        if &next == source {
+                            return Some(value.clone());
+                        }
+                        StoredMachineTerm::from_root(next)
+                    };
+                    let (start, end) = range.retained_bounds();
+                    Resource::Memory(range.with_stored_bounds(
+                        address(range.base()).ok_or(POINTER_REWRITE_REFUSAL)?,
+                        bound(start).ok_or(POINTER_REWRITE_REFUSAL)?,
+                        bound(end).ok_or(POINTER_REWRITE_REFUSAL)?,
+                    ))
+                }
                 Resource::Composite { .. }
                 | Resource::Token { .. }
                 | Resource::PopulationAuthority(_)
@@ -2409,7 +2231,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 | Resource::MutexUse(_)
                 | Resource::Publication(_)
                 | Resource::Iterated(_) => resource.clone(),
-            }
+            })
         }
         let rewritten = match goal {
             Proposition::MemoryLoadable {
@@ -2424,7 +2246,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 // AddressEqual carrier. Substitute the selected address while
                 // retaining the exact state and readable byte span.
                 memory: memory.clone(),
-                base: base.with_offset(rewrite_offset(&base.offset, left, right)),
+                base: base.with_offset(
+                    rewrite_offset(&base.offset, left, right).ok_or(POINTER_REWRITE_REFUSAL)?,
+                ),
                 bytes: bytes.clone(),
                 wide: *wide,
             },
@@ -2439,12 +2263,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 if let Some(addresses) = condition.operand_view().pointer_addresses() =>
             {
                 rewrite_address_goal(addresses, *expected, |address| {
-                    address.with_offset(rewrite_offset(&address.offset, left, right))
+                    Some(address.with_offset(rewrite_offset(&address.offset, left, right)?))
                 })?
             }
             Proposition::ConditionIs(condition, expected)
                 if let Some((format, relation, operands)) =
-                    condition.producer_view().comparison()
+                    condition.producer_view().comparison_roots()
                     && (format == MachineIntegerType::Int32
                         || (relation == CompareRelation::Equal
                             && matches!(
@@ -2452,17 +2276,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 MachineIntegerType::UInt32 | MachineIntegerType::Int64
                             ))) =>
             {
-                let rewritten = operands.map(|operand| {
-                    rewrite_term_offset(&operand.written_predicate_operand(), left, right)
-                });
                 Proposition::condition_is(
-                    StoredConditionTerm::from_written_machine_comparison(
+                    rewrite_comparison_reads(
                         format,
                         relation,
-                        rewritten
-                            .each_ref()
-                            .map(crate::kernel::MachineOperandView::Old),
-                    ),
+                        operands,
+                        PointerRewriteScope::Offset,
+                        |address| {
+                            Some(address.with_offset(rewrite_offset(&address.offset, left, right)?))
+                        },
+                    )?,
                     *expected,
                 )
             }
@@ -2470,8 +2293,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 left: goal_left,
                 right: goal_right,
             } => Proposition::ResourceSeparate {
-                left: Box::new(rewrite_resource_offset(goal_left, left, right)),
-                right: Box::new(rewrite_resource_offset(goal_right, left, right)),
+                left: Box::new(rewrite_resource_offset(goal_left, left, right)?),
+                right: Box::new(rewrite_resource_offset(goal_right, left, right)?),
             },
             Proposition::ResourceViewable {
                 memory,
@@ -2480,22 +2303,20 @@ fn rewrite_atomic_proposition_by_exact_equality(
             } => crate::kernel::resource_viewable(
                 memory,
                 point.clone(),
-                rewrite_resource_offset(resource, left, right),
+                rewrite_resource_offset(resource, left, right)?,
             ),
             Proposition::ResourceContains { parent, child } => Proposition::ResourceContains {
-                parent: Box::new(rewrite_resource_offset(parent, left, right)),
-                child: Box::new(rewrite_resource_offset(child, left, right)),
+                parent: Box::new(rewrite_resource_offset(parent, left, right)?),
+                child: Box::new(rewrite_resource_offset(child, left, right)?),
             },
             Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
-                let rewrite_term = |term: &OldMachineTerm| rewrite_term_offset(term, left, right);
                 let rewrite_pointer = |pointer: &Address| {
-                    pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
+                    Some(pointer.with_offset(rewrite_offset(&pointer.offset, left, right)?))
                 };
                 Proposition::Equal(
                     Term::Algebraic(
                         rewrite_algebraic(
                             goal_left.old_form(),
-                            &rewrite_term,
                             &rewrite_pointer,
                             PointerRewriteScope::Offset,
                         )?
@@ -2504,7 +2325,6 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     Term::Algebraic(
                         rewrite_algebraic(
                             goal_right.old_form(),
-                            &rewrite_term,
                             &rewrite_pointer,
                             PointerRewriteScope::Offset,
                         )?
@@ -2661,50 +2481,6 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .map_or((rewritten, false), |read| (read, true))
         };
         let rewrite_pointer = |pointer: &Address| rewrite_pointer_with_read_origin(pointer).0;
-        // A pointer equality also rewrites the subject of a load: replacing
-        // the loaded pointer with its proven-equal form is exact term
-        // congruence, with work bounded by the goal's size.
-        fn rewrite_load_pointers(
-            term: &OldMachineTerm,
-            rewrite_pointer: &impl Fn(&Address) -> Address,
-        ) -> OldMachineTerm {
-            let binary = |left_term: &OldMachineTerm, right_term: &OldMachineTerm| {
-                (
-                    rewrite_load_pointers(left_term, rewrite_pointer),
-                    rewrite_load_pointers(right_term, rewrite_pointer),
-                )
-            };
-            match term {
-                OldMachineTerm::MemoryLoad(_, pointer, _) => {
-                    rewrite_read_address(term, rewrite_pointer(pointer))
-                }
-                OldMachineTerm::RetainedVariable(_) => {
-                    rewrite_through_load_variable(term, rewrite_pointer)
-                        .unwrap_or_else(|| term.clone())
-                }
-                binary_term!(Bits32 @ format32, Add, left_term, right_term) => {
-                    let (left, right) = binary(left_term, right_term);
-                    binary_node!(@ *format32, Add, left, right)
-                }
-                binary_term!(Bits32 @ format32, Subtract, left_term, right_term) => {
-                    let (left, right) = binary(left_term, right_term);
-                    binary_node!(@ *format32, Subtract, left, right)
-                }
-                binary_term!(Bits32 @ format32, Multiply, left_term, right_term) => {
-                    let (left, right) = binary(left_term, right_term);
-                    binary_node!(@ *format32, Multiply, left, right)
-                }
-                binary_term!(Int32, Divide, left_term, right_term) => {
-                    let (left, right) = binary(left_term, right_term);
-                    binary_node!(Int32, Divide, left, right)
-                }
-                binary_term!(Int32, Remainder, left_term, right_term) => {
-                    let (left, right) = binary(left_term, right_term);
-                    binary_node!(Int32, Remainder, left, right)
-                }
-                _ => term.clone(),
-            }
-        }
         let rewritten = match goal {
             Proposition::MemoryLoadable {
                 memory,
@@ -2726,7 +2502,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
             Proposition::ConditionIs(condition, expected)
                 if let Some(addresses) = condition.operand_view().pointer_addresses() =>
             {
-                rewrite_address_goal(addresses, *expected, rewrite_pointer)?
+                rewrite_address_goal(addresses, *expected, |address| {
+                    Some(rewrite_pointer(address))
+                })?
             }
             Proposition::ConditionIs(condition, expected)
                 if let Some([left, right]) = condition.operand_view().pointer_values() =>
@@ -2746,9 +2524,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         }
                         replacement
                     });
-                    let mapped = rewrite_pointer_count(mapped, &rewrite_pointer, &|word| {
-                        rewrite_load_pointers(word, &rewrite_pointer)
-                    })?;
+                    let mapped =
+                        rewrite_pointer_count(mapped, PointerRewriteScope::Address, &|address| {
+                            Some(rewrite_pointer(address))
+                        })
+                        .ok_or(POINTER_REWRITE_REFUSAL)?;
                     Ok(match moved_domain {
                         Some(domain) => mapped
                             .with_provenance(domain.clone())
@@ -2782,28 +2562,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
             Proposition::ConditionIs(condition, expected)
                 if let Some((format, relation, operands)) =
-                    condition.producer_view().comparison()
+                    condition.producer_view().comparison_roots()
                     && (format == MachineIntegerType::Int32
                         || (format == MachineIntegerType::UInt32
                             && relation == CompareRelation::Equal)
                         || format.format().bits() < 32) =>
             {
-                let rewritten = operands.map(|operand| {
-                    rewrite_load_pointers(&operand.written_predicate_operand(), &rewrite_pointer)
-                });
                 Proposition::condition_is(
-                    StoredConditionTerm::from_written_machine_comparison(
+                    rewrite_comparison_reads(
                         format,
                         relation,
-                        rewritten
-                            .each_ref()
-                            .map(crate::kernel::MachineOperandView::Old),
-                    ),
+                        operands,
+                        PointerRewriteScope::Address,
+                        |address| Some(rewrite_pointer(address)),
+                    )?,
                     *expected,
                 )
             }
             Proposition::ConditionIs(condition, _)
-                if condition.producer_view().comparison().is_some()
+                if condition.producer_view().comparison_roots().is_some()
                     || condition.operand_view().float_predicate().is_some()
                     || condition.operand_view().algebraic_equality().is_some()
                     || condition
@@ -2818,13 +2595,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 });
             }
             Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
-                let rewrite_term =
-                    |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
+                let rewrite_pointer = |pointer: &Address| Some(rewrite_pointer(pointer));
                 Proposition::Equal(
                     Term::Algebraic(
                         rewrite_algebraic(
                             goal_left.old_form(),
-                            &rewrite_term,
                             &rewrite_pointer,
                             PointerRewriteScope::Address,
                         )?
@@ -2833,7 +2608,6 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     Term::Algebraic(
                         rewrite_algebraic(
                             goal_right.old_form(),
-                            &rewrite_term,
                             &rewrite_pointer,
                             PointerRewriteScope::Address,
                         )?
@@ -2995,24 +2769,36 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ));
                             }
                             PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                                ProgramValue::Int32(rewrite_retained_integer(value, |word| {
-                                    rewrite_pointer_index(word, from, to)
-                                }))
+                                ProgramValue::Int32(
+                                    rewrite_retained_integer(value, |word| {
+                                        shared::rewrite(word, from, to)
+                                    })
+                                    .unwrap_or_else(|| value.clone()),
+                                )
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt32(value)) => {
-                                ProgramValue::UInt32(rewrite_retained_integer(value, |word| {
-                                    rewrite_pointer_index(word, from, to)
-                                }))
+                                ProgramValue::UInt32(
+                                    rewrite_retained_integer(value, |word| {
+                                        shared::rewrite(word, from, to)
+                                    })
+                                    .unwrap_or_else(|| value.clone()),
+                                )
                             }
                             PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
-                                ProgramValue::Int64(rewrite_retained_word64(value, |word| {
-                                    rewrite_pointer_index(word, from, to)
-                                }))
+                                ProgramValue::Int64(
+                                    rewrite_retained_word64(value, |word| {
+                                        shared::rewrite(word, from, to)
+                                    })
+                                    .unwrap_or_else(|| value.clone()),
+                                )
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt64(value)) => {
-                                ProgramValue::UInt64(rewrite_retained_word64(value, |word| {
-                                    rewrite_pointer_index(word, from, to)
-                                }))
+                                ProgramValue::UInt64(
+                                    rewrite_retained_word64(value, |word| {
+                                        shared::rewrite(word, from, to)
+                                    })
+                                    .unwrap_or_else(|| value.clone()),
+                                )
                             }
                             _ => return argument.clone(),
                         };
@@ -3163,14 +2949,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
             if let Some(offsets) = condition.operand_view().pointer_offsets() =>
         {
             rewrite_offset_goal(offsets, *expected, |offset| {
-                rewrite_offset_term(offset, operands)
+                Some(rewrite_offset_term(offset, operands))
             })?
         }
         Proposition::ConditionIs(condition, expected)
             if let Some(addresses) = condition.operand_view().pointer_addresses() =>
         {
             rewrite_address_goal(addresses, *expected, |address| {
-                address.with_offset(rewrite_offset_term(&address.offset, operands))
+                Some(address.with_offset(rewrite_offset_term(&address.offset, operands)))
             })?
         }
         Proposition::ConditionIs(condition, _)
@@ -3321,11 +3107,11 @@ mod tests {
             [pointer.shared().clone(), null.shared().clone()],
             false,
             |address| {
-                if address == &null {
+                Some(if address == &null {
                     call.clone()
                 } else {
                     address.clone()
-                }
+                })
             },
         );
         assert_eq!(
@@ -3468,15 +3254,12 @@ mod tests {
         let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         let exports = KernelTermExport::machine_export_count();
         for target in [&from, &other_base, &other_offset] {
-            let mapped = rewrite_shared_pointer_reads(
-                &index,
-                &|pointer| {
+            let mapped =
+                rewrite_shared_pointer_reads(&index, PointerRewriteScope::Offset, &|pointer| {
                     assert_eq!(pointer, &from);
-                    target.clone()
-                },
-                |_| panic!("the held read should bypass the native leaf callback"),
-            )
-            .unwrap();
+                    Some(target.clone())
+                })
+                .unwrap();
             let mapped = mapped.shared_operand().unwrap();
             if target == &from {
                 assert_eq!(mapped, &root);
@@ -3507,29 +3290,37 @@ mod tests {
         let mismatched = KernelTerm::from_owned_machine_read(mismatch, read.clone());
         let index_with_mismatch =
             SharedMachineIntegerTerm::from_shared(mismatch, mismatched.clone()).unwrap();
-        let used_fallback = std::cell::Cell::new(false);
         let unchanged = rewrite_shared_pointer_reads(
             &index_with_mismatch,
-            &|_| panic!("a different read carrier should use the native leaf callback"),
-            |word| {
-                used_fallback.set(true);
-                word.clone()
+            PointerRewriteScope::Offset,
+            &|address| {
+                assert_eq!(address, &from);
+                Some(address.clone())
             },
         )
         .unwrap();
-        assert!(used_fallback.get());
         assert_eq!(unchanged.shared_operand(), Some(&mismatched));
 
-        let source = read.into_word();
-        let expected = rewrite_read_address(&source, other_offset.clone());
-        let rewritten = rewrite_shared_pointer_reads(&index, &|_| other_offset.clone(), |_| {
-            panic!("the held read should bypass the native leaf callback")
-        })
+        // Retain the observation width even when the load kind and result
+        // format differ. A whole-address rewrite visits the same leaf.
+        let moved = rewrite_shared_pointer_reads(
+            &index_with_mismatch,
+            PointerRewriteScope::Address,
+            &|_| Some(other_offset.clone()),
+        )
         .unwrap();
+        let mapped = moved.shared_operand().unwrap();
+        assert_eq!(mapped.ty(), mismatched.ty());
+        let (selected, address, actual) = MachineOperandView::Shared(mapped).read_point().unwrap();
+        assert_eq!(address, &other_offset);
+        assert_eq!(actual, kind);
+        assert!(selected.written_read_key() == point.written_read_key());
         assert_eq!(
-            KernelTermExport::machine(rewritten.shared_operand().unwrap()).unwrap(),
-            expected
+            crate::kernel::eval::observed_scalar_read_width(selected, address, actual),
+            Some(bytes)
         );
+        assert!(!mapped.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -3694,6 +3485,76 @@ mod tests {
     }
 
     #[test]
+    fn pointer_congruence_respects_scalar_scope_and_shares_conditional_arms() {
+        use PointerRewriteScope::{Address as Whole, Offset, SharedAddress, SharedOffset};
+        let _session = crate::kernel::VerificationSession::enter();
+        let from = Address::symbolic(Variable(998_944));
+        let to = from.offset_by_bytes(4);
+        let site = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = crate::kernel::test_terms::read_word(site, from.clone(), LoadKind::Int32);
+        let format = MachineIntegerType::Int32;
+        let bitwise = |value| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::BitwiseXor,
+                [value, KernelTerm::int32_literal(1)],
+            )
+        };
+        let guard = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [read.clone(), KernelTerm::int32_literal(0)],
+        );
+        let expression = bitwise(read.clone());
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [guard.clone(), expression.clone(), expression.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        for (term, scope) in [(&expression, Whole), (&choice, Whole), (&choice, Offset)] {
+            assert_eq!(
+                rewrite_pointer_reads(term, scope, &|_| panic!("out-of-scope read")).as_ref(),
+                Some(term),
+            );
+        }
+        let visits = std::cell::Cell::new(0);
+        let move_read = |address: &Address| {
+            visits.set(visits.get() + 1);
+            assert_eq!(address, &from);
+            Some(to.clone())
+        };
+        let moved = rewrite_pointer_reads(&expression, Offset, &move_read).unwrap();
+        let KernelTermNode::MachineBinary { arguments, .. } = moved.node() else {
+            panic!("retained bitwise operator")
+        };
+        let (_, address, kind) = MachineOperandView::Shared(&arguments[0])
+            .read_point()
+            .unwrap();
+        assert_eq!((address, kind), (&to, LoadKind::Int32));
+        assert_eq!(moved, bitwise(arguments[0].clone()));
+        for scope in [SharedAddress, SharedOffset] {
+            visits.set(0);
+            let result = rewrite_pointer_reads(&choice, scope, &move_read).unwrap();
+            assert_eq!(visits.get(), 1);
+            assert_eq!(
+                result,
+                KernelTerm::machine_if_shared(
+                    format,
+                    [guard.clone(), moved.clone(), moved.clone()]
+                )
+            );
+            assert!(rewrite_pointer_reads(&choice, scope, &|_| None).is_none());
+        }
+        for term in [&guard, &read, &expression, &choice, &moved] {
+            assert!(!term.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn float_pointer_rewrites_keep_the_selected_point_and_scope() {
         use PointerRewriteScope::{Address as Whole, Offset};
         let _session = VerificationSession::enter();
@@ -3704,7 +3565,7 @@ mod tests {
             .program_point();
         let move_read = |address: &Address| {
             assert_eq!(address, &from);
-            to.clone()
+            Some(to.clone())
         };
         let machine_exports = KernelTermExport::machine_export_count();
         let exports = KernelTermExport::float_export_count();
@@ -3713,7 +3574,7 @@ mod tests {
             let (point, _, kind) = root.float_read_parts().unwrap();
             let moved = KernelTerm::float_read(format, point.clone(), to.shared().clone());
             assert_eq!(
-                rewrite_float_pointer_reads(&root, Whole, &move_read).unwrap(),
+                rewrite_pointer_reads(&root, Whole, &move_read).unwrap(),
                 moved
             );
             assert_eq!(moved.float_read_parts().unwrap().2, kind);
@@ -3727,11 +3588,11 @@ mod tests {
             };
             let expression = twice(&root);
             assert_eq!(
-                rewrite_float_pointer_reads(&expression, Offset, &move_read).unwrap(),
+                rewrite_pointer_reads(&expression, Offset, &move_read).unwrap(),
                 twice(&moved)
             );
             assert_eq!(
-                rewrite_float_pointer_reads(&expression, Whole, &|_| panic!(
+                rewrite_pointer_reads(&expression, Whole, &|_| panic!(
                     "address equality under floating arithmetic"
                 ))
                 .unwrap(),
@@ -3739,7 +3600,7 @@ mod tests {
             );
             let call = KernelTerm::float_call(format, "opaque".into(), vec![(root.clone(), None)]);
             assert_eq!(
-                rewrite_float_pointer_reads(&call, Offset, &|_| panic!("declared call is opaque"))
+                rewrite_pointer_reads(&call, Offset, &|_| panic!("declared call is opaque"))
                     .unwrap(),
                 call
             );
@@ -3747,7 +3608,7 @@ mod tests {
                 crate::kernel::test_terms::read_word(site.clone(), from.clone(), LoadKind::Int32);
             let converted =
                 KernelTerm::float_convert(format, ProgramType::Int32, input.clone()).unwrap();
-            let rewritten = rewrite_float_pointer_reads(&converted, Offset, &move_read).unwrap();
+            let rewritten = rewrite_pointer_reads(&converted, Offset, &move_read).unwrap();
             let [child] = rewritten.children() else {
                 panic!("conversion operand")
             };
@@ -3799,19 +3660,15 @@ mod tests {
         };
         let exports = KernelTermExport::machine_export_count();
         let output = KernelMatch::scalar_output_count();
-        let moved = rewrite_boolean_pointer_reads(
-            word,
-            &|address| {
-                assert_eq!(address, &from);
-                to.clone()
-            },
-            &|_| panic!("direct read must stay typed"),
-        )
+        let moved = rewrite_boolean_pointer_reads(word, PointerRewriteScope::Offset, &|address| {
+            assert_eq!(address, &from);
+            Some(to.clone())
+        })
         .unwrap();
         assert_eq!(moved.operand_view().written_cell(), Some((expected, kind)));
         let unchanged =
-            rewrite_boolean_pointer_reads(&matched, &|_| panic!("opaque match address"), &|_| {
-                panic!("opaque match word")
+            rewrite_boolean_pointer_reads(&matched, PointerRewriteScope::Offset, &|_| {
+                panic!("opaque match address")
             })
             .unwrap();
         assert_eq!(unchanged.operand_root(), matched.operand_root());
