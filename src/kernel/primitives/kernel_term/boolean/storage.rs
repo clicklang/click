@@ -17,11 +17,26 @@ impl RetainedBool {
         }
     }
 
+    /// A C Boolean byte named directly by a machine variable. The carrier
+    /// differs from a byte cast of a logical Boolean variable.
+    pub(crate) fn byte_variable(variable: Variable) -> Self {
+        Self::from_root(KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt8),
+            variable,
+        ))
+    }
+
+    /// Retain the exact integer destination of a Boolean conversion, including
+    /// a raw cast whose operand already has a known truth value.
+    pub(crate) fn cast(to: MachineIntegerType, condition: &StoredConditionTerm) -> Self {
+        Self::from_root(
+            KernelTerm::bool_cast(to, condition.kernel_operand()).expect("Boolean operand"),
+        )
+    }
+
     pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
         let root = match word {
-            OldMachineTerm::BoolCast { to, value } => {
-                KernelTerm::bool_cast(to, value.kernel_operand()).expect("written Boolean cast")
-            }
+            OldMachineTerm::BoolCast { to, value } => return Self::cast(to, &value),
             word @ OldMachineTerm::AlgebraicMatch { .. } => {
                 KernelTermImport::for_exact_field_inputs().boolean_word_match(&word)
             }
@@ -90,10 +105,7 @@ impl RetainedBool {
         if let Some(value) = condition.operand_view().constant() {
             return Self::literal(value);
         }
-        Self::from_root(
-            KernelTerm::bool_cast(MachineIntegerType::UInt8, condition.kernel_operand())
-                .expect("Boolean condition"),
-        )
+        Self::cast(MachineIntegerType::UInt8, condition)
     }
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
@@ -140,6 +152,19 @@ impl RetainedBool {
             .and_then(|literal| literal.constant_at(byte))
         {
             return KernelTerm::boolean_literal(value.bits() != 0);
+        }
+        if let KernelTermNode::Variable(variable) = self.root.node() {
+            if crate::kernel::eval::is_load_variable(variable)
+                && let Some(read) = crate::kernel::eval::registered_scalar_read_term(variable, byte)
+            {
+                return KernelTerm::nonzero_byte(read);
+            }
+            return KernelTerm::nonzero_byte(self.root.with_machine_observation_type(byte));
+        }
+        if self.root.ty() == &KernelType::Program(ProgramType::Bool)
+            && matches!(self.root.node(), KernelTermNode::Match(_))
+        {
+            return self.root.boolean_match_truth().expect("Boolean match arms");
         }
         if let Some((point, address, kind)) = self.operand_view().written_read_parts()
             && let Some(read) = KernelTerm::scalar_read_descriptor(byte, point, address, kind)
@@ -465,9 +490,9 @@ impl KernelTerm {
                     .argument_leaf
                     .get_or_init(|| {
                         let _conversion = crate::omt_census::enter("old_boolean_variable");
-                        Box::new(PureFunctionArgument::Value(
-                            ProgramValue::from_written_bool(OldMachineTerm::var(*variable)),
-                        ))
+                        Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
+                            crate::kernel::RetainedBool::byte_variable(*variable),
+                        )))
                     })
                     .as_ref(),
             );

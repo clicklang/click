@@ -132,7 +132,7 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         )),
-        ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
+        crate::kernel::test_terms::bool_literal_value(crate::kernel::MachineIntegerType::Int32, 2),
         crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
         crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ProgramValue::typed_pointer(

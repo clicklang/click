@@ -39,11 +39,11 @@ fn proof_binder_names_require_the_selected_declaration() {
         None
     );
 
-    let raw = ProgramValue::from_written_bool(old_word(&int32_var(boolean)));
-    let cast = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-        to: MachineIntegerType::UInt8,
-        value: StoredConditionTerm::variable(boolean),
-    });
+    let raw = ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(boolean));
+    let cast = ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+        MachineIntegerType::UInt8,
+        &StoredConditionTerm::variable(boolean),
+    ));
     assert_eq!(proof_binder_declaration(&raw.into()), Some(boolean));
     assert_eq!(proof_binder_declaration(&cast.into()), None);
 }
@@ -51,31 +51,21 @@ fn proof_binder_names_require_the_selected_declaration() {
 #[test]
 fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
     use crate::kernel::{
-        Address, AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTermExport,
-        KernelTermImport, LoadKind, MachineOperandView, PureFunctionArgument,
+        Address, ExecutionValue, KernelMatch, KernelTermExport, KernelTermImport, LoadKind,
+        MachineOperandView, PureFunctionArgument,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let cell = Address::symbolic(Variable(985_405));
     let point = ExecutionState::new()
         .begin_function_entry_memory()
         .program_point();
-    let written = OldMachineTerm::read_named(point, cell, LoadKind::UInt8);
-    let expected = MachineOperandView::Old(&written)
-        .written_cell()
-        .expect("a written read");
-    let mut import = KernelTermImport::default();
-    let read = import.argument(&PureFunctionArgument::Value(
-        ProgramValue::from_written_bool(written.clone()),
-    ));
-    let matched = import.boolean_word_match(&OldMachineTerm::AlgebraicMatch {
-        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
-        arms: vec![AlgebraicBitvectorMatchArm {
-            variant: "Arm".into(),
-            bindings: Vec::new(),
-            body: written,
-            binding_names: Default::default(),
-        }],
-    });
+    let byte = crate::kernel::test_terms::bool_byte_read(&point, &cell);
+    let expected =
+        MachineOperandView::Old(&OldMachineTerm::read_named(point, cell, LoadKind::UInt8))
+            .written_cell()
+            .expect("a written read");
+    let read = KernelTermImport::default().argument(&PureFunctionArgument::Value(byte.clone()));
+    let (matched, _) = KernelMatch::test_boolean(byte);
     let exports = KernelTermExport::machine_export_count();
     let Some(DiagnosticSourceValue::Read(actual)) =
         DiagnosticSourceValue::of(&ExecutionValue::Shared(read.clone()))

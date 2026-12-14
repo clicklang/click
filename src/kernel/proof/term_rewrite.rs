@@ -731,13 +731,10 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
             } else {
                 return;
             };
-            *word = crate::kernel::RetainedBool::from_written_word(OldMachineTerm::BoolCast {
-                to,
-                value: replacement,
-            });
+            *word = crate::kernel::RetainedBool::cast(to, &replacement);
         }
         ProgramValue::Bool(word) if word.written_variable().is_some() => {
-            *word = crate::kernel::RetainedBool::from_written_word(OldMachineTerm::var(variable));
+            *word = crate::kernel::RetainedBool::byte_variable(variable);
         }
         ProgramValue::Float32(word) if word.float_view().variable().is_some() => {
             *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
@@ -12787,11 +12784,8 @@ mod tests {
                 block.clone(),
                 ProgramType::Int32Pointer,
             ))),
-            PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::variable(condition),
-                ),
+            PureFunctionArgument::Value(ProgramValue::of_stored_bool(
+                StoredConditionTerm::variable(condition),
             )),
             PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
         ];
@@ -13699,9 +13693,9 @@ mod tests {
             ),
             (
                 "boolean",
-                AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::var(
-                    Variable(10994403),
-                ))),
+                AlgebraicValue::Program(ProgramValue::Bool(
+                    crate::kernel::RetainedBool::byte_variable(Variable(10994403)),
+                )),
             ),
             (
                 "call result",
@@ -15009,15 +15003,10 @@ mod tests {
             )
             .negated();
             [
-                AlgebraicValue::Program(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(
-                        MachineIntegerType::UInt8,
-                        StoredConditionTerm::variable(variable),
-                    ),
+                AlgebraicValue::Program(ProgramValue::of_stored_bool(
+                    StoredConditionTerm::variable(variable),
                 )),
-                AlgebraicValue::Program(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, c_bool),
-                )),
+                AlgebraicValue::Program(ProgramValue::of_stored_bool(c_bool)),
                 AlgebraicValue::Program(ProgramValue::Parameter(Box::new(AlgebraicTerm {
                     algebraic_type: parameter.algebraic_type(),
                     node: AlgebraicTermNode::Variable(variable),

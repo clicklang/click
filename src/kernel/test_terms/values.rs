@@ -7,6 +7,28 @@ use crate::kernel::{
     MachineOperandView, ProgramValue, RetainedInt32, RetainedInt64, RetainedUInt32, RetainedUInt64,
 };
 
+/// A literal in a C Boolean byte, keeping the spelling even for a
+/// noncanonical value or a different integer format.
+pub(crate) fn bool_literal_value(format: MachineIntegerType, bits: u128) -> ProgramValue {
+    let root = KernelTerm::written_machine_literal(format, bits)
+        .with_machine_observation_type(MachineIntegerType::UInt8);
+    ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(root))
+}
+
+pub(crate) fn bool_byte_read(
+    point: &crate::kernel::ProgramPoint,
+    cell: &crate::kernel::Address,
+) -> ProgramValue {
+    let root = KernelTerm::scalar_read_descriptor(
+        MachineIntegerType::UInt8,
+        point,
+        cell,
+        crate::kernel::LoadKind::UInt8,
+    )
+    .unwrap();
+    ProgramValue::Bool(crate::kernel::RetainedBool::from_test_root(root))
+}
+
 macro_rules! retained {
     ($($name:ident => $ty:ident $format:ident;)*) => {$(
         /// The retained value of `root`, observed at its format.

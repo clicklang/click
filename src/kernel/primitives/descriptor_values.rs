@@ -34,6 +34,33 @@ pub type RetainedUInt32 = RetainedWrittenInteger<false, 32>;
 pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
+impl ProgramValue {
+    /// Box a call with already selected argument descriptors. Its declared
+    /// width is independent of every argument's observation width.
+    pub(in crate::kernel) fn machine_call(
+        format: MachineIntegerType,
+        name: String,
+        arguments: Vec<PureFunctionArgument>,
+    ) -> Option<Self> {
+        use MachineIntegerType as T;
+        let declared = DeclaredResultType::declared(KernelType::Program(format.program_type()));
+        Some(match format {
+            T::Int8 => Self::Int8(RetainedInt8::from_mixed_call(name, arguments, declared)),
+            T::UInt8 => Self::UInt8(RetainedUInt8::from_mixed_call(name, arguments, declared)),
+            T::Int16 => Self::Int16(RetainedInt16::from_mixed_call(name, arguments, declared)),
+            T::UInt16 => Self::UInt16(RetainedUInt16::from_mixed_call(name, arguments, declared)),
+            T::Int32 => Self::Int32(RetainedInt32::from_mixed_call(name, arguments, declared)),
+            T::UInt32 => Self::UInt32(RetainedUInt32::from_mixed_call(name, arguments, declared)),
+            T::Int64 => Self::Int64(RetainedInt64::from_mixed_call(name, arguments, declared)?),
+            T::UInt64 => Self::UInt64(RetainedUInt64::from_mixed_call(name, arguments, declared)?),
+            T::Int128 => Self::Int128(RetainedInt128::from_mixed_call(name, arguments, declared)),
+            T::UInt128 => {
+                Self::UInt128(RetainedUInt128::from_mixed_call(name, arguments, declared))
+            }
+        })
+    }
+}
+
 // Wide exact inputs can carry a distinct constructor for the same literal
 // or a selected read. Only plain numeric leaves need no further spelling.
 fn cast_source(mut word: &OldMachineTerm) -> Option<(MachineIntegerType, &OldMachineTerm)> {
@@ -63,6 +90,20 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             root,
             written: Default::default(),
         }
+    }
+
+    fn from_mixed_call(
+        name: String,
+        arguments: Vec<PureFunctionArgument>,
+        declared: DeclaredResultType,
+    ) -> Self {
+        let root = if BITS <= 32 {
+            let application = SharedPureApplication::intern_carried(name, arguments, declared);
+            KernelTermImport::default().machine_call(Self::FORMAT, &application)
+        } else {
+            KernelTerm::written_mixed_call(Self::FORMAT, name, arguments, declared)
+        };
+        Self::from_admitted_root(root)
     }
 
     /// Box exact syntax from a compatibility caller. Numeric consumers check
@@ -657,6 +698,17 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         }
     }
 
+    fn from_mixed_call(
+        name: String,
+        arguments: Vec<PureFunctionArgument>,
+        declared: DeclaredResultType,
+    ) -> Option<Self> {
+        // Read the declared envelopes before projecting each argument into its own slot.
+        let key = ExactWrittenKey::mixed_call(&name, &arguments)?;
+        let root = KernelTerm::written_mixed_call(Self::FORMAT, name, arguments, declared);
+        Some(Self::from_keyed_mixed_call(root, key))
+    }
+
     pub(in crate::kernel::primitives) fn from_keyed_mixed_call(
         root: KernelTerm,
         key: ExactWrittenKey<'static>,
@@ -922,12 +974,13 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         if matches!(word, OldMachineTerm::MemoryLoad(..)) {
             return Self::from_read(WrittenMachineRead::from_word(word).ok()?).ok();
         }
-        if matches!(word, OldMachineTerm::ClickFunctionApplication { .. }) {
-            // The native boundary already has the declared argument envelopes.
-            // Read them before preparing the call's independently stored slots.
-            let key = ExactWrittenKey::from_native(&word)?;
-            let root = KernelTerm::owned_written_machine_operand(format, word);
-            return Some(Self::from_keyed_mixed_call(root, key));
+        if let OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } = word
+        {
+            return Self::from_mixed_call(name, arguments, declared);
         }
         match &word {
             OldMachineTerm::RetainedBinary { format, .. } if format.format().bits() == 64 => {}
@@ -3652,7 +3705,10 @@ mod protocol_value_tests {
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(7),
             )),
-            ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
+            crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::Int32,
+                2,
+            ),
             crate::kernel::float32(crate::kernel::FloatWord::uint32_bits(0x7fc00123)),
             crate::kernel::float64(crate::kernel::FloatWord::uint64_bits(0x8000000000000000)),
         ];

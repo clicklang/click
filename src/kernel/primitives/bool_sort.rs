@@ -270,32 +270,4 @@ impl crate::kernel::ProgramValue {
     pub(crate) fn bool_constant(value: bool) -> Self {
         Self::Bool(super::RetainedBool::literal(value))
     }
-
-    /// The scalar value of type `program_type` whose word is `term`; `None` for a
-    /// type that is not a scalar.
-    pub(crate) fn from_bitvector_term(
-        program_type: crate::kernel::ProgramType,
-        term: crate::kernel::OldMachineTerm,
-    ) -> Option<Self> {
-        use crate::kernel::ProgramType;
-        Some(match program_type {
-            ProgramType::Bool => Self::from_written_bool(term),
-            ProgramType::Int8 => crate::kernel::int8(term),
-            ProgramType::Int16 => crate::kernel::int16(term),
-            ProgramType::Int32 => crate::kernel::int32(term),
-            ProgramType::UInt8 => crate::kernel::uint8(term),
-            ProgramType::UInt16 => crate::kernel::uint16(term),
-            ProgramType::UInt32 => crate::kernel::uint32(term),
-            ProgramType::Int64
-            | ProgramType::UInt64
-            | ProgramType::Int128
-            | ProgramType::UInt128 => {
-                let format = super::MachineIntegerType::from_program_type(program_type)?;
-                return super::kernel_term::wrap_exact_machine_value(format, term);
-            }
-            ProgramType::Float32 => crate::kernel::KernelFloatType::Float32.value(term),
-            ProgramType::Float64 => crate::kernel::KernelFloatType::Float64.value(term),
-            _ => return None,
-        })
-    }
 }

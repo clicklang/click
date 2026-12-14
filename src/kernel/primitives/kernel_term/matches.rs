@@ -107,16 +107,15 @@ impl KernelTerm {
                     _ => None,
                 },
                 |body| {
-                    let word = match body.node() {
-                        KernelTermNode::ImportedScalar(input) => input.value(),
-                        _ => {
-                            let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
-                                return Err("expected Boolean arm");
-                            };
-                            return Ok(Self::retained_machine_operand(byte, word.operand_view()));
-                        }
+                    if let Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) =
+                        body.written_argument()
+                    {
+                        return Ok(Self::retained_machine_operand(byte, word.operand_view()));
+                    }
+                    let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
+                        return Err("expected Boolean arm");
                     };
-                    Ok(Self::retained_machine_operand(byte, word.into()))
+                    Ok(Self::retained_machine_operand(byte, word.operand_view()))
                 },
                 |term, bodies| {
                     let KernelTermNode::Match(matched) = term.node() else {
@@ -1142,6 +1141,27 @@ impl KernelMatch {
             binding_names,
         };
         Self::new(body.ty().clone(), scrutinee, vec![(arm, body)]).unwrap()
+    }
+
+    /// A program Boolean match can contain either a logical condition or a raw byte.
+    pub(crate) fn test_boolean(body: ProgramValue) -> (KernelTerm, ProgramValue) {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let scrutinee = import.algebraic(&Self::test_scrutinee(Vec::new()));
+        let body = import.argument(&PureFunctionArgument::Value(body));
+        let arm = KernelMatchArm {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            binding_names: Default::default(),
+        };
+        let root = Self::new(
+            KernelType::Program(ProgramType::Bool),
+            scrutinee,
+            vec![(arm, body)],
+        )
+        .unwrap()
+        .into_term();
+        let value = ProgramValue::Bool(RetainedBool::from_match(&root).unwrap());
+        (root, value)
     }
 
     pub(crate) fn test_scrutinee(fields: Vec<AlgebraicValueType>) -> AlgebraicTerm {

@@ -7105,7 +7105,9 @@ mod retained_value_acceptance_tests {
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(3),
             )),
-            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(10995402))),
+            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(Variable(
+                10995402,
+            ))),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(10995403)),
                 ProgramType::Int32Pointer,

@@ -3922,17 +3922,14 @@ fn written_program_bool(
 fn written_program_bool_root(
     root: &crate::kernel::KernelTerm,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{KernelTermNode, KernelType, MachineOperandView, PureFunctionArgument};
+    use crate::kernel::{KernelType, MachineOperandView, PureFunctionArgument};
 
     if root.ty() != &KernelType::Program(ProgramType::Bool) {
         return None;
     }
-    let word = match root.node() {
-        KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
-        _ => match root.written_argument() {
-            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
-            _ => MachineOperandView::Shared(root),
-        },
+    let word = match root.written_argument() {
+        Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
+        _ => MachineOperandView::Shared(root),
     };
     Some(word)
 }

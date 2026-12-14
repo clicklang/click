@@ -58,7 +58,10 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         )),
-        AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2))),
+        AlgebraicValue::Program(crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::Int32,
+            2,
+        )),
         AlgebraicValue::Program(crate::kernel::float32(
             crate::kernel::FloatWord::uint32_bits(0x7fc00123),
         )),

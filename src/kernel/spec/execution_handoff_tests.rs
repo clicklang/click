@@ -882,9 +882,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(
             IntegerTerm::Variable(Variable(999964)).into(),
         )),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
-        ))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::bool_constant(true))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
             pointer.clone(),
         ))),

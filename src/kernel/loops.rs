@@ -3317,7 +3317,9 @@ fn fresh_loop_local_value(
     }
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
-        ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
+        ProgramType::Bool => {
+            ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable))
+        }
         ProgramType::Int8 => int8(crate::kernel::StoredMachineTerm::variable(
             crate::kernel::MachineIntegerType::Int8,
             variable,

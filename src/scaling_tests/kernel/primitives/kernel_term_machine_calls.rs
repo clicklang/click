@@ -243,9 +243,11 @@ fn opaque_call_slots_scale_with_argument_count() {
                     )
                 })
                 .collect::<Vec<_>>();
-            let argument = PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
-            ));
+            let argument =
+                PureFunctionArgument::Value(crate::kernel::test_terms::bool_literal_value(
+                    crate::kernel::MachineIntegerType::UInt8,
+                    2,
+                ));
             let application = SharedPureApplication::intern_fixture(
                 "many_opaque_arguments".into(),
                 vec![argument; count],

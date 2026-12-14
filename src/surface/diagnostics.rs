@@ -10298,42 +10298,30 @@ mod boolean_value_diagnostic_tests {
     #[test]
     fn unresolved_boolean_diagnostics_borrow_only_the_written_read() {
         use crate::kernel::{
-            AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, KernelTermImport, LoadKind,
-            ProgramPoint, PureFunctionArgument, SymbolicMemory,
+            KernelMatch, KernelTermExport, KernelTermImport, LoadKind, ProgramPoint,
+            PureFunctionArgument, SymbolicMemory,
         };
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
         let cell = Address::symbolic(Variable(985_404));
-        let written = OldMachineTerm::read_named(point, cell.clone(), LoadKind::UInt8);
-        let expected = crate::kernel::scalar_read_observation(MachineOperandView::Old(&written))
-            .expect("a written byte read");
-        let raw_bool = ProgramValue::from_written_bool(written.clone());
-        let mut import = KernelTermImport::default();
-        let raw_read = import.argument(&PureFunctionArgument::Value(raw_bool.clone()));
-        let written_match = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                bindings: Vec::new(),
-                body: written,
-                binding_names: Default::default(),
-            }],
-        };
-        let raw_match = import.boolean_word_match(&written_match);
+        let raw_bool = crate::kernel::test_terms::bool_byte_read(&point, &cell);
+        let raw_read =
+            KernelTermImport::default().argument(&PureFunctionArgument::Value(raw_bool.clone()));
+        let (raw_match, native_match) = KernelMatch::test_boolean(raw_bool.clone());
         let stored = |root| StoredProgramValue::from(ExecutionValue::Shared(root));
         let exports = KernelTermExport::machine_export_count();
         let (actual, kind) = unresolved_load(&stored(raw_read.clone())).expect("the byte read");
-        assert_eq!(actual.point, expected.point);
+        assert_eq!(
+            actual.point,
+            point.point_for_read(&cell, LoadKind::UInt8).unwrap()
+        );
         assert_eq!(actual.pointer, cell);
         assert_eq!(kind, Some(LoadKind::UInt8));
         assert!(unresolved_load(&stored(raw_match.clone())).is_none());
         assert!(
             unresolved_model_field(&stored(raw_match.clone()), &ExecutionState::new()).is_none()
         );
-        for (root, written) in [
-            (&raw_read, raw_bool),
-            (&raw_match, ProgramValue::from_written_bool(written_match)),
-        ] {
+        for (root, written) in [(&raw_read, raw_bool), (&raw_match, native_match)] {
             let binding = ParameterBinding::default();
             assert_eq!(
                 describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
@@ -10405,13 +10393,7 @@ mod boolean_value_diagnostic_tests {
         let unnamed = ParameterBinding::new(&parameters[..3], &arguments[..3]);
         assert_eq!(
             describe_execution_value(&ExecutionValue::Shared(guard), unnamed),
-            describe_program_value(
-                &ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    held
-                )),
-                unnamed
-            )
+            describe_program_value(&ProgramValue::of_stored_bool(held), unnamed)
         );
         for truth in [false, true] {
             assert_eq!(

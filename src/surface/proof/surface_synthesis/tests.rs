@@ -4633,10 +4633,9 @@ fn scalar_model_field_lookup_keeps_the_selected_integer_declaration() {
                 .symbolic_value(selected)
                 .complete_word(Address::symbolic(selected)),
         ),
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        boxed(ProgramValue::from_written_bool(old_word(&int32_var(
-            selected,
-        )))),
+        boxed(ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(selected),
+        )),
     ]);
 
     assert_eq!(fields.retained_program_slot(0).unwrap().root(), Some(&root));
@@ -5343,11 +5342,10 @@ fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition(
     };
     let _session = VerificationSession::enter();
     let inner = KernelTerm::fixture_call(KernelType::Bool, "ready".into(), vec![]);
-    let word =
-        PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt32,
-            value: StoredConditionTerm::from_root(inner.clone()).unwrap(),
-        }));
+    let word = PureFunctionArgument::Value(ProgramValue::Bool(crate::kernel::RetainedBool::cast(
+        MachineIntegerType::UInt32,
+        &StoredConditionTerm::from_root(inner.clone()).unwrap(),
+    )));
     let outer = KernelTerm::fixture_call(
         KernelType::Bool,
         "accepts".into(),
@@ -5822,24 +5820,16 @@ fn local_read_test_store(
     bits: u32,
 ) -> ExecutionState {
     let value = match value_type {
-        ProgramType::Int8 => crate::kernel::int8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::Int8,
-            u128::from(bits & 0xff),
-        )),
-        ProgramType::UInt8 => crate::kernel::uint8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt8,
-            u128::from(bits & 0xff),
-        )),
-        ProgramType::Int16 => ProgramValue::from_bitvector_term(
-            ProgramType::Int16,
-            OldMachineTerm::narrow_constant(MachineIntegerType::Int16, u128::from(bits & 0xffff)),
-        )
-        .expect("typed halfword fixture"),
-        ProgramType::UInt16 => ProgramValue::from_bitvector_term(
-            ProgramType::UInt16,
-            OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, u128::from(bits & 0xffff)),
-        )
-        .expect("typed halfword fixture"),
+        ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16 => {
+            let format = MachineIntegerType::from_program_type(value_type).unwrap();
+            crate::kernel::test_terms::machine_value(
+                format,
+                crate::kernel::test_terms::machine_literal(
+                    format,
+                    u128::from(bits) & format.format().mask(),
+                ),
+            )
+        }
         ProgramType::Int32 => crate::kernel::test_terms::int32_literal_value(bits),
         ProgramType::UInt32 => ProgramValue::UInt32(retained_uint32(uint32_literal(bits))),
         ProgramType::Int64 => ProgramValue::int64_literal(i64::from(bits)),
@@ -9258,7 +9248,7 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         crate::kernel::uint8(word.clone()),
         MachineIntegerType::Int16.symbolic_value(variable),
         MachineIntegerType::UInt16.symbolic_value(variable),
-        ProgramValue::from_written_bool(word),
+        ProgramValue::Bool(crate::kernel::RetainedBool::byte_variable(variable)),
         int32(7),
         ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
             OldMachineTerm::uint32_constant(7),
@@ -9794,12 +9784,12 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
     );
     let _root = field.root().unwrap();
 
-    let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field.clone());
+    let word = crate::kernel::RetainedBool::cast(MachineIntegerType::UInt8, &field);
     let Some(SyntaxTerm::If {
         condition,
         then_branch,
         else_branch,
-    }) = synthesize_bool_word(&word, ParameterBinding::default(), &state, &BTreeMap::new())
+    }) = synthesize_retained_bool(&word, ParameterBinding::default(), &state, &BTreeMap::new())
     else {
         panic!("expected a Boolean word spelled as a conditional")
     };
@@ -12407,8 +12397,8 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 #[test]
 fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     use crate::kernel::{
-        AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelTermImport,
-        KernelType, MachineOperandView,
+        AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelType,
+        MachineOperandView,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -12431,7 +12421,9 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
             binding_names: Default::default(),
         }],
     };
-    let raw_match = KernelTermImport::default().boolean_word_match(&matched);
+    let (raw_match, _) = KernelMatch::test_boolean(ProgramValue::Bool(
+        crate::kernel::RetainedBool::byte_variable(variable),
+    ));
     let ProgramValue::Bool(one) = ProgramValue::bool_constant(true) else {
         unreachable!();
     };

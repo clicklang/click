@@ -289,9 +289,7 @@ mod tests {
             let field = StoredConditionTerm::from_written_call(&application);
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::from_written_bool(
-                    OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field),
-                ))],
+                fields: vec![AlgebraicValue::Program(ProgramValue::of_stored_bool(field))],
             };
             StoredConditionTerm::algebraic_equal(&model, &variable)
         });

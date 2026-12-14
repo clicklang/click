@@ -1063,8 +1063,9 @@ mod tests {
     fn imported_scalar_call_arguments_compare_through_borrowed_carriers() {
         let _session = VerificationSession::enter();
         let word = |bits| {
-            A::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::literal_word(MachineIntegerType::UInt8, bits),
+            A::Value(crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::UInt8,
+                bits,
             ))
         };
         let native = word(2);
@@ -1684,9 +1685,7 @@ mod tests {
             ),
         ] {
             let root = condition.kernel_operand();
-            let native = A::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
-            ));
+            let native = A::Value(ProgramValue::of_stored_bool(condition));
             cases.push((root, native));
         }
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
@@ -1705,12 +1704,13 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
-                Variable(999983),
-            ))),
+            A::Value(ProgramValue::Bool(
+                crate::kernel::RetainedBool::byte_variable(Variable(999983)),
+            )),
         ));
-        let raw = A::Value(ProgramValue::from_written_bool(
-            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+        let raw = A::Value(crate::kernel::test_terms::bool_literal_value(
+            crate::kernel::MachineIntegerType::UInt8,
+            2,
         ));
         cases.push((
             crate::kernel::KernelTermImport::default().argument(&raw),
@@ -2310,14 +2310,13 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
-                Variable(1008213),
-            ))),
-            A::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+            A::Value(ProgramValue::Bool(
+                crate::kernel::RetainedBool::byte_variable(Variable(1008213)),
             )),
-            A::Value(ProgramValue::from_written_bool(
-                OldMachineTerm::uint32_constant(1),
+            A::Value(ProgramValue::bool_constant(true)),
+            A::Value(crate::kernel::test_terms::bool_literal_value(
+                crate::kernel::MachineIntegerType::UInt32,
+                1,
             )),
             A::Value(crate::kernel::float32(Variable(1008210))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),

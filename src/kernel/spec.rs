@@ -8826,35 +8826,44 @@ fn evaluate_spec_pure_function_application_paths_in(
     }
     let mut results = Vec::new();
     for (arguments, facts, obligations) in paths {
-        if !budget.machine_result_production_disabled
-            && MachineIntegerType::from_program_type(result_type).is_some()
-        {
-            let value = KernelTerm::declared_call(
-                KernelType::Program(result_type),
-                name.to_owned(),
-                SpecCallArgument::call_operands(arguments),
-                KernelType::Program(result_type),
-            );
+        if let Some(format) = MachineIntegerType::from_program_type(result_type) {
+            let value = if budget.machine_result_production_disabled {
+                SpecValue::Native(
+                    ProgramValue::machine_call(format, name.to_owned(), call_arguments(arguments))
+                        .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?,
+                )
+            } else {
+                KernelTerm::declared_call(
+                    KernelType::Program(result_type),
+                    name.to_owned(),
+                    SpecCallArgument::call_operands(arguments),
+                    KernelType::Program(result_type),
+                )
+                .into()
+            };
             results.push(SpecExpressionPath {
-                value: value.into(),
+                value,
                 facts,
                 obligations,
             });
             continue;
         }
-        if !budget.machine_result_production_disabled
-            && let Some(format) = KernelFloatType::from_program_type(result_type)
-        {
+        if let Some(format) = KernelFloatType::from_program_type(result_type) {
+            let root = KernelTerm::float_call(
+                format,
+                name.to_owned(),
+                arguments
+                    .into_iter()
+                    .map(SpecCallArgument::into_typed_call_operand)
+                    .collect(),
+            );
+            let value = if budget.machine_result_production_disabled {
+                SpecValue::Native(format.retain(root))
+            } else {
+                root.into()
+            };
             results.push(SpecExpressionPath {
-                value: KernelTerm::float_call(
-                    format,
-                    name.to_owned(),
-                    arguments
-                        .into_iter()
-                        .map(SpecCallArgument::into_typed_call_operand)
-                        .collect(),
-                )
-                .into(),
+                value,
                 facts,
                 obligations,
             });
@@ -8868,11 +8877,8 @@ fn evaluate_spec_pure_function_application_paths_in(
                     call_arguments(arguments),
                     crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
                 );
-                ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::from_written_call(&application),
-                ))
-                .into()
+                ProgramValue::of_stored_bool(StoredConditionTerm::from_written_call(&application))
+                    .into()
             } else {
                 KernelTerm::checked_call(
                     KernelType::Bool,
@@ -9007,17 +9013,7 @@ fn evaluate_spec_pure_function_application_paths_in(
                 },
             }))
         } else {
-            program_value_from_bitvector_term(
-                result_type,
-                OldMachineTerm::ClickFunctionApplication {
-                    name: name.to_string(),
-                    arguments: call_arguments(arguments),
-                    declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
-                        result_type,
-                    )),
-                },
-            )
-            .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?
+            return Err(ExecutionLimit::UnsupportedPureFunctionResult(result_type));
         };
         results.push(SpecExpressionPath {
             value: value.into(),
@@ -9499,13 +9495,6 @@ pub(super) fn integer_machine_bounds(
 ) -> (IntegerTerm, IntegerTerm) {
     let (lower, upper) = destination.format().bounds();
     (IntegerTerm::constant(lower), IntegerTerm::constant(upper))
-}
-
-fn program_value_from_bitvector_term(
-    program_type: ProgramType,
-    term: OldMachineTerm,
-) -> Option<ProgramValue> {
-    ProgramValue::from_bitvector_term(program_type, term)
 }
 
 fn evaluate_spec_pointer_offset_paths_in(

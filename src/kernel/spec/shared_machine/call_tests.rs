@@ -772,10 +772,8 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
         Some(&call)
     );
     let right = KernelTerm::checked_call(KernelType::Bool, "other_guard".into(), vec![]);
-    let other = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        StoredConditionTerm::from_root(right.clone()).unwrap(),
-    ));
+    let other =
+        ProgramValue::of_stored_bool(StoredConditionTerm::from_root(right.clone()).unwrap());
     assert_eq!(
         compare(other).root().unwrap().children(),
         &[call.clone(), right]
@@ -815,10 +813,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
 fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let _session = VerificationSession::enter();
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(999440));
-    let native = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        condition.clone(),
-    ));
+    let native = ProgramValue::of_stored_bool(condition.clone());
     let left = SpecValue::Shared(condition.kernel_operand());
     let right_condition = crate::kernel::StoredConditionTerm::variable(Variable(999441));
     let right = SpecValue::Shared(right_condition.kernel_operand());
@@ -856,12 +851,10 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     }
     for right in [
         right,
-        SpecValue::Native(ProgramValue::from_written_bool(OldMachineTerm::var(
-            Variable(999443),
-        ))),
-        SpecValue::Native(ProgramValue::from_written_bool(
-            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
+        SpecValue::Native(ProgramValue::Bool(
+            crate::kernel::RetainedBool::byte_variable(Variable(999443)),
         )),
+        SpecValue::Native(ProgramValue::bool_constant(true)),
         SpecValue::Shared(KernelTerm::boolean_literal(false)),
         SpecValue::Native(crate::kernel::test_terms::int32_literal_value(1)),
     ] {
