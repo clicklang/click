@@ -2757,18 +2757,6 @@ impl SignedConstantResolution {
             (Self::Known(_), Self::Known(_)) => Self::Ambiguous,
         }
     }
-
-    pub(in crate::kernel) fn from_term(term: OldMachineTerm) -> Self {
-        signed_bitvector_constant(&term).map_or(Self::Unknown, Self::Known)
-    }
-
-    pub(in crate::kernel) fn map(self, operation: impl FnOnce(i64) -> OldMachineTerm) -> Self {
-        match self {
-            Self::Known(value) => Self::from_term(operation(value)),
-            Self::Unknown => Self::Unknown,
-            Self::Ambiguous => Self::Ambiguous,
-        }
-    }
 }
 
 pub(in crate::kernel) fn memory_blind_pointer_fingerprint(pointer: &Address) -> u64 {

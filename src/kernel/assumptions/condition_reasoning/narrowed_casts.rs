@@ -7,10 +7,9 @@
 //! lies in the destination's range the conversion changes nothing, and its result is the
 //! operand's own carrier: the same 32-bit word for a source that fits in 32
 //! bits, the low word for a 64-bit source. This module states that identity
-//! once, as the range conditions the context must decide, and both the smart
-//! search and the checked proof reach it through the one
-//! `PureFactContext::decide` (by way of `simplify_bitvector_under_assumptions`)
-//! and `signed_interval` they already share.
+//! once as the range conditions the context must decide. Both search and
+//! checked proofs apply it through `simplify_machine_operand_under_assumptions`
+//! and `signed_interval`.
 //!
 //! Soundness. Let `n` be the source value the operand carrier `v` denotes and
 //! `[lo, hi]` the destination range, with the destination one or two bytes

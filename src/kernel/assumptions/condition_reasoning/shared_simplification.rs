@@ -1,8 +1,9 @@
-//! Checking-only simplification of retained machine operands. No lowering
+//! Checking-only simplification of retained numeric operands. No lowering
 //! path uses these fact-dependent readings.
 use super::*;
 use crate::kernel::{
-    KernelTerm, KernelTermNode, KernelType, MachineOperandView as V, SharedMachineIntegerTerm as S,
+    FloatOperandView, KernelTerm, KernelTermNode, KernelType, MachineOperandView as V,
+    SharedMachineIntegerTerm as S, WrittenWordSlot,
 };
 
 /// A constant at `format`, as a retained machine literal.
@@ -11,6 +12,101 @@ fn literal(format: MachineIntegerType, bits: u128) -> S {
 }
 
 impl PureFactContext {
+    /// Arithmetic can share both its operands at every level. Select a known
+    /// branch before descending, and simplify conversion inputs at their own
+    /// integer format. Calls and match binders stay opaque.
+    pub(super) fn simplify_float_operand_under_assumptions(
+        &self,
+        operand: FloatOperandView<'_>,
+    ) -> KernelTerm {
+        enum Step<'a> {
+            Enter,
+            Arithmetic,
+            Argument(&'a KernelTerm),
+            Selected(&'a KernelTerm),
+            Conditional(&'a [KernelTerm; 3]),
+        }
+        let root = operand.retained_operand();
+        let mut mapped = crate::id_hash::U64Map::<KernelTerm>::default();
+        let mut pending = vec![(&root, Step::Enter)];
+        while let Some((term, step)) = pending.pop() {
+            let result = match step {
+                Step::Enter => {
+                    if mapped.contains_key(&term.id()) {
+                        continue;
+                    }
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let KernelType::Program(source) = term.ty()
+                        && let Some(format) = MachineIntegerType::from_program_type(*source)
+                    {
+                        let child = self
+                            .simplify_machine_operand_under_assumptions(V::Shared(term), format);
+                        mapped.insert(
+                            term.id(),
+                            child.producer_root().with_machine_observation_type(format),
+                        );
+                        continue;
+                    }
+                    match term.node() {
+                        KernelTermNode::FloatNegate { .. }
+                        | KernelTermNode::FloatBinary { .. }
+                        | KernelTermNode::FloatConvert { .. } => {
+                            pending.push((term, Step::Arithmetic));
+                            pending.extend(
+                                term.children()
+                                    .iter()
+                                    .rev()
+                                    .map(|child| (child, Step::Enter)),
+                            );
+                            continue;
+                        }
+                        KernelTermNode::If { arguments } => {
+                            let [guard, yes, no] = arguments;
+                            if let Some(take_yes) =
+                                self.decide_boolean_operand(BooleanOperandView::Shared(guard))
+                            {
+                                let arm = if take_yes { yes } else { no };
+                                pending.push((term, Step::Selected(arm)));
+                                pending.push((arm, Step::Enter));
+                            } else {
+                                pending.push((term, Step::Conditional(arguments)));
+                                pending.push((no, Step::Enter));
+                                pending.push((yes, Step::Enter));
+                            }
+                            continue;
+                        }
+                        KernelTermNode::ObservedArgument(_)
+                        | KernelTermNode::CallArgument(_)
+                        | KernelTermNode::NativeDescriptor(_) => {
+                            let child = FloatOperandView::argument_root(term)
+                                .expect("stored floating point argument");
+                            pending.push((term, Step::Argument(child)));
+                            pending.push((child, Step::Enter));
+                            continue;
+                        }
+                        _ => term.clone(),
+                    }
+                }
+                Step::Arithmetic => {
+                    term.rebuild_float_operation(|child| mapped[&child.id()].clone())
+                }
+                Step::Argument(child) if &mapped[&child.id()] == child => term.clone(),
+                Step::Argument(child) | Step::Selected(child) => mapped[&child.id()].clone(),
+                Step::Conditional([guard, yes, no]) => KernelTerm::conditional(
+                    term.ty().clone(),
+                    [
+                        guard.clone(),
+                        mapped[&yes.id()].clone(),
+                        mapped[&no.id()].clone(),
+                    ],
+                    false,
+                ),
+            };
+            mapped.insert(term.id(), result);
+        }
+        mapped.remove(&root.id()).expect("simplified float operand")
+    }
+
     /// The native simplifier's rules on a shared DAG. A query memo ensures that
     /// common children are inspected once under this fixed fact context.
     pub(in crate::kernel) fn simplify_machine_operand_under_assumptions(
@@ -20,17 +116,12 @@ impl PureFactContext {
     ) -> S {
         fn walk(
             facts: &PureFactContext,
-            operand: V<'_>,
+            root: &KernelTerm,
             format: MachineIntegerType,
             preserve_written: bool,
             memo: &mut BTreeMap<(u64, MachineIntegerType, bool), S>,
         ) -> S {
-            let V::Shared(root) = operand else {
-                let V::Old(term) = operand else {
-                    unreachable!()
-                };
-                return S::intern(format, facts.simplify_bitvector_under_assumptions(term));
-            };
+            let operand = V::Shared(root);
             let key = (root.id(), format, preserve_written);
             if let Some(value) = memo.get(&key) {
                 return value.clone();
@@ -39,7 +130,7 @@ impl PureFactContext {
             if let KernelTermNode::Fold(fold) = root.node()
                 && let Some(result) = fold.trivial_int32_result()
             {
-                let value = walk(facts, V::Shared(&result), format, preserve_written, memo);
+                let value = walk(facts, &result, format, preserve_written, memo);
                 memo.insert(key, value.clone());
                 return value;
             }
@@ -51,8 +142,11 @@ impl PureFactContext {
                     V::Shared(&root).retain(format)
                 }
             };
-            let node =
-                |value: &S| KernelTerm::retained_machine_operand(value.ty(), value.operand_view());
+            let node = |value: &S| {
+                value
+                    .producer_root()
+                    .with_machine_observation_type(value.ty())
+            };
             // The scalar classes hold 32-bit words: their constant says nothing
             // about the other bits of a wider or narrower observation.
             let word32 = matches!(
@@ -76,10 +170,42 @@ impl PureFactContext {
                 // Exact class substitution above may settle an opaque call.
                 // Otherwise its written application stays intact through checking.
                 retain(root.clone())
-            } else if let Some(native) = root.machine_conversion_leaf() {
-                S::intern(format, facts.simplify_bitvector_under_assumptions(native))
+            } else if let KernelTermNode::MachineObservationInput { observation, .. } = root.node()
+            {
+                let producer = observation.producer_root();
+                let simplified = walk(facts, &producer, format, preserve_written, memo);
+                if simplified.producer_root().as_ref() == producer.as_ref() {
+                    retain(root.clone())
+                } else {
+                    simplified
+                }
+            } else if let Some(
+                slot @ (WrittenWordSlot::Compound(_) | WrittenWordSlot::BoolCast(..)),
+            ) = root.node().written_word_slot()
+            {
+                walk(facts, &slot.opened(format), format, preserve_written, memo)
+            } else if root.node().written_word_slots().is_some() {
+                // Preserve untyped calls, simplifying each typed argument at
+                // its own width. A conversion can fold after its child changes.
+                retain(
+                    root.map_word_slot_roots(|input| {
+                        if let Some(float) = FloatOperandView::from_shared(input) {
+                            return Some(facts.simplify_float_operand_under_assumptions(float));
+                        }
+                        let KernelType::Program(program) = input.ty() else {
+                            return None;
+                        };
+                        let ty = MachineIntegerType::from_program_type(*program)?;
+                        Some(node(&walk(facts, input, ty, true, memo)))
+                    })
+                    .expect("checking preserves numeric word arguments"),
+                )
+            } else if let KernelTermNode::FloatConvert { operand: child, .. } = root.node() {
+                let simplified =
+                    facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(child));
+                retain(root.rebuild_float_operation(|_| simplified.clone()))
             } else if let Some(carrier) = facts.decided_narrowed_cast_carrier(operand) {
-                walk(facts, V::Shared(&carrier), format, preserve_written, memo)
+                walk(facts, &carrier, format, preserve_written, memo)
             } else {
                 match root.node() {
                     KernelTermNode::Match(_) => retain(root.clone()),
@@ -92,13 +218,7 @@ impl PureFactContext {
                                 {
                                     // A numeric observation can normalize a read within
                                     // the argument. The call retains its written producer.
-                                    return node(&walk(
-                                        facts,
-                                        V::Shared(argument),
-                                        format,
-                                        true,
-                                        memo,
-                                    ));
+                                    return node(&walk(facts, argument, format, true, memo));
                                 }
                                 argument.clone()
                             })
@@ -116,7 +236,7 @@ impl PureFactContext {
                         let [start, end, initial] = [start, end, initial].map(|child| {
                             node(&walk(
                                 facts,
-                                V::Shared(child),
+                                child,
                                 MachineIntegerType::Int32,
                                 preserve_written,
                                 memo,
@@ -138,7 +258,7 @@ impl PureFactContext {
                         {
                             Some(value) => walk(
                                 facts,
-                                V::Shared(&arguments[if value { 1 } else { 2 }]),
+                                &arguments[if value { 1 } else { 2 }],
                                 format,
                                 preserve_written,
                                 memo,
@@ -146,14 +266,14 @@ impl PureFactContext {
                             None => {
                                 let left = node(&walk(
                                     facts,
-                                    V::Shared(&arguments[1]),
+                                    &arguments[1],
                                     format,
                                     preserve_written,
                                     memo,
                                 ));
                                 let right = node(&walk(
                                     facts,
-                                    V::Shared(&arguments[2]),
+                                    &arguments[2],
                                     format,
                                     preserve_written,
                                     memo,
@@ -176,9 +296,9 @@ impl PureFactContext {
                         operator,
                         arguments: [a, b],
                     } => {
-                        let a = walk(facts, V::Shared(a), *op_format, preserve_written, memo);
+                        let a = walk(facts, a, *op_format, preserve_written, memo);
                         let count_format = V::Shared(b).binary_right_format(*operator, *op_format);
-                        let b = walk(facts, V::Shared(b), count_format, preserve_written, memo);
+                        let b = walk(facts, b, count_format, preserve_written, memo);
                         let children = [node(&a), node(&b)];
                         let operator = KernelTerm::machine_binary_shared(
                             *op_format,
@@ -192,8 +312,7 @@ impl PureFactContext {
                         operator,
                         operand: child,
                     } => {
-                        let child =
-                            walk(facts, V::Shared(child), *op_format, preserve_written, memo);
+                        let child = walk(facts, child, *op_format, preserve_written, memo);
                         let child = node(&child);
                         let unary =
                             KernelTerm::machine_unary_shared(*op_format, *operator, child.clone());
@@ -213,8 +332,7 @@ impl PureFactContext {
                         {
                             literal(format, u128::from(bits as u32))
                         } else {
-                            let child =
-                                walk(facts, V::Shared(child), *source, preserve_written, memo);
+                            let child = walk(facts, child, *source, preserve_written, memo);
                             let child = node(&child);
                             retain(if *encoding == MachineCastSpelling::Generic {
                                 child.checking_machine_cast(*source, *destination)
@@ -229,7 +347,15 @@ impl PureFactContext {
             memo.insert(key, result.clone());
             result
         }
-        walk(self, operand, format, false, &mut BTreeMap::new())
+        let written;
+        let root = match operand {
+            V::Shared(root) => root,
+            V::Old(_) => {
+                written = KernelTerm::written_machine_operand_view(format, operand);
+                &written
+            }
+        };
+        walk(self, root, format, false, &mut BTreeMap::new())
     }
 }
 
@@ -237,7 +363,8 @@ impl PureFactContext {
 mod tests {
     use super::*;
     use crate::kernel::{
-        KernelTermExport, MachineBinaryOp as B, MachineIntegerType as T, Variable,
+        FloatBinaryOperator, KernelFloatType, KernelTermExport, MachineBinaryOp as B,
+        MachineIntegerType as T, Variable,
     };
 
     fn int32_variable(id: u64) -> KernelTerm {
@@ -262,6 +389,103 @@ mod tests {
 
     fn int32_binary(op: B, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
         KernelTerm::machine_binary_shared(T::Int32, op, [left.clone(), right.clone()])
+    }
+
+    #[test]
+    fn float_conversion_checker_rebuild_matches_constant_evaluation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = int32_variable(999953);
+        let term = KernelTerm::float_convert(
+            KernelFloatType::Float32,
+            T::Int32.program_type(),
+            variable.clone(),
+        )
+        .unwrap();
+        let empty = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            empty.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&term)),
+            term
+        );
+        let facts = empty.assume_condition_field(
+            int32_relation(CompareRelation::Equal, &variable, &int32(1)),
+            true,
+        );
+        let result =
+            facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&term));
+        assert_eq!(
+            FloatOperandView::Shared(&result).literal_bits(),
+            Some(0x3f800000)
+        );
+        assert!(!variable.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn float_guard_selects_the_observed_sign_of_zero() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1017113));
+        let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let zero = format.written_literal(T::UInt64, 0);
+        let negative = KernelTerm::float_negate(format, zero.clone()).unwrap();
+        let choice = KernelTerm::conditional(zero.ty().clone(), [guard, zero, negative], false);
+        let simplify = |facts: &PureFactContext| {
+            facts.simplify_float_operand_under_assumptions(FloatOperandView::Shared(&choice))
+        };
+        let empty = PureFactContext::new();
+        let unknown = simplify(&empty);
+        assert!(matches!(unknown.node(), KernelTermNode::If { .. }));
+        for (truth, expected) in [(true, 0), (false, 1u64 << 63)] {
+            let facts = empty
+                .clone()
+                .assume_condition_field(condition.clone(), truth);
+            let result = simplify(&facts);
+            assert_eq!(
+                FloatOperandView::Shared(&result).literal_bits(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn checking_a_nested_word_slot_rewrites_only_the_selected_argument() {
+        use crate::kernel::WrittenMachineLeaf;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = int32_variable(1017114);
+        let leaf = WrittenWordSlot::rewritten_argument(variable.clone()).unwrap();
+        let nested = WrittenWordSlot::untyped_call("inner".into(), [leaf]);
+        let wide = KernelTerm::machine_word(T::UInt64, 1u128 << 44);
+        let root = KernelTerm::written_word_call(
+            T::UInt64,
+            "outer".into(),
+            [nested, WrittenWordSlot::rewritten_argument(wide).unwrap()],
+        );
+        let facts = PureFactContext::new().assume_condition_field(
+            int32_relation(CompareRelation::Equal, &variable, &int32(7)),
+            true,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let value = facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::UInt64);
+        let result = value.producer_root();
+        let Some(("outer", [WrittenWordSlot::Call(inner), wide])) =
+            result.node().written_word_slots()
+        else {
+            panic!("expected a retained nested word slot");
+        };
+        let ("inner", [argument]) = inner.parts() else {
+            panic!("expected the nested argument");
+        };
+        assert!(matches!(
+            argument.written_leaf(),
+            Some(WrittenMachineLeaf::Literal(T::Int32, 7))
+        ));
+        assert!(
+            matches!(wide.written_leaf(), Some(WrittenMachineLeaf::Literal(T::UInt64, bits)) if bits == 1u128 << 44)
+        );
+        assert!(!root.node().written_call_has_native_output());
+        assert!(!result.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
