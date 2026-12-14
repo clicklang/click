@@ -8029,8 +8029,9 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             )),
         ),
     );
-    // not (exit < 3), so index 2 is below exit.
-    let bound = less(variable(480_001), OldMachineTerm::constant(3), false);
+    // The instantiation certificate must cite the guard itself. An
+    // equivalent bound would require a separate arithmetic derivation.
+    let bound = less(OldMachineTerm::constant(2), variable(480_001), true);
     let goal = equal(
         load(AddressOffset::constant(8)),
         OldMachineTerm::constant(2),

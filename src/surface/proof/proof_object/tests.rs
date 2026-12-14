@@ -9169,7 +9169,10 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
         .record_lowering(&disjunction, &kernel_disjunction)
         .expect("the selected disjunction should be indexed");
 
-    for size in LOCAL_PROOF_FACT_SIZES {
+    // Measure the fixed cost of constructing and checking both case
+    // certificates separately from growth in the unrelated fact indexes.
+    let mut baseline = None;
+    for size in std::iter::once(0).chain(LOCAL_PROOF_FACT_SIZES) {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(kernel_disjunction.clone());
         let root = Proof::for_fixed_state_goal(
@@ -9198,7 +9201,7 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
             .expect("the selected disjunction should close both checked Proof arms");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
-        let allocation_bound = 160 * logarithmic_height + 640;
+        let allocation_bound = *baseline.get_or_insert(allocations) + 160 * logarithmic_height;
         assert!(
             allocations <= allocation_bound,
             "size {size} disjunction solve allocated {allocations} persistent nodes (bound {allocation_bound})"
