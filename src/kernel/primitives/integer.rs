@@ -1605,26 +1605,6 @@ impl SharedMachineIntegerTerm {
         }))
     }
 
-    /// Retain an unchanged index after a native mapper. Numeric syntax without
-    /// reads/conversions has exact native equality; opaque payloads do not.
-    /// A direct read compares arena identity before any native address data.
-    pub(crate) fn with_mapped_index(&self, mapped: OldMachineTerm) -> Self {
-        if let Some(root) = self.shared_operand() {
-            let producer = MachineOperandView::Shared(root);
-            let unchanged = if producer.read_kind().is_some() {
-                producer.same_written_cell(MachineOperandView::Old(&mapped))
-            } else {
-                !root.has_machine_reads()
-                    && !root.has_machine_conversions()
-                    && self.structural_value() == &mapped
-            };
-            if unchanged {
-                return self.clone();
-            }
-        }
-        Self::index(self.ty(), mapped)
-    }
-
     pub fn intern(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         match value {
             OldMachineTerm::IntegerAddress(address, class) => {
