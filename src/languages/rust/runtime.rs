@@ -48,14 +48,7 @@ pub(super) struct Runtime {
     recovery: String,
 }
 
-pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
-    if let Some(path) = legacy {
-        return with_recovery(
-            Runtime::legacy(path),
-            "Correct the legacy `exporter` path; for a source build run `scripts/build-charon.sh --install-toolchain`, or omit `exporter` to select the installed Rust frontend"
-                .into(),
-        );
-    }
+pub(super) fn resolve() -> Result<Runtime, String> {
     if let Some(path) = std::env::var_os("CLICK_CHARON").filter(|s| !s.is_empty()) {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
@@ -64,7 +57,7 @@ pub(super) fn resolve(legacy: Option<&Path>) -> Result<Runtime, String> {
         let runtime = if path.is_dir() {
             Runtime::bundle(&path)
         } else {
-            Runtime::legacy(&path)
+            Runtime::source_build(&path)
         };
         return with_recovery(
             runtime,
@@ -134,7 +127,7 @@ fn bundled_path(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 impl Runtime {
-    fn legacy(path: &Path) -> Result<Self, String> {
+    fn source_build(path: &Path) -> Result<Self, String> {
         let executable = std::fs::canonicalize(path)
             .map_err(|e| format!("Rust frontend `{}`: {e}", path.display()))?;
         let driver = executable.with_file_name(if cfg!(windows) {

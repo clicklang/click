@@ -564,7 +564,7 @@ impl UnitConfig {
 pub(crate) fn prepare_unit(
     unit: &UnitConfig,
 ) -> Result<(serde_json::Value, Vec<(PathBuf, Vec<u8>)>), String> {
-    let runtime = super::runtime::resolve(None)?;
+    let runtime = super::runtime::resolve()?;
     let mut resolved = unit.clone();
     let mut build = None;
     if let Some(manifest) = &unit.manifest {
