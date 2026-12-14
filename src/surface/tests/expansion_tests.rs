@@ -25829,9 +25829,9 @@ fn empty_fold_difference_source() -> &'static str {
 theorem empty_difference(end: int32, x: int32, y: int32) {
  requires end <= 0;
  ensures marks(end, x) - marks(end, y) == 0 by {
-  apply(integer_range_fold_empty(marks(end, x)));
+  have marks(end, x) == (0 : Integer);
   rewrite(marks(end, x), (0 : Integer));
-  apply(integer_range_fold_empty(marks(end, y)));
+  have marks(end, y) == (0 : Integer);
   rewrite(marks(end, y), (0 : Integer));
   deduce();
  }
@@ -25839,11 +25839,11 @@ theorem empty_difference(end: int32, x: int32, y: int32) {
 theorem empty_product(end: int32, x: int32, y: int32, z: int32) {
  requires end <= 0;
  ensures marks(end, x) - marks(end, y) == (to_integer(y) - to_integer(z)) * marks(end, z) by {
-  apply(integer_range_fold_empty(marks(end, x)));
+  have marks(end, x) == (0 : Integer);
   rewrite(marks(end, x), (0 : Integer));
-  apply(integer_range_fold_empty(marks(end, y)));
+  have marks(end, y) == (0 : Integer);
   rewrite(marks(end, y), (0 : Integer));
-  apply(integer_range_fold_empty(marks(end, z)));
+  have marks(end, z) == (0 : Integer);
   rewrite(marks(end, z), (0 : Integer));
   deduce();
  }
@@ -25893,12 +25893,12 @@ fn empty_fold_order_source() -> &'static str {
 theorem empty_order(end: int32) {
  requires end <= 0;
  ensures 0 <= marks(end) by {
-  apply(integer_range_fold_empty(marks(end)));
+  have marks(end) == (0 : Integer);
   rewrite(marks(end), (0 : Integer));
   deduce();
  }
  ensures marks(end) <= 0 by {
-  apply(integer_range_fold_empty(marks(end)));
+  have marks(end) == (0 : Integer);
   rewrite(marks(end), (0 : Integer));
   deduce();
  }

@@ -399,12 +399,15 @@ a symbolic range or invent an arithmetic assumption. The unchanged C
 summation regression proves exact functional correctness with an `Integer`
 prefix sum while separately proving that each machine addition is defined.
 
-Both laws take the raw fold term, which forces a proof to retype the fold at
-the proof site. `prove_integer_range_fold_over_equal_terms` restates either law
-over a term the caller proves equal to the fold — in practice the opaque
-application of the pure function whose declared body *is* that fold. Those
-equalities are premises of the produced theorem, beside the law's own guards,
-so the entry point assumes nothing the two laws do not already prove. The
+The primitive laws take raw fold expressions. The `click::fold` library
+uses them to prove empty, append and last-element theorems parameterized
+by the step function. The closer can recognize a named range fold, reveal
+its definition and its shorter prefix if needed, and apply one of these
+theorems. Expansion retains the reveals, the library application and the
+equation over the named calls. A direct `apply` does no definition discovery.
+
+The kernel helper `prove_integer_range_fold_over_equal_terms` restates
+the primitive laws over terms already proved equal to the folds. The
 append form instantiates the append law at the predecessor index `start..end -
 1` and checks, against an empty fact context, that the law's
 `fold(start..(end - 1) + 1)` and the caller's `fold(start..end)` are the same

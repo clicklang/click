@@ -6,19 +6,23 @@ function tally(lo: int32, hi: int32) -> Integer {
 }
 theorem empty_tally() {
     ensures tally(0, 0) == 0 by {
-        apply(integer_range_fold_empty(tally(0, 0)));
         close();
     }
 }
 theorem one_tally() {
     ensures tally(0, 1) == 1 by {
-        apply(integer_range_fold_empty(tally(0, 0)));
-        apply(integer_range_fold_append(tally(0, 0)));
+        have tally(0, 0) == 0;
+        have tally(0, 1) == tally(0, 0) + 1;
         close();
     }
 }
 theorem two_tally() {
-    ensures tally(0, 2) == 2 by { reveal(tally(0, 2)); apply(integer_range_fold_empty(tally(0, 0))); apply(integer_range_fold_append(tally(0, 0))); close(); }
+    ensures tally(0, 2) == 2 by {
+        have tally(0, 0) == 0;
+        have tally(0, 1) == tally(0, 0) + 1;
+        have tally(0, 2) == tally(0, 1) + 1;
+        close();
+    }
 }
 ```
 

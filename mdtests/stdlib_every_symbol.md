@@ -5,6 +5,17 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The range fold laws `fold::int32_empty`,
+`fold::int32_append`,
+`fold::int32_last`,
+`fold::uint64_empty`,
+`fold::uint64_append`,
+`fold::uint64_last`,
+`fold::integer_empty`,
+`fold::integer_append`,
+`fold::integer_last` are exercised in
+[fold_library_laws.md](fold_library_laws.md).
+
 The `snprintf` interface exercises the `PrintField` and `PrintByte` plans,
 `stdio::buffer_fields`, `stdio::conversion`, `stdio::invalid_format`,
 `stdio::print_length`, `stdio::output_size`, `stdio::output_byte`,

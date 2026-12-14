@@ -5304,7 +5304,6 @@ theorem append_tally(lo: int32, hi: int32) {
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {
-        apply(integer_range_fold_append(tally(lo, hi - 1)));
         close();
     }
 }
@@ -5318,7 +5317,7 @@ theorem append_tally(lo: int32, hi: int32) {
             "ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {",
         ),
     )
-    .expect("ordinary unfolding proves its fold guards");
+    .expect("fold search proves the range guards");
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("the generated guard proofs replay without search");
     let invalid = expanded.replacen(
@@ -5341,7 +5340,6 @@ function tally(end: int32) -> Integer { (0..end).fold(0, |acc, k| { acc + 1 }) }
 theorem fold_case(end: int32) {
     requires end <= 0;
     ensures tally(end) == 0 by {
-        apply(integer_range_fold_empty(tally(end)));
         close();
     }
 }
@@ -5352,7 +5350,6 @@ theorem fold_case(lo: int32, hi: int32) {
     requires lo <= hi;
     requires hi < 2147483647;
     ensures tally(lo, hi + 1) == tally(lo, hi) + 1 by {
-        apply(integer_range_fold_append(tally(lo, hi)));
         close();
     }
 }
@@ -5363,7 +5360,6 @@ theorem fold_case(lo: uint64, hi: uint64) {
     requires lo <= hi;
     requires hi < 18446744073709551615u64;
     ensures tally(lo, hi + 1u64) == tally(lo, hi) + 1 by {
-        apply(integer_range_fold_append(tally(lo, hi)));
         close();
     }
 }
@@ -5380,7 +5376,6 @@ theorem fold_case(lo: Integer, hi: Integer) {
         have lo <= hi + 1 - 1 by close();
         have tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi + 1)
             == tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi) + hi by {
-            apply(integer_range_fold_append(tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi)));
             close();
         }
         close();
@@ -5393,13 +5388,12 @@ theorem fold_case(lo: Integer, hi: Integer) {
             .expect("ordinary fold should expand");
         assert!(
             expanded.contains("reveal(tally(")
-                && expanded.contains("apply(integer_range_fold_")
-                && !expanded.contains("apply(integer_range_fold_empty(tally(")
-                && !expanded.contains("apply(integer_range_fold_append(tally("),
+                && expanded.contains("apply(click::fold::")
+                && !expanded.contains("apply(integer_range_fold_"),
             "{expanded}"
         );
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
-            .expect("ordinary unfold must replay using the established guards");
+            .expect("the expanded fold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
         let repeated = expand_c_claim_source_by_label(
             &expanded,
@@ -5414,9 +5408,8 @@ theorem fold_case(lo: Integer, hi: Integer) {
         .expect("ordinary expansion should remain expandable");
         assert!(
             repeated.contains("reveal(tally(")
-                && repeated.contains("apply(integer_range_fold_")
-                && !repeated.contains("apply(integer_range_fold_empty(tally(")
-                && !repeated.contains("apply(integer_range_fold_append(tally("),
+                && repeated.contains("apply(click::fold::")
+                && !repeated.contains("apply(integer_range_fold_"),
             "{repeated}"
         );
     }
@@ -5430,7 +5423,6 @@ function tally(end: int32) -> Integer { (0..end).fold(0, |acc, k| { acc + 1 }) }
 theorem fold_case(end: int32) {
     requires end <= 0;
     ensures tally(end) == 0 by {
-        apply(integer_range_fold_empty(tally(end)));
         close();
     }
 }
@@ -5444,10 +5436,10 @@ theorem fold_case(end: int32) {
     let invalid = expanded.replacen("requires end <= 0;", "requires end <= 1;", 1);
     assert_ne!(invalid, expanded);
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&invalid, &[]))
-        .expect_err("unfold cannot retain the empty law without its range guard");
+        .expect_err("the proof cannot retain the empty law without its range guard");
     let nested = source.replace(
-        "apply(integer_range_fold_empty(tally(end)));\n        close();",
-        "have tally(end) == 0 by { apply(integer_range_fold_empty(tally(end))); close(); }\n        close();",
+        "close();",
+        "have tally(end) == 0 by { close(); }\n        close();",
     );
     assert_ne!(nested, source);
     let position = position_at_offset(&nested, nested.find("have tally").unwrap());
@@ -5455,8 +5447,8 @@ theorem fold_case(end: int32) {
         .expect("a selected smart have expands its nested fold");
     assert!(
         selected.contains("reveal(tally(end));")
-            && selected.contains("apply(integer_range_fold_empty((")
-            && !selected.contains("apply(integer_range_fold_empty(tally("),
+            && selected.contains("apply(click::fold::int32_empty(")
+            && !selected.contains("apply(integer_range_fold_"),
         "{selected}"
     );
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&selected, &[]))
@@ -5480,8 +5472,8 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
         expanded.contains("reveal(icount(a, 0, n));")
-            && expanded.contains("apply(integer_range_fold_append((")
-            && !expanded.contains("apply(integer_range_fold_append(icount("),
+            && expanded.contains("apply(click::fold::int32_last(")
+            && !expanded.contains("apply(integer_range_fold_"),
         "{expanded}"
     );
     without_implicit_solve_for_claim(
@@ -5506,11 +5498,9 @@ theorem fold_case(end: int32) {
     ensures tally(end) == 0 and 0 <= tally(end) by {
         all {
             tally(end) == 0 => {
-                apply(integer_range_fold_empty(tally(end)));
                 close();
             }
             0 <= tally(end) => {
-                apply(integer_range_fold_empty(tally(end)));
                 close();
             }
         }

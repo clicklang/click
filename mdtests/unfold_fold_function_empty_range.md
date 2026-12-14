@@ -1,8 +1,7 @@
-# Applying the empty law to a named range fold
+# A named fold over an empty range equals its initial value
 
-`apply(integer_range_fold_empty(f(args)))` proves the empty-range equation when the context establishes
-`hi <= lo`. The result is `f(args) == <initial>`; ordinary obligations handle
-any remaining guards without a tactic-specific premise list.
+The closer reveals the call and applies the empty-range theorem using
+the known endpoint order.
 
 ```click quick-solve
 function icount(p: int32[], lo: int32, hi: int32, x: int32) -> Integer {
@@ -15,7 +14,6 @@ theorem icount_of_an_empty_range(p: int32[], lo: int32, hi: int32, x: int32) {
     requires hi <= lo;
     requires hi >= 0 and viewable(p[lo..hi]);
     ensures icount(p, lo, hi, x) == 0 by {
-        apply(integer_range_fold_empty(icount(p, lo, hi, x)));
         close();
     }
 }

@@ -39,6 +39,7 @@ how far it is trusted:
 | [`click::list`](#clicklist) | implicit | specification |
 | [`click::option`](#clickoption) | implicit | specification |
 | [`click::result`](#clickresult) | implicit | specification |
+| [`click::fold`](#clickfold) | `import click::fold;` | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
 | [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
@@ -688,6 +689,135 @@ spec enum Result<T, E> {
 **Meaning:** A value or an error. A Rust `Result<u32, u8>` parameter or result
 is this value in a contract: `ensures result == Result<u32, u8>::Ok(x);`. As
 for `Option`, the importer lays the Rust value out itself.
+
+## `click::fold`
+
+The range fold laws in `library/fold.click` use a mathematical
+`Integer` accumulator. The name prefix selects the index type. Pass the
+start, exclusive end, initial value and step function in that order.
+An empty range returns the initial value. For a nonempty range, use
+`last` to separate its final item. Use `append` to extend a prefix by one.
+Machine endpoints must have room for that increment.
+
+### `fold::int32_empty`
+
+```click
+theorem int32_empty(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::int32_append`
+
+```click
+theorem int32_append(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires lo <= hi;
+    requires hi < 2147483647;
+    ensures (lo..hi + 1).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::int32_last`
+
+```click
+theorem int32_last(lo: int32, hi: int32, init: Integer, step: fn(Integer, int32) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1).fold(init, step), hi - 1) by {
+        apply(integer_range_fold_append((lo..hi - 1).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_empty`
+
+```click
+theorem uint64_empty(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_append`
+
+```click
+theorem uint64_append(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires lo <= hi;
+    requires hi < 18446744073709551615u64;
+    ensures (lo..hi + 1u64).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::uint64_last`
+
+```click
+theorem uint64_last(lo: uint64, hi: uint64, init: Integer, step: fn(Integer, uint64) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1u64).fold(init, step), hi - 1u64) by {
+        apply(integer_range_fold_append((lo..hi - 1u64).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_empty`
+
+```click
+theorem integer_empty(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires hi <= lo;
+    ensures (lo..hi).fold(init, step) == init by {
+        apply(integer_range_fold_empty((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_append`
+
+```click
+theorem integer_append(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires lo <= hi;
+    ensures (lo..hi + 1).fold(init, step) == step((lo..hi).fold(init, step), hi) by {
+        apply(integer_range_fold_append((lo..hi).fold(init, step)));
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
+
+### `fold::integer_last`
+
+```click
+theorem integer_last(lo: Integer, hi: Integer, init: Integer, step: fn(Integer, Integer) -> Integer) {
+    requires lo < hi;
+    ensures (lo..hi).fold(init, step) == step((lo..hi - 1).fold(init, step), hi - 1) by {
+        apply(integer_range_fold_append((lo..hi - 1).fold(init, step)));
+        have hi - 1 + 1 == hi;
+    }
+}
+```
+
+**Verified use** in [range fold laws](https://github.com/clicklang/click/blob/master/mdtests/fold_library_laws.md).
 
 ## `click::integer`
 

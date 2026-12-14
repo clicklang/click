@@ -355,24 +355,18 @@ function icount(p: int32[], lo: int32, hi: int32, x: int32) -> Integer {
 }
 ```
 
-With `hi <= lo` established, `apply(integer_range_fold_empty(icount(p, lo, hi, x)))`
-gives `icount(p, lo, hi, x) == 0`. With `lo <= hi - 1` and
-`hi - 1 < 2147483647` established,
-`apply(integer_range_fold_append(icount(p, lo, hi - 1, x)))` gives
-`icount(p, lo, hi, x) == icount(p, lo, hi - 1, x) + <the cell at hi - 1>`. Both
-sides of that equation are the same function, so the shorter range is the term
-an induction hypothesis already speaks about, and a range property follows by
-the ordinary `induct(hi)` over a nonnegative `int32` parameter.
+With `hi <= lo`, write `have icount(p, lo, hi, x) == 0;`.
+With `lo < hi`, the final item contributes one exactly when `p[hi - 1] == x`.
+The shorter range ends at `hi - 1`, the same endpoint that an induction
+hypothesis can use.
 
-Two consequences are worth stating plainly. The body's memory reads stay inside
-the declaration, where the caller's `viewable` premise covers them: the proof
-site never writes `v[k]` at the fold's bound index, which a pure theorem cannot
-lower. And the step is a derived use of the kernel's two fold laws, not a new
-axiom — the defining equation and its predecessor instance are the law's own
-premises, so nothing about the declaration is assumed twice. The append form
-therefore requires the fold's end to be a parameter of the function that the
-fold reads nowhere else; otherwise the shorter fold would not be that function
-at a smaller endpoint.
+The closer can reveal the function calls and apply the
+[range fold laws](../reference/library/index.md#clickfold).
+To justify the shorter call this way, the endpoint parameter must occur
+only as the exclusive end. Changing a parameter that also determines the
+initial value or step function would change what the prefix computes.
+The library laws keep those arguments fixed. The ordinary argument
+checks still require permission to read the array.
 
 ## When to use pure functions
 

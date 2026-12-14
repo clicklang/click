@@ -2084,6 +2084,42 @@ id = "library.function.integer::uint64_wrapping_mul"
 path = "reference/library/index.md#integeruint64_wrapping_mul"
 
 [[item]]
+id = "library.theorem.fold::int32_empty"
+path = "reference/library/index.md#foldint32_empty"
+
+[[item]]
+id = "library.theorem.fold::int32_append"
+path = "reference/library/index.md#foldint32_append"
+
+[[item]]
+id = "library.theorem.fold::int32_last"
+path = "reference/library/index.md#foldint32_last"
+
+[[item]]
+id = "library.theorem.fold::uint64_empty"
+path = "reference/library/index.md#folduint64_empty"
+
+[[item]]
+id = "library.theorem.fold::uint64_append"
+path = "reference/library/index.md#folduint64_append"
+
+[[item]]
+id = "library.theorem.fold::uint64_last"
+path = "reference/library/index.md#folduint64_last"
+
+[[item]]
+id = "library.theorem.fold::integer_empty"
+path = "reference/library/index.md#foldinteger_empty"
+
+[[item]]
+id = "library.theorem.fold::integer_append"
+path = "reference/library/index.md#foldinteger_append"
+
+[[item]]
+id = "library.theorem.fold::integer_last"
+path = "reference/library/index.md#foldinteger_last"
+
+[[item]]
 id = "library.theorem.integer::int32_add_one_le_of_lt"
 path = "reference/library/index.md#integerint32_add_one_le_of_lt"
 
