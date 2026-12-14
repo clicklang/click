@@ -190,7 +190,7 @@ admit owned read roots without populating a machine leaf. For 64-bit reads,
 `owned_read_roots_keep_their_selected_load_at_each_integer_width` and
 `resource_read_collection_scales_with_selected_arguments`.
 
-Cell creation now takes the selected `WrittenMachineRead`. Keep registered
+#6986 passes the selected `WrittenMachineRead` to cell creation. Keep registered
 16-bit outputs, 128-bit canonical reads and narrow specification bounds on
 their roots. The Surface printer must check for a recorded holding before
 printing the source of a versioned word read in either representation.
@@ -212,27 +212,19 @@ Remaining sites include:
 
 ### Step 5: float conditionals are typed roots
 
-Branch `claude/float-if-root` at `f40e83929b` (546/547 affected tests pass; do
-not merge as is).
+Floating `If` producers now keep a typed guard and two typed arms.
+The import and output walks use explicit stacks. Scope collection visits
+both arms once per shared node. Constant evaluation follows just the
+selected branch of a literal guard.
 
-- `kernel_term/float/arithmetic.rs`: `KernelTermImport::float` gains
-  `Task::If(ProgramType, &StoredConditionTerm)`. An old float `If` becomes
-  `KernelTerm::conditional_raw(KernelType::Program(ty), [stored_condition(cond), then, else])`
-  instead of an opaque written payload. `KernelTermExport::float_machine`
-  gains the matching task. `leaf_constant_bits` folds an `If` with a
-  `BoolLiteral` guard.
-- `reasoning/variable_collection.rs` `collect_float_scope_summary` gains an
-  `If` arm.
-- Failing test: `storage_contract_tests::opaque_float_storage_keys_keep_the_selected_conditional_read`
-  (~235, `read_point.is_exact_read() == exact`). Two float selections that
-  differ only in exact vs indexed read point intern to one node, because
-  `KernelTermNode::FloatRead(KernelMemoryRead)` has no selected-site point
-  (integer `MemoryLoad` has `written_point`).
-- **Decided fix:** `FloatRead` carries the selected point, mirroring
-  `MemoryLoad::written_point`: constructor, accessors, interning key,
-  raise/export (`kernel_term/float/read.rs` and `KernelTermNode`). The point
-  comes from the source read site, never from facts. Relaxing the test is
-  ruled out.
+The exact and indexed read points were already distinct on `FloatRead`.
+`KernelMemoryRead` keys a producer on `written_read_key()` and the address
+declaration. The lost point in the draft came from interning equal
+memories. A floating selection now retains its own storage payload with
+the common logical key, including under negation and addition. Keep
+`float_storage_keys_keep_the_selected_conditional_read` in both orders
+and `float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_path`.
+
 - Then remove the float `bits()` callers: `term_rewrite.rs` `fn float_word`
   (~10141; the `FloatOperandView::Native` path recurses through `If` arms at
   ~10210/10213 and falls back to `self.bits(source)` at ~10216; a

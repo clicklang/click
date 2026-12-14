@@ -859,7 +859,10 @@ impl StoredMemoryValue {
     pub(in crate::kernel) fn keeps_written_machine_producer(&self) -> bool {
         match &self.0.value {
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                // Equal floating selections may retain different read points.
                 root.retains_written_arithmetic_source()
+                    || (matches!(root.node(), KernelTermNode::If { .. })
+                        && FloatOperandView::from_shared(root).is_some())
                     || root.has_machine_reads()
                     || root.has_machine_control_terms()
                     || matches!(
@@ -874,6 +877,8 @@ impl StoredMemoryValue {
                             | KernelTermNode::IntegerToMachine { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::FloatRead(_)
+                            | KernelTermNode::FloatNegate { .. }
+                            | KernelTermNode::FloatBinary { .. }
                             | KernelTermNode::FloatCall(_)
                             | KernelTermNode::FloatConvert { .. }
                     )

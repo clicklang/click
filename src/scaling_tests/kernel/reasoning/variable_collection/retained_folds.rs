@@ -463,3 +463,49 @@ fn stored_machine_terms_collect_both_arms_and_respect_guard_scope() {
         assert!(!root.has_cached_native_argument());
     }
 }
+
+#[test]
+fn float_selections_visit_shared_branches_once_and_evaluate_only_the_selected_path() {
+    use super::super::collect_float_scope_summary;
+    use crate::kernel::{FloatOperandView, KernelFloatType, KernelTermExport};
+
+    for size in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let ty = KernelType::Program(format.program_type());
+            let guard = KernelTerm::variable(KernelType::Bool, Variable(1_039_501));
+            let other = KernelTerm::variable(ty.clone(), Variable(1_039_502));
+            let mut root = format.literal_from_bits(7);
+            for i in 0..size {
+                // The unselected branch refers to the same prefix and an
+                // additional variable. Only scope collection needs both.
+                let alternate = KernelTerm::conditional_raw(
+                    ty.clone(),
+                    [guard.clone(), root.clone(), other.clone()],
+                );
+                let choose = KernelTerm::boolean_literal(i % 2 == 0);
+                let arms = if i % 2 == 0 {
+                    [choose, root, alternate]
+                } else {
+                    [choose, alternate, root]
+                };
+                root = KernelTerm::conditional_raw(ty.clone(), arms);
+            }
+            let exports = KernelTermExport::float_export_count();
+            let (scope, scope_work) = crate::instrumentation::measure_deterministic_work(|| {
+                collect_float_scope_summary(&root, &mut Default::default())
+            });
+            assert_eq!(scope.max, 1_039_502);
+            assert!(
+                scope_work <= 20 * size + 10,
+                "size={size}, work={scope_work}"
+            );
+            let (bits, work) = crate::instrumentation::measure_deterministic_work(|| {
+                FloatOperandView::Shared(&root).constant_bits()
+            });
+            assert_eq!(bits, Some(7));
+            assert!(work <= size + 2, "size={size}, work={work}");
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+}

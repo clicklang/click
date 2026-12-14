@@ -274,10 +274,12 @@ impl<'a> FloatOperandView<'a> {
         if let Self::Shared(root) = self
             && matches!(
                 root.node(),
-                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. }
+                KernelTermNode::FloatBinary { .. }
+                    | KernelTermNode::FloatNegate { .. }
+                    | KernelTermNode::If { .. }
             )
         {
-            return self.closed_arithmetic_bits();
+            return Self::selected_bits(root);
         }
         self.leaf_constant_bits()
     }
@@ -318,8 +320,14 @@ impl<'a> FloatOperandView<'a> {
                 &imported
             }
         };
+        Self::selected_bits(root)
+    }
+
+    /// Evaluate only the selected arm, on the same worklist as arithmetic.
+    fn selected_bits(root: &KernelTerm) -> Option<u64> {
         enum Task<'a> {
             Enter(&'a KernelTerm),
+            Select(&'a KernelTerm, &'a KernelTerm),
             Negate(&'a KernelTerm, &'a KernelTerm),
             BinaryLeft(&'a KernelTerm, FloatBinaryOperator, [&'a KernelTerm; 2]),
             BinaryRight(&'a KernelTerm, FloatBinaryOperator, [&'a KernelTerm; 2]),
@@ -340,6 +348,15 @@ impl<'a> FloatOperandView<'a> {
                     }
                     crate::instrumentation::record_deterministic_work(1);
                     match root.node() {
+                        KernelTermNode::If { arguments } => {
+                            let KernelTermNode::BoolLiteral(value) = arguments[0].node() else {
+                                values.insert(root.id(), None);
+                                continue;
+                            };
+                            let chosen = &arguments[if *value { 1 } else { 2 }];
+                            pending.push(Task::Select(root, chosen));
+                            pending.push(Task::Enter(chosen));
+                        }
                         KernelTermNode::FloatNegate { operand } => {
                             pending.push(Task::Negate(root, operand));
                             pending.push(Task::Enter(operand));
@@ -358,6 +375,9 @@ impl<'a> FloatOperandView<'a> {
                             );
                         }
                     }
+                }
+                Task::Select(root, chosen) => {
+                    values.insert(root.id(), values[&chosen.id()]);
                 }
                 Task::Negate(root, operand) => {
                     let sign = FloatOperandView::Shared(root).format().sign_bit();
@@ -427,6 +447,7 @@ impl KernelTermImport {
             Convert(KernelFloatType, ProgramType),
             Argument(&'a PureFunctionArgument),
             Call(KernelFloatType, &'a str, &'a [PureFunctionArgument]),
+            If(ProgramType, &'a StoredConditionTerm),
             Match(
                 ProgramType,
                 &'a AlgebraicTerm,
@@ -453,6 +474,16 @@ impl KernelTermImport {
                             operand.source_type(),
                             operand.native().expect("native conversion"),
                         ));
+                    } else if let OldMachineTerm::If {
+                        condition,
+                        then_term,
+                        else_term,
+                    } = term
+                    {
+                        // A float selection is a typed conditional root.
+                        pending.push(Task::If(ty, condition));
+                        pending.push(Task::Enter(ty, else_term));
+                        pending.push(Task::Enter(ty, then_term));
                     } else if let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term {
                         pending.push(Task::Match(ty, scrutinee, arms));
                         pending.extend(arms.iter().rev().map(|arm| Task::Enter(ty, &arm.body)));
@@ -517,6 +548,14 @@ impl KernelTermImport {
                             .expect("imported conversion"),
                     );
                 }
+                Task::If(ty, condition) => {
+                    let else_term = values.pop().expect("float else branch");
+                    let then_term = values.pop().expect("float then branch");
+                    values.push(KernelTerm::conditional_raw(
+                        KernelType::Program(ty),
+                        [self.stored_condition(condition), then_term, else_term],
+                    ));
+                }
             }
         }
         values.pop().expect("float import root")
@@ -536,6 +575,7 @@ impl KernelTermExport {
             FloatArgument(KernelFloatType),
             Match(&'a KernelMatch),
             Call(&'a KernelFloatCall),
+            If(&'a KernelTerm),
         }
         let mut pending = vec![Task::Enter(source)];
         let mut values = Vec::new();
@@ -552,6 +592,11 @@ impl KernelTermExport {
                         KernelTermNode::Match(matched) => {
                             pending.push(Task::Match(matched));
                             pending.extend(matched.arguments[1..].iter().rev().map(Task::Enter));
+                        }
+                        KernelTermNode::If { arguments } => {
+                            pending.push(Task::If(&arguments[0]));
+                            pending.push(Task::Enter(&arguments[2]));
+                            pending.push(Task::Enter(&arguments[1]));
                         }
                         KernelTermNode::FloatCall(call) => {
                             pending.push(Task::Call(call));
@@ -608,6 +653,16 @@ impl KernelTermExport {
                         declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
                             call.format.program_type(),
                         )),
+                    });
+                }
+                Task::If(condition) => {
+                    let else_term = values.pop().expect("float else branch");
+                    let then_term = values.pop().expect("float then branch");
+                    values.push(OldMachineTerm::If {
+                        condition: StoredConditionTerm::from_root(condition.clone())
+                            .ok_or("float conditional guard")?,
+                        then_term: Box::new(then_term),
+                        else_term: Box::new(else_term),
                     });
                 }
                 Task::Convert(format, source) => {

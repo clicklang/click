@@ -154,7 +154,7 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
 }
 
 #[test]
-fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
+fn float_storage_keys_keep_the_selected_conditional_read() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         for exact_first in [false, true] {
             let _session = VerificationSession::enter();
@@ -182,57 +182,99 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
                         source.clone(),
                         format.load_kind(),
                     )),
-                    else_term: Box::new(old_word(&same_bits.clone())),
+                    // TODO(M5-delete): this test exercises import from a written selection.
+                    else_term: Box::new(old_word(&same_bits)),
                 })
             });
             let cells = words.each_ref().map(|word| {
                 let cell = StoredMemoryValue::from(word.clone());
-                let root = cell
-                    .0
-                    .value
-                    .root()
-                    .expect("retained opaque floating producer");
-                assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
+                let root = cell.0.value.root().expect("retained floating selection");
+                assert!(matches!(root.node(), KernelTermNode::If { .. }));
                 assert_eq!(cell.identity(), &ProgramStorageKey::native(word));
                 assert!(cell.0.word_output.get().is_none());
                 let mut locals = crate::kernel::LocalEnvironment::new();
                 locals.set("float_choice", word.clone());
                 let local = locals.get("float_choice").expect("stored floating local");
                 assert_eq!(local.program_type(), format.program_type());
-                assert_eq!(local.native_payload(), Some(word));
+                assert!(local.native_payload().is_none());
+                assert!(matches!(
+                    local.shared().map(KernelTerm::node),
+                    Some(KernelTermNode::If { .. })
+                ));
                 cell
             });
+            // The cell key ignores selection, but the stored producer must
+            // preserve it before and after memory interning.
+            assert_ne!(cells[0].0.value.root(), cells[1].0.value.root());
             assert!(cells[0] == cells[1]);
             assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
             assert_eq!(hash(&cells[0]), hash(&cells[1]));
 
-            let base = SymbolicMemory::new();
-            let [first, sibling] = words.map(|word| base.clone().store(target.clone(), word));
-            assert_eq!(first, sibling);
-            let sibling = sibling.store(extra, crate::kernel::test_terms::int32_literal_value(0));
-            for (branch, exact) in [(&sibling, !exact_first), (&first, exact_first)] {
-                let point = ProgramPoint::starting_at(branch);
-                let seen_memory = point.seen_memory();
-                let stored = seen_memory
-                    .memory()
-                    .indexed_stored_value(&target)
-                    .expect("stored conditional");
-                let Some(OldMachineTerm::If {
-                    condition,
-                    then_term,
-                    else_term,
-                }) = FloatOperandView::from_value(stored).and_then(FloatOperandView::written_input)
-                else {
-                    panic!("the written floating conditional");
+            let roots = cells.each_ref().map(|cell| {
+                assert!(cell.keeps_written_machine_producer());
+                cell.0.value.root().unwrap().clone()
+            });
+            for (choice, exact) in roots.iter().zip([exact_first, !exact_first]) {
+                let KernelTermNode::If { arguments } = choice.node() else {
+                    panic!("the floating conditional root");
                 };
-                assert_eq!(condition, &guard);
-                let OldMachineTerm::MemoryLoad(read, address, kind) = then_term.as_ref() else {
+                assert_eq!(
+                    crate::kernel::StoredConditionTerm::from_root(arguments[0].clone()).as_ref(),
+                    Some(&guard)
+                );
+                let KernelTermNode::FloatRead(read) = arguments[1].node() else {
                     panic!("the branch's selected read");
                 };
-                assert_eq!(read.is_exact_read(), exact);
-                assert_eq!(address.address(), &source);
-                assert_eq!(*kind, format.load_kind());
-                assert_eq!(else_term.as_ref(), &old_word(&same_bits));
+                let (read_point, address) = read.parts();
+                assert_eq!(
+                    arguments[1].float_read_parts().unwrap().2,
+                    format.load_kind()
+                );
+                assert_eq!(read_point.is_exact_read(), exact);
+                assert_eq!(address.written(), Ok(&source));
+                assert_eq!(
+                    FloatOperandView::Shared(&arguments[2]).literal(),
+                    MachineOperandView::Shared(&same_bits).written_literal_bits()
+                );
+            }
+            // Enclosing arithmetic shares the same storage key contract.
+            // Check exactly which producer survives interning, even when
+            // its selected read is below a unary or a binary operation.
+            let negated = roots
+                .each_ref()
+                .map(|root| KernelTerm::float_negate(format, root.clone()).unwrap());
+            let sums = roots.each_ref().map(|root| {
+                KernelTerm::float_binary(
+                    format,
+                    crate::kernel::FloatBinaryOperator::Add,
+                    [root.clone(), format.literal_from_bits(1)],
+                )
+                .unwrap()
+            });
+            for producers in [roots, negated, sums] {
+                let base = SymbolicMemory::new();
+                let [first, sibling] = producers.each_ref().map(|root| {
+                    base.clone()
+                        .store(target.clone(), format.retain(root.clone()))
+                });
+                assert_eq!(first, sibling);
+                let sibling = sibling.store(
+                    extra.clone(),
+                    crate::kernel::test_terms::int32_literal_value(0),
+                );
+                for (branch, expected) in [(&sibling, &producers[1]), (&first, &producers[0])] {
+                    let point = ProgramPoint::starting_at(branch);
+                    let seen_memory = point.seen_memory();
+                    let stored = seen_memory
+                        .memory()
+                        .indexed_stored_value(&target)
+                        .expect("stored floating producer");
+                    let Some(FloatOperandView::Shared(root)) = FloatOperandView::from_value(stored)
+                    else {
+                        panic!("the stored floating producer");
+                    };
+                    assert_eq!(root, expected);
+                }
             }
         }
     }
