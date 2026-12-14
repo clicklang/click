@@ -40,9 +40,9 @@ impl CrateConfig {
             || !self.files.iter().any(|f| f == source)
             || self.features.iter().any(|f| {
                 f.is_empty()
-                    || !f
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    || !f.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'.')
+                    })
             })
             || self
                 .roots

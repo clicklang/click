@@ -573,3 +573,33 @@ fn charon_reborrowed_self_field_requirements_expand_and_verify() {
     assert!(expanded.contains("region(2).result.a == 1"), "{expanded}");
     assert!(expanded.contains("requires self.a == 1 by"), "{expanded}");
 }
+
+#[test]
+fn cargo_feature_configuration_is_checked_without_cargo() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='app'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let file = root.join("click.project.json");
+    let load = |unit: serde_json::Value| {
+        fs::write(&file, serde_json::json!({"units":{"app":unit}}).to_string()).unwrap();
+        click::project::Project::load(&file)
+    };
+    let mut unit = serde_json::json!({"language":"rust","manifest":"Cargo.toml","roots":["app::run"],"default_features":false,"features":["fast","no-std"]});
+    assert!(load(unit.clone()).is_ok());
+    for features in [
+        vec![""],
+        vec!["fast", "fast"],
+        vec!["fast,slow"],
+        vec!["fast slow"],
+    ] {
+        unit["features"] = serde_json::json!(features);
+        assert!(load(unit.clone()).is_err());
+    }
+    assert!(load(serde_json::json!({"language":"rust","sources":{"src/lib.rs":{}},"default_features":false})).is_err());
+}

@@ -247,9 +247,46 @@ fn cargo_environment() -> BTreeMap<String, String> {
     .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_owned(), v)))
     .collect()
 }
-fn metadata(root: &Path, manifest: &str) -> Result<Metadata, String> {
+#[derive(Clone, Debug)]
+pub(crate) struct CargoUnit {
+    pub path: String,
+    pub roots: Vec<String>,
+    pub features: Vec<String>,
+    pub default_features: bool,
+}
+impl CargoUnit {
+    pub(crate) fn validate_features(features: &[String]) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for name in features {
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'.'))
+                || !seen.insert(name)
+            {
+                return Err(format!(
+                    "expected distinct Cargo feature names, got `{name}`"
+                ));
+            }
+        }
+        Ok(())
+    }
+    // Resolve and build with the same options. Click's unit digest binds
+    // the request, while the artifact records the activated feature set.
+    fn arguments(&self, base: &[&str]) -> Vec<String> {
+        let mut args: Vec<_> = base.iter().map(|s| s.to_string()).collect();
+        if !self.default_features {
+            args.push("--no-default-features".into());
+        }
+        if !self.features.is_empty() {
+            args.push(format!("--features={}", self.features.join(",")));
+        }
+        args
+    }
+}
+fn metadata(root: &Path, unit: &CargoUnit) -> Result<Metadata, String> {
     let env = cargo_environment();
-    let args = [
+    let args = unit.arguments(&[
         "metadata",
         "--format-version",
         "1",
@@ -257,9 +294,8 @@ fn metadata(root: &Path, manifest: &str) -> Result<Metadata, String> {
         "--filter-platform",
         TARGET,
         "--manifest-path",
-        manifest,
-    ]
-    .map(String::from);
+        &unit.path,
+    ]);
     let out = run_compiler(Path::new("cargo"), &args, root, &env, LIMITS).map_err(|e| {
         format!("Cargo metadata failed (install Cargo and update Cargo.lock before capture): {e}")
     })?;
@@ -397,6 +433,7 @@ enum Message {
         package_id: String,
         target: Target,
         filenames: Vec<PathBuf>,
+        features: Vec<String>,
     },
     BuildScriptExecuted {
         package_id: String,
@@ -409,6 +446,7 @@ enum Message {
 
 #[derive(Default)]
 struct Outputs {
+    root_features: Option<Vec<String>>,
     libraries: BTreeMap<String, PathBuf>,
     trust: BuildTrust,
     cfgs: Vec<String>,
@@ -420,7 +458,7 @@ struct Outputs {
 fn compile(
     runtime: &Runtime,
     root: &Path,
-    manifest: &str,
+    unit: &CargoUnit,
     temp: &Path,
     meta: &Metadata,
     root_id: &str,
@@ -462,20 +500,19 @@ fn compile(
         }
     }
     env.insert("CARGO_ENCODED_RUSTFLAGS".into(), flags.join("\x1f"));
-    let args = [
+    let args = unit.arguments(&[
         "build",
         "--lib",
         "--locked",
         "--offline",
         "--manifest-path",
-        manifest,
+        &unit.path,
         "--message-format=json-render-diagnostics",
         "--target",
         TARGET,
         "--target-dir",
         temp.to_str().ok_or("invalid build directory")?,
-    ]
-    .map(String::from);
+    ]);
     let output = run_compiler(Path::new("cargo"), &args, root, &env, LIMITS)
         .map_err(|e| format!("Cargo build failed: {e}"))?;
     let label = |id: &str| {
@@ -503,7 +540,16 @@ fn compile(
                 package_id,
                 target,
                 filenames,
+                features,
             } => {
+                if package_id == root_id
+                    && target
+                        .kind
+                        .iter()
+                        .any(|k| matches!(k.as_str(), "lib" | "rlib"))
+                {
+                    result.root_features = Some(features);
+                }
                 let proc_macro = target.kind.iter().any(|k| k == "proc-macro");
                 if proc_macro {
                     result.trust.proc_macros.insert(label(&package_id)?);
@@ -526,10 +572,10 @@ fn compile(
 pub(super) fn capture(
     runtime: &Runtime,
     root: &Path,
-    manifest: &str,
+    unit: &CargoUnit,
     source: &str,
-    roots: &[String],
 ) -> Result<(CrateConfig, Build), String> {
+    let manifest = unit.path.as_str();
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let manifest_bytes = input(&root, manifest)?;
@@ -538,7 +584,7 @@ pub(super) fn capture(
         format!("Cargo manifest units require Cargo.lock; run cargo generate-lockfile: {e}")
     })?;
     let pinned = parse_lock(&bytes)?;
-    let meta = metadata(&root, manifest)?;
+    let meta = metadata(&root, unit)?;
     if meta.workspace_root != root.join(manifest).parent().unwrap() {
         return Err("Cargo workspace selection is unsupported".into());
     }
@@ -573,7 +619,7 @@ pub(super) fn capture(
         names.insert(n.id.clone(), (p, lib));
     }
     runtime.check(&root, LIMITS)?;
-    let outputs = compile(runtime, &root, manifest, temp.path(), &meta, root_id)?;
+    let outputs = compile(runtime, &root, unit, temp.path(), &meta, root_id)?;
     for n in nodes {
         let (p, lib) = names[&n.id];
         let mut flags = vec![
@@ -612,7 +658,10 @@ pub(super) fn capture(
                     .filter(|f| !f.starts_with("--edition="))
                     .cloned(),
             );
-            for feature in &n.features {
+            let features = outputs
+                .root_features
+                .ok_or("missing Cargo library feature selection")?;
+            for feature in &features {
                 args.extend(["--cfg".into(), format!("feature=\"{feature}\"")]);
             }
             for cfg in &outputs.cfgs {
@@ -654,8 +703,8 @@ pub(super) fn capture(
             let config = CrateConfig {
                 name: lib.name.clone(),
                 edition: p.edition.clone(),
-                features: n.features.clone(),
-                roots: roots.to_vec(),
+                features,
+                roots: unit.roots.clone(),
                 files: files.into_iter().collect(),
                 registry: Some(Resolution {
                     manifest: manifest.into(),

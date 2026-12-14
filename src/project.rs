@@ -79,6 +79,8 @@ struct UnitJson {
     sources: BTreeMap<String, SourceJson>,
     manifest: Option<String>,
     roots: Option<Vec<String>>,
+    features: Option<Vec<String>>,
+    default_features: Option<bool>,
 }
 
 /// The prepared inputs a sidecar selects from a project's units.
@@ -241,10 +243,16 @@ impl Project {
                             "unit `{name}`: Rust manifest units require `roots` and infer `sources` and `crate`"
                         ));
                     }
+                    if let Some(features) = &spec.features {
+                        rust_import::CargoUnit::validate_features(features)
+                            .map_err(|e| format!("unit `{name}`: {e}"))?;
+                    }
                     let root = file.parent().unwrap().join(&spec.root);
                     let source = rust_import::manifest_source(&root, manifest)?;
                     spec.sources.insert(source, SourceJson::default());
                 } else if spec.roots.is_some()
+                    || spec.features.is_some()
+                    || spec.default_features.is_some()
                     || spec
                         .crate_config
                         .as_ref()
@@ -403,7 +411,20 @@ impl Project {
                 .join(format!("{ARTIFACT_DIRECTORY}/{name}/{source}.ullbc")),
             source,
             crate_config: unit.spec.crate_config.clone(),
-            manifest: unit.spec.manifest.clone().zip(unit.spec.roots.clone()),
+            manifest: unit
+                .spec
+                .manifest
+                .as_ref()
+                .map(|path| rust_import::CargoUnit {
+                    path: path.clone(),
+                    roots: unit
+                        .spec
+                        .roots
+                        .clone()
+                        .expect("manifest roots checked at load"),
+                    features: unit.spec.features.clone().unwrap_or_default(),
+                    default_features: unit.spec.default_features.unwrap_or(true),
+                }),
             lock_path: self.lock_path(),
         })
     }

@@ -8,7 +8,7 @@ pub(crate) mod lowering;
 pub mod names;
 mod profile;
 mod registry;
-pub(crate) use registry::manifest_source;
+pub(crate) use registry::{CargoUnit, manifest_source};
 mod runtime;
 pub mod schema;
 pub(crate) mod source_statements;

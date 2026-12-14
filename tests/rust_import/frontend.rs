@@ -584,3 +584,94 @@ fn click_never_invokes_cargo_for_manifest_units() {
         let _ = fs::remove_file(root.join(".click/captures/manifest.json"));
     }
 }
+
+#[test]
+#[ignore = "requires Cargo and the pinned Rust frontend"]
+fn cargo_feature_selection_controls_capture_and_offline_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        r#"[package]
+name = "switches"
+version = "0.1.0"
+edition = "2024"
+[features]
+default = ["plain"]
+plain = []
+alternate = ["extra"]
+extra = []
+[workspace]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"switches\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        r#"
+#[cfg(feature = "plain")]
+pub fn value() -> u32 { 1 }
+#[cfg(all(not(feature = "plain"), feature = "extra"))]
+pub fn value() -> u32 { 2 }
+#[cfg(not(any(feature = "plain",feature = "extra")))]
+pub fn value() -> u32 { 3 }
+"#,
+    )
+    .unwrap();
+    let capture = || {
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
+            .current_dir(root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["click", "capture", "value.click"])
+            .output()
+            .unwrap()
+    };
+    let verify = || {
+        cli(
+            Path::new(env!("CARGO_BIN_EXE_click")),
+            &root.join("home"),
+            root,
+            &["verify", "--locked", "value.click"],
+        )
+    };
+    let mut unit =
+        serde_json::json!({"language":"rust","manifest":"Cargo.toml","roots":["switches::value"]});
+    let write = |unit: &serde_json::Value| {
+        fs::write(
+            root.join("click.project.json"),
+            serde_json::json!({"units":{"app":unit}}).to_string(),
+        )
+        .unwrap()
+    };
+    for value in 1..=3 {
+        if value > 1 {
+            unit["default_features"] = false.into();
+            unit["features"] = if value == 2 {
+                serde_json::json!(["alternate"])
+            } else {
+                serde_json::json!([])
+            };
+        }
+        write(&unit);
+        if value > 1 {
+            assert!(!verify().status.success());
+        }
+        fs::write(root.join("value.click"),format!("verifying \"src/lib.rs\"; fn switches::value() -> u32 {{ ensures result == {value}; }}")).unwrap();
+        success(capture());
+        success(verify());
+    }
+    for features in [
+        serde_json::json!(["unknown"]),
+        serde_json::json!(["plain", "plain"]),
+        serde_json::json!(["plain,extra"]),
+    ] {
+        unit["features"] = features;
+        write(&unit);
+        assert!(!capture().status.success());
+    }
+}
