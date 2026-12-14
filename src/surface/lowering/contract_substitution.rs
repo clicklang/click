@@ -676,7 +676,7 @@ pub(in crate::surface) fn rewrite_click_proposition_by_surface_equality(
     proposition: &SyntaxProposition,
     equality: &SyntaxProposition,
 ) -> Option<SyntaxProposition> {
-    rewrite_surface_equality_candidate(proposition, equality, false)
+    rewrite_surface_equality_candidate(proposition, equality)
 }
 
 /// Rewrite only the selected read when planning an alias transport.
@@ -685,28 +685,16 @@ pub(in crate::surface) fn rewrite_term_by_surface_equality(
     equality: &SyntaxProposition,
 ) -> Option<SyntaxTerm> {
     let (left, right) = surface_equality_expression_sides(equality)?;
-    let (rewritten, changed) = rewrite_contract_expression_exact(term, &left, &right, false);
+    let (rewritten, changed) = rewrite_contract_expression_exact(term, &left, &right);
     changed.then_some(rewritten)
-}
-
-// A current native value can differ from its historical reading even when
-// both use the same variable spelling. Offer this bounded alternative when
-// the ordinary candidate does not present the checked kernel rewrite.
-pub(in crate::surface) fn rewrite_surface_equality_preserving_states(
-    proposition: &SyntaxProposition,
-    equality: &SyntaxProposition,
-) -> Option<SyntaxProposition> {
-    rewrite_surface_equality_candidate(proposition, equality, true)
 }
 
 fn rewrite_surface_equality_candidate(
     proposition: &SyntaxProposition,
     equality: &SyntaxProposition,
-    preserve_states: bool,
 ) -> Option<SyntaxProposition> {
     let (left, right) = surface_equality_expression_sides(equality)?;
-    let (rewritten, changed) =
-        rewrite_click_proposition_expression(proposition, &left, &right, preserve_states);
+    let (rewritten, changed) = rewrite_click_proposition_expression(proposition, &left, &right);
     changed.then_some(rewritten)
 }
 
@@ -756,14 +744,10 @@ fn rewrite_click_proposition_expression(
     proposition: &SyntaxProposition,
     source: &SyntaxTerm,
     target: &SyntaxTerm,
-    preserve_states: bool,
 ) -> (SyntaxProposition, bool) {
-    let expression = |value: &SyntaxTerm| {
-        rewrite_contract_expression_exact(value, source, target, preserve_states)
-    };
-    let rewrite_proposition = |value: &SyntaxProposition| {
-        rewrite_click_proposition_expression(value, source, target, preserve_states)
-    };
+    let expression = |value: &SyntaxTerm| rewrite_contract_expression_exact(value, source, target);
+    let rewrite_proposition =
+        |value: &SyntaxProposition| rewrite_click_proposition_expression(value, source, target);
     match proposition {
         SyntaxProposition::Value(value) => {
             let (value, changed) = expression(value);
@@ -800,25 +784,20 @@ fn rewrite_click_proposition_expression(
             )
         }
         SyntaxProposition::Separate { left, right } => {
-            let (left, left_changed) =
-                rewrite_resource_subject_exact(left, source, target, preserve_states);
-            let (right, right_changed) =
-                rewrite_resource_subject_exact(right, source, target, preserve_states);
+            let (left, left_changed) = rewrite_resource_subject_exact(left, source, target);
+            let (right, right_changed) = rewrite_resource_subject_exact(right, source, target);
             (
                 SyntaxProposition::Separate { left, right },
                 left_changed || right_changed,
             )
         }
         SyntaxProposition::ResourceViewable { resource } => {
-            let (resource, changed) =
-                rewrite_resource_subject_exact(resource, source, target, preserve_states);
+            let (resource, changed) = rewrite_resource_subject_exact(resource, source, target);
             (SyntaxProposition::ResourceViewable { resource }, changed)
         }
         SyntaxProposition::Contains { parent, child } => {
-            let (parent, parent_changed) =
-                rewrite_resource_subject_exact(parent, source, target, preserve_states);
-            let (child, child_changed) =
-                rewrite_resource_subject_exact(child, source, target, preserve_states);
+            let (parent, parent_changed) = rewrite_resource_subject_exact(parent, source, target);
+            let (child, child_changed) = rewrite_resource_subject_exact(child, source, target);
             (
                 SyntaxProposition::Contains { parent, child },
                 parent_changed || child_changed,
@@ -998,33 +977,10 @@ fn rewrite_resource_subject_exact(
     subject: &ResourceSubject,
     source: &SyntaxTerm,
     target: &SyntaxTerm,
-    preserve_states: bool,
 ) -> (ResourceSubject, bool) {
     match subject {
         ResourceSubject::At { selector, resource } => {
-            let (source, target) = if preserve_states {
-                let (
-                    SyntaxTerm::At {
-                        selector: from,
-                        expression: source,
-                    },
-                    SyntaxTerm::At {
-                        selector: to,
-                        expression: target,
-                    },
-                ) = (source, target)
-                else {
-                    return (subject.clone(), false);
-                };
-                if from != selector || to != selector {
-                    return (subject.clone(), false);
-                }
-                (source.as_ref(), target.as_ref())
-            } else {
-                (source, target)
-            };
-            let (resource, changed) =
-                rewrite_resource_subject_exact(resource, source, target, preserve_states);
+            let (resource, changed) = rewrite_resource_subject_exact(resource, source, target);
             (
                 ResourceSubject::At {
                     selector: selector.clone(),
@@ -1035,8 +991,8 @@ fn rewrite_resource_subject_exact(
         }
         ResourceSubject::Emp => (ResourceSubject::Emp, false),
         ResourceSubject::Star(left, right) => {
-            let (a, x) = rewrite_resource_subject_exact(left, source, target, preserve_states);
-            let (b, y) = rewrite_resource_subject_exact(right, source, target, preserve_states);
+            let (a, x) = rewrite_resource_subject_exact(left, source, target);
+            let (b, y) = rewrite_resource_subject_exact(right, source, target);
             (ResourceSubject::Star(Box::new(a), Box::new(b)), x || y)
         }
         ResourceSubject::Shadowed { .. }
@@ -1050,7 +1006,7 @@ fn rewrite_resource_subject_exact(
             let mut changed = false;
             let mut rewrite = |expression| {
                 let (expression, did_change) =
-                    rewrite_contract_expression_exact(expression, source, target, preserve_states);
+                    rewrite_contract_expression_exact(expression, source, target);
                 changed |= did_change;
                 expression
             };
@@ -1072,12 +1028,8 @@ fn rewrite_resource_subject_exact(
             let arguments = arguments
                 .iter()
                 .map(|argument| {
-                    let (argument, argument_changed) = rewrite_contract_expression_exact(
-                        argument,
-                        source,
-                        target,
-                        preserve_states,
-                    );
+                    let (argument, argument_changed) =
+                        rewrite_contract_expression_exact(argument, source, target);
                     changed |= argument_changed;
                     argument
                 })
@@ -1094,8 +1046,7 @@ fn rewrite_resource_subject_exact(
             )
         }
         ResourceSubject::Authority(protected) => {
-            let (protected, changed) =
-                rewrite_resource_clause_exact(protected, source, target, preserve_states);
+            let (protected, changed) = rewrite_resource_clause_exact(protected, source, target);
             (ResourceSubject::Authority(Box::new(protected)), changed)
         }
     }
@@ -1105,7 +1056,6 @@ fn rewrite_resource_clause_exact(
     resource: &ResourceClause,
     source: &SyntaxTerm,
     target: &SyntaxTerm,
-    preserve_states: bool,
 ) -> (ResourceClause, bool) {
     match resource {
         ResourceClause::Conditional {
@@ -1113,9 +1063,9 @@ fn rewrite_resource_clause_exact(
             resource,
         } => {
             let (condition, condition_changed) =
-                rewrite_click_proposition_expression(condition, source, target, preserve_states);
+                rewrite_click_proposition_expression(condition, source, target);
             let (resource, resource_changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_states);
+                rewrite_resource_clause_exact(resource, source, target);
             (
                 ResourceClause::Conditional {
                     condition,
@@ -1125,8 +1075,7 @@ fn rewrite_resource_clause_exact(
             )
         }
         ResourceClause::Named { binding, resource } => {
-            let (resource, changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_states);
+            let (resource, changed) = rewrite_resource_clause_exact(resource, source, target);
             (
                 ResourceClause::Named {
                     binding: binding.clone(),
@@ -1147,9 +1096,9 @@ fn rewrite_resource_clause_exact(
         ),
         ResourceClause::Quantified { quantity, resource } => {
             let (quantity, quantity_changed) =
-                rewrite_contract_expression_exact(quantity, source, target, preserve_states);
+                rewrite_contract_expression_exact(quantity, source, target);
             let (resource, resource_changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_states);
+                rewrite_resource_clause_exact(resource, source, target);
             (
                 ResourceClause::Quantified {
                     quantity,
@@ -1172,12 +1121,8 @@ fn rewrite_resource_clause_exact(
             let arguments = arguments
                 .iter()
                 .map(|argument| {
-                    let (argument, argument_changed) = rewrite_contract_expression_exact(
-                        argument,
-                        source,
-                        target,
-                        preserve_states,
-                    );
+                    let (argument, argument_changed) =
+                        rewrite_contract_expression_exact(argument, source, target);
                     changed |= argument_changed;
                     argument
                 })
@@ -1188,12 +1133,8 @@ fn rewrite_resource_clause_exact(
                     resource_type_arguments: resource_type_arguments
                         .iter()
                         .map(|resource| {
-                            let (resource, resource_changed) = rewrite_resource_clause_exact(
-                                resource,
-                                source,
-                                target,
-                                preserve_states,
-                            );
+                            let (resource, resource_changed) =
+                                rewrite_resource_clause_exact(resource, source, target);
                             changed |= resource_changed;
                             resource
                         })
@@ -1215,14 +1156,11 @@ fn rewrite_contract_expression_exact(
     expression: &SyntaxTerm,
     source: &SyntaxTerm,
     target: &SyntaxTerm,
-    preserve_states: bool,
 ) -> (SyntaxTerm, bool) {
     if expression == source {
         return (target.clone(), true);
     }
-    let unary = |value: &SyntaxTerm| {
-        rewrite_contract_expression_exact(value, source, target, preserve_states)
-    };
+    let unary = |value: &SyntaxTerm| rewrite_contract_expression_exact(value, source, target);
     let binary = |left: &SyntaxTerm, right: &SyntaxTerm| {
         let (left, left_changed) = unary(left);
         let (right, right_changed) = unary(right);
@@ -1236,7 +1174,7 @@ fn rewrite_contract_expression_exact(
 
         SyntaxTerm::Proposition(proposition) => {
             let (proposition, changed) =
-                rewrite_click_proposition_expression(proposition, source, target, preserve_states);
+                rewrite_click_proposition_expression(proposition, source, target);
             (SyntaxTerm::Proposition(Box::new(proposition)), changed)
         }
         SyntaxTerm::Resource(_) => (expression.clone(), false),
@@ -1479,57 +1417,19 @@ fn rewrite_contract_expression_exact(
             )
         }
         SyntaxTerm::ResourceCount(resource) => {
-            let (resource, changed) =
-                rewrite_resource_clause_exact(resource, source, target, preserve_states);
+            let (resource, changed) = rewrite_resource_clause_exact(resource, source, target);
             (SyntaxTerm::ResourceCount(Box::new(resource)), changed)
         }
-        // Historical reads are absolute. An equality about the current
-        // variable cannot rewrite the same spelling inside another state.
-        // Same-state operands may still rewrite within a compound read.
+        // A state-relative read rewrites its operands like any subterm.
         SyntaxTerm::Old(value) => {
-            if !preserve_states {
-                let (value, changed) = unary(value);
-                return (SyntaxTerm::Old(Box::new(value)), changed);
-            }
-            let (SyntaxTerm::Old(source), SyntaxTerm::Old(target)) = (source, target) else {
-                return (expression.clone(), false);
-            };
-            let (value, changed) =
-                rewrite_contract_expression_exact(value, source, target, preserve_states);
+            let (value, changed) = unary(value);
             (SyntaxTerm::Old(Box::new(value)), changed)
         }
         SyntaxTerm::At {
             selector,
             expression: value,
         } => {
-            if !preserve_states {
-                let (value, changed) = unary(value);
-                return (
-                    SyntaxTerm::At {
-                        selector: selector.clone(),
-                        expression: Box::new(value),
-                    },
-                    changed,
-                );
-            }
-            let (
-                SyntaxTerm::At {
-                    selector: source_selector,
-                    expression: source,
-                },
-                SyntaxTerm::At {
-                    selector: target_selector,
-                    expression: target,
-                },
-            ) = (source, target)
-            else {
-                return (expression.clone(), false);
-            };
-            if selector != source_selector || selector != target_selector {
-                return (expression.clone(), false);
-            }
-            let (value, changed) =
-                rewrite_contract_expression_exact(value, source, target, preserve_states);
+            let (value, changed) = unary(value);
             (
                 SyntaxTerm::At {
                     selector: selector.clone(),
@@ -1584,7 +1484,7 @@ fn rewrite_contract_expression_exact(
             else_branch,
         } => {
             let (condition, condition_changed) =
-                rewrite_click_proposition_expression(condition, source, target, preserve_states);
+                rewrite_click_proposition_expression(condition, source, target);
             let (then_branch, then_changed) = unary(then_branch);
             let (else_branch, else_changed) = unary(else_branch);
             (
@@ -5469,52 +5369,6 @@ mod tests {
     }
 
     #[test]
-    fn expression_rewrite_respects_absolute_state_boundaries() {
-        let x = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
-        let y = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("y".into()));
-        let old = |value| SyntaxTerm::Old(Box::new(value));
-        let at = |label: &str, value| SyntaxTerm::At {
-            selector: ProgramPointSelector::test_entry(label.into()),
-            expression: Box::new(value),
-        };
-        let pair = |left, right| SyntaxTerm::Add(Box::new(left), Box::new(right));
-        for historical in [old(x.clone()), at("entry", x.clone())] {
-            assert_eq!(
-                rewrite_contract_expression_exact(
-                    &pair(x.clone(), historical.clone()),
-                    &x,
-                    &y,
-                    true
-                ),
-                (pair(y.clone(), historical), true),
-            );
-        }
-        assert_eq!(
-            rewrite_contract_expression_exact(
-                &old(pair(x.clone(), x.clone())),
-                &old(x.clone()),
-                &old(y.clone()),
-                true
-            ),
-            (old(pair(y.clone(), y.clone())), true),
-        );
-        assert_eq!(
-            rewrite_contract_expression_exact(
-                &at("entry", pair(x.clone(), x.clone())),
-                &at("entry", x.clone()),
-                &at("entry", y.clone()),
-                true
-            ),
-            (at("entry", pair(y.clone(), y.clone())), true),
-        );
-        let historical = at("other", pair(x.clone(), x.clone()));
-        assert_eq!(
-            rewrite_contract_expression_exact(&historical, &at("entry", x), &at("entry", y), true),
-            (historical, false),
-        );
-    }
-
-    #[test]
     fn multidimensional_array_rewrite_updates_its_lowered_base() {
         let source_base = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("old".into()));
         let target_base = SyntaxTerm::ProgramExpression(ProgramExpression::Variable("new".into()));
@@ -5531,7 +5385,7 @@ mod tests {
             ),
         };
         let (rewritten, changed) =
-            rewrite_contract_expression_exact(&expression, &source_base, &target_base, false);
+            rewrite_contract_expression_exact(&expression, &source_base, &target_base);
         assert!(changed);
         let SyntaxTerm::ArrayIndex { lowered, .. } = rewritten else {
             panic!("array rewrite must retain its presentation node");
@@ -5565,7 +5419,7 @@ mod tests {
             arguments: vec![],
         };
         let (rewritten, changed) =
-            rewrite_contract_expression_exact(&expression, &source_base, &target, false);
+            rewrite_contract_expression_exact(&expression, &source_base, &target);
         assert!(!changed);
         assert_eq!(rewritten, expression);
     }

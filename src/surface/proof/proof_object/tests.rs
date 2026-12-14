@@ -15382,9 +15382,14 @@ fn fixed_state_rewrite_keeps_authored_goal_names_after_lookup_substitution() {
             right: SyntaxTerm::Binding("chosen".into()),
         }))
         .unwrap();
+    // The rewritten goal is raised from its kernel form; the substituted
+    // value is spelled by the local that names it.
     assert_eq!(
-        rewritten.surface_goal(),
-        Some(&surface_goal("chosen")),
+        rewritten
+            .surface_goal()
+            .map(crate::surface::printing::source_click_proposition)
+            .as_deref(),
+        Some("chosen == 7"),
         "internal captured values must not replace authored proof names"
     );
 }
