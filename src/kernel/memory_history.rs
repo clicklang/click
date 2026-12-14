@@ -6696,61 +6696,54 @@ fn collect_float_operand_read_points<'a>(
     points: &mut Vec<ProgramPoint>,
     seen: &mut BTreeSet<u64>,
 ) {
-    let mut pending: Vec<_> = operands.rev().collect();
-    while let Some(operand) = pending.pop() {
+    use KernelTermNode as Node;
+    let mut pending: Vec<_> = operands
+        .rev()
+        .map(FloatOperandView::retained_operand)
+        .collect();
+    while let Some(root) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        if let FloatOperandView::Shared(root) = operand {
-            if !seen.insert(root.id()) {
-                continue;
-            }
-            match root.node() {
-                KernelTermNode::FloatRead(read) => {
-                    let (point, _) = read.parts();
-                    if !points.contains(point) {
-                        points.push(point.clone());
-                    }
-                    continue;
-                }
-                KernelTermNode::FloatLiteral { .. }
-                | KernelTermNode::Variable(_)
-                | KernelTermNode::FloatCall(_) => continue,
-                KernelTermNode::FloatNegate { operand } => {
-                    pending.push(FloatOperandView::Shared(operand));
-                    continue;
-                }
-                KernelTermNode::FloatBinary { arguments, .. } => {
-                    pending.extend(arguments.iter().rev().map(FloatOperandView::Shared));
-                    continue;
-                }
-                KernelTermNode::Match(matched) => {
-                    // Candidate search visits the written arm bodies, in order.
-                    pending.extend(
-                        matched.arguments[1..]
-                            .iter()
-                            .rev()
-                            .map(FloatOperandView::Shared),
-                    );
-                    continue;
-                }
-                KernelTermNode::FloatConvert { operand, .. } => {
-                    if let Some(source) = FloatOperandView::from_shared(operand) {
-                        pending.push(source);
-                    } else {
-                        collect_operand_read_points(
-                            MachineOperandView::Shared(operand),
-                            points,
-                            seen,
-                        );
-                    }
-                    continue;
-                }
-                _ => {}
-            }
+        if !seen.insert(root.id()) {
+            continue;
         }
-        collect_bitvector_read_points(
-            operand.written_operand().expect("written float operand"),
-            points,
-        );
+        match root.node() {
+            Node::FloatRead(read) => {
+                let (point, _) = read.parts();
+                if !points.contains(point) {
+                    points.push(point.clone());
+                }
+            }
+            Node::FloatLiteral { .. } | Node::Variable(_) | Node::FloatCall(_) => {}
+            Node::FloatNegate { operand } => pending.push(operand.clone()),
+            Node::FloatBinary { arguments, .. } => pending.extend(arguments.iter().rev().cloned()),
+            Node::If {
+                arguments: [condition, yes, no],
+            } => {
+                collect_condition_operand_read_points(
+                    BooleanOperandView::Shared(condition),
+                    points,
+                );
+                pending.push(no.clone());
+                pending.push(yes.clone());
+            }
+            Node::Match(matched) => pending.extend(matched.arguments[1..].iter().rev().cloned()),
+            Node::FloatConvert { operand, .. } => {
+                if FloatOperandView::from_shared(operand).is_some() {
+                    pending.push(operand.clone());
+                } else {
+                    collect_operand_read_points(MachineOperandView::Shared(operand), points, seen);
+                }
+            }
+            Node::CallArgument(_) | Node::ObservedArgument(_) | Node::NativeDescriptor(_) => {
+                pending.push(
+                    FloatOperandView::argument_root(&root)
+                        .expect("floating argument")
+                        .clone(),
+                );
+            }
+            Node::ImportedScalar(_) => collect_input_read_points(&root, points, seen),
+            _ => unreachable!("floating operand"),
+        }
     }
 }
 
@@ -6829,134 +6822,126 @@ fn collect_written_call_read_points(
                     }
                 }
             }
-            _ => collect_bitvector_read_points(slot.written(), points),
+            Slot::Leaf(..) => {}
+            Slot::BoolCast(_, guard, _) => {
+                collect_condition_operand_read_points(guard.producer_view(), points);
+            }
+            Slot::Float(root) => {
+                collect_float_operand_read_points(
+                    std::iter::once(FloatOperandView::Shared(root)),
+                    points,
+                    seen,
+                );
+            }
         }
+    }
+}
+
+fn collect_input_read_points(
+    root: &KernelTerm,
+    points: &mut Vec<ProgramPoint>,
+    seen: &mut BTreeSet<u64>,
+) {
+    if let KernelTermNode::MachineObservationInput { observation, .. } = root.node() {
+        if let Some(slot) = observation.written_slot() {
+            collect_written_call_read_points(std::slice::from_ref(slot), points, seen);
+        } else {
+            collect_operand_read_points(
+                MachineOperandView::Shared(
+                    observation.written_root().expect("selected observation"),
+                ),
+                points,
+                seen,
+            );
+        }
+    } else if let Some(slot) = root.node().written_word_slot() {
+        collect_written_call_read_points(std::slice::from_ref(slot), points, seen);
+    } else {
+        let (_, slots) = root.node().written_word_slots().expect("word call");
+        collect_written_call_read_points(slots, points, seen);
     }
 }
 
 fn collect_operand_read_points(
-    view: crate::kernel::MachineOperandView<'_>,
+    view: MachineOperandView<'_>,
     points: &mut Vec<ProgramPoint>,
     seen: &mut BTreeSet<u64>,
 ) {
-    use crate::kernel::MachineOperandView as V;
-    // These points are search candidates: retain the native walk's first
-    // occurrence order, while visiting shared arithmetic nodes only once.
-    {
-        let mut pending = vec![view];
-        while let Some(operand) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            let V::Shared(root) = operand else {
-                let V::Old(term) = operand else {
-                    unreachable!()
-                };
-                collect_bitvector_read_points(term, points);
-                continue;
-            };
+    use KernelTermNode as Node;
+    use MachineOperandView as V;
+    let mut pending = vec![view];
+    while let Some(operand) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let V::Shared(root) = operand {
             if !seen.insert(root.id()) {
                 continue;
             }
-            if let crate::kernel::KernelTermNode::MachineWordCall { arguments, .. } = root.node() {
-                pending.extend(arguments.iter().rev().map(V::Shared));
-            } else if let Some((_, slots)) = match root.node() {
-                crate::kernel::KernelTermNode::MachineObservationInput { observation, .. } => {
-                    observation.written_call_parts()
+            match root.node() {
+                Node::MachineWordCall { arguments, .. } => {
+                    pending.extend(arguments.iter().rev().map(V::Shared));
+                    continue;
                 }
-                node => node.written_word_slots(),
-            } {
-                collect_written_call_read_points(slots, points, seen);
-            } else if root.captured_machine_application().is_some()
-                || matches!(root.node(), KernelTermNode::Call { .. })
-            {
-                // The written mixed application is opaque to this search.
-                continue;
-            } else if let KernelTermNode::Match(matched) = root.node() {
-                pending.extend(matched.arguments[1..].iter().rev().map(V::Shared));
-            } else if let KernelTermNode::FloatConvert { operand, .. } = root.node()
-                && let Some(source) = FloatOperandView::from_shared(operand)
-            {
-                collect_float_operand_read_points(std::iter::once(source), points, seen);
-            } else if let Some((_, _, children)) = operand.fold() {
-                pending.extend(children.into_iter().rev());
-            } else if let Some(leaf) = root.machine_conversion_leaf() {
-                collect_bitvector_read_points(leaf, points);
-            } else if let Some((point, _, _)) = operand.read_point() {
-                if !points.contains(point) {
-                    points.push(point.clone());
+                Node::MachineObservationInput { .. }
+                | Node::WrittenMachine(_)
+                | Node::ImportedScalar(_) => {
+                    collect_input_read_points(root, points, seen);
+                    continue;
                 }
-            } else if let Some((condition, [left, right])) = operand.conditional_view() {
-                collect_condition_operand_read_points(condition, points);
-                pending.push(right);
-                pending.push(left);
-            } else if let Some((_, _, [left, right])) = operand.binary() {
-                pending.push(right);
-                pending.push(left);
-            } else if let Some((_, _, child)) = operand.unary() {
-                pending.push(child);
-            } else if let Some((_, _, _, child)) = operand.cast() {
-                pending.push(child);
+                Node::Match(matched) => {
+                    pending.extend(matched.arguments[1..].iter().rev().map(V::Shared));
+                    continue;
+                }
+                Node::FloatConvert { operand, .. } => {
+                    let source = FloatOperandView::from_shared(operand).expect("floating source");
+                    collect_float_operand_read_points(std::iter::once(source), points, seen);
+                    continue;
+                }
+                Node::Call { .. }
+                | Node::ApplicationCount(_)
+                | Node::IntegerToMachine { .. }
+                | Node::IntegerAddress { .. } => continue,
+                _ => {}
+            }
+        } else if let V::Old(word) = operand {
+            match word {
+                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                    pending.extend(arguments.iter().rev().map(V::Old));
+                    continue;
+                }
+                OldMachineTerm::AlgebraicMatch { arms, .. } => {
+                    pending.extend(arms.iter().rev().map(|arm| V::Old(&arm.body)));
+                    continue;
+                }
+                OldMachineTerm::FloatArithmetic(operation) => {
+                    collect_float_operand_read_points(
+                        std::iter::once(FloatOperandView::Shared(&operation.root())),
+                        points,
+                        seen,
+                    );
+                    continue;
+                }
+                _ => {}
             }
         }
-    }
-}
-
-fn collect_bitvector_read_points(term: &OldMachineTerm, points: &mut Vec<ProgramPoint>) {
-    match term {
-        OldMachineTerm::SharedLeaf(_) => {}
-        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {}
-        OldMachineTerm::IntegerAddress(_, _) => {}
-        OldMachineTerm::MemoryLoad(point, _, _) => {
+        if let Some((point, _, _)) = operand.read_point() {
             if !points.contains(point) {
-                points.push(ProgramPoint::clone(point));
+                points.push(point.clone());
             }
-        }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => {
-            collect_condition_operand_read_points(condition.producer_view(), points);
-            collect_bitvector_read_points(then_term, points);
-            collect_bitvector_read_points(else_term, points);
-        }
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            body,
-            ..
-        } => {
-            collect_bitvector_read_points(start, points);
-            collect_bitvector_read_points(end, points);
-            collect_bitvector_read_points(initial, points);
-            collect_bitvector_read_points(body, points);
-        }
-        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                collect_bitvector_read_points(argument, points);
-            }
-        }
-        OldMachineTerm::ClickFunctionApplication { .. }
-        | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::IntegerToMachine { .. } => {}
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_operand_read_points(value.producer_view(), points)
-        }
-        OldMachineTerm::AlgebraicMatch { arms, .. } => {
-            for arm in arms {
-                collect_bitvector_read_points(&arm.body, points);
-            }
-        }
-        term => {
-            if let Some((_, left, right)) = term.as_binary() {
-                collect_bitvector_read_points(left, points);
-                collect_bitvector_read_points(right, points);
-            } else {
-                let (_, value) = term
-                    .as_unary()
-                    .expect("every other term is binary or unary");
-                collect_bitvector_read_points(value, points);
-            }
+        } else if let Some((_, guard)) = operand.boolean_conversion() {
+            collect_condition_operand_read_points(guard.producer_view(), points);
+        } else if let Some((condition, [left, right])) = operand.conditional_view() {
+            collect_condition_operand_read_points(condition, points);
+            pending.push(right);
+            pending.push(left);
+        } else if let Some((_, _, children)) = operand.fold() {
+            pending.extend(children.into_iter().rev());
+        } else if let Some((_, _, [left, right])) = operand.binary() {
+            pending.push(right);
+            pending.push(left);
+        } else if let Some((_, _, child)) = operand.unary() {
+            pending.push(child);
+        } else if let Some((_, _, _, child)) = operand.cast() {
+            pending.push(child);
         }
     }
 }
@@ -9795,14 +9780,13 @@ mod retained_boolean_dependency_tests {
         let mut common = Vec::new();
         collect_condition_operand_read_points(source.producer_view(), &mut native);
         collect_condition_operand_read_points(BooleanOperandView::Shared(&root), &mut common);
-        // TODO(M5-delete): `collect_bitvector_read_points` walks a written
-        // word; this cast checks it against the root walk until it is deleted.
-        let cast = OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: StoredConditionTerm::from_root(root.clone()).unwrap(),
-        };
+        let cast = KernelTerm::bool_cast(MachineIntegerType::UInt8, root.clone()).unwrap();
         let mut cast_memories = Vec::new();
-        collect_bitvector_read_points(&cast, &mut cast_memories);
+        collect_operand_read_points(
+            MachineOperandView::Shared(&cast),
+            &mut cast_memories,
+            &mut BTreeSet::new(),
+        );
         assert_eq!(cast_memories, common);
 
         let memories = |points: &[ProgramPoint]| {
@@ -10165,9 +10149,6 @@ mod common_boolean_read_tests {
     }
 }
 
-// TODO(M5-delete): the expected read points come from
-// `collect_bitvector_read_points` over the written word, the oracle this test
-// checks the root walk against; delete with that walk.
 #[test]
 fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -10175,12 +10156,15 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
     let first = ProgramPoint::starting_at(&memory).for_exact_read();
     let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
     let cell = Address::symbolic(Variable(989_797));
-    let word = OldMachineTerm::uint64_add(
-        OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Bits64),
-        OldMachineTerm::read_named(second.clone(), cell, LoadKind::Bits64),
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word read");
+    let word = crate::kernel::test_terms::binary(
+        MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Add,
+        crate::kernel::test_terms::read_word(first.clone(), cell.clone(), kind),
+        crate::kernel::test_terms::read_word(second.clone(), cell, kind),
     );
-    let address = Address::from_integer_address(crate::kernel::MachineOperandView::Old(&word))
-        .expect("written address");
+    let address =
+        Address::from_integer_address(MachineOperandView::Shared(&word)).expect("retained address");
     let AddressBase::PureFunctionApplication(application) = &address.base else {
         panic!("expected reconstructed address");
     };
@@ -10197,9 +10181,7 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
     ];
     assert!(!operand.has_written_machine_output());
     let exports = crate::kernel::KernelTermExport::machine_export_count();
-    let mut expected = Vec::new();
-    collect_bitvector_read_points(&word, &mut expected);
-    assert_eq!(expected, [first, second]);
+    let expected = [first, second];
     for condition in conditions {
         let mut actual = Vec::new();
         collect_condition_operand_read_points(condition.producer_view(), &mut actual);
@@ -10212,45 +10194,43 @@ fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
     );
 }
 
-// TODO(M5-delete): the expected order comes from
-// `collect_bitvector_read_points` over the written call, the oracle this test
-// checks the root walk against; delete with that walk.
 #[test]
 fn retained_pure_call_read_candidates_keep_the_written_order() {
-    use crate::kernel::{
-        KernelMatch, KernelTerm, KernelTermExport, MachineOperandView, SharedMachineIntegerTerm,
-    };
+    use crate::kernel::{KernelMatch, KernelMatchArm, WrittenWordSlot as Slot};
 
     let _session = crate::kernel::VerificationSession::enter();
     let memory = SymbolicMemory::new();
     let first = ProgramPoint::starting_at(&memory).for_exact_read();
     let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
     let cell = Address::symbolic(Variable(989_795));
-    let read = |point| OldMachineTerm::read_named(point, cell.clone(), LoadKind::Int32);
-    let written = OldMachineTerm::PureFunctionApplication {
-        name: "outer".into(),
-        arguments: vec![OldMachineTerm::PureFunctionApplication {
-            name: "inner".into(),
-            arguments: vec![
-                read(first.clone()),
-                OldMachineTerm::AlgebraicMatch {
-                    scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
-                    arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![],
-                        binding_names: Default::default(),
-                        body: read(second.clone()),
-                    }],
-                },
+    let read = |point| crate::kernel::test_terms::read_word(point, cell.clone(), LoadKind::Int32);
+    let body = read(second.clone());
+    let matched = KernelMatch::new(
+        body.ty().clone(),
+        KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![])),
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            body,
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let root = KernelTerm::written_word_call(
+        MachineIntegerType::Int32,
+        "outer".into(),
+        [Slot::untyped_call(
+            "inner".into(),
+            [
+                Slot::rewritten_argument(read(first.clone())).unwrap(),
+                Slot::rewritten_argument(matched).unwrap(),
             ],
-        }],
-    };
-    let mut expected = Vec::new();
-    collect_bitvector_read_points(&written, &mut expected);
-    assert_eq!(expected, [first, second]);
-    let format = MachineIntegerType::Int32;
-    let observation = SharedMachineIntegerTerm::intern(format, written);
-    let root = KernelTerm::machine_observation_leaf(format, observation);
+        )],
+    );
+    let expected = [first, second];
     let before = KernelTermExport::machine_export_count();
     let outputs = KernelMatch::scalar_output_count();
     let mut actual = Vec::new();
@@ -10278,17 +10258,15 @@ fn retained_float_match_and_conversion_keep_the_written_read_points() {
     let third = ProgramPoint::starting_at(&memory).for_exact_read();
     let cell = Address::symbolic(Variable(989_796));
     let mut import = KernelTermImport::default();
-    // TODO(M5-delete): the float reads are imported from written words until
-    // a float read root builder exists in `test_terms`.
-    let first_read = OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Float32);
+    let float_read =
+        |point| KernelTerm::float_read(KernelFloatType::Float32, point, cell.shared().clone());
+    let first_body = float_read(first.clone());
     let second_read =
         crate::kernel::test_terms::read_word(second.clone(), cell.clone(), LoadKind::Int32);
-    let third_read = OldMachineTerm::read_named(third.clone(), cell, LoadKind::Float32);
-    let first_body = import.float(KernelFloatType::Float32, &first_read);
     let from_float = KernelTerm::numeric_float_convert(
         ProgramType::Int32,
         ProgramType::Float32,
-        import.float(KernelFloatType::Float32, &third_read),
+        float_read(third.clone()),
     )
     .unwrap();
     let second_body = KernelTerm::machine_binary_shared(
