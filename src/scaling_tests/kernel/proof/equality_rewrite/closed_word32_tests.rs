@@ -7,12 +7,9 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
         let mut samples = Vec::new();
         for depth in [8usize, 32, 128, 512] {
             let _session = VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(992595));
-            let replacement =
-                crate::kernel::machine_integer::range::constant_word(format, &9.into()).unwrap();
-            let mut root = KernelTermImport::default()
-                .machine_arithmetic(format, &variable)
-                .unwrap();
+            let variable = machine_variable(format, Variable(992595));
+            let replacement = machine_literal(format, 9);
+            let mut root = variable.clone();
             for _ in 0..depth {
                 root = KernelTerm::machine_binary_shared(
                     format,
@@ -35,8 +32,8 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
                     format,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&variable),
-                        crate::kernel::MachineOperandView::Old(&replacement),
+                        crate::kernel::MachineOperandView::Shared(&variable),
+                        crate::kernel::MachineOperandView::Shared(&replacement),
                     ],
                 ),
                 true,
@@ -73,17 +70,15 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
         let mut baseline = None;
         for unrelated in [0usize, 16, 64, 256] {
             let _session = VerificationSession::enter();
-            let variable = OldMachineTerm::var(Variable(992596));
-            let word = |n: i64| {
-                crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
-            };
+            let variable = machine_variable(format, Variable(992596));
+            let word = |n| machine_literal(format, n);
             let equality = Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&variable),
-                        crate::kernel::MachineOperandView::Old(&word(9)),
+                        crate::kernel::MachineOperandView::Shared(&variable),
+                        crate::kernel::MachineOperandView::Shared(&word(9)),
                     ],
                 ),
                 true,
@@ -97,14 +92,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
             let root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::Divide,
-                [
-                    KernelTermImport::default()
-                        .machine_arithmetic(format, &variable)
-                        .unwrap(),
-                    KernelTermImport::default()
-                        .machine_arithmetic(format, &word(3))
-                        .unwrap(),
-                ],
+                [variable, word(3)],
             );
             let goal = Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::LessEqual.written(
@@ -170,12 +158,12 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                             format,
                             CompareRelation::LessEqual,
                             [
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    3,
-                                )),
-                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                    100,
-                                )),
+                                crate::kernel::MachineOperandView::Shared(
+                                    &KernelTerm::int32_literal(3),
+                                ),
+                                crate::kernel::MachineOperandView::Shared(
+                                    &KernelTerm::int32_literal(100),
+                                ),
                             ],
                         )
                     },
@@ -225,11 +213,11 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                                 format,
                                 CompareRelation::LessEqual,
                                 [
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(i as u32),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &KernelTerm::int32_literal(i as u32),
                                     ),
-                                    crate::kernel::MachineOperandView::Old(
-                                        &OldMachineTerm::constant(100),
+                                    crate::kernel::MachineOperandView::Shared(
+                                        &KernelTerm::int32_literal(100),
                                     ),
                                 ],
                             )
