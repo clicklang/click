@@ -1,10 +1,9 @@
 //! Direct extrema and witnesses for checked order queries. Each admitted fact
 //! changes only its two endpoint keys; queries never enumerate those buckets.
 use super::*;
+use crate::kernel::MachineOperandView;
 use crate::kernel::equality_graph::MachineAtom;
-use crate::kernel::{KernelTerm, MachineOperandView};
 use crate::persistent::{PersistentMap, PersistentSet};
-use std::borrow::Cow;
 
 type Bound = (i64, StoredConditionTerm, bool);
 
@@ -25,20 +24,6 @@ pub(in crate::kernel) struct CheckedOrderBounds {
         PersistentMap<MachineAtom, PersistentSet<(u64, StoredConditionTerm, bool)>>,
     endpoints: [PersistentMap<MachineAtom, EndpointBounds>; 2],
     strict_upper: PersistentMap<MachineAtom, PersistentSet<(StoredConditionTerm, bool)>>,
-}
-
-/// A retained endpoint already names the producer selected by the premise.
-/// Select reads in written inputs once, using the format of the index.
-pub(super) fn indexed_endpoint(
-    format: MachineIntegerType,
-    term: MachineOperandView<'_>,
-) -> Cow<'_, KernelTerm> {
-    match term {
-        MachineOperandView::Shared(root) => Cow::Borrowed(root),
-        MachineOperandView::Old(_) => {
-            Cow::Owned(crate::kernel::eval::canonical_machine_operand(format, term))
-        }
-    }
 }
 
 impl CheckedOrderBounds {

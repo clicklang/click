@@ -1,4 +1,3 @@
-use super::super::checked_order_bounds::indexed_endpoint;
 use super::*;
 use crate::kernel::MachineCastSpelling;
 
