@@ -78,24 +78,11 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             )
             .into_term()
             .with_machine_observation_type(Self::FORMAT),
-            word @ OldMachineTerm::Cast { .. }
-                if BITS == 32
-                    && matches!(&word, OldMachineTerm::Cast { spelling, value, .. }
-                    if *spelling != MachineCastSpelling::Generic
-                        || matches!(value.as_ref(), OldMachineTerm::MemoryLoad(..))) =>
-            {
-                KernelTermImport::for_exact_field_inputs()
-                    .machine_arithmetic(Self::FORMAT, &word)
-                    .unwrap_or_else(|| {
-                        KernelTerm::owned_written_machine_operand(Self::FORMAT, word)
-                    })
+            word @ (OldMachineTerm::Cast { .. } | OldMachineTerm::If { .. }) if BITS <= 32 => {
+                crate::kernel::execution_value::machine_word_root(Self::FORMAT, word)
             }
             word @ OldMachineTerm::PureFunctionApplication { .. } if BITS <= 16 => {
-                KernelTermImport::default()
-                    .machine_arithmetic(Self::FORMAT, &word)
-                    .unwrap_or_else(|| {
-                        KernelTerm::owned_written_machine_operand(Self::FORMAT, word)
-                    })
+                KernelTermImport::default().machine(Self::FORMAT, &word)
             }
             word => KernelTerm::owned_written_machine_operand(Self::FORMAT, word),
         };
@@ -268,6 +255,59 @@ impl<const SIGNED: bool, const BITS: u8> std::hash::Hash for RetainedWrittenInte
             self.written_key().hash_word_operand(state);
         }
     }
+}
+
+#[test]
+fn stored_narrow_casts_keep_their_written_order_and_unsized_call() {
+    use MachineIntegerType::{Int32, UInt8, UInt32};
+    let _session = crate::kernel::VerificationSession::enter();
+    let call = OldMachineTerm::PureFunctionApplication {
+        name: "no_parameter_width".into(),
+        arguments: vec![OldMachineTerm::var(Variable(801_031))],
+    };
+    let mut word = OldMachineTerm::Cast {
+        spelling: MachineCastSpelling::Generic,
+        from: Int32,
+        to: UInt32,
+        value: Box::new(call),
+    };
+    for (from, to) in [(UInt32, Int32), (Int32, UInt8)] {
+        word = OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            from,
+            to,
+            value: Box::new(word),
+        };
+    }
+    let exports = KernelTermExport::machine_export_count();
+    let field = RetainedUInt8::from_written_word(word.clone());
+    let mut root = field.operand_root();
+    for (from, to) in [(Int32, UInt8), (UInt32, Int32), (Int32, UInt32)] {
+        assert_eq!(root.ty(), &KernelType::Program(to.program_type()));
+        let KernelTermNode::MachineCast {
+            encoding,
+            source,
+            destination,
+            operand,
+        } = root.node()
+        else {
+            panic!("written cast");
+        };
+        assert_eq!(
+            (*encoding, *source, *destination),
+            (MachineCastSpelling::Generic, from, to)
+        );
+        root = operand;
+    }
+    let (name, slots) = root.node().written_word_slots().expect("unsized call");
+    assert_eq!(name, "no_parameter_width");
+    assert!(matches!(slots, [WrittenWordSlot::Leaf(_, output)] if output.get().is_none()));
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(
+        KernelTermExport::machine(field.operand_root()).unwrap(),
+        word
+    );
 }
 
 #[test]

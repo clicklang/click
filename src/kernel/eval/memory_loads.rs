@@ -5769,30 +5769,24 @@ fn outcome_cell_word(
         }
         // The cell's other signedness decodes with the written modular cast,
         // including an inverse 32-bit sign pair.
-        match bits {
-            MachineOperandView::Shared(root) if root.is_shared_machine_operand() => {
-                let cast = root.checking_machine_cast_preserving_sign_pairs(source, target);
-                return Some(ExecutionValue::Shared(
-                    cast.with_machine_observation_type(format),
-                ));
-            }
-            MachineOperandView::Old(term) => {
-                let word = OldMachineTerm::machine_integer_cast(source, target, term.clone());
-                return crate::kernel::primitives::wrap_exact_machine_value(format, word)
-                    .map(ExecutionValue::Native);
-            }
-            _ => {}
-        }
+        let cast = KernelTerm::machine_cast_folded(
+            crate::kernel::MachineCastSpelling::Generic,
+            source,
+            target,
+            bits,
+        );
+        return Some(ExecutionValue::Shared(
+            cast.with_machine_observation_type(format),
+        ));
     }
     // Cross-kind cells use the same reinterpretation as execution. Rewrap the
     // decoded bits in the carrier of the read, including a signed 64-bit reader.
     let decoded = kind.read_cell(&stored.native())?;
     let numeric = decoded.numeric_value();
-    if format == MachineIntegerType::UInt64 && matches!(numeric, ProgramValue::UInt64(_)) {
-        return Some(numeric.clone().into());
-    }
-    let bits = crate::kernel::spec::program_value_bitvector_term(numeric)?;
-    crate::kernel::primitives::wrap_exact_machine_value(format, bits).map(ExecutionValue::Native)
+    let bits = crate::kernel::spec::program_value_bitvector_input(numeric)?;
+    Some(ExecutionValue::Shared(
+        KernelTerm::retained_machine_operand(format, bits),
+    ))
 }
 
 /// The load represented by a load variable minted on this thread.

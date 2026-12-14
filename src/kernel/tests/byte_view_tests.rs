@@ -724,30 +724,22 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
             Some(int8(byte as i8))
         );
     }
-    let variable = int32_var(Variable(613_001));
-    assert_eq!(
-        ProgramType::UInt8.read_cell(&ProgramValue::Int8(
-            crate::kernel::RetainedInt8::from_written_word(old_word(&variable.clone()))
-        )),
-        Some(ProgramValue::UInt8(
-            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
-                MachineIntegerType::Int8,
-                MachineIntegerType::UInt8,
-                old_word(&variable.clone()),
-            ))
-        ))
-    );
-    // Reading back through the original signedness is the original term.
-    let Some(ProgramValue::Int8(round_trip)) = ProgramType::UInt8
-        .read_cell(&ProgramValue::Int8(
-            crate::kernel::RetainedInt8::from_written_word(old_word(&variable.clone())),
-        ))
-        .and_then(|value| ProgramType::Int8.read_cell(&value))
-    else {
-        panic!("a character round trip reads a signed byte");
+    let original = crate::kernel::RetainedInt8::variable(Variable(613_001));
+    let exports = KernelTermExport::machine_export_count();
+    let unsigned = ProgramType::UInt8
+        .read_cell(&ProgramValue::Int8(original.clone()))
+        .unwrap();
+    let ProgramValue::UInt8(cast) = &unsigned else {
+        panic!("unsigned 8-bit cell")
     };
-    let original = crate::kernel::RetainedInt8::from_written_word(old_word(&variable));
+    assert!(matches!(cast.operand_root().node(),
+        KernelTermNode::MachineCast { source: MachineIntegerType::Int8, destination: MachineIntegerType::UInt8, operand, .. }
+        if operand == original.operand_root()));
+    let Some(ProgramValue::Int8(round_trip)) = ProgramType::Int8.read_cell(&unsigned) else {
+        panic!("a signed 8-bit round trip")
+    };
     assert_eq!(round_trip.operand_root(), original.operand_root());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     // No other cell gains a character view: wider integers go through the
     // byte view, and bool, pointer, and float cells stay refused. A wider
     // load reads only a cell of its own width.
@@ -762,9 +754,7 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
         (ProgramType::Int32, crate::kernel::int16(1)),
         (
             ProgramType::UInt64,
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(old_word(
-                &int32_literal(1),
-            ))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(1)),
         ),
         (ProgramType::UInt16, crate::kernel::int8(1)),
     ] {
@@ -807,7 +797,7 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
         );
         assert_eq!(
             ProgramType::Int32.read_cell(&ProgramValue::UInt32(
-                crate::kernel::RetainedUInt32::from_written_word(old_word(&bits.clone()))
+                crate::kernel::RetainedUInt32::literal(u128::from(word))
             )),
             Some(int32_value(bits))
         );
@@ -832,29 +822,23 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
             Some(ProgramValue::int64_literal(word as i64))
         );
     }
-    let variable = int32_var(Variable(613_002));
-    assert_eq!(
-        ProgramType::UInt16.read_cell(&ProgramValue::Int16(
-            crate::kernel::RetainedInt16::from_written_word(old_word(&variable.clone()))
-        )),
-        Some(ProgramValue::UInt16(
-            crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::machine_integer_cast(
-                MachineIntegerType::Int16,
-                MachineIntegerType::UInt16,
-                old_word(&variable.clone()),
-            ))
-        ))
-    );
-    let Some(ProgramValue::Int16(round_trip)) = ProgramType::UInt16
-        .read_cell(&ProgramValue::Int16(
-            crate::kernel::RetainedInt16::from_written_word(old_word(&variable.clone())),
-        ))
-        .and_then(|value| ProgramType::Int16.read_cell(&value))
-    else {
-        panic!("a halfword round trip reads a signed halfword");
+    let original = crate::kernel::RetainedInt16::variable(Variable(613_002));
+    let exports = KernelTermExport::machine_export_count();
+    let unsigned = ProgramType::UInt16
+        .read_cell(&ProgramValue::Int16(original.clone()))
+        .unwrap();
+    let ProgramValue::UInt16(cast) = &unsigned else {
+        panic!("unsigned 16-bit cell")
     };
-    let original = crate::kernel::RetainedInt16::from_written_word(old_word(&variable));
+    assert!(matches!(cast.operand_root().node(),
+        KernelTermNode::MachineCast { source: MachineIntegerType::Int16, destination: MachineIntegerType::UInt16, operand, .. }
+        if operand == original.operand_root()));
+    let Some(ProgramValue::Int16(round_trip)) = ProgramType::Int16.read_cell(&unsigned) else {
+        panic!("a signed 16-bit round trip")
+    };
     assert_eq!(round_trip.operand_root(), original.operand_root());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    let variable = int64_var(Variable(613_002));
     let Some(ProgramValue::Int64(round_trip)) = ProgramType::UInt64
         .read_cell(&ProgramValue::Int64(
             crate::kernel::RetainedInt64::from_test_root(variable.clone()),
@@ -867,6 +851,41 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
         round_trip,
         crate::kernel::RetainedInt64::from_test_root(variable)
     );
+}
+
+#[test]
+fn a_symbolic_word_cell_keeps_both_sign_casts_without_written_output() {
+    use MachineIntegerType::{Int32, UInt32};
+    let _session = crate::kernel::VerificationSession::enter();
+    let original = crate::kernel::RetainedInt32::variable(Variable(613_003));
+    let exports = KernelTermExport::machine_export_count();
+    let unsigned = ProgramType::UInt32
+        .read_cell(&ProgramValue::Int32(original.clone()))
+        .unwrap();
+    let Some(ProgramValue::Int32(result)) = ProgramType::Int32.read_cell(&unsigned) else {
+        panic!("a signed 32-bit round trip")
+    };
+    let KernelTermNode::MachineCast {
+        source: UInt32,
+        destination: Int32,
+        operand,
+        ..
+    } = result.operand_root().node()
+    else {
+        panic!("outer signed cast")
+    };
+    let KernelTermNode::MachineCast {
+        source: Int32,
+        destination: UInt32,
+        operand,
+        ..
+    } = operand.node()
+    else {
+        panic!("inner unsigned cast")
+    };
+    assert_eq!(operand, original.operand_root());
+    assert!(!original.operand_root().has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// The execution load path applies the rule: a cell stored as `signed char`
