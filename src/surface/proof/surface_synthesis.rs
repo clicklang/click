@@ -5606,13 +5606,32 @@ fn integer_observation_comparison(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let integer_calls = integer_call_names([left, right]);
-    let comparison = crate::surface::print_comparison(
-        crate::surface::ComparisonKind::Integer,
-        synthesize_surface_integer(left, parameter_binding, state, bound_variables)?,
-        operator,
-        synthesize_surface_integer(right, parameter_binding, state, bound_variables)?,
-        &|name| integer_calls.contains(name),
-    );
+    let left_term = synthesize_surface_integer(left, parameter_binding, state, bound_variables)?;
+    let right_term = synthesize_surface_integer(right, parameter_binding, state, bound_variables)?;
+    // An Integer variable spelled by its name types the comparison as
+    // Integer by itself, so it needs no `(_ : Integer)` context.
+    let names_integer_variable = |term: &crate::kernel::SharedIntegerTerm, spelled: &SyntaxTerm| {
+        let term = crate::kernel::KernelTermImport::default().integer(term);
+        matches!(term.node(), crate::kernel::KernelTermNode::Variable(_))
+            && term.ty() == &crate::kernel::KernelType::Integer
+            && matches!(spelled, SyntaxTerm::Binding(_))
+    };
+    let comparison =
+        if names_integer_variable(left, &left_term) || names_integer_variable(right, &right_term) {
+            SyntaxProposition::Comparison {
+                left: left_term,
+                operator,
+                right: right_term,
+            }
+        } else {
+            crate::surface::print_comparison(
+                crate::surface::ComparisonKind::Integer,
+                left_term,
+                operator,
+                right_term,
+                &|name| integer_calls.contains(name),
+            )
+        };
     Some(if value {
         comparison
     } else {
@@ -8070,6 +8089,13 @@ fn raise_kernel_term_dispatch(
                     | crate::kernel::MachineIntegerType::UInt8
                     | crate::kernel::MachineIntegerType::Int16
                     | crate::kernel::MachineIntegerType::UInt16 => expression,
+                    // A name declared at the observed type already reads
+                    // at it; the cast would only restate its declaration.
+                    _ if spelled_declared_type(&expression, parameter_binding, state)
+                        == Some(format.program_type()) =>
+                    {
+                        expression
+                    }
                     _ => synthesize_observation_operand(expression, format.program_type())?,
                 }],
             }
