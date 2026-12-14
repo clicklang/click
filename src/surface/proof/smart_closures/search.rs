@@ -8057,7 +8057,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut then_surfaces = introduced_surfaces.to_vec();
             then_surfaces.push(condition.clone());
             let then_branch = split_proof.focus_branch(ids[0])?;
-            let disequality = surface_split_disequality(&condition)
+            let disequality = surface_split_comparison(&condition, ComparisonOperator::NotEqual)
                 .expect("an upper-bound split condition is a strict comparison");
             let disequality_scope = then_branch.driver().open_have_kernel(
                 upper_bound_split_fact(
@@ -8087,9 +8087,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let negated = SyntaxProposition::Not(Box::new(condition.clone()));
             let mut else_surfaces = introduced_surfaces.to_vec();
             else_surfaces.push(negated.clone());
-            let equality = surface_split_equality(&condition)
+            let equality = surface_split_comparison(&condition, ComparisonOperator::Equal)
                 .expect("an upper-bound split condition is a strict comparison");
-            let nonstrict = surface_split_nonstrict_bound(&condition)
+            let nonstrict = surface_split_comparison(&condition, ComparisonOperator::LessEqual)
                 .expect("an upper-bound split condition is a strict comparison");
             let else_branch = then_done.focus_branch(ids[1])?;
             let equality_scope = else_branch.driver().open_have_kernel(

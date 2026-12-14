@@ -2861,95 +2861,72 @@ fn evaluate_entry_resource_context(
     )?;
     let mut assumptions = assumptions;
     let mut budget = ExecutionBudget::for_new_execution();
-    let quantity_assumptions = match crate::kernel::quantified_resource_requirement_assumptions(
+    let resource_error = |error: crate::kernel::RuntimeError| {
+        contract_entry_runtime_refusal(
+            ClickError::new(format!(
+                "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
+                crate::surface::diagnostics::describe_contract_entry_resource_error(
+                    &error,
+                    parameter_binding,
+                    resource_environment.struct_layouts()
+                )
+            )),
+            &error,
+        )
+    };
+    let resource_limit = |limit| {
+        contract_entry_refusal(crate::kernel::ContractEntryRefusal::from_limit(
+            &format!(
+                "`{claim_label}` setup failed: could not evaluate the contract entry resources"
+            ),
+            limit,
+        ))
+    };
+    let quantity_assumptions = crate::kernel::quantified_resource_requirement_assumptions(
         &evaluation_state,
         &resource_specs,
         definitions,
         &assumptions,
         &mut budget,
-    ) {
-        Ok(Ok(propositions)) => propositions,
-        Ok(Err(error)) => {
-            return Err(contract_entry_runtime_refusal(
-                ClickError::new(format!(
-                    "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                    crate::surface::diagnostics::describe_contract_entry_resource_error(
-                        &error,
-                        parameter_binding,
-                        resource_environment.struct_layouts(),
-                    )
-                )),
-                &error,
-            ));
-        }
-        Err(limit) => {
-            return Err(contract_entry_refusal(
-                crate::kernel::ContractEntryRefusal::from_limit(
-                    &format!(
-                        "`{claim_label}` setup failed: could not evaluate the contract entry resources"
-                    ),
-                    limit,
-                ),
-            ));
-        }
-    };
+    )
+    .map_err(resource_limit)?
+    .map_err(resource_error)?;
     for proposition in &quantity_assumptions {
         assumptions = assumptions.assume_proposition(proposition.clone());
     }
     let (evaluated, entry_clauses) =
-        match crate::kernel::evaluate_function_resource_context_with_metadata(
+        crate::kernel::evaluate_function_resource_context_with_metadata(
             &evaluation_state,
             &resource_specs,
             definitions,
             &assumptions.clone().assume_entry_clause_spans(),
             &mut budget,
-        ) {
-            Ok(Ok(evaluated)) => evaluated,
-            Ok(Err(error)) => {
-                // Keep the established source-rich spelling for a dependent
-                // memory segment.  This is a diagnostic projection of the
-                // kernel's already-final refusal, not a second acceptance path;
-                // declared/composite argument failures have no surface fallback
-                // and retain the kernel's clause-positioned error.
-                if let Err(surface_error) =
-                    crate::surface::lowering::check_resource_segment_base_loadability(
-                        function_block,
-                        parameter_binding,
-                        &state,
-                        &assumptions,
-                    )
-                {
-                    let diagnostic =
-                        surface_error.with_context(format!("`{claim_label}` setup failed"));
-                    return Err(if error.missing_contract_read().is_some() {
-                        diagnostic.with_proof_refusal(ProofRefusal::Contract)
-                    } else {
-                        diagnostic
-                    });
-                }
-                return Err(contract_entry_runtime_refusal(
-                    ClickError::new(format!(
-                        "`{claim_label}` setup failed: could not evaluate the contract entry resources: {}",
-                        crate::surface::diagnostics::describe_contract_entry_resource_error(
-                            &error,
-                            parameter_binding,
-                            resource_environment.struct_layouts(),
-                        )
-                    )),
-                    &error,
-                ));
+        )
+        .map_err(resource_limit)?
+        .map_err(|error| {
+            // Keep the established source-rich spelling for a dependent
+            // memory segment.  This is a diagnostic projection of the
+            // kernel's already-final refusal, not a second acceptance path;
+            // declared/composite argument failures have no surface fallback
+            // and retain the kernel's clause-positioned error.
+            if let Err(surface_error) =
+                crate::surface::lowering::check_resource_segment_base_loadability(
+                    function_block,
+                    parameter_binding,
+                    &state,
+                    &assumptions,
+                )
+            {
+                let diagnostic =
+                    surface_error.with_context(format!("`{claim_label}` setup failed"));
+                return if error.missing_contract_read().is_some() {
+                    diagnostic.with_proof_refusal(ProofRefusal::Contract)
+                } else {
+                    diagnostic
+                };
             }
-            Err(limit) => {
-                return Err(contract_entry_refusal(
-                    crate::kernel::ContractEntryRefusal::from_limit(
-                        &format!(
-                            "`{claim_label}` setup failed: could not evaluate the contract entry resources"
-                        ),
-                        limit,
-                    ),
-                ));
-            }
-        };
+            resource_error(error)
+        })?;
     let evaluated = crate::kernel::admit_declared_entry_resources(
         evaluated,
         &entry_clauses,

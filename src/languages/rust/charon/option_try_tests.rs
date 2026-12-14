@@ -104,3 +104,30 @@ fn charon_option_try_rejects_forged_library_declarations() {
         );
     }
 }
+
+#[test]
+fn charon_result_try_keeps_its_own_identity_diagnostic() {
+    let mut artifact: ExtractionArtifact = serde_json::from_slice(include_bytes!(
+        "../../../../design/charon-trial/result-values/.click/captures/result_values/results.rs.ullbc"
+    )).unwrap();
+    let source = include_bytes!("../../../../design/charon-trial/result-values/results.rs");
+    let sources = BTreeMap::from([("results.rs".into(), source.to_vec())]);
+    let decode = |artifact: &ExtractionArtifact| {
+        decode_crate(
+            &serde_json::to_vec(artifact).unwrap(),
+            "results.rs",
+            source,
+            artifact.crate_config.as_ref(),
+            Some(&sources),
+        )
+    };
+    decode(&artifact).unwrap();
+    named(&mut artifact.data.translated, "branch")
+        .signature
+        .is_unsafe = true;
+    let error = decode(&artifact).expect_err("unsafe Result branch");
+    assert!(
+        error.contains("`?` on a `Result` implementation identity"),
+        "{error}"
+    );
+}

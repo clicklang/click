@@ -3034,63 +3034,13 @@ fn native_operands(left: &SyntaxTerm, right: &SyntaxTerm) -> (SyntaxTerm, Syntax
 pub(super) fn surface_strict_parts(
     proposition: &SyntaxProposition,
 ) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    if let SyntaxProposition::At {
-        selector,
-        proposition,
-    } = proposition
-    {
-        let (left, right) = surface_strict_parts(proposition)?;
-        let at = |expression| SyntaxTerm::At {
-            selector: selector.clone(),
-            expression: Box::new(expression),
-        };
-        return Some((at(left), at(right)));
-    }
-    let SyntaxProposition::Comparison {
-        left,
-        operator,
-        right,
-    } = proposition
-    else {
-        return None;
-    };
-    let (left, right) = native_operands(left, right);
-    match operator {
-        ComparisonOperator::LessThan => Some((left, right)),
-        ComparisonOperator::GreaterThan => Some((right, left)),
-        _ => None,
-    }
+    SignedOrder::Strict.surface_parts(proposition)
 }
 
 pub(super) fn surface_nonstrict_parts(
     proposition: &SyntaxProposition,
 ) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    if let SyntaxProposition::At {
-        selector,
-        proposition,
-    } = proposition
-    {
-        let (left, right) = surface_nonstrict_parts(proposition)?;
-        let at = |expression| SyntaxTerm::At {
-            selector: selector.clone(),
-            expression: Box::new(expression),
-        };
-        return Some((at(left), at(right)));
-    }
-    let SyntaxProposition::Comparison {
-        left,
-        operator,
-        right,
-    } = proposition
-    else {
-        return None;
-    };
-    let (left, right) = native_operands(left, right);
-    match operator {
-        ComparisonOperator::LessEqual => Some((left, right)),
-        ComparisonOperator::GreaterEqual => Some((right, left)),
-        _ => None,
-    }
+    SignedOrder::NonStrict.surface_parts(proposition)
 }
 
 /// Derive the exact guard a uint64 successor bound must cite. The
@@ -3453,9 +3403,37 @@ impl SignedOrder {
     }
 
     fn surface_parts(self, proposition: &SyntaxProposition) -> Option<(SyntaxTerm, SyntaxTerm)> {
-        match self {
-            Self::NonStrict => surface_nonstrict_parts(proposition),
-            Self::Strict => surface_strict_parts(proposition),
+        if let SyntaxProposition::At {
+            selector,
+            proposition,
+        } = proposition
+        {
+            let (left, right) = self.surface_parts(proposition)?;
+            let at = |expression| SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(expression),
+            };
+            return Some((at(left), at(right)));
+        }
+        let SyntaxProposition::Comparison {
+            left,
+            operator,
+            right,
+        } = proposition
+        else {
+            return None;
+        };
+        match (self, operator) {
+            (Self::Strict, ComparisonOperator::LessThan)
+            | (Self::NonStrict, ComparisonOperator::LessEqual) => {
+                Some(native_operands(left, right))
+            }
+            (Self::Strict, ComparisonOperator::GreaterThan)
+            | (Self::NonStrict, ComparisonOperator::GreaterEqual) => {
+                let (left, right) = native_operands(left, right);
+                Some((right, left))
+            }
+            _ => None,
         }
     }
 }

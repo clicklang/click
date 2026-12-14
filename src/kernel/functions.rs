@@ -2121,52 +2121,22 @@ fn execute_function_paths(
             &arguments_path.facts,
             &arguments_path.obligations,
         );
-        let native_arguments = arguments_path
-            .values
-            .iter()
-            .map(|value| value.native().into_owned())
-            .collect::<Vec<_>>();
-        if let Some(undefined_behavior) = freed_pointer_argument_conversion(
-            state,
-            function.contract_interface(),
-            &native_arguments,
-            &path_assumptions,
-        ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::UndefinedBehavior(undefined_behavior),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        if let Some(refusal) = incompatible_pointer_argument(
+        let (argument_values, mut argument_obligations) = match coerce_native_arguments(
             state,
             function.name(),
             function.contract_interface(),
-            &native_arguments,
+            &arguments_path,
             &path_assumptions,
         ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(refusal),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        let Some((argument_values, mut argument_obligations)) = coerce_program_function_arguments(
-            function,
-            &native_arguments,
-            &arguments_path.obligations,
-            &path_assumptions,
-        ) else {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    argument_binding_error(function, &native_arguments).to_string(),
-                )),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
+            Ok(arguments) => arguments,
+            Err(outcome) => {
+                paths.push(FunctionPath::new(
+                    outcome,
+                    arguments_path.facts,
+                    arguments_path.obligations,
+                ));
+                continue;
+            }
         };
         let Some(callee_state) = bind_program_function_arguments_retained(
             state,
@@ -2546,52 +2516,22 @@ pub(super) fn execute_program_function_call_paths(
             &arguments_path.facts,
             &arguments_path.obligations,
         );
-        let native_arguments = arguments_path
-            .values
-            .iter()
-            .map(|value| value.native().into_owned())
-            .collect::<Vec<_>>();
-        if let Some(undefined_behavior) = freed_pointer_argument_conversion(
-            caller_state,
-            function.contract_interface(),
-            &native_arguments,
-            &path_assumptions,
-        ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::UndefinedBehavior(undefined_behavior),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        if let Some(refusal) = incompatible_pointer_argument(
+        let (argument_values, mut argument_obligations) = match coerce_native_arguments(
             caller_state,
             function.name(),
             function.contract_interface(),
-            &native_arguments,
+            &arguments_path,
             &path_assumptions,
         ) {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(refusal),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
-        }
-        let Some((argument_values, mut argument_obligations)) = coerce_program_function_arguments(
-            function,
-            &native_arguments,
-            &arguments_path.obligations,
-            &path_assumptions,
-        ) else {
-            paths.push(FunctionPath::new(
-                FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                    argument_binding_error(function, &native_arguments).to_string(),
-                )),
-                arguments_path.facts,
-                arguments_path.obligations,
-            ));
-            continue;
+            Ok(arguments) => arguments,
+            Err(outcome) => {
+                paths.push(FunctionPath::new(
+                    outcome,
+                    arguments_path.facts,
+                    arguments_path.obligations,
+                ));
+                continue;
+            }
         };
         if let Some(outcome) = aggregate_argument_read_refusal(
             caller_state,
@@ -6563,13 +6503,13 @@ fn checked_contract_control_read_state(
     Ok(state.clone().with_resource_context(resources))
 }
 
-fn prepare_native_contract_arguments(
+fn coerce_native_arguments(
     caller_state: &ExecutionState,
     name: &str,
     interface: &FunctionContractInterface,
     arguments_path: &ArgumentsPath<ExecutionValue>,
     assumptions: &PureFactContext,
-) -> Result<(VerifiedCallArguments, Vec<ProofObligation>), FunctionPath> {
+) -> Result<(Vec<ProgramValue>, Vec<ProofObligation>), FunctionOutcome> {
     let native_arguments = arguments_path
         .values
         .iter()
@@ -6578,11 +6518,7 @@ fn prepare_native_contract_arguments(
     if let Some(undefined_behavior) =
         freed_pointer_argument_conversion(caller_state, interface, &native_arguments, assumptions)
     {
-        return Err(FunctionPath::new(
-            FunctionOutcome::UndefinedBehavior(undefined_behavior),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
+        return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
     }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
@@ -6591,26 +6527,37 @@ fn prepare_native_contract_arguments(
         &native_arguments,
         assumptions,
     ) {
-        return Err(FunctionPath::new(
-            FunctionOutcome::RuntimeError(refusal),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
+        return Err(FunctionOutcome::RuntimeError(refusal));
     }
-    let Some((mut argument_values, argument_obligations)) = coerce_contract_arguments(
+    coerce_contract_arguments(
         interface,
         &native_arguments,
         &arguments_path.obligations,
         assumptions,
-    ) else {
-        return Err(FunctionPath::new(
-            FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
-                contract_argument_binding_error(interface, name, &native_arguments),
-            )),
-            arguments_path.facts.clone(),
-            arguments_path.obligations.clone(),
-        ));
-    };
+    )
+    .ok_or_else(|| {
+        FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(
+            contract_argument_binding_error(interface, name, &native_arguments),
+        ))
+    })
+}
+
+fn prepare_native_contract_arguments(
+    caller_state: &ExecutionState,
+    name: &str,
+    interface: &FunctionContractInterface,
+    arguments_path: &ArgumentsPath<ExecutionValue>,
+    assumptions: &PureFactContext,
+) -> Result<(VerifiedCallArguments, Vec<ProofObligation>), FunctionPath> {
+    let (mut argument_values, argument_obligations) =
+        coerce_native_arguments(caller_state, name, interface, arguments_path, assumptions)
+            .map_err(|outcome| {
+                FunctionPath::new(
+                    outcome,
+                    arguments_path.facts.clone(),
+                    arguments_path.obligations.clone(),
+                )
+            })?;
     if let Some(outcome) = aggregate_argument_read_refusal(
         caller_state,
         interface.parameters(),

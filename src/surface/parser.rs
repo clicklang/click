@@ -1142,30 +1142,43 @@ fn byte_list_expression(bytes: &[u8]) -> SyntaxTerm {
     )
 }
 
-type ContractBinaryConstructor = fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm;
+type BinaryConstructor<T> = fn(Box<T>, Box<T>) -> T;
 
-fn contract_binary_operator(token: &Token) -> Option<(usize, ContractBinaryConstructor)> {
-    let (precedence, constructor): (usize, ContractBinaryConstructor) = match token {
-        Token::PlusPlus => (0, SyntaxTerm::SequenceConcat),
-        Token::Pipe => (1, SyntaxTerm::BitwiseOr),
-        Token::Caret => (2, SyntaxTerm::BitwiseXor),
-        Token::Amp => (3, SyntaxTerm::BitwiseAnd),
-        Token::ShiftLeft => (4, SyntaxTerm::ShiftLeft),
-        Token::ShiftRight => (4, SyntaxTerm::ShiftRight),
-        Token::Plus => (5, SyntaxTerm::Add),
-        Token::Minus => (5, SyntaxTerm::Subtract),
-        Token::Star => (6, SyntaxTerm::Multiply),
-        Token::Slash => (6, SyntaxTerm::Divide),
-        Token::Percent => (6, SyntaxTerm::Remainder),
+type BinaryOperator = (
+    usize,
+    BinaryConstructor<SyntaxTerm>,
+    BinaryConstructor<CExpression>,
+);
+
+fn binary_operator(token: &Token) -> Option<BinaryOperator> {
+    Some(match token {
+        Token::Pipe => (1, SyntaxTerm::BitwiseOr, CExpression::BitwiseOr),
+        Token::Caret => (2, SyntaxTerm::BitwiseXor, CExpression::BitwiseXor),
+        Token::Amp => (3, SyntaxTerm::BitwiseAnd, CExpression::BitwiseAnd),
+        Token::ShiftLeft => (4, SyntaxTerm::ShiftLeft, CExpression::ShiftLeft),
+        Token::ShiftRight => (4, SyntaxTerm::ShiftRight, CExpression::ShiftRight),
+        Token::Plus => (5, SyntaxTerm::Add, CExpression::Add),
+        Token::Minus => (5, SyntaxTerm::Subtract, CExpression::Subtract),
+        Token::Star => (6, SyntaxTerm::Multiply, CExpression::Multiply),
+        Token::Slash => (6, SyntaxTerm::Divide, CExpression::Divide),
+        Token::Percent => (6, SyntaxTerm::Remainder, CExpression::Remainder),
         _ => return None,
-    };
-    Some((precedence, constructor))
+    })
 }
 
-fn reduce_contract_binary_expression(
-    values: &mut Vec<SyntaxTerm>,
-    constructor: ContractBinaryConstructor,
-) {
+fn contract_binary_operator(
+    token: &Token,
+    rust: bool,
+) -> Option<(usize, BinaryConstructor<SyntaxTerm>)> {
+    match token {
+        Token::PlusPlus => Some((0, SyntaxTerm::SequenceConcat)),
+        Token::ShiftLeft if rust => Some((4, SyntaxTerm::RustShiftLeft)),
+        Token::ShiftRight if rust => Some((4, SyntaxTerm::RustShiftRight)),
+        _ => binary_operator(token).map(|(level, term, _)| (level, term)),
+    }
+}
+
+fn reduce_binary_expression<T>(values: &mut Vec<T>, constructor: BinaryConstructor<T>) {
     let right = values
         .pop()
         .expect("a parsed binary operator has a right operand");
@@ -14081,7 +14094,13 @@ impl Parser {
     }
 
     fn parse_ensure_expression(&mut self) -> Result<CExpression, ClickError> {
-        self.parse_ensure_bitwise_or()
+        let first = self.parse_ensure_unary()?;
+        self.parse_binary_suffix(
+            first,
+            |token| binary_operator(token).map(|(level, _, program)| (level, program)),
+            Self::parse_ensure_unary,
+            |_, _, _| Ok(()),
+        )
     }
 
     fn resource_expression_follows(&mut self) -> bool {
@@ -14118,26 +14137,40 @@ impl Parser {
                 .parse_resource_subject()
                 .map(|r| SyntaxTerm::Resource(Box::new(r)));
         }
-        let first = self.parse_contract_unary()?;
-        self.parse_contract_binary_suffix(first)
+        let first = self.parse_binary_operand()?;
+        let rust = self.verifies_rust();
+        self.parse_binary_suffix(
+            first,
+            |token| contract_binary_operator(token, rust),
+            Self::parse_binary_operand,
+            |parser, left, right| {
+                // Rust slice arithmetic must name the data pointer explicitly.
+                parser.refuse_rust_slice_arithmetic(left)?;
+                parser.refuse_rust_slice_arithmetic(right)
+            },
+        )
     }
 
-    // Keep the operator stacks out of the recursive primary-expression
-    // parser frame. A nested conditional retains only the small dispatcher
-    // above while its child expression is parsed.
+    // Keep the operator stacks out of the recursive primary-expression frame.
     #[inline(never)]
-    fn parse_contract_binary_suffix(
+    fn parse_binary_suffix<T>(
         &mut self,
-        first: SyntaxTerm,
-    ) -> Result<SyntaxTerm, ClickError> {
-        let mut values = vec![self.parse_casts(first)?];
-        let mut operators: Vec<(usize, ContractBinaryConstructor)> = Vec::new();
+        first: T,
+        operator: impl Fn(&Token) -> Option<(usize, BinaryConstructor<T>)>,
+        operand: impl Fn(&mut Self) -> Result<T, ClickError>,
+        check_additive: impl Fn(&Self, &T, &T) -> Result<(), ClickError>,
+    ) -> Result<T, ClickError> {
+        if self.peek().and_then(&operator).is_none() {
+            return Ok(first);
+        }
+        let mut values = vec![first];
+        let mut operators: Vec<(usize, BinaryConstructor<T>)> = Vec::new();
         // Each precedence level has the same independently enforced chain
         // limit as the former recursive-descent level. A lower-precedence
         // operator starts a new higher-precedence segment.
         let mut operands_by_precedence = [0usize; 7];
 
-        while let Some((precedence, constructor)) = self.peek().and_then(contract_binary_operator) {
+        while let Some((precedence, constructor)) = self.peek().and_then(&operator) {
             let operands = &mut operands_by_precedence[precedence];
             if *operands == 0 {
                 *operands = 1;
@@ -14151,39 +14184,19 @@ impl Parser {
                 .is_some_and(|(pending_precedence, _)| *pending_precedence >= precedence)
             {
                 let (_, pending) = operators.pop().expect("the operator stack is nonempty");
-                reduce_contract_binary_expression(&mut values, pending);
+                reduce_binary_expression(&mut values, pending);
             }
+            let additive = matches!(self.peek(), Some(Token::Plus | Token::Minus));
             self.position += 1;
-            let constructor = if self.verifies_rust() {
-                match self.tokens.get(self.position - 1) {
-                    Some(Token::ShiftLeft) => {
-                        SyntaxTerm::RustShiftLeft as ContractBinaryConstructor
-                    }
-                    Some(Token::ShiftRight) => {
-                        SyntaxTerm::RustShiftRight as ContractBinaryConstructor
-                    }
-                    _ => constructor,
-                }
-            } else {
-                constructor
-            };
-            let additive = matches!(
-                self.tokens.get(self.position - 1),
-                Some(Token::Plus | Token::Minus)
-            );
             operators.push((precedence, constructor));
-            values.push(self.parse_binary_operand()?);
-            // A Rust slice is one value, not its data pointer, so pointer
-            // arithmetic is written on `s.as_ptr()` (`design/rust-slice-values.md`,
-            // step 3b).
+            values.push(operand(self)?);
             if additive && let [.., left, right] = values.as_slice() {
-                self.refuse_rust_slice_arithmetic(left)?;
-                self.refuse_rust_slice_arithmetic(right)?;
+                check_additive(self, left, right)?;
             }
         }
 
         while let Some((_, constructor)) = operators.pop() {
-            reduce_contract_binary_expression(&mut values, constructor);
+            reduce_binary_expression(&mut values, constructor);
         }
         Ok(values
             .pop()
@@ -19698,112 +19711,6 @@ impl Parser {
         })
     }
 
-    fn parse_ensure_bitwise_or(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_bitwise_xor()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Pipe) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_bitwise_xor()?;
-            expression = CExpression::BitwiseOr(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_bitwise_xor(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_bitwise_and()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Caret) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_bitwise_and()?;
-            expression = CExpression::BitwiseXor(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_bitwise_and(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_shift()?;
-        let mut operands = 1;
-        while self.peek() == Some(&Token::Amp) {
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_shift()?;
-            expression = CExpression::BitwiseAnd(Box::new(expression), Box::new(right));
-            operands += 1;
-        }
-        Ok(expression)
-    }
-
-    fn parse_ensure_shift(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_add()?;
-        let mut operands = 1;
-        loop {
-            expression = match self.peek() {
-                Some(Token::ShiftLeft) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_add()?;
-                    operands += 1;
-                    CExpression::ShiftLeft(Box::new(expression), Box::new(right))
-                }
-                Some(Token::ShiftRight) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_add()?;
-                    operands += 1;
-                    CExpression::ShiftRight(Box::new(expression), Box::new(right))
-                }
-                _ => return Ok(expression),
-            };
-        }
-    }
-
-    fn parse_ensure_add(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_multiply()?;
-        let mut operands = 1;
-        loop {
-            expression = match self.peek() {
-                Some(Token::Plus) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_multiply()?;
-                    operands += 1;
-                    CExpression::Add(Box::new(expression), Box::new(right))
-                }
-                Some(Token::Minus) => {
-                    self.check_expression_chain_limit(operands)?;
-                    self.position += 1;
-                    let right = self.parse_ensure_multiply()?;
-                    operands += 1;
-                    CExpression::Subtract(Box::new(expression), Box::new(right))
-                }
-                _ => return Ok(expression),
-            };
-        }
-    }
-
-    fn parse_ensure_multiply(&mut self) -> Result<CExpression, ClickError> {
-        let mut expression = self.parse_ensure_unary()?;
-        let mut operands = 1;
-        while let Some(operator) = self.peek() {
-            let constructor = match operator {
-                Token::Star => CExpression::Multiply,
-                Token::Slash => CExpression::Divide,
-                Token::Percent => CExpression::Remainder,
-                _ => break,
-            };
-            self.check_expression_chain_limit(operands)?;
-            self.position += 1;
-            let right = self.parse_ensure_unary()?;
-            operands += 1;
-            expression = constructor(Box::new(expression), Box::new(right));
-        }
-        Ok(expression)
-    }
-
     fn parse_ensure_unary(&mut self) -> Result<CExpression, ClickError> {
         self.parse_ensure_unary_at_depth(0)
     }
@@ -21002,6 +20909,26 @@ thread_local! {
 #[cfg(test)]
 mod scaling_tests {
     include!("../scaling_tests/surface/parser.rs");
+}
+
+#[test]
+fn program_expression_precedence_and_chain_limits() {
+    let parse = |source: &str| {
+        let mut parser = Parser::new(source).unwrap();
+        let expression = parser.parse_ensure_expression()?;
+        assert!(parser.peek().is_none());
+        Ok::<_, ClickError>(expression)
+    };
+    assert_eq!(
+        parse("1 | 2 ^ 3 & 4 << 5 - 6 + 7 * 8 / 9 % 10").unwrap(),
+        parse("1 | (2 ^ (3 & (4 << ((5 - 6) + (((7 * 8) / 9) % 10)))))").unwrap()
+    );
+    let chain = vec!["1"; EXPRESSION_CHAIN_LIMIT].join("+");
+    assert!(parse(&format!("{chain} | {chain}")).is_ok());
+    assert!(parse(&format!("{chain} + 1")).is_err());
+    let mut parser = Parser::new("1 ++ 2").unwrap();
+    parser.parse_ensure_expression().unwrap();
+    assert_eq!(parser.peek(), Some(&Token::PlusPlus));
 }
 
 #[cfg(test)]
