@@ -1,5 +1,6 @@
 //! Experimental safe Rust imports, compiler-owned extraction and direct kernel lowering.
 pub mod borrow_frontiers;
+mod cargo;
 mod charon;
 mod crate_inputs;
 mod import;

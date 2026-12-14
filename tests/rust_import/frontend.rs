@@ -257,3 +257,109 @@ fn missing_development_toolchain_names_setup_and_override_action() {
     );
     assert!(!t.path().join(".click/captures/manifest.json").exists());
 }
+
+const PATH_PROJECT: &str = "tests/fixtures/rust-path-dependency";
+
+#[test]
+#[ignore = "nightly: multiple compiler-free CLI runs"]
+fn cargo_path_dependency_requires_a_matching_interface_and_locked_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    examples::committed_project(&root, PATH_PROJECT);
+    let verify = || {
+        cli(
+            Path::new(env!("CARGO_BIN_EXE_click")),
+            &temp.path().join("home"),
+            &root,
+            &["verify", "--locked", "app.click"],
+        )
+    };
+    let output = verify();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("trusts 1 interface file"),
+        "{output:?}"
+    );
+    success(output);
+    let refuses = |file: &str, edit: &dyn Fn(&str) -> String, expected: &str| {
+        let path = root.join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        fs::write(&path, edit(&original)).unwrap();
+        let out = verify();
+        fs::write(path, original).unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains(expected),
+            "{file}: {error}"
+        );
+    };
+    refuses(
+        "app.click",
+        &|s| s.lines().skip(1).collect::<Vec<_>>().join("\n"),
+        "math::shrink",
+    );
+    refuses(
+        "app.click",
+        &|s| format!("{s}\nverify math::shrink;"),
+        "math::shrink",
+    );
+    refuses(
+        "math.interface.click",
+        &|s| s.replace("x: u32", "x: u64"),
+        "signature mismatch",
+    );
+    refuses(
+        "math.interface.click",
+        &|s| s.replace("672u32", "673u32"),
+        "precondition",
+    );
+    refuses(
+        ".click/captures/manifest.json",
+        &|s| {
+            let mut lock: serde_json::Value = serde_json::from_str(s).unwrap();
+            lock["units"]["app"]["lock"]["sources"]["app/src/lib.rs"]["inputs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("math/src/lib.rs")
+                .unwrap();
+            lock.to_string()
+        },
+        "does not match its locked inputs",
+    );
+    for file in ["app/Cargo.toml", "math/Cargo.toml", "math/src/lib.rs"] {
+        refuses(file, &|s| format!("{s}\n"), file);
+    }
+}
+
+#[test]
+#[ignore = "requires separately built pinned Charon/compiler"]
+fn cargo_path_dependency_recaptures_in_a_different_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("copy");
+    examples::committed_project(&root, PATH_PROJECT);
+    let lock = root.join(".click/captures/manifest.json");
+    let original = fs::read(&lock).unwrap();
+    let capture = || {
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .args(["capture", "app.click"])
+            .output()
+            .unwrap()
+    };
+    success(capture());
+    assert_eq!(fs::read(lock).unwrap(), original);
+    let manifest = root.join("app/Cargo.toml");
+    let contents = fs::read_to_string(&manifest).unwrap();
+    for (replacement, expected) in [
+        ("{ path = \"../../outside\" }", "inside the Rust unit"),
+        ("\"1.0\"", "only direct path dependencies"),
+    ] {
+        fs::write(
+            &manifest,
+            contents.replace("{ path = \"../math\" }", replacement),
+        )
+        .unwrap();
+        let out = capture();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains(expected), "{error}");
+    }
+}

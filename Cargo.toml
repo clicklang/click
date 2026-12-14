@@ -46,6 +46,7 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "2", features = ["full", "visit"] }
 tar = "0.4.45"
 tempfile = "3"
+toml = "0.8"
 
 # No debug information: every test executable links all of Click, and line
 # tables alone made each one about 60% larger. Panic and assertion messages

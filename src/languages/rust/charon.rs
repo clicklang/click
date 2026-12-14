@@ -112,6 +112,8 @@ pub(super) fn extract_crate(
     // change between dep-info, translation, and the final source recheck.
     let source_copy = temp.path().join("sources");
     let mut copied_source = None;
+    let mut cargo = super::cargo::Plan::default();
+    let mut externs = Vec::new();
     if let Some(c) = crate_config {
         let files = sources.ok_or("missing crate source copy")?;
         for name in &c.files {
@@ -120,13 +122,15 @@ pub(super) fn extract_crate(
             std::fs::write(&target, files.get(name).ok_or("missing crate source file")?)
                 .map_err(|e| e.to_string())?;
         }
-        copied_source = Some(
-            source_copy.join(
-                source
-                    .strip_prefix(root)
-                    .map_err(|_| "crate root escapes inputs")?,
-            ),
-        );
+        let relative = source
+            .strip_prefix(root)
+            .map_err(|_| "crate root escapes inputs")?;
+        cargo = super::cargo::plan(
+            c,
+            relative.to_str().ok_or("invalid Rust source path")?,
+            files,
+        )?;
+        copied_source = Some(source_copy.join(relative));
     }
     let root = if crate_config.is_some() {
         source_copy.as_path()
@@ -136,6 +140,38 @@ pub(super) fn extract_crate(
     let source = copied_source.as_deref().unwrap_or(source);
     let flags = crate_config.map_or_else(|| profile::get().flags.clone(), |c| c.flags());
     if let Some(c) = crate_config {
+        let mut observed = cargo.manifests.clone();
+        for lib in &cargo.libraries {
+            // Optimized MIR extraction needs a compiled library, even for an
+            // opaque callee. Build only from the private locked snapshot.
+            let output = temp.path().join(format!("lib{}.rlib", lib.name));
+            let dep = temp.path().join(format!("{}.d", lib.name));
+            let mut args = vec![
+                root.join(&lib.source).to_string_lossy().into_owned(),
+                "--crate-type=rlib".into(),
+                format!("--crate-name={}", lib.name),
+                format!(
+                    "--emit=link={},dep-info={}",
+                    output.display(),
+                    dep.display()
+                ),
+                format!("--edition={}", lib.edition),
+            ];
+            args.extend(
+                flags
+                    .iter()
+                    .filter(|flag| !flag.starts_with("--edition="))
+                    .cloned(),
+            );
+            runtime
+                .run_rustc(&args, root, limits)
+                .map_err(|e| format!("Cargo path dependency `{}`: {e}", lib.name))?;
+            observed.extend(super::crate_inputs::dep_files(
+                &std::fs::read(dep).map_err(|e| e.to_string())?,
+                root,
+            )?);
+            externs.push(format!("--extern={}={}", lib.name, output.display()));
+        }
         let dep = temp.path().join("inputs.d");
         let mut rustc_args = vec![
             source.to_string_lossy().into_owned(),
@@ -143,12 +179,14 @@ pub(super) fn extract_crate(
             format!("--crate-name={}", c.name),
             format!("--emit=dep-info={}", dep.display()),
         ];
-        rustc_args.extend(flags.iter().cloned());
+        rustc_args.extend(flags.iter().chain(&externs).cloned());
         runtime.run_rustc(&rustc_args, root, limits).map_err(|error| {
             format!("Rust crate input check failed; the compiler sees only configured files. Check `crate.files` for missing module/include inputs.\n{}", error.replace(&format!("{}/", root.display()), ""))
         })?;
-        let observed =
-            super::crate_inputs::dep_files(&std::fs::read(&dep).map_err(|e| e.to_string())?, root)?;
+        observed.extend(super::crate_inputs::dep_files(
+            &std::fs::read(&dep).map_err(|e| e.to_string())?,
+            root,
+        )?);
         super::crate_inputs::check_closure(&c.files, &observed)?;
     }
     // Historical metadata labels remain stable so naming cleanup does not
@@ -176,6 +214,9 @@ pub(super) fn extract_crate(
     .map(str::to_string)
     .collect();
     args.push(artifact.to_string_lossy().into_owned());
+    for lib in &cargo.libraries {
+        args.extend(["--opaque".into(), lib.name.clone()]);
+    }
     for name in opaque_paths(crate_config, interfaces) {
         args.extend(["--opaque".into(), name]);
     }
@@ -184,7 +225,12 @@ pub(super) fn extract_crate(
             args.extend(["--start-from".into(), root.clone()]);
         }
     }
-    args.extend(flags.iter().map(|flag| format!("--rustc-arg={flag}")));
+    args.extend(
+        flags
+            .iter()
+            .chain(&externs)
+            .map(|flag| format!("--rustc-arg={flag}")),
+    );
     if let Some(sysroot) = &runtime.sysroot {
         args.push(format!("--rustc-arg=--sysroot={}", sysroot.display()));
     }
@@ -300,7 +346,7 @@ fn simple_name(n: &a::Name, krate: &str) -> Result<String, String> {
     }
 }
 // Length-prefixed, tagged components keep Rust paths injective in C identifiers.
-fn qualified_record_name(name: &a::Name, krate: &str) -> Result<String, String> {
+fn qualified_item_name(name: &a::Name, krate: &str) -> Result<String, String> {
     let Some(a::PathElem::Ident(root, d)) = name.name.first() else {
         return Err(unsupported("qualified declaration root"));
     };
@@ -319,6 +365,41 @@ fn qualified_record_name(name: &a::Name, krate: &str) -> Result<String, String> 
     }
     Ok(super::names::qualified_name(segments))
 }
+/// A dependency never contributes an executable body. Match Charon's
+/// declaration identity first, then require the sidecar's explicit import.
+fn dependency_function(
+    f: &a::FunDecl,
+    cargo: &super::cargo::Plan,
+    interfaces: &BTreeSet<String>,
+) -> Result<Option<String>, String> {
+    let Some(a::PathElem::Ident(root, _)) = f.item_meta.name.name.first() else {
+        return Ok(None);
+    };
+    if !cargo.has_library(root) {
+        return Ok(None);
+    }
+    let name = qualified_item_name(&f.item_meta.name, root)?;
+    let path = crate::languages::display_source_names(&name);
+    if !interfaces.contains(path.as_ref()) {
+        return Err(format!(
+            "Cargo path dependency function `{path}` requires an imported .interface.click contract"
+        ));
+    }
+    if !matches!(f.src, a::FunSource::Normal)
+        || !matches!(f.body, a::Body::Opaque)
+        || f.signature.is_unsafe
+        || f.signature.is_variadic
+        || f.signature.abi != a::Abi::Rust
+        || !f.generics.types.is_empty()
+        || !f.generics.const_generics.is_empty()
+    {
+        return Err(unsupported(&format!(
+            "dependency function `{path}`: expected a safe, non-generic free function"
+        )));
+    }
+    Ok(Some(name))
+}
+
 /// The type argument a box's library functions are instantiated at: a crate
 /// struct's name, or a scalar's Rust name, `Box::new<u32>`.
 fn boxed_type_name(pointee: &Type) -> String {
@@ -3270,6 +3351,13 @@ pub(super) fn decode_with_interfaces(
     };
     // The driver clears rustc_args after consuming them; the refresh-owned
     // envelope records those flags along with the checked compiler identity.
+    let cargo = match (crate_config, sources) {
+        (Some(c), Some(files)) => super::cargo::plan(c, source, files)?,
+        _ => super::cargo::Plan::default(),
+    };
+    expected
+        .opaque
+        .extend(cargo.libraries.iter().map(|lib| lib.name.clone()));
     // A full capture can also serve a caller that assumes some bodies.
     if opts.opaque != expected.opaque {
         expected
@@ -3291,9 +3379,14 @@ pub(super) fn decode_with_interfaces(
                     continue;
                 }
                 let name = path.to_str().ok_or("Charon source path is not UTF-8")?;
+                // Charon leaves external source text out of the artifact.
+                // Its bytes are already pinned by the crate source lock.
+                let opaque = cargo.has_library(&file.crate_name) && file.contents.is_none();
                 if !seen.insert(name)
-                    || sources.get(name).map(Vec::as_slice)
-                        != file.contents.as_deref().map(str::as_bytes)
+                    || !sources.contains_key(name)
+                    || (!opaque
+                        && sources.get(name).map(Vec::as_slice)
+                            != file.contents.as_deref().map(str::as_bytes))
                 {
                     return Err(format!(
                         "Charon file `{}` differs from locked crate source closure",
@@ -3427,7 +3520,7 @@ pub(super) fn decode_with_interfaces(
             {
                 adapter.generic_records.insert(
                     id,
-                    qualified_record_name(&record.item_meta.name, &krate.crate_name)?,
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)?,
                 );
                 continue;
             }
@@ -3440,7 +3533,7 @@ pub(super) fn decode_with_interfaces(
             adapter.records.insert(
                 id,
                 if crate_config.is_some() {
-                    qualified_record_name(&record.item_meta.name, &krate.crate_name)?
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)?
                 } else {
                     simple_name(&record.item_meta.name, &krate.crate_name)?
                 },
@@ -3453,6 +3546,9 @@ pub(super) fn decode_with_interfaces(
     (|| -> Result<(), String> {
         for (id, f) in krate.fun_decls.iter_indexed() {
             if !f.item_meta.is_local {
+                if let Some(name) = dependency_function(f, &cargo, interfaces)? {
+                    adapter.functions.insert(id, name);
+                }
                 continue;
             }
             item_location = refusal_location(&krate, source, f.item_meta.span, f.item_meta.span);
