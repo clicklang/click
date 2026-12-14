@@ -465,7 +465,7 @@ impl KernelTerm {
     }
 
     /// Explicit legacy spelling for consumers still operating on machine words.
-    fn float_written_word(&self) -> Option<&OldMachineTerm> {
+    pub(super) fn float_written_word(&self) -> Option<&OldMachineTerm> {
         FloatOperandView::from_shared(self)?;
         if let Some(producer) = FloatOperandView::selected_operand(self) {
             return producer.written_operand();

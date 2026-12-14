@@ -214,6 +214,45 @@ impl WrittenCompound {
         &self.match_keys
     }
 
+    /// An unsized argument uses the result of its first declared arm.
+    /// A cast supplies its destination before its operand, and a fold
+    /// always binds Int32 words. A selection of bare names uses the
+    /// canonical Int32 observation of a machine variable. The parent
+    /// call's result type never enters this choice.
+    pub(in crate::kernel) fn argument_root(&self) -> KernelTerm {
+        use WrittenCompoundPart as Part;
+        let format = self.parts.iter().find_map(|part| {
+            crate::instrumentation::record_deterministic_work(1);
+            match part {
+                Part::Cast(_, _, to) => Some(*to),
+                Part::Fold(..) => Some(MachineIntegerType::Int32),
+                Part::Choice(_) | Part::Match(..) => None,
+                Part::Atom(leaf) => leaf.argument().0,
+                Part::Leaf(slot) => match slot {
+                    WrittenWordSlot::Read(read, _) => {
+                        read.written_read_parts().2.written_integer_format()
+                    }
+                    WrittenWordSlot::Address(..) => Some(MachineIntegerType::UInt64),
+                    WrittenWordSlot::IntegerConversion(_, format, _)
+                    | WrittenWordSlot::BoolCast(format, _, _) => Some(*format),
+                    WrittenWordSlot::Produced(producer) => Some(producer.format()),
+                    WrittenWordSlot::Leaf(leaf, _) => leaf.argument().0,
+                    WrittenWordSlot::Call(call)
+                        if crate::kernel::layout_term_spelling(
+                            call.parts().0,
+                            call.parts().1.len(),
+                        )
+                        .is_some() =>
+                    {
+                        Some(MachineIntegerType::UInt64)
+                    }
+                    _ => None,
+                },
+            }
+        });
+        self.opened(format.unwrap_or(MachineIntegerType::Int32))
+    }
+
     /// Open the prefix spelling at the width selected by its parent. Casts
     /// supply their own source width and machine folds have int32 children.
     /// Reading the parts in reverse then gives the children of each node
@@ -449,6 +488,71 @@ mod tests {
     }
 
     #[test]
+    fn unsized_compound_arguments_keep_their_own_observation_and_unchanged_sibling() {
+        use crate::kernel::proof::term_rewrite::TermRewrite;
+        use WrittenCompoundPart as Part;
+        let _session = crate::kernel::VerificationSession::enter();
+        let from = int32_variable(997673);
+        let to = int32_variable(997674);
+        let wide = KernelTerm::machine_word(MachineIntegerType::UInt64, 1 << 47);
+        let guard = StoredConditionTerm::variable(Variable(997675));
+        let select = |root: &KernelTerm| {
+            WrittenWordSlot::Compound(
+                WrittenCompound::from_parts(vec![
+                    Part::Choice(guard.clone()),
+                    Part::Atom(root.written_operand_leaf().unwrap()),
+                    Part::Atom(wide.written_operand_leaf().unwrap()),
+                ])
+                .into(),
+            )
+        };
+        let input = KernelTerm::written_word_call(
+            MachineIntegerType::UInt8,
+            "select".into(),
+            [select(&from), select(&to)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.shared_machine_operand(&input).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        let (
+            _,
+            [
+                WrittenWordSlot::Produced(changed),
+                WrittenWordSlot::Compound(sibling),
+            ],
+        ) = result.node().written_word_slots().unwrap()
+        else {
+            panic!("selection arguments")
+        };
+        let expected = KernelTerm::machine_if_shared(
+            MachineIntegerType::UInt64,
+            [
+                guard.kernel_operand(),
+                to.with_machine_observation_type(MachineIntegerType::UInt64),
+                wide,
+            ],
+        );
+        assert_eq!(changed.operand_root(), &expected);
+        let (
+            _,
+            [
+                WrittenWordSlot::Compound(first),
+                WrittenWordSlot::Compound(second),
+            ],
+        ) = input.node().written_word_slots().unwrap()
+        else {
+            panic!("original selection arguments")
+        };
+        assert!(Arc::ptr_eq(sibling, second));
+        assert!(!first.has_native_output() && !second.has_native_output());
+        assert!(!input.node().written_call_has_native_output());
+        assert!(!result.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn changing_one_arm_of_a_stored_choice_keeps_the_compound_output_cold() {
         use crate::kernel::proof::term_rewrite::TermRewrite;
         use WrittenCompoundPart as Part;
@@ -465,7 +569,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let root = KernelTerm::from_written_word_input(
             format,
-            WrittenWordInput::Word(WrittenWordSlot::Compound(compound)),
+            WrittenWordInput::Word(WrittenWordSlot::Compound(compound.into())),
         );
         let before = KernelTermExport::machine_export_count();
         let other = int32_variable(997667);

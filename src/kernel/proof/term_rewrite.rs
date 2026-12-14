@@ -1415,10 +1415,8 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
             }
         }
         WrittenWordSlot::Leaf(leaf, _) => collect_written_leaf_carriers(leaf, variables),
-        WrittenWordSlot::FloatArithmetic(operation, _) => {
-            if variables.visit() {
-                collect_numeric_carriers(operation.operands(), variables);
-            }
+        WrittenWordSlot::Float(root) => {
+            collect_numeric_carriers(std::slice::from_ref(root), variables)
         }
     }
 }
@@ -10029,15 +10027,28 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    /// Float and algebraic loads select a cell at the producer's own
+    /// program point. Only a float of the requested kind can supply a
+    /// replacement value from that cell.
+    fn rewrite_non_integer_read(
+        &mut self,
+        parts: (&ProgramPoint, &Address, LoadKind),
+    ) -> Option<crate::kernel::eval::RewrittenScalarRead> {
+        use crate::kernel::eval::RewrittenScalarRead;
+        let (point, address, kind) = parts;
+        let observation = crate::kernel::eval::read_observation_at(parts);
+        self.rewrite_read_parts(point, address, kind, Some(observation), &|stored| {
+            let value = stored.float()?;
+            (value.format().load_kind() == kind)
+                .then(|| RewrittenScalarRead::Producer(value.retained_operand()))
+        })
+    }
+
     pub(in crate::kernel) fn rewrite_algebraic_read(
         &mut self,
         read: &crate::kernel::WrittenMachineRead,
     ) -> Option<crate::kernel::WrittenMachineRead> {
-        // The read's address is rewritten and its cell reselected, as for a
-        // machine read. Only a selected cell names an algebraic read.
-        let (point, address, kind) = read.written_read_parts();
-        let observation = crate::kernel::eval::read_observation_at((point, address, kind));
-        let rewritten = self.rewrite_read_parts(point, address, kind, Some(observation), &|_| None);
+        let rewritten = self.rewrite_non_integer_read(read.written_read_parts());
         if self.refusal_status().is_some() {
             return None;
         }
@@ -10195,20 +10206,8 @@ impl<'a> TermRewrite<'a> {
                         }
                         KernelTermNode::FloatRead(_) => {
                             use crate::kernel::eval::RewrittenScalarRead;
-                            let parts = term.float_read_parts().expect("float read");
-                            let (point, address, kind) = parts;
-                            let observation = crate::kernel::eval::read_observation_at(parts);
-                            let read = self.rewrite_read_parts(
-                                point,
-                                address,
-                                kind,
-                                Some(observation),
-                                &|stored| {
-                                    let value = stored.float()?;
-                                    (value.format() == format).then(|| {
-                                        RewrittenScalarRead::Producer(value.retained_operand())
-                                    })
-                                },
+                            let read = self.rewrite_non_integer_read(
+                                term.float_read_parts().expect("float read"),
                             );
                             let value = match read {
                                 None => term.clone(),
@@ -10297,20 +10296,26 @@ impl<'a> TermRewrite<'a> {
                             mapped.insert(term.id(), value);
                             continue;
                         }
-                        KernelTermNode::ImportedScalar(input) => {
-                            // TODO(M5-delete): exact compound matching and non-call
-                            // inputs still need their original payload for refusal.
-                            let source = input.value();
-                            let rewritten = self.bits(source);
-                            if self.checked_work_exhausted() {
+                        KernelTermNode::ImportedScalar(_) => {
+                            // Only Boolean call arguments use an imported
+                            // scalar without a retained word or call.
+                            let slot = term
+                                .node()
+                                .written_word_slot()
+                                .expect("opaque float operand");
+                            let mut changed = false;
+                            let Some(result) = self.replay_word_argument(slot, &mut changed) else {
+                                self.unsupported_integer_scope = true;
                                 return root;
-                            }
-                            let value = if &rewritten == source {
-                                term.clone()
-                            } else {
-                                KernelTermImport::for_exact_field_inputs().float(format, &rewritten)
                             };
-                            mapped.insert(term.id(), value);
+                            mapped.insert(
+                                term.id(),
+                                if changed {
+                                    result.into_numeric_operand(format.program_type())
+                                } else {
+                                    term.clone()
+                                },
+                            );
                             continue;
                         }
                         _ => unreachable!("float producer"),
@@ -14556,9 +14561,8 @@ mod tests {
             assert_eq!(carriers.program_values, expected);
             assert_eq!(carriers.nodes, visits);
             match &slot {
-                WrittenWordSlot::Leaf(_, output) | WrittenWordSlot::FloatArithmetic(_, output) => {
-                    assert!(output.get().is_none());
-                }
+                WrittenWordSlot::Leaf(_, output) => assert!(output.get().is_none()),
+                WrittenWordSlot::Float(root) => assert!(!root.has_cached_machine_leaf()),
                 WrittenWordSlot::Produced(producer) => {
                     assert!(matches!(
                         producer.operand_root().node(),

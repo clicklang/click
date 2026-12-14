@@ -461,79 +461,9 @@ impl TermRewrite<'_> {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
                 }
-                node if let Some(
-                    slot @ (WrittenWordSlot::Leaf(..)
-                    | WrittenWordSlot::Read(..)
-                    | WrittenWordSlot::Address(..)
-                    | WrittenWordSlot::IntegerConversion(..)
-                    | WrittenWordSlot::Compound(..)
-                    | WrittenWordSlot::BoolCast(..)
-                    | WrittenWordSlot::MixedCall(..)
-                    | WrittenWordSlot::Produced(..)),
-                ) = match node {
-                    KernelTermNode::MachineObservationInput { observation, .. } => {
-                        observation.written_slot()
-                    }
-                    KernelTermNode::WrittenMachine(_) => node.written_word_slot(),
-                    _ => None,
-                } =>
-                {
-                    // Opening a retained 128-bit read for storage returns the
-                    // slot itself. Traverse its descriptor and keep the exact
-                    // selected read (including its point) on an unchanged walk.
-                    let producer = match slot {
-                        WrittenWordSlot::Read(read, _) => read.producer(format),
-                        _ => slot.opened(format),
-                    };
-                    let rewritten = self
-                        .shared_machine_operand(&producer)?
-                        .with_machine_observation_type(format);
-                    if producer == rewritten {
-                        term.clone()
-                    } else {
-                        rewritten
-                    }
-                }
-                KernelTermNode::MachineObservationInput { observation, .. }
-                    if let Some(application) = observation.captured_machine_application() =>
-                {
-                    let rewritten = self.rewrite_application(application)?;
-                    if rewritten.payload_id() == application.payload_id() {
-                        term.clone()
-                    } else {
-                        KernelTermImport::for_exact_field_inputs().machine_call(format, &rewritten)
-                    }
-                }
-                _ if let Some((name, slots)) = match term.node() {
-                    KernelTermNode::MachineObservationInput { observation, .. } => {
-                        observation.written_call_parts()
-                    }
-                    node => node.written_word_slots(),
-                } =>
-                {
-                    self.replay_written_call(&term, name, slots, |name, arguments| {
-                        KernelTerm::rebuilt_machine_word_call(format, name, arguments)
-                    })?
-                }
-                KernelTermNode::MachineObservationInput { observation, .. }
-                    if let Some(producer) = observation.written_root() =>
-                {
-                    // A selected observation can have the same numeric key
-                    // as a different producer. Rewrite the one it retained.
-                    let rewritten = self.shared_machine_operand(producer)?;
-                    if rewritten == *producer {
-                        term.clone()
-                    } else {
-                        rewritten.with_machine_observation_type(format)
-                    }
-                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_) => {
-                    let original = term
-                        .machine_conversion_leaf()
-                        .expect("retained native operand");
-                    let value = self.bits(original);
-                    term.rewritten_machine_leaf(format, original, &value)
+                    self.rewrite_retained_machine_input(&term, format)?
                 }
                 KernelTermNode::IntegerToMachine {
                     destination,
@@ -700,6 +630,86 @@ impl TermRewrite<'_> {
         get(root)
     }
 
+    /// A numeric observation can share a key with a different producer.
+    /// Always traverse the selected input and keep it on an unchanged walk.
+    fn rewrite_retained_machine_input(
+        &mut self,
+        term: &KernelTerm,
+        format: MachineIntegerType,
+    ) -> Option<KernelTerm> {
+        let rebuild =
+            |name, arguments| KernelTerm::rebuilt_machine_word_call(format, name, arguments);
+        let slot = match term.node() {
+            KernelTermNode::MachineObservationInput { observation, .. } => {
+                if let Some((name, slots)) = observation.written_call_parts() {
+                    return self.replay_written_call(term, name, slots, rebuild);
+                }
+                if let Some(slot) = observation.written_slot() {
+                    slot
+                } else if let Some(application) = observation.captured_machine_application() {
+                    let rewritten = self.rewrite_application(application)?;
+                    return Some(if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        KernelTermImport::for_exact_field_inputs().machine_call(format, &rewritten)
+                    });
+                } else {
+                    let producer = observation
+                        .written_root()
+                        .expect("shared or selected observation");
+                    let rewritten = self.shared_machine_operand(producer)?;
+                    return Some(if rewritten == *producer {
+                        term.clone()
+                    } else {
+                        rewritten.with_machine_observation_type(format)
+                    });
+                }
+            }
+            node => {
+                if let Some((name, slots)) = node.written_word_slots() {
+                    return self.replay_written_call(term, name, slots, rebuild);
+                }
+                node.written_word_slot()
+                    .expect("single written machine input")
+            }
+        };
+        let producer = match slot {
+            // An owned 128-bit read opened for storage would return this
+            // same slot. Walk the selected cell descriptor directly.
+            WrittenWordSlot::Read(read, _) => read.producer(format),
+            WrittenWordSlot::Float(root) => {
+                let result = self.float_root(FloatOperandView::Shared(root));
+                if self.refusal_status().is_some() {
+                    return None;
+                }
+                return Some(if result == *root {
+                    term.clone()
+                } else {
+                    WrittenWordSlot::Float(result).opened(format)
+                });
+            }
+            WrittenWordSlot::Call(call) => {
+                let (name, slots) = call.parts();
+                return self.replay_written_call(term, name, slots, rebuild);
+            }
+            WrittenWordSlot::Leaf(..)
+            | WrittenWordSlot::Address(..)
+            | WrittenWordSlot::IntegerConversion(..)
+            | WrittenWordSlot::Compound(..)
+            | WrittenWordSlot::BoolCast(..)
+            | WrittenWordSlot::MixedCall(..)
+            | WrittenWordSlot::Produced(..) => slot.opened(format),
+        };
+        let rewritten = self
+            .shared_machine_operand(&producer)?
+            .with_machine_observation_type(format);
+        Some(if producer == rewritten {
+            term.clone()
+        } else {
+            rewritten
+        })
+    }
+
     fn replay_mixed_slot(&mut self, slot: &ApplicationSlot, changed: &mut bool) -> ApplicationSlot {
         if let ApplicationSlot::Scalar { producer, .. } = slot
             && !producer.is_pointer_integer()
@@ -732,6 +742,92 @@ impl TermRewrite<'_> {
         let rewritten = self.argument(original);
         *changed |= rewritten != *original;
         ApplicationSlot::new(rewritten)
+    }
+
+    /// Replay one retained input at its own width. Both opaque float
+    /// operands and call arguments keep their original payload on a no-op.
+    pub(super) fn replay_word_argument(
+        &mut self,
+        input: &WrittenWordSlot,
+        changed: &mut bool,
+    ) -> Option<WrittenWordSlot> {
+        if let WrittenWordSlot::MixedCall(call) = input {
+            let (_, slots) = call.parts();
+            let mut arguments = Vec::with_capacity(slots.len());
+            for slot in slots {
+                if self.refusal_status().is_some() {
+                    return None;
+                }
+                arguments.push(self.replay_mixed_slot(slot, changed));
+            }
+            if self.refusal_status().is_some() {
+                return None;
+            }
+            return Some(WrittenWordSlot::MixedCall(call.with_slots(arguments)));
+        }
+        if let WrittenWordSlot::Float(root) = input {
+            let result = self.float_root(FloatOperandView::Shared(root));
+            if self.refusal_status().is_some() {
+                return None;
+            }
+            *changed |= result != *root;
+            return Some(WrittenWordSlot::Float(result));
+        }
+        // An unsized call never lends its result width to an argument.
+        let root = match input {
+            WrittenWordSlot::Leaf(leaf, _) => {
+                let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
+                    unreachable!("a retained leaf owns its root")
+                };
+                root.clone()
+            }
+            WrittenWordSlot::Read(read, _)
+                if let Some(format) = read.written_read_parts().2.written_integer_format() =>
+            {
+                read.producer(format)
+            }
+            WrittenWordSlot::Read(read, _) => {
+                use crate::kernel::eval::RewrittenScalarRead;
+                self.visit();
+                let result = self.rewrite_non_integer_read(read.written_read_parts());
+                if self.refusal_status().is_some() {
+                    return None;
+                }
+                *changed |= result.is_some();
+                return Some(match result {
+                    None => WrittenWordSlot::Read(read.clone(), Default::default()),
+                    Some(RewrittenScalarRead::Cell(cell, kind)) => {
+                        WrittenWordSlot::Read(cell.written_read(kind), Default::default())
+                    }
+                    Some(RewrittenScalarRead::Producer(root)) => WrittenWordSlot::Float(root),
+                    Some(RewrittenScalarRead::Value(_)) => {
+                        unreachable!("non-integer cell decoder returns a root")
+                    }
+                });
+            }
+            WrittenWordSlot::IntegerConversion(_, format, _)
+            | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
+            WrittenWordSlot::Address(..) => input.opened(MachineIntegerType::UInt64),
+            WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
+            WrittenWordSlot::Compound(expression) => expression.argument_root(),
+            WrittenWordSlot::Call(_)
+            | WrittenWordSlot::MixedCall(_)
+            | WrittenWordSlot::Float(_) => unreachable!("handled before integer arguments"),
+        };
+        let rewritten = self.shared_machine_operand(&root)?;
+        *changed |= rewritten != root;
+        // If a sibling changes, the unchanged read or boxed value
+        // still selects its own producer, including its payload.
+        Some(match input {
+            WrittenWordSlot::Read(read, _) if rewritten == root => {
+                WrittenWordSlot::Read(read.clone(), Default::default())
+            }
+            WrittenWordSlot::Compound(expression) if rewritten == root => {
+                WrittenWordSlot::Compound(expression.clone())
+            }
+            WrittenWordSlot::Produced(producer) if rewritten == root => producer.clone().into(),
+            _ => WrittenWordSlot::rewritten_argument(rewritten)?,
+        })
     }
 
     pub(super) fn replay_written_call(
@@ -852,58 +948,8 @@ impl TermRewrite<'_> {
                         outputs.push(WrittenWordSlot::rewritten_argument((*to).clone())?);
                         continue;
                     }
-                    let mut arguments = Vec::with_capacity(slots.len());
-                    for slot in slots {
-                        if self.refusal_status().is_some() {
-                            return None;
-                        }
-                        arguments.push(self.replay_mixed_slot(slot, &mut changed));
-                    }
-                    if self.refusal_status().is_some() {
-                        return None;
-                    }
-                    outputs.push(WrittenWordSlot::MixedCall(call.with_slots(arguments)));
-                    continue;
                 }
-                // An unsized call never lends its result width to an argument.
-                let root = match input {
-                    WrittenWordSlot::Leaf(leaf, _) => {
-                        let (_, MachineOperandView::Shared(root)) = leaf.argument() else {
-                            unreachable!("a retained leaf owns its root")
-                        };
-                        root.clone()
-                    }
-                    WrittenWordSlot::Read(read, _)
-                        if let Some(format) =
-                            read.written_read_parts().2.written_integer_format() =>
-                    {
-                        read.producer(format)
-                    }
-                    WrittenWordSlot::IntegerConversion(_, format, _)
-                    | WrittenWordSlot::BoolCast(format, _, _) => input.opened(*format),
-                    WrittenWordSlot::Address(..) => input.opened(MachineIntegerType::UInt64),
-                    WrittenWordSlot::Produced(producer) => producer.operand_root().clone(),
-                    _ => {
-                        let written = input.written();
-                        let output = self.bits(written);
-                        changed |= &output != written;
-                        outputs.push(output.into());
-                        continue;
-                    }
-                };
-                let rewritten = self.shared_machine_operand(&root)?;
-                changed |= rewritten != root;
-                // If a sibling changes, the unchanged read or boxed value
-                // still selects its own producer, including its payload.
-                outputs.push(match input {
-                    WrittenWordSlot::Read(read, _) if rewritten == root => {
-                        WrittenWordSlot::Read(read.clone(), Default::default())
-                    }
-                    WrittenWordSlot::Produced(producer) if rewritten == root => {
-                        producer.clone().into()
-                    }
-                    _ => WrittenWordSlot::rewritten_argument(rewritten)?,
-                });
+                outputs.push(self.replay_word_argument(input, &mut changed)?);
                 continue;
             }
             let (name, _, _, outputs) = calls.pop().expect("finished written call");
@@ -3013,6 +3059,41 @@ mod call_tests {
     }
 
     #[test]
+    fn opaque_float_inputs_rewrite_the_selected_integer_producer_without_export() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable};
+        let _session = VerificationSession::enter();
+        let from = int32_variable(996855);
+        let to = int32_variable(996856);
+        let operand = |value| int32_add(value, int32_literal(7));
+        let original = operand(from.clone());
+        let input =
+            KernelTerm::opaque_float_replacement(KernelFloatType::Float64, &original).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        let mut unchanged = TermRewrite::for_bits_checked(&to, &from);
+        assert_eq!(
+            unchanged.float_root(FloatOperandView::Shared(&input)),
+            input
+        );
+        assert_eq!(unchanged.refusal(), None);
+        assert!(!unchanged.replaced_anything());
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.float_root(FloatOperandView::Shared(&input));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(result.ty(), input.ty());
+        for (root, expected) in [(&input, original), (&result, operand(to.clone()))] {
+            let Some(WrittenWordSlot::Produced(producer)) = root.node().written_word_slot() else {
+                panic!("retained integer operand")
+            };
+            assert_eq!(producer.operand_root(), &expected);
+            assert!(!producer.has_written_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+    }
+
+    #[test]
     fn opaque_float_call_source_uses_the_selected_machine_replacement_once() {
         use crate::kernel::test_terms::{int32_literal, int32_variable};
         let _session = VerificationSession::enter();
@@ -3035,6 +3116,105 @@ mod call_tests {
         assert_eq!(result, float.written_literal(format, 0x7fc0_0012));
         assert!(!input.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn unsized_non_integer_reads_select_the_new_address_at_the_original_point() {
+        let _session = VerificationSession::enter();
+        let [from, to] = [Variable(996852), Variable(996853)].map(Address::symbolic);
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let parameter = crate::kernel::TypeParameterName::intern("WordCallRead");
+        let call = |address: &Address| {
+            KernelTerm::written_word_call(
+                MachineIntegerType::Int32,
+                "read_words".into(),
+                [
+                    LoadKind::Float32,
+                    LoadKind::Float64,
+                    LoadKind::Algebraic(parameter),
+                ]
+                .map(|kind| {
+                    WrittenWordSlot::Read(
+                        KernelMemoryRead::at(point.clone(), address).written_read(kind),
+                        Default::default(),
+                    )
+                }),
+            )
+        };
+        let input = call(&from);
+        let expected = call(&to);
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        let mut rewrite = TermRewrite::for_pointer_exact(&from, &to);
+        let output = rewrite.shared_machine_operand(&input).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(output, expected);
+        for (root, address) in [(&input, &from), (&output, &to)] {
+            let (_, slots) = root.node().written_word_slots().unwrap();
+            for slot in slots {
+                let WrittenWordSlot::Read(read, cached) = slot else {
+                    panic!("read")
+                };
+                let (at, selected, _) = read.written_read_parts();
+                assert_eq!(at, &point);
+                assert_eq!(selected, address);
+                assert!(cached.get().is_none());
+            }
+            assert!(!root.node().written_call_has_native_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+    }
+
+    #[test]
+    fn unsized_float_arguments_retain_the_selected_root_when_the_operation_changes_kind() {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let variable =
+            |n| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(n));
+        let arg = variable(996850);
+        let other = variable(996851);
+        let operation = KernelTerm::float_negate(format, arg.clone()).unwrap();
+        let literal = format.written_literal(MachineIntegerType::UInt32, 0x8000_0000);
+        let call = |value| {
+            KernelTerm::written_word_call(
+                MachineIntegerType::Int64,
+                "float_word".into(),
+                [WrittenWordSlot::Float(value)],
+            )
+        };
+        let input = call(operation.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        for (from, to, expected) in [
+            (
+                &arg,
+                &other,
+                KernelTerm::float_negate(format, other.clone()).unwrap(),
+            ),
+            (&operation, &literal, literal.clone()),
+            (&other, &literal, operation.clone()),
+        ] {
+            let mut rewrite = TermRewrite::for_float_exact(
+                FloatOperandView::Shared(from),
+                FloatOperandView::Shared(to),
+            );
+            let output = rewrite.shared_machine_operand(&input).unwrap();
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(output, call(expected.clone()));
+            assert_eq!(rewrite.replaced_anything(), expected != operation);
+            let (_, [WrittenWordSlot::Float(value)]) = output.node().written_word_slots().unwrap()
+            else {
+                panic!("typed floating argument")
+            };
+            assert_eq!(value, &expected);
+            assert!(!value.has_cached_machine_leaf());
+            assert!(!output.node().written_call_has_native_output());
+        }
+        assert!(!operation.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::float_export_count(), floats);
     }
 
     #[test]
