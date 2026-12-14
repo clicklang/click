@@ -7,10 +7,6 @@ pub(in crate::surface) fn program_expression_uses_variable(
     variable: &(impl binders::BinderKey + ?Sized),
 ) -> bool {
     match expression {
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::StepResult { .. } => false,
         ProgramExpression::Variable(name) => match (name, variable.binder_key()) {
             (
                 crate::kernel::BindingName::Named(name),
@@ -22,59 +18,9 @@ pub(in crate::surface) fn program_expression_uses_variable(
             ) => id == variable,
             _ => false,
         },
-        ProgramExpression::Cast { expression, .. } => {
-            program_expression_uses_variable(expression, variable)
-        }
-        ProgramExpression::Negate(expression)
-        | ProgramExpression::FloatNegate(expression)
-        | ProgramExpression::FloatClassification { expression, .. }
-        | ProgramExpression::EnumField {
-            value: expression, ..
-        }
-        | ProgramExpression::EnumIs {
-            value: expression, ..
-        }
-        | ProgramExpression::SliceLength(expression)
-        | ProgramExpression::SliceData(expression) => {
-            program_expression_uses_variable(expression, variable)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .any(|field| program_expression_uses_variable(field, variable)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            program_expression_uses_variable(condition, variable)
-                || program_expression_uses_variable(then_branch, variable)
-                || program_expression_uses_variable(else_branch, variable)
-        }
-        ProgramExpression::AddressOf(expression)
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::Not(expression)
-        | ProgramExpression::BitwiseNot(expression)
-        | ProgramExpression::Load(expression)
-        | ProgramExpression::TypedLoad {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::PointerOffsetBytes {
-            pointer: expression,
-            ..
-        }
-        | ProgramExpression::Subobject {
-            pointer: expression,
-            ..
-        } => program_expression_uses_variable(expression, variable),
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            program_expression_uses_variable(left, variable)
-                || program_expression_uses_variable(right, variable)
-        }
+        _ => crate::kernel::program_expression::any_child(expression, |child| {
+            program_expression_uses_variable(child, variable)
+        }),
     }
 }
 

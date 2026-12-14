@@ -4586,50 +4586,9 @@ fn validate_pointer_cast_operands(
             }
             validate_pointer_cast_operands(operand, variables, context)
         }
-        ProgramExpression::StringLiteral(_)
-        | ProgramExpression::Value(_)
-        | ProgramExpression::FunctionAddress(_)
-        | ProgramExpression::Variable(_)
-        | ProgramExpression::StepResult { .. } => Ok(()),
-        ProgramExpression::Negate(inner)
-        | ProgramExpression::FloatNegate(inner)
-        | ProgramExpression::FloatClassification {
-            expression: inner, ..
-        }
-        | ProgramExpression::AddressOf(inner)
-        | ProgramExpression::CheckedObjectAddress(inner)
-        | ProgramExpression::Not(inner)
-        | ProgramExpression::BitwiseNot(inner)
-        | ProgramExpression::Load(inner)
-        | ProgramExpression::TypedLoad { pointer: inner, .. }
-        | ProgramExpression::PointerOffsetBytes { pointer: inner, .. }
-        | ProgramExpression::Subobject { pointer: inner, .. }
-        | ProgramExpression::EnumField { value: inner, .. }
-        | ProgramExpression::EnumIs { value: inner, .. }
-        | ProgramExpression::SliceLength(inner)
-        | ProgramExpression::SliceData(inner) => {
-            validate_pointer_cast_operands(inner, variables, context)
-        }
-        ProgramExpression::EnumConstruct { fields, .. } => fields
-            .iter()
-            .try_for_each(|field| validate_pointer_cast_operands(field, variables, context)),
-        ProgramExpression::Ternary {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            validate_pointer_cast_operands(condition, variables, context)?;
-            validate_pointer_cast_operands(then_branch, variables, context)?;
-            validate_pointer_cast_operands(else_branch, variables, context)
-        }
-        crate::kernel::binary_c_expression!(left, right)
-        | ProgramExpression::SliceFromRawParts {
-            data: left,
-            count: right,
-        } => {
-            validate_pointer_cast_operands(left, variables, context)?;
-            validate_pointer_cast_operands(right, variables, context)
-        }
+        _ => crate::kernel::program_expression::try_for_each_child(expression, |child| {
+            validate_pointer_cast_operands(child, variables, context)
+        }),
     }
 }
 
