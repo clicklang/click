@@ -2765,6 +2765,10 @@ availability and evaluation rules.
 **Forms:** `reveal(f(args))`, `reveal(P(args))`, and
 `reveal(at(point, f(args)))` or `reveal(at(point, P(args)))`.
 
+For either kind of call, `reveal(old(f(args)))` is shorthand for
+`reveal(at(function.entry, f(args)))`. The arguments and the definition
+both use the entry state. See [the checked example](https://github.com/clicklang/click/blob/master/mdtests/reveal_old.md).
+
 A function reveal publishes the defining equality for the selected call. A
 predicate reveal publishes the defining equivalence and also exposes the
 body if the selected application is already known. The goal, program point,
@@ -3247,6 +3251,10 @@ Put a match that partitions existing return paths outside the post-return
 scope. See `mdtests/bare_logical_arms_rejoin_inside_with.md`,
 `mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`, and
 `mdtests/with_return_resource_joins.md`.
+
+A [multi-arm `cases` inside `with`](https://github.com/clicklang/click/blob/master/mdtests/with_wide_cases.md)
+can rejoin before or after return. Each continuing arm must restore the
+resources needed at the join.
 
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution

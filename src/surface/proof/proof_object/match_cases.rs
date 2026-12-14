@@ -698,27 +698,56 @@ impl<'a> Proof<'a> {
         Ok(())
     }
 
-    /// Check coverage before granting either arm its hypothesis.
-    pub(in crate::surface::proof) fn return_binary_arms(
+    /// Split only the disjunctions introduced by the written arm list.
+    /// An individual arm may itself assume a disjunction.
+    pub(in crate::surface::proof) fn case_conditions(
+        &self,
+        disjunction: &SyntaxProposition,
+        width: usize,
+    ) -> Result<Vec<SyntaxProposition>, ClickError> {
+        let mut conditions = Vec::with_capacity(width);
+        let mut remaining = disjunction;
+        while conditions.len() + 1 < width {
+            let SyntaxProposition::Or(left, right) = remaining else {
+                return Err(self.step_error("missing case assumption"));
+            };
+            conditions.push((**right).clone());
+            remaining = left;
+        }
+        conditions.push(remaining.clone());
+        conditions.reverse();
+        Ok(conditions)
+    }
+
+    /// Check coverage before granting any arm its hypothesis.
+    pub(in crate::surface::proof) fn return_split_arms(
         &self,
         condition: &SyntaxProposition,
         disjunction: bool,
-    ) -> Result<Option<[Self; 2]>, ClickError> {
+        width: usize,
+    ) -> Result<Option<Vec<Self>>, ClickError> {
         let lowered = self.lower_surface_proposition(condition, "return split")?;
-        let [left, right] = if disjunction {
-            let Proposition::Or(left, right) = lowered else {
-                return Err(self.step_error("expected a disjunction for cases"));
-            };
-            [*left, *right]
+        let partition = if width > 2 {
+            crate::kernel::proof::CheckedProofCasePartition::from_disjunction(
+                self.facts(),
+                lowered,
+                width,
+            )
         } else {
-            [
-                crate::kernel::canonical_condition_fact(&lowered),
-                crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(lowered))),
-            ]
-        };
-        let Some(partition) =
+            let [left, right] = if disjunction {
+                let Proposition::Or(left, right) = lowered else {
+                    return Err(self.step_error("expected a disjunction for cases"));
+                };
+                [*left, *right]
+            } else {
+                [
+                    crate::kernel::canonical_condition_fact(&lowered),
+                    crate::kernel::canonical_condition_fact(&Proposition::Not(Box::new(lowered))),
+                ]
+            };
             crate::kernel::proof::CheckedProofCasePartition::check(self.facts(), left, right)
-        else {
+        };
+        let Some(partition) = partition else {
             return Ok(None);
         };
         let enter = |index| {
@@ -727,7 +756,10 @@ impl<'a> Proof<'a> {
                 .ok_or_else(|| self.step_error("missing return case"))?;
             self.enter_return_case(self.state.locals().clone(), facts)
         };
-        Ok(Some([enter(0)?, enter(1)?]))
+        (0..width)
+            .map(enter)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
     }
 
     /// Check a return match whose arms make temporary resource changes.

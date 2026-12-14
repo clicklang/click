@@ -403,7 +403,7 @@ fn checked_balanced_return_match<'a>(
         .transpose()
 }
 
-fn checked_binary_return_join<'a>(
+fn checked_return_join<'a>(
     mut root: Proof<'a>,
     condition: &SyntaxProposition,
     disjunction: bool,
@@ -411,7 +411,26 @@ fn checked_binary_return_join<'a>(
     arms: [&DeferredArm; 2],
     surface: &mut Vec<ProofTactic>,
 ) -> Result<Proof<'a>, ClickError> {
-    let mut partition = root.return_binary_arms(condition, disjunction)?;
+    // A wide cases is lowered as ((A or B) or C). Check coverage once
+    // and restore each written arm against the same incoming outcome.
+    let [mut first, last] = arms;
+    let mut written = vec![last];
+    while disjunction
+        && let [step] = first.as_slice()
+        && step.source_index >= SYNTHETIC_CASES_SOURCE_INDEX_BASE
+        && let PostExecutionTactic::If {
+            disjunction: true,
+            then_tactics,
+            else_tactics,
+            ..
+        } = &step.tactic
+    {
+        written.push(else_tactics);
+        first = then_tactics;
+    }
+    written.push(first);
+    written.reverse();
+    let mut partition = root.return_split_arms(condition, disjunction, written.len())?;
     if disjunction && partition.is_none() {
         let marker = root.checkpoint();
         let have = ProofHave {
@@ -424,13 +443,14 @@ fn checked_binary_return_join<'a>(
             .ok_or_else(|| root.step_error("return cases requires a proof of the disjunction"))?
             .join()?;
         surface.extend(root.certificate_since(&marker)?.to_proof_tactics());
-        partition = root.return_binary_arms(condition, true)?;
+        partition = root.return_split_arms(condition, true, written.len())?;
     }
-    let [left, right] =
+    let entered =
         partition.ok_or_else(|| root.step_error("could not establish return split coverage"))?;
     let marker = root.checkpoint();
     let mut common = super::smart_closures::ReturnJoinFacts::default();
-    let mut check = |arm, steps: &DeferredArm| {
+    let mut certificates = Vec::with_capacity(written.len());
+    for (arm, steps) in entered.into_iter().zip(written) {
         let checked = checked_return_arm(
             &root,
             arm,
@@ -439,24 +459,35 @@ fn checked_binary_return_join<'a>(
             if disjunction { "cases" } else { "if" },
             &mut common,
         )?;
-        checked.certificate_since(&marker).map(Box::new)
-    };
-    let left = check(left, arms[0])?;
-    let right = check(right, arms[1])?;
+        certificates.push(checked.certificate_since(&marker)?);
+    }
     let ensuring = assertions.map(<[_]>::to_vec);
-    let step = if disjunction {
-        ProofStep::Cases {
-            disjunction: condition.clone(),
+    let step = if certificates.len() > 2 {
+        let conditions = root.case_conditions(condition, certificates.len())?;
+        ProofStep::Dispatch {
+            labels: DispatchLabels::Cases(conditions),
             ensuring,
-            left_proof: left,
-            right_proof: right,
+            arms: certificates,
+            finished: Vec::new(),
+            continuation: None,
         }
     } else {
-        ProofStep::If {
-            condition: condition.clone(),
-            ensuring,
-            then_proof: left,
-            else_proof: right,
+        let [left, right] = certificates.try_into().expect("binary split");
+        let (left, right) = (Box::new(left), Box::new(right));
+        if disjunction {
+            ProofStep::Cases {
+                disjunction: condition.clone(),
+                ensuring,
+                left_proof: left,
+                right_proof: right,
+            }
+        } else {
+            ProofStep::If {
+                condition: condition.clone(),
+                ensuring,
+                then_proof: left,
+                else_proof: right,
+            }
         }
     };
     surface.extend(ProofCertificate::from_validated_steps(vec![step]).to_proof_tactics());
@@ -754,7 +785,7 @@ fn next_checked_post_execution_tactic<'a>(
                     _ => None,
                 });
                 if *local_join {
-                    *proof = Some(checked_binary_return_join(
+                    *proof = Some(checked_return_join(
                         scoped,
                         condition,
                         *disjunction,

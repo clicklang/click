@@ -9926,10 +9926,21 @@ impl Parser {
     }
 
     fn parse_reveal_target(&mut self) -> Result<SyntaxProposition, ClickError> {
-        if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
+        if matches!(self.peek_ident(), Some("old" | "at"))
+            && self.peek_next() == Some(&Token::LParen)
+        {
+            let old = self.peek_ident() == Some("old");
             self.position += 2;
-            let selector = self.parse_program_point_selector()?;
-            self.expect(Token::Comma)?;
+            let selector = if old {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                })
+            } else {
+                let selector = self.parse_program_point_selector()?;
+                self.expect(Token::Comma)?;
+                selector
+            };
             let proposition = self.parse_grouped_argument(Self::parse_reveal_application)?;
             self.expect(Token::RParen)?;
             return Ok(SyntaxProposition::At {

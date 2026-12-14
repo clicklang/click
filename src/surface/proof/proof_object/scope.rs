@@ -2,6 +2,17 @@
 
 use super::*;
 
+fn is_cases_join(step: &ProofStep) -> bool {
+    matches!(
+        step,
+        ProofStep::Cases { .. }
+            | ProofStep::Dispatch {
+                labels: DispatchLabels::Cases(_),
+                ..
+            }
+    )
+}
+
 fn spell_resource_clause(resource: &ResourceClause, message: &str) -> String {
     match resource {
         ResourceClause::Named { resource, .. }
@@ -462,10 +473,12 @@ impl<'a> ProofScope<'a> {
     ) -> Driven<Self> {
         self.advance_execution_join(
             self.body.clone(),
-            |step| match step {
-                ProofStep::Cases { .. } => disjunction,
-                ProofStep::If { .. } => !disjunction,
-                _ => false,
+            |step| {
+                if disjunction {
+                    is_cases_join(step)
+                } else {
+                    matches!(step, ProofStep::If { .. })
+                }
             },
             advance,
         )
@@ -496,7 +509,7 @@ impl<'a> ProofScope<'a> {
         let follows_marker = |parent: &Arc<ProofNode>| {
             Arc::ptr_eq(parent, &marker.node)
                 // A disjunction split can first prove coverage with one `have`.
-                || (matches!(body.node.step.as_deref(), Some(ProofStep::Cases { .. }))
+                || (body.node.step.as_deref().is_some_and(is_cases_join)
                     && matches!(parent.step.as_deref(), Some(ProofStep::Have { .. }))
                     && parent.parent.as_ref().is_some_and(|node| Arc::ptr_eq(node, &marker.node)))
         };
