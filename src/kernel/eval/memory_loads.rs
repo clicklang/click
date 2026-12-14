@@ -4757,11 +4757,8 @@ fn read_over_write_replacement(
             StoredMachineTerm::from_root(root.clone())
                 .expect("a selected stored operand is a machine word"),
         ),
-        // TODO(M5-delete): B (execution_value/spec) — a stored float
-        // (`program_value_bitvector_input` exports `RetainedFloat::old_form`)
-        // and a slice count not kept as a retained input
-        // (`selected_element_count_operand`) still arrive as written words.
-        // They are kept at the read's own width, as the untyped word was.
+        // TODO(M5-delete): program_value_bitvector_input still exports a
+        // stored float. Keep the word at the read's own width.
         MachineOperandView::Old(word) => {
             let format = match kind.byte_width() {
                 1 => MachineIntegerType::UInt8,
@@ -4788,25 +4785,7 @@ fn with_selected_read_over_write<T>(
     if kind == LoadKind::SliceCount {
         let stored = stored_slice_at(point, pointer)?;
         let slice = stored.shared_pointer()?;
-        let operand = slice.selected_element_count_operand()?;
-        // A written count is selected by its retained root's own shape: the
-        // root and the written word are one count.
-        // TODO(M5-delete): B — goes with the written element count.
-        let operand = if matches!(operand, MachineOperandView::Old(_))
-            && let Some(count) = slice.len()
-            && matches!(
-                count.node(),
-                KernelTermNode::MachineCast { .. }
-                    | KernelTermNode::IntegerToMachine { .. }
-                    | KernelTermNode::BoolCast { .. }
-                    | KernelTermNode::If { .. }
-            ) {
-            // The proof reader also understands the retained decoding of
-            // these explicit written conversions and conditionals.
-            MachineOperandView::Shared(count)
-        } else {
-            operand
-        };
+        let operand = MachineOperandView::Shared(slice.element_count_root()?);
         // A structural read from the same cell cannot resolve to itself.
         if name.is_none()
             && let Some((selected_point, address, selected_kind)) = operand.written_read_point()
@@ -5484,14 +5463,7 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
         return Some(combined);
     };
     let resolved = with_read_over_write_operand(source.as_ref(), |operand| {
-        Some(match operand {
-            MachineOperandView::Old(word) => combined
-                .clone()
-                .with_replaced_element_count(crate::kernel::MachineOperandView::Old(&word)),
-            MachineOperandView::Shared(root) => {
-                combined.clone().with_replaced_typed_count(root.clone())
-            }
-        })
+        Some(combined.clone().with_replaced_element_count(operand))
     });
     Some(resolved.unwrap_or(combined))
 }

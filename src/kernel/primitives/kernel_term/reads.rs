@@ -265,6 +265,32 @@ impl KernelTerm {
         }
     }
 
+    /// A whole slice cell supplies its own count read. The count must name
+    /// the selected version of that cell, independently of memory facts.
+    pub(in crate::kernel) fn slice_count_read(&self) -> Option<WrittenMachineRead> {
+        let read = match self.node() {
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind: LoadKind::SliceCount,
+                ..
+            } => {
+                let read =
+                    WrittenMachineRead::from_descriptor(point, address, LoadKind::SliceCount)?;
+                read.is_read_site().then_some(read)?
+            }
+            KernelTermNode::ImportedScalar(input) => {
+                let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
+                    return None;
+                };
+                read.clone()
+            }
+            _ => self.owned_integer_read()?.into_owned(),
+        };
+        let (point, _, kind) = read.written_read_parts();
+        (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
+    }
+
     /// A producer's registered read without creating a compatibility word.
     pub(in crate::kernel) fn held_written_machine_read(
         &self,

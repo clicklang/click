@@ -12,8 +12,20 @@ pub(super) fn transport_framed_index(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_guard(
+    map_index_operand(
         value,
+        |leaf| transport_framed_atomic_bitvector(leaf, after, assumptions),
+        |root| transport_framed_machine_root(root, after, assumptions),
+    )
+}
+
+pub(super) fn transport_framed_machine_root(
+    root: &KernelTerm,
+    after: &ProgramPoint,
+    assumptions: Option<(&PureFactContext, bool)>,
+) -> Option<KernelTerm> {
+    map_root_with_guard(
+        root,
         |leaf| transport_framed_atomic_bitvector(leaf, after, assumptions),
         crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
         |_| true,
@@ -52,6 +64,10 @@ fn transport_framed_index_read(
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Result<Option<KernelTerm>, ()> {
+    // A count projection keeps the opaque application across a frame.
+    if matches!(root.node(), KernelTermNode::ApplicationCount(_)) {
+        return Ok(Some(root.clone()));
+    }
     let KernelType::Program(ty) = root.ty() else {
         return Ok(None);
     };
@@ -197,8 +213,19 @@ pub(in crate::kernel) fn map_index_with_written_reads(
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     map_read: impl Fn(&KernelTerm) -> Option<KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_guard(
-        value,
+    map_index_operand(value, &map_leaf, |root| {
+        map_root_with_written_reads(root, &map_leaf, rebuild, map_read)
+    })
+}
+
+pub(in crate::kernel) fn map_root_with_written_reads(
+    root: &KernelTerm,
+    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
+    map_read: impl Fn(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<KernelTerm> {
+    map_root_with_guard(
+        root,
         &map_leaf,
         rebuild,
         |root| !matches!(root.node(), KernelTermNode::Fold(_)),
@@ -215,15 +242,17 @@ pub(in crate::kernel) fn map_index_with_borrowed_leaves(
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_guard(
-        value,
-        map_legacy,
-        rebuild,
-        &descend,
-        |node| (!descend(node)).then(|| map_leaf(node)).transpose(),
-        |_| None,
-        &mut HashMap::new(),
-    )
+    map_index_operand(value, &map_legacy, |root| {
+        map_root_with_guard(
+            root,
+            &map_legacy,
+            rebuild,
+            &descend,
+            |node| (!descend(node)).then(|| map_leaf(node)).transpose(),
+            |_| None,
+            &mut HashMap::new(),
+        )
+    })
 }
 
 pub(in crate::kernel) fn map_index_with_selected_roots(
@@ -255,21 +284,23 @@ pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
     map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
     results: &mut HashMap<u64, KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_guard(
-        value,
-        &map_leaf,
-        rebuild,
-        descend,
-        |node| match node.node() {
-            KernelTermNode::Fold(_)
-            | KernelTermNode::Match(_)
-            | KernelTermNode::MemoryLoad { .. }
-            | KernelTermNode::Variable(_) => map_root(node),
-            _ => Ok(None),
-        },
-        |condition| map_written_guard(condition, &map_leaf),
-        results,
-    )
+    map_index_operand(value, &map_leaf, |root| {
+        map_root_with_guard(
+            root,
+            &map_leaf,
+            rebuild,
+            descend,
+            |node| match node.node() {
+                KernelTermNode::Fold(_)
+                | KernelTermNode::Match(_)
+                | KernelTermNode::MemoryLoad { .. }
+                | KernelTermNode::Variable(_) => map_root(node),
+                _ => Ok(None),
+            },
+            |condition| map_written_guard(condition, &map_leaf),
+            results,
+        )
+    })
 }
 
 fn map_written_guard(
@@ -288,21 +319,31 @@ fn map_written_guard(
     })
 }
 
-fn map_index_with_guard(
+/// Only the legacy index case stores an owned word. A pointer count
+/// already supplies the selected root and never enters this adapter.
+fn map_index_operand(
     value: &SharedMachineIntegerTerm,
+    map_leaf: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
+    map_root: impl FnOnce(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<SharedMachineIntegerTerm> {
+    match value.shared_operand() {
+        Some(root) => SharedMachineIntegerTerm::from_shared(value.ty(), map_root(root)?),
+        None => Some(SharedMachineIntegerTerm::index(
+            value.ty(),
+            map_leaf(value.retained_written_operand()?)?,
+        )),
+    }
+}
+
+fn map_root_with_guard(
+    root: &KernelTerm,
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
     map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
     map_guard: impl Fn(&KernelTerm) -> Option<KernelTerm>,
     results: &mut HashMap<u64, KernelTerm>,
-) -> Option<SharedMachineIntegerTerm> {
-    let Some(root) = value.shared_operand() else {
-        return Some(SharedMachineIntegerTerm::index(
-            value.ty(),
-            map_leaf(value.retained_written_operand()?)?,
-        ));
-    };
+) -> Option<KernelTerm> {
     // Authority is local to this invocation: no answer survives a changed
     // state, fact context, registry, or direct-versus-general frame policy.
     let mut pending = vec![(root, false)];
@@ -376,7 +417,7 @@ fn map_index_with_guard(
         };
         results.insert(node.id(), rewritten);
     }
-    SharedMachineIntegerTerm::from_shared(value.ty(), results.get(&root.id())?.clone())
+    results.get(&root.id()).cloned()
 }
 // Preserve scale_int32/scale_int64's literal and signed-extension rules.
 // The destination already accepts a retained operand; it is not a native

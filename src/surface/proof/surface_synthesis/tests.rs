@@ -13943,9 +13943,8 @@ fn a_string_slice_raises_with_its_own_operations() {
         Some(call(crate::surface::RUST_STR_AS_BYTES, vec![name.clone()]))
     );
     assert_eq!(
-        raise_old_word(
-            None,
-            text.written_element_count().unwrap(),
+        raise_kernel_term(
+            text.element_count().unwrap(),
             ParameterBinding::default(),
             &ExecutionState::new(),
             &BTreeMap::new(),

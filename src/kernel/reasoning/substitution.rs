@@ -239,7 +239,7 @@ impl<'a> BitvectorSubstitution<'a> {
         let Some(source) = pointer.counted_application() else {
             return pointer.map_pointers(
                 |address| self.pointer(address),
-                |count| self.bitvector(count),
+                |count| self.stored_integer_root(count.clone()),
             );
         };
         let count = self.counted_application(source);
@@ -2377,43 +2377,45 @@ mod resource_frame_substitution_tests {
                 let Proposition::And(p, o) = body.as_ref() else {
                     panic!("expected both predicates")
                 };
-                let check_pointers = |proposition: &Proposition,
-                                      expected: &AddressOffset,
-                                      count: &OldMachineTerm| {
-                    let Proposition::ConditionIs(field, true) = proposition else {
-                        panic!("expected pointer predicate")
-                    };
-                    let Some(crate::kernel::PointerEquality::Pointer(pair)) =
-                        field.pointer_equality()
-                    else {
-                        panic!("lost written pointer pair")
-                    };
-                    for (value, (name, ty)) in pair.iter().zip(order) {
-                        let pointer = value.export().unwrap();
-                        let AddressBase::AutomaticLocal { binding, .. } = &pointer.address().base
-                        else {
-                            panic!("expected local")
+                let check_pointers =
+                    |proposition: &Proposition,
+                     expected: &AddressOffset,
+                     count: &crate::kernel::KernelTerm| {
+                        let Proposition::ConditionIs(field, true) = proposition else {
+                            panic!("expected pointer predicate")
                         };
-                        assert_eq!(
-                            (binding.spelling(), binding.program_type()),
-                            (Some(name), Some(ty))
-                        );
-                        assert_eq!(&pointer.address().offset, expected);
-                        assert_eq!(pointer.written_element_count(), Some(count));
-                        assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
-                        let bounds = pointer.array_object().bounds().unwrap();
-                        assert_eq!(bounds.start(), &Address::symbolic(provenance));
-                        assert_eq!(
-                            bounds.width(),
-                            &crate::kernel::test_terms::machine_variable(
-                                crate::kernel::MachineIntegerType::Int32,
-                                end,
-                            )
-                        );
-                    }
-                };
+                        let Some(crate::kernel::PointerEquality::Pointer(pair)) =
+                            field.pointer_equality()
+                        else {
+                            panic!("lost written pointer pair")
+                        };
+                        for (value, (name, ty)) in pair.iter().zip(order) {
+                            let pointer = value.export().unwrap();
+                            let AddressBase::AutomaticLocal { binding, .. } =
+                                &pointer.address().base
+                            else {
+                                panic!("expected local")
+                            };
+                            assert_eq!(
+                                (binding.spelling(), binding.program_type()),
+                                (Some(name), Some(ty))
+                            );
+                            assert_eq!(&pointer.address().offset, expected);
+                            assert_eq!(pointer.element_count(), Some(count));
+                            assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
+                            let bounds = pointer.array_object().bounds().unwrap();
+                            assert_eq!(bounds.start(), &Address::symbolic(provenance));
+                            assert_eq!(
+                                bounds.width(),
+                                &crate::kernel::test_terms::machine_variable(
+                                    crate::kernel::MachineIntegerType::Int32,
+                                    end,
+                                )
+                            );
+                        }
+                    };
                 let expected = scaled(**var, OldMachineTerm::var(end));
-                check_pointers(p, &expected, &OldMachineTerm::var(count));
+                check_pointers(p, &expected, &crate::kernel::test_terms::uint64_var(count));
                 let Proposition::ConditionIs(field, true) = o.as_ref() else {
                     panic!("expected offset predicate")
                 };
@@ -2439,12 +2441,9 @@ mod resource_frame_substitution_tests {
                     end,
                     &crate::kernel::proof::term_rewrite::written_replacement_root(&replacement),
                 );
-                let length = OldMachineTerm::uint64_constant(11);
-                let instance = substitute_bitvector_variable_in_proposition(
-                    &instance,
-                    count,
-                    &crate::kernel::proof::term_rewrite::written_replacement_root(&length),
-                );
+                let length = crate::kernel::test_terms::uint64_literal(11);
+                let instance =
+                    substitute_bitvector_variable_in_proposition(&instance, count, &length);
                 let Proposition::ForAll { body, .. } = &instance else {
                     panic!("expected binder")
                 };

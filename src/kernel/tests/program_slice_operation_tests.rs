@@ -8,7 +8,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::*;
 
 fn count(id: u64) -> KernelTerm {
-    int32_var(Variable(id))
+    uint64_var(Variable(id))
 }
 
 fn thin_of(id: u64, program_type: ProgramType) -> Pointer {
@@ -219,7 +219,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             pointer(&thin(975_026)),
-            value(int32_value(count(975_027)))
+            value(int32_value(int32_var(Variable(975_027))))
         )),
         ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
     );

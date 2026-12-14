@@ -3,6 +3,7 @@
 // module; see "Scaling tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::test_terms::{root_condition, uint64_literal};
 
 /// The work of `slice::from_raw_parts(p, n).len()` evaluated under `size`
 /// unrelated slices and facts about their counts.
@@ -13,21 +14,16 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
             panic!("a slice is a pointer value");
         };
         assumptions = assumptions.assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                unrelated
-                    .written_element_count()
-                    .expect("a wide pointer")
-                    .clone(),
-                OldMachineTerm::uint64_constant(index),
+            root_condition::uint64_equal(
+                unrelated.element_count().expect("a wide pointer").clone(),
+                uint64_literal(index),
             ),
             true,
         );
     }
     let read = SpecExpression::SliceLength(Box::new(from_raw_parts(
         thin(969_900),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-            969_901,
-        ))),
+        uint64_variable_value(969_901),
     )));
     let mut execution = ExecutionBudget::new();
     let mut budget = SpecEvaluation::logical(&mut execution);
@@ -44,9 +40,7 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
     assert_eq!(paths.len(), 1);
     assert_eq!(
         paths[0].value.clone().into_native(),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-            969_901
-        )))
+        uint64_variable_value(969_901)
     );
     work
 }
@@ -71,12 +65,7 @@ fn slice_component_reads_ignore_unrelated_facts() {
 fn nested_slice_rebuilds_grow_linearly() {
     let _session = crate::kernel::VerificationSession::enter();
     let costs = [4u64, 8, 16].map(|depth| {
-        let mut expression = from_raw_parts(
-            thin(969_950),
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
-                969_951,
-            ))),
-        );
+        let mut expression = from_raw_parts(thin(969_950), uint64_variable_value(969_951));
         for level in 0..depth {
             expression = SpecExpression::SliceFromRawParts {
                 data: Box::new(SpecExpression::SliceData(Box::new(expression))),

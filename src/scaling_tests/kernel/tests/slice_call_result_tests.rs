@@ -19,30 +19,26 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             let variable = Variable(965_000 + index);
             others.push(named_slice(bytes(), variable));
             context = context.assume_condition_field(
-                StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::var(variable.element_count()),
-                    OldMachineTerm::uint64_constant(index),
+                root_condition::uint64_equal(
+                    uint64_var(variable.element_count()),
+                    uint64_literal(index),
                 ),
                 true,
             );
         }
         let variable = Variable(964_900);
         let context = context.assume_condition_field(
-            StoredConditionTerm::uint64_equal(
-                OldMachineTerm::var(variable.element_count()),
-                OldMachineTerm::uint64_constant(7),
-            ),
+            root_condition::uint64_equal(uint64_var(variable.element_count()), uint64_literal(7)),
             true,
         );
         let ((slice, decided), work) = crate::instrumentation::measure_deterministic_work(|| {
             let slice = named_slice(bytes(), variable);
             let count = slice
-                .written_element_count()
+                .element_count()
                 .expect("a named slice has a count")
                 .clone();
             let decided = context.decide_boolean_operand(
-                StoredConditionTerm::uint64_equal(count, OldMachineTerm::uint64_constant(7))
-                    .producer_view(),
+                root_condition::uint64_equal(count, uint64_literal(7)).producer_view(),
             );
             (slice, decided)
         });

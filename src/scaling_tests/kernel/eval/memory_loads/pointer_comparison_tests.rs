@@ -282,9 +282,12 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
         });
         assert_eq!(result, Some(()));
         assert_eq!(value.slice_length().unwrap().shared(), Some(&count));
-        let retained =
-            crate::kernel::RetainedUInt64::from_slice_count_operand(MachineOperandView::Old(&read))
-                .expect("registered slice count");
+        let root = KernelTerm::from_owned_machine_read(
+            MachineIntegerType::UInt64,
+            crate::kernel::WrittenMachineRead::from_word(read).unwrap(),
+        );
+        let retained = crate::kernel::RetainedUInt64::from_slice_count_root(&root)
+            .expect("registered slice count");
         let value = read_over_write_execution_value(ProgramValue::UInt64(retained).into());
         assert_eq!(value.shared(), Some(&count));
         assert_eq!(KernelTermExport::machine_export_count(), exports);

@@ -24,6 +24,71 @@ impl TermRewrite<'_> {
         comparison_binary(format, op, left, right)
     }
 
+    /// Resolve a variable at its use type without re-importing a
+    /// declaration as a load or exporting the substituted producer.
+    fn rewrite_machine_variable(
+        &mut self,
+        term: &KernelTerm,
+        variable: Variable,
+        format: MachineIntegerType,
+    ) -> Option<KernelTerm> {
+        use TypedProgramValueReplacement as Replacement;
+        self.reserve_machine_variable_once(variable);
+        if self.checked_work_exhausted() {
+            return None;
+        }
+        if let Some(value) = self.bound_word(variable) {
+            return Some(match value {
+                Replacement::Variable(name) => {
+                    KernelTerm::variable(KernelType::Program(format.program_type()), name)
+                }
+                Replacement::Root(root) => root.with_machine_observation_type(format),
+                Replacement::Machine(value) => {
+                    KernelTerm::retained_machine_operand(format, value.operand_view())
+                }
+                Replacement::Pointer(_) => unreachable!("only scalar replacements"),
+            });
+        }
+        if let Some(value) = self.comparison_read_replacement(MachineOperandView::Shared(term)) {
+            self.changed = true;
+            return Some(KernelTerm::retained_machine_operand(
+                format,
+                value.operand_view(),
+            ));
+        }
+        // The exact source check ran before descent. A registered name can
+        // also designate that source's read at the source's own format.
+        if let Some((from, to)) = self.bitvector
+            && !self.source_disabled
+            && match (from.node(), from.ty()) {
+                (KernelTermNode::MemoryLoad { .. }, KernelType::Program(ty)) => {
+                    MachineIntegerType::from_program_type(*ty)
+                        .and_then(|source| {
+                            crate::kernel::eval::registered_scalar_read_term(&variable, source)
+                        })
+                        .as_ref()
+                        == Some(from)
+                }
+                _ => MachineOperandView::Shared(from).variable() == Some(&variable),
+            }
+        {
+            self.changed = true;
+            return Some(self.bit_replacement_operand(format, to));
+        }
+        if let Some((rewritten, cell)) = self.resolved_word(variable) {
+            if let Some(value) = cell {
+                return Some(KernelTerm::retained_machine_operand(
+                    format,
+                    value.operand_view(),
+                ));
+            }
+            if self.comparison_arithmetic || rewritten != variable {
+                return crate::kernel::eval::registered_scalar_read_term(&rewritten, format);
+            }
+        }
+        (!self.checked_work_exhausted()).then(|| term.clone())
+    }
+
     /// Reconstruct shared arithmetic, including Integer conversion leaves.
     /// Comparison mode simplifies arithmetic; substitution preserves raw
     /// operators, and exact Integer congruence also preserves raw casts.
@@ -285,32 +350,8 @@ impl TermRewrite<'_> {
                         }
                     }
                 }
-                KernelTermNode::Variable(variable)
-                    if !self.scope.program_values.contains_key(variable)
-                        && let Some(replacements) = &self.typed_variables
-                        && let Some(root) = replacements
-                            .program_values
-                            .get(variable)
-                            .and_then(TypedProgramValueReplacement::machine_root) =>
-                {
-                    self.changed = true;
-                    root.with_machine_observation_type(format)
-                }
                 KernelTermNode::Variable(variable) => {
-                    // Transitional, a deletion blocker: the old-type leaf goes
-                    // when `rewrite_leaf` takes a view (with the
-                    // MachineObservationInput and FloatConvert leaves).
-                    self.reserve_machine_variable_once(*variable);
-                    match self.rewrite_leaf(&OldMachineTerm::var(*variable)) {
-                        Some(rewritten) if rewritten.written_variable() != Some(variable) => {
-                            KernelTerm::retained_machine_operand(
-                                format,
-                                MachineOperandView::Old(&rewritten),
-                            )
-                        }
-                        // Re-importing an untouched declaration can select its registered load.
-                        _ => term.clone(),
-                    }
+                    self.rewrite_machine_variable(&term, *variable, format)?
                 }
                 KernelTermNode::MemoryLoad { .. } | KernelTermNode::IntegerAddress { .. } => {
                     let view = MachineOperandView::Shared(&term);
@@ -1493,13 +1534,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let leaf = Variable(999_941);
         let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), leaf);
-        let (from, to) = (
-            OldMachineTerm::var(Variable(999_940)),
-            OldMachineTerm::constant(1),
-        );
-        let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-        let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-        let mut rewrite = TermRewrite::for_bits(&from_root, &to_replacement);
+        let from = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999_940));
+        let to = KernelTerm::written_machine_literal(MachineIntegerType::Int32, 1);
+        let mut rewrite = TermRewrite::for_bits(&from, &to);
         assert!(!rewrite.source_variables_reserved);
         assert_eq!(rewrite.shared_machine_operand(&root), Some(root.clone()));
         assert!(rewrite.source_variables_reserved);

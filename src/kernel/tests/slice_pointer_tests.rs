@@ -6,7 +6,7 @@ use crate::kernel::VerificationSession;
 use crate::kernel::test_terms::*;
 
 fn count(id: u64) -> KernelTerm {
-    int32_var(Variable(id))
+    uint64_var(Variable(id))
 }
 
 fn thin(id: u64) -> Pointer {
@@ -321,7 +321,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
 fn substitution_keeps_a_slice_type() {
     let _session = VerificationSession::enter();
     let text = wide(960_050, 960_051).with_type(ProgramType::SlicePointer(SliceElement::Str));
-    let mapped = text.map_pointers(Address::clone, |_| old_word(&count(960_052)));
+    let mapped = text.map_pointers(Address::clone, |_| count(960_052));
     assert_eq!(
         mapped
             .shared()
@@ -333,10 +333,7 @@ fn substitution_keeps_a_slice_type() {
     );
     assert_eq!(mapped.program_type(), text.program_type());
     let mapped = text
-        .try_map_pointers(
-            |address| Some(address.clone()),
-            |_| Some(old_word(&count(960_053))),
-        )
+        .try_map_pointers(|address| Some(address.clone()), |_| Some(count(960_053)))
         .unwrap();
     assert_eq!(
         mapped
@@ -348,7 +345,7 @@ fn substitution_keeps_a_slice_type() {
         Some(&Variable(960_053))
     );
     assert_eq!(mapped.program_type(), text.program_type());
-    let respelled = text.map_addresses(Address::clone, |_| old_word(&count(960_054)));
+    let respelled = text.map_addresses(Address::clone, |_| count(960_054));
     assert_eq!(respelled.program_type(), text.program_type());
 }
 

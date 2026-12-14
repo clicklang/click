@@ -328,20 +328,41 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = memory();
     let address = Address::symbolic(Variable(3_219_000));
-    let source = OldMachineTerm::var(exact_load(&memory, &address));
-    let replacement = OldMachineTerm::constant(7);
-    let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-        MachineIntegerType::Int32,
-        source.clone(),
-    ));
+    let variable = exact_load(&memory, &address);
+    let format = MachineIntegerType::Int32;
+    let declaration = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+    let read = crate::kernel::eval::registered_scalar_read_term(&variable, format).unwrap();
+    let replacement = KernelTerm::written_machine_literal(format, 7);
+    let observed = IntegerTerm::Machine(
+        SharedMachineIntegerTerm::observe_shared(format, read.clone()).unwrap(),
+    );
+    let exports = KernelTermExport::machine_export_count();
+
+    // The declaration is an independent producer. Only its own selected
+    // read matches through the registry.
+    let other = exact_load(&memory, &address.offset_by_bytes(4));
+    let other = crate::kernel::eval::registered_scalar_read_term(&other, format).unwrap();
+    let mut untouched = TermRewrite::for_bits_checked(&other, &replacement);
+    assert_eq!(
+        untouched.shared_machine_operand(&declaration),
+        Some(declaration.clone())
+    );
+    assert_eq!(untouched.refusal(), None);
+    assert!(!untouched.changed);
+
+    let mut rewrite = TermRewrite::for_bits_checked(&read, &replacement);
+    assert_eq!(
+        rewrite.shared_machine_operand(&declaration),
+        Some(replacement.clone())
+    );
+    assert!(rewrite.changed);
+    assert_eq!(rewrite.refusal(), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
     let IntegerTerm::Machine(machine) = &observed else {
         unreachable!()
     };
     assert!(machine.shared_operand().unwrap().has_machine_reads());
-    let source_root = crate::kernel::proof::term_rewrite::written_source_root(&source);
-    let replacement_replacement =
-        crate::kernel::proof::term_rewrite::written_replacement_root(&replacement);
-    let mut rewrite = TermRewrite::for_bits_checked(&source_root, &replacement_replacement);
+    let mut rewrite = TermRewrite::for_bits_checked(&read, &replacement);
     let result = rewrite.integer(&observed);
     assert_eq!(rewrite.refusal(), None);
     assert!(rewrite.changed);

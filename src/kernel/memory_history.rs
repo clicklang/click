@@ -1374,13 +1374,21 @@ fn canonicalize_retained_bool(word: &RetainedBool, preserve_root_read: bool) -> 
     RetainedBool::from_exact_root(&canonical).expect("the root walk keeps a Boolean cell's root")
 }
 
+/// Like the other stored scalar carriers, a count that is itself a read
+/// retains the cell selected at the store. Walk only compound counts.
+fn canonicalize_stored_count(count: &KernelTerm) -> KernelTerm {
+    if count.integer_read_form().is_some() || count.plain_word_depth().is_some() {
+        count.clone()
+    } else {
+        structural_root(count)
+    }
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
     // was. Resolving it here would force every slot of a compact run to expand.
-    // TODO(M5-delete): X root node for a float cell value and a wide
-    // pointer's written element count; integer and Boolean cells take the
-    // root walk.
+    // TODO(M5-delete): float cell canonicalization still takes a written word.
     let scalar = |term: &OldMachineTerm| {
         if matches!(term, OldMachineTerm::MemoryLoad(..)) {
             term.clone()
@@ -1403,7 +1411,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             pointer: Box::new(
                 record
                     .pointer
-                    .map_addresses(canonicalize_pointer_loads, scalar),
+                    .map_addresses(canonicalize_pointer_loads, canonicalize_stored_count),
             ),
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
@@ -1435,9 +1443,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::Float64(term) => {
             crate::kernel::KernelFloatType::Float64.value(scalar(term.old_form()))
         }
-        ProgramValue::Pointer(pointer) => {
-            ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
-        }
+        ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
+            pointer.map_addresses(canonicalize_pointer_loads, canonicalize_stored_count),
+        ),
     };
     let cells = canonical.cells.map_cells_preserving_runs(
         |pointer, value| (canonicalize_pointer_loads(pointer), map_value(value)),
@@ -1511,7 +1519,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                     pointer: Box::new(
                         record
                             .pointer
-                            .map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
+                            .map_addresses(canonicalize_pointer_loads, structural_root),
                     ),
                 })
             }
@@ -1553,7 +1561,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::Float64(term) => crate::kernel::KernelFloatType::Float64
                 .value(canonicalize_atomic_loads(term.old_form())),
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
-                pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
+                pointer.map_addresses(canonicalize_pointer_loads, structural_root),
             ),
         };
         std::sync::Arc::make_mut(&mut canonical.union_cells)
@@ -5753,27 +5761,11 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
     {
         return None;
     }
-    let count = stored
+    stored
         .value()
         .shared_pointer()?
-        .selected_element_count_operand()?;
-    let read = match count {
-        crate::kernel::MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
-            WrittenMachineRead::from_word(word.clone()).ok()?
-        }
-        crate::kernel::MachineOperandView::Shared(root) => match root.node() {
-            crate::kernel::KernelTermNode::ImportedScalar(input) => {
-                let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
-                    return None;
-                };
-                read.clone()
-            }
-            _ => root.owned_integer_read()?.into_owned(),
-        },
-        _ => return None,
-    };
-    let (point, _, kind) = read.written_read_parts();
-    (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
+        .element_count_root()?
+        .slice_count_read()
 }
 
 fn plain_canonical_read_operand(
@@ -8061,7 +8053,7 @@ fn transport_framed_atomic_pointer_value(
         // loads in an offset are: a count read across the same checked frame
         // (`design/rust-slice-values.md`, step 2b-ii-b). A slice read's data
         // pointer keeps its load, as a pointer read's base does.
-        |count| transport_framed_atomic_bitvector(count, after, assumptions),
+        |count| shared_index_transport::transport_framed_machine_root(count, after, assumptions),
     )
 }
 
@@ -8150,6 +8142,7 @@ pub(in crate::kernel) use shared_index_transport::{
     map_index_with_selected_roots as map_shared_pointer_index_with_selected_roots,
     map_index_with_selected_roots_and_cache as map_shared_machine_substitution_with_cache,
     map_index_with_written_reads as map_shared_pointer_index_with_written_reads,
+    map_root_with_written_reads as map_machine_root_with_written_reads,
     normalize_exact_index as normalize_exact_machine_operand,
     transported_scaled_index as rebuild_scaled_pointer_index,
 };
@@ -10818,16 +10811,11 @@ mod common_boolean_transport_tests {
             crate::kernel::SliceElement::UInt8,
             ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8),
         );
-        // TODO(M5-delete): the written atomic transport exports a root count
-        // (the export count below pins that it does not), so `other` keeps a
-        // written count until that transport takes roots.
         let other = Pointer::new(
             Address::symbolic(Variable(972_021)),
             ProgramType::UInt8Pointer,
         )
-        .with_element_count(crate::kernel::MachineOperandView::Old(
-            &OldMachineTerm::var(Variable(972_022)),
-        ));
+        .with_element_count_variable(Variable(972_022));
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         let framed = transport_framed_atomic_pointer_value(&slice, &after, None).unwrap();
@@ -10845,11 +10833,27 @@ mod common_boolean_transport_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
-        // The native-word transport entry point accepts an explicitly written count.
-        let count = slice.written_element_count().expect("a slice has a count");
+        // The count may also be a child of arithmetic on a different
+        // slice, where the complete application shortcut cannot apply.
+        let count = slice.element_count().unwrap();
+        let combined = crate::kernel::KernelTerm::machine_binary_shared(
+            crate::kernel::MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Add,
+            [count.clone(), other.element_count().unwrap().clone()],
+        );
+        let measured = other.with_replaced_typed_count(combined.clone());
+        let framed = transport_framed_atomic_pointer_value(&measured, &after, None).unwrap();
+        assert_eq!(framed.element_count(), Some(&combined));
+        assert!(!count.has_cached_machine_leaf());
         assert_eq!(
-            transport_framed_atomic_bitvector(count, &after, None).as_ref(),
-            Some(count)
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        // The native-word transport entry point accepts an explicitly written count.
+        let count = OldMachineTerm::PureApplicationCount(application);
+        assert_eq!(
+            transport_framed_atomic_bitvector(&count, &after, None).as_ref(),
+            Some(&count)
         );
     }
 
