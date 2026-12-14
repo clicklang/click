@@ -622,6 +622,9 @@ impl KernelTerm {
                             slot.opened(MachineIntegerType::Int32)
                         }
                         Slot::Float(root) => root.clone(),
+                        Slot::BoolCast(format, guard, _) => {
+                            KernelTerm::bool_cast(*format, guard.kernel_operand()).ok()?
+                        }
                         Slot::Read(read, _) => {
                             let (at, address, kind) = read.written_read_parts();
                             match kind {
@@ -644,10 +647,7 @@ impl KernelTerm {
                                 _ => read.producer(kind.written_integer_format()?),
                             }
                         }
-                        Slot::Leaf(..)
-                        | Slot::IntegerConversion(..)
-                        | Slot::MixedCall(_)
-                        | Slot::BoolCast(..) => {
+                        Slot::Leaf(..) | Slot::IntegerConversion(..) | Slot::MixedCall(_) => {
                             values.push(slot.retained_input());
                             continue;
                         }
