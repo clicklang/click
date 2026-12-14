@@ -33,7 +33,6 @@ impl KernelTerm {
 
     /// A float read's selected point, written address and load kind, read
     /// from the node without exporting a written word.
-    #[cfg(test)]
     pub(crate) fn float_read_parts(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
         let KernelTermNode::FloatRead(read) = self.node() else {
             return None;
