@@ -1528,20 +1528,6 @@ pub(super) fn coerce_contract_argument_without_obligations(
     obligations.is_empty().then_some(value)
 }
 
-pub(super) fn coerce_program_function_arguments(
-    function: &ProgramFunction,
-    values: &[ProgramValue],
-    existing_obligations: &[ProofObligation],
-    assumptions: &PureFactContext,
-) -> Option<(Vec<ProgramValue>, Vec<ProofObligation>)> {
-    coerce_contract_arguments(
-        function.contract_interface(),
-        values,
-        existing_obligations,
-        assumptions,
-    )
-}
-
 pub(super) fn coerce_contract_arguments(
     interface: &FunctionContractInterface,
     values: &[ProgramValue],
