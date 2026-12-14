@@ -55,81 +55,12 @@ impl Adapter<'_> {
     /// either: the library's own `impl Try for Option<T>` or `impl
     /// FromResidual<Option<!>> for Option<T>`, at their declared signatures.
     fn try_call(&self, call: &a::Call) -> Result<Option<TryCall>, String> {
-        // A `?` on a `Result` is `result_try`'s.
-        if self.calls_result_try(call) {
-            return Ok(None);
-        }
-        let a::FnOperand::Regular(ptr) = &call.func else {
-            return Ok(None);
-        };
-        let Ok(id) = self.resolve(ptr) else {
-            return Ok(None);
-        };
-        let Some(callee) = self.krate.fun_decls.get(id) else {
-            return Ok(None);
-        };
-        let a::FunSource::TraitImpl {
-            trait_ref,
-            impl_ref,
-            item_id,
-            ..
-        } = &callee.src
+        let Some(try_flow::TryMethod { kind, callee, imp }) =
+            self.try_method(call, try_flow::TryFamily::Option)?
         else {
             return Ok(None);
         };
-        let Some(tr) = self.krate.trait_decls.get(trait_ref.id) else {
-            return Ok(None);
-        };
-        let kind = if path(&tr.item_meta.name, &["core", "ops", "try_trait", "Try"])
-            && tr.item_meta.lang_item == Some(LangItem::Try)
-        {
-            TryCall::Branch
-        } else if path(
-            &tr.item_meta.name,
-            &["core", "ops", "try_trait", "FromResidual"],
-        ) {
-            TryCall::FromResidual
-        } else {
-            return Ok(None);
-        };
-        let (method, implemented) = match kind {
-            TryCall::Branch => ("branch", 1),
-            TryCall::FromResidual => ("from_residual", 2),
-        };
-        let name = &callee.item_meta.name.name;
-        let Some(imp) = self.krate.trait_impls.get(impl_ref.id) else {
-            return Err(unsupported("`?` implementation identity"));
-        };
-        if tr.item_meta.is_local
-            || callee.item_meta.is_local
-            || callee.signature.is_unsafe
-            || imp.item_meta.is_local
-            || imp.is_unsafe
-            || imp.is_negative
-            || !matches!(imp.src, a::TraitImplSource::Normal)
-            || imp.impl_trait.id != trait_ref.id
-            || !matches!(name.as_slice(), [.., a::PathElem::Ident(last, d)]
-                if last == method && *d == a::Disambiguator::ZERO)
-            || name[..name.len() - 1] != imp.item_meta.name.name
-            || !matches!(imp.item_meta.name.name.as_slice(), [
-                a::PathElem::Ident(core, d0),
-                a::PathElem::Ident(option, d1),
-                a::PathElem::Impl(a::ImplElem::Trait(own)),
-            ] if core == "core" && option == "option" && d0.is_zero() && d1.is_zero()
-                && *own == impl_ref.id)
-            || imp
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.id != callee.def_id)
-            || tr
-                .methods
-                .get(*item_id)
-                .is_none_or(|m| m.skip_binder.name.0 != method)
-            || imp.generics.types.len() != 1
-            || !callee.generics.const_generics.is_empty()
-            || !ptr.generics.const_generics.is_empty()
-            || imp.impl_trait.generics.types.len() != implemented
-            || !self.option_of(&imp.impl_trait.generics.types[0], bound_parameter)
+        if !self.option_of(&imp.impl_trait.generics.types[0], bound_parameter)
             || (kind == TryCall::FromResidual
                 && !self.option_residual(&imp.impl_trait.generics.types[1]))
         {

@@ -7,6 +7,118 @@ pub(super) enum TryCall {
     FromResidual,
 }
 
+pub(super) enum TryFamily {
+    Option,
+    Result,
+}
+
+pub(super) struct TryMethod<'a> {
+    pub(super) kind: TryCall,
+    pub(super) callee: &'a a::FunDecl,
+    pub(super) imp: &'a a::TraitImpl,
+}
+
+impl Adapter<'_> {
+    pub(super) fn try_method(
+        &self,
+        call: &a::Call,
+        family: TryFamily,
+    ) -> Result<Option<TryMethod<'_>>, String> {
+        let a::FnOperand::Regular(ptr) = &call.func else {
+            return Ok(None);
+        };
+        let Ok(id) = self.resolve(ptr) else {
+            return Ok(None);
+        };
+        let Some(callee) = self.krate.fun_decls.get(id) else {
+            return Ok(None);
+        };
+        let a::FunSource::TraitImpl {
+            trait_ref,
+            impl_ref,
+            item_id,
+            ..
+        } = &callee.src
+        else {
+            return Ok(None);
+        };
+        let Some(tr) = self.krate.trait_decls.get(trait_ref.id) else {
+            return Ok(None);
+        };
+        let kind = if protocol::path(&tr.item_meta.name, &["core", "ops", "try_trait", "Try"])
+            && tr.item_meta.lang_item == Some(LangItem::Try)
+        {
+            TryCall::Branch
+        } else if protocol::path(
+            &tr.item_meta.name,
+            &["core", "ops", "try_trait", "FromResidual"],
+        ) {
+            TryCall::FromResidual
+        } else {
+            return Ok(None);
+        };
+        let (method, implemented) = match kind {
+            TryCall::Branch => ("branch", 1),
+            TryCall::FromResidual => ("from_residual", 2),
+        };
+        let name = &callee.item_meta.name.name;
+
+        // Leave core::result calls to the Result pass, including malformed
+        // implementations whose diagnostics belong to that pass.
+        let implementation = self.krate.trait_impls.get(impl_ref.id);
+        let is_result = implementation.is_some_and(|imp| {
+            matches!(imp.item_meta.name.name.as_slice(), [
+                a::PathElem::Ident(core, _),
+                a::PathElem::Ident(result, _),
+                a::PathElem::Impl(_),
+            ] if core == "core" && result == "result")
+        });
+        let (expected_module, parameters, refusal) = match family {
+            TryFamily::Option if !is_result => ("option", 1, "`?` implementation identity"),
+            TryFamily::Result if is_result => (
+                "result",
+                if kind == TryCall::Branch { 2 } else { 3 },
+                "`?` on a `Result` implementation identity",
+            ),
+            _ => return Ok(None),
+        };
+        let imp = implementation.ok_or_else(|| unsupported(refusal))?;
+        if tr.item_meta.is_local
+            || callee.item_meta.is_local
+            || callee.signature.is_unsafe
+            || imp.item_meta.is_local
+            || imp.is_unsafe
+            || imp.is_negative
+            || !matches!(imp.src, a::TraitImplSource::Normal)
+            || imp.impl_trait.id != trait_ref.id
+            || !matches!(name.as_slice(), [.., a::PathElem::Ident(last, d)]
+                if last == method && *d == a::Disambiguator::ZERO)
+            || name[..name.len() - 1] != imp.item_meta.name.name
+            || !matches!(imp.item_meta.name.name.as_slice(), [
+                a::PathElem::Ident(core, d0),
+                a::PathElem::Ident(module, d1),
+                a::PathElem::Impl(a::ImplElem::Trait(own)),
+            ] if core == "core" && module == expected_module && d0.is_zero() && d1.is_zero()
+                && *own == impl_ref.id)
+            || imp
+                .methods
+                .get(*item_id)
+                .is_none_or(|m| m.skip_binder.id != callee.def_id)
+            || tr
+                .methods
+                .get(*item_id)
+                .is_none_or(|m| m.skip_binder.name.0 != method)
+            || imp.generics.types.len() != parameters
+            || !callee.generics.const_generics.is_empty()
+            || !ptr.generics.const_generics.is_empty()
+            || imp.impl_trait.generics.types.len() != implemented
+        {
+            return Err(unsupported(refusal));
+        }
+        Ok(Some(TryMethod { kind, callee, imp }))
+    }
+}
+
 type Flows = BTreeMap<a::LocalId, a::Ty>;
 
 /// Map each branch destination to the type of its original operand.
