@@ -165,10 +165,8 @@ pub(super) fn has_written_arithmetic_children_in(
                 Some(
                     WrittenWordSlot::Leaf(..)
                     | WrittenWordSlot::Read(..)
-                    | WrittenWordSlot::Binary(..)
                     | WrittenWordSlot::Address(..)
-                    | WrittenWordSlot::IntegerConversion(..)
-                    | WrittenWordSlot::Count(..),
+                    | WrittenWordSlot::IntegerConversion(..),
                 ) => {}
                 Some(WrittenWordSlot::MixedCall(_))
                     if root.exact_written_scalar_atom().is_some() => {}

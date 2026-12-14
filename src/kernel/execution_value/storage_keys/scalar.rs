@@ -309,9 +309,6 @@ impl ScalarStorageKey {
                 Self::new(ScalarShape::Call(name.into(), keys.collect()))
             }
             WrittenWordSlot::Leaf(leaf, _) => Self::written_leaf(leaf.leaf()),
-            WrittenWordSlot::Count(application, _) => {
-                Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
-            }
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
                 Self::from_atom(ScalarAtom::Read(load, kind))
@@ -321,7 +318,6 @@ impl ScalarStorageKey {
                 Self::integer_conversion(value, *destination)
             }
             WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
-            WrittenWordSlot::Binary(operation, _) => operation.key(),
             WrittenWordSlot::Compound(operation) => Self::written_compound(operation.parts()),
             WrittenWordSlot::BoolCast(to, value, _) => Self::new(ScalarShape::BoolCast(
                 *to,
@@ -452,18 +448,6 @@ impl ScalarStorageKey {
             keys.push(key);
         }
         keys.pop().expect("written compound key")
-    }
-
-    pub(in crate::kernel) fn word_binary_leaves(
-        op: MachineBinaryOp,
-        format: MachineIntegerType,
-        operands: [WrittenMachineLeaf; 2],
-    ) -> Self {
-        Self::new(ScalarShape::WordBinary(
-            op,
-            format,
-            operands.map(Self::written_leaf),
-        ))
     }
 
     pub(in crate::kernel) fn hash_written_binary(

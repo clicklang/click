@@ -1,6 +1,6 @@
 //! Written machine inputs whose argument formats need not be known.
 use super::*;
-use crate::kernel::execution_value::{WrittenLeafBinary, WrittenOperandLeaf};
+use crate::kernel::execution_value::WrittenOperandLeaf;
 use std::sync::OnceLock;
 
 pub(super) mod compound;
@@ -168,7 +168,6 @@ pub(crate) enum WrittenWordSlot {
     Call(WrittenWordCall),
     MixedCall(WrittenMixedCall),
     Leaf(WrittenOperandLeaf, OnceLock<OldMachineTerm>),
-    Count(SharedPureApplication, OnceLock<OldMachineTerm>),
     Read(WrittenMachineRead, OnceLock<OldMachineTerm>),
     Address(Box<Address>, AddressObjectClass, OnceLock<OldMachineTerm>),
     IntegerConversion(
@@ -177,7 +176,6 @@ pub(crate) enum WrittenWordSlot {
         OnceLock<OldMachineTerm>,
     ),
     FloatArithmetic(StoredFloatArithmetic, OnceLock<OldMachineTerm>),
-    Binary(WrittenLeafBinary, OnceLock<OldMachineTerm>),
     Compound(WrittenCompound),
     BoolCast(
         MachineIntegerType,
@@ -204,7 +202,9 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::SharedLeaf(leaf) => {
                 Self::Leaf(WrittenOperandLeaf::Shared(leaf), OnceLock::new())
             }
-            OldMachineTerm::PureApplicationCount(call) => Self::Count(call, OnceLock::new()),
+            OldMachineTerm::PureApplicationCount(call) => Self::Produced(
+                StoredMachineTerm::from_root(KernelTerm::application_count(&call)).expect("count"),
+            ),
             OldMachineTerm::IntegerAddress(address, class) => {
                 Self::Address(address, class, OnceLock::new())
             }
@@ -214,16 +214,18 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::FloatArithmetic(operation) => {
                 Self::FloatArithmetic(operation, OnceLock::new())
             }
-            word @ OldMachineTerm::RetainedBinary { format, .. } => {
-                match WrittenLeafBinary::from_word(&word) {
-                    Some(operation) => Self::Binary(operation, OnceLock::new()),
-                    None => Self::Produced(
-                        StoredMachineTerm::from_root(KernelTerm::owned_written_machine_operand(
-                            format, word,
-                        ))
-                        .expect("binary word"),
-                    ),
-                }
+            OldMachineTerm::RetainedBinary {
+                format,
+                op,
+                left,
+                right,
+            } => {
+                let root = KernelTerm::machine_binary_shared(
+                    format,
+                    op,
+                    [left.root().clone(), right.root().clone()],
+                );
+                Self::Produced(StoredMachineTerm::from_root(root).expect("binary word"))
             }
             OldMachineTerm::RetainedUnary(unary) => Self::Produced(
                 StoredMachineTerm::from_root(unary.root()).expect("typed unary word"),
@@ -300,9 +302,6 @@ impl WrittenWordSlot {
             return Some(Self::Leaf(leaf, OnceLock::new()));
         }
         match root.node() {
-            KernelTermNode::ApplicationCount(count) => {
-                return Some(Self::Count(count.application.clone(), OnceLock::new()));
-            }
             KernelTermNode::BoolCast {
                 destination,
                 operand,
@@ -370,7 +369,7 @@ impl WrittenWordSlot {
 
     pub(in crate::kernel) fn has_written_source(&self) -> bool {
         match self {
-            Self::Leaf(..) | Self::Binary(..) => false,
+            Self::Leaf(..) => false,
             Self::Compound(word) => word.has_written_source(),
             Self::Produced(producer)
                 if let MachineOperandView::Shared(root) = producer.operand_view()
@@ -409,9 +408,6 @@ impl WrittenWordSlot {
             Self::Call(call) => call.word(),
             Self::MixedCall(call) => call.word(),
             Self::Leaf(leaf, word) => word.get_or_init(|| leaf.word()),
-            Self::Count(call, word) => {
-                word.get_or_init(|| OldMachineTerm::PureApplicationCount(call.clone()))
-            }
             Self::Read(read, word) => word.get_or_init(|| read.clone().into_word()),
             Self::Address(address, class, word) => {
                 word.get_or_init(|| OldMachineTerm::IntegerAddress(address.clone(), class.clone()))
@@ -425,7 +421,6 @@ impl WrittenWordSlot {
             Self::FloatArithmetic(operation, word) => {
                 word.get_or_init(|| OldMachineTerm::FloatArithmetic(operation.clone()))
             }
-            Self::Binary(operation, word) => word.get_or_init(|| operation.word()),
             Self::Compound(operation) => operation.word(),
             Self::BoolCast(to, value, word) => word.get_or_init(|| OldMachineTerm::BoolCast {
                 to: *to,
@@ -484,9 +479,6 @@ impl WrittenWordSlot {
             Self::Leaf(WrittenOperandLeaf::Variable(variable), _) => {
                 KernelTerm::intern(carrier, KernelTermNode::Variable(*variable.variable()))
             }
-            Self::Count(application, _) => {
-                KernelTerm::application_count(application).with_machine_observation_type(result)
-            }
             Self::BoolCast(destination, guard, _) => KernelTerm::intern(
                 carrier,
                 KernelTermNode::BoolCast {
@@ -521,27 +513,6 @@ impl WrittenWordSlot {
                     operand: value.root().clone(),
                 },
             ),
-            Self::Binary(operation, _) => {
-                let (operator, format, operands) = operation.parts();
-                let root = KernelTerm::machine_binary_shared_as(
-                    result,
-                    format,
-                    operator,
-                    operands.each_ref().map(|operand| match operand {
-                        WrittenOperandLeaf::Variable(variable) => variable.root().clone(),
-                        WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
-                            leaf.root().clone()
-                        }
-                    }),
-                );
-                KernelTermImport::for_exact_field_inputs()
-                    .import_written_operator(
-                        &root,
-                        result,
-                        written_unary::WrittenOperatorImport::Machine,
-                    )
-                    .expect("written binary operator")
-            }
             // The call root shares `KernelTermImport::machine_call` with the
             // native call's import.
             Self::MixedCall(call) => {
@@ -1302,18 +1273,28 @@ mod tests {
                 KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
             assert_eq!(producer.scalar_storage_key(), before);
             let (_, slots) = producer.node().written_word_slots().unwrap();
-            let [
-                WrittenWordSlot::Binary(a, a_output),
-                WrittenWordSlot::Binary(b, b_output),
-            ] = slots
-            else {
-                panic!("binary operands");
+            let [WrittenWordSlot::Produced(a), WrittenWordSlot::Produced(b)] = slots else {
+                panic!("binary producers");
             };
-            assert_ne!(a.key(), b.key());
-            assert!(a_output.get().is_none());
-            assert!(b_output.get().is_none());
+            assert_ne!(a.storage_key(), b.storage_key());
+            for (producer, format) in [(a, first), (b, second)] {
+                assert!(!producer.has_written_output());
+                let KernelTermNode::MachineBinary {
+                    format: stored,
+                    arguments,
+                    ..
+                } = producer.operand_root().node()
+                else {
+                    panic!("binary root");
+                };
+                assert_eq!(*stored, format);
+                assert_eq!(
+                    MachineOperandView::Shared(&arguments[1]).written_literal_bits(),
+                    Some((MachineIntegerType::UInt8, 0x101))
+                );
+            }
             assert_eq!(slots[1].word(), &arguments[1]);
-            assert!(a_output.get().is_none());
+            assert!(!a.has_written_output());
         }
     }
 
@@ -1517,6 +1498,58 @@ mod tests {
     }
 
     #[test]
+    fn count_slots_keep_the_selected_slice_when_call_storage_keys_agree() {
+        for first_exact in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let pointer = ProgramValue::typed_pointer(
+                Address::symbolic(Variable(997_529)),
+                ProgramType::Int32Pointer,
+            );
+            let make_call = |exact: bool| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let count = SharedPureApplication::intern(
+                    "counted_slice".into(),
+                    vec![PureFunctionArgument::ArrayRef {
+                        point: Some(at),
+                        pointer: pointer.clone(),
+                        element_type: ProgramType::Int32,
+                    }],
+                );
+                let word = OldMachineTerm::PureFunctionApplication {
+                    name: "use_count".into(),
+                    arguments: vec![OldMachineTerm::PureApplicationCount(count.clone())],
+                };
+                let root =
+                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, word);
+                (root, count)
+            };
+            let first = make_call(first_exact);
+            let second = make_call(!first_exact);
+            assert_eq!(first.0.scalar_storage_key(), second.0.scalar_storage_key());
+            assert_ne!(first.1.payload_id(), second.1.payload_id());
+            for (root, count) in [second, first] {
+                let (_, [WrittenWordSlot::Produced(producer)]) =
+                    root.node().written_word_slots().unwrap()
+                else {
+                    panic!("expected one retained count");
+                };
+                assert_eq!(
+                    producer.operand_root(),
+                    &KernelTerm::application_count(&count)
+                );
+                assert!(!producer.has_written_output());
+            }
+        }
+    }
+
+    #[test]
     fn unsized_slot_keys_preserve_written_atoms_without_materializing_the_call() {
         let _session = crate::kernel::VerificationSession::enter();
         let make_call = |format, bits, id| OldMachineTerm::PureFunctionApplication {
@@ -1550,17 +1583,17 @@ mod tests {
             _,
             WrittenWordSlot::Leaf(WrittenOperandLeaf::Literal(source), literal),
             WrittenWordSlot::Leaf(WrittenOperandLeaf::Shared(leaf), handle),
-            WrittenWordSlot::Count(_, count),
+            WrittenWordSlot::Produced(count),
         ] = slots
         else {
             panic!("expected distinct unsized word slots");
         };
-        assert!(literal.get().is_none() && handle.get().is_none() && count.get().is_none());
+        assert!(literal.get().is_none() && handle.get().is_none() && !count.has_written_output());
         let OldMachineTerm::SharedLeaf(selected) = slots[2].word() else {
             panic!("thread handle");
         };
         assert_eq!(selected.root().id(), leaf.root().id());
-        assert!(literal.get().is_none() && count.get().is_none());
+        assert!(literal.get().is_none() && !count.has_written_output());
         let (Some(selected_format), MachineOperandView::Shared(selected)) = slots[1].argument()
         else {
             panic!("typed literal producer");
@@ -1577,7 +1610,7 @@ mod tests {
         );
         assert_ne!(*selected, KernelTerm::machine_word(format, 1));
         assert!(slots[1].word().as_machine_constant().is_none());
-        assert!(count.get().is_none());
+        assert!(!count.has_written_output());
         assert_eq!(root.retained_machine_input(), Some(&original));
     }
 }

@@ -362,11 +362,7 @@ pub(super) fn collect_predicate_operand_load_keys(
                     collect_float_read_load_keys(address, keys);
                 }
             }
-            Item::Slot(
-                WrittenWordSlot::Leaf(..)
-                | WrittenWordSlot::Count(..)
-                | WrittenWordSlot::IntegerConversion(..),
-            ) => {}
+            Item::Slot(WrittenWordSlot::Leaf(..) | WrittenWordSlot::IntegerConversion(..)) => {}
             Item::Slot(slot) => collect_bitvector_memory_load_keys(slot.written(), keys),
         }
     }

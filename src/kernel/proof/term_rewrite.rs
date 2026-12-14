@@ -1332,8 +1332,33 @@ fn collect_written_leaf_carriers(
 
 fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut CarrierVariables) {
     match slot {
+        // Each occurrence of a count in a written call selects its own
+        // arguments, including the pointers needed by occurrence queries.
+        WrittenWordSlot::Produced(producer)
+            if let KernelTermNode::ApplicationCount(count) = producer.operand_root().node() =>
+        {
+            if variables.visit() {
+                collect_argument_list_carriers(count.application.arguments(), variables);
+            }
+        }
         WrittenWordSlot::Produced(producer) => {
-            collect_machine_operand_carriers(producer.operand_root(), variables);
+            let root = producer.operand_root();
+            // A binary with two leaves needs a single numeric walk. Keep
+            // the shared subtree caches for growing arithmetic prefixes.
+            if let KernelTermNode::MachineBinary { arguments, .. } = root.node()
+                && arguments.iter().all(|child| {
+                    matches!(
+                        child.node(),
+                        KernelTermNode::Variable(_)
+                            | KernelTermNode::MachineLiteral(_)
+                            | KernelTermNode::ThreadHandle(_)
+                    )
+                })
+            {
+                collect_stored_machine_carriers(producer, variables);
+            } else {
+                collect_machine_operand_carriers(root, variables);
+            }
         }
         WrittenWordSlot::Compound(compound) => {
             collect_written_compound_carriers(&mut compound.parts().iter(), variables);
@@ -1389,19 +1414,7 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 collect_pointer_carriers(address, variables);
             }
         }
-        WrittenWordSlot::Count(application, _) => {
-            if variables.visit() {
-                collect_argument_list_carriers(application.arguments(), variables);
-            }
-        }
         WrittenWordSlot::Leaf(leaf, _) => collect_written_leaf_carriers(leaf, variables),
-        WrittenWordSlot::Binary(operation, _) => {
-            if variables.visit() {
-                for leaf in operation.parts().2 {
-                    collect_written_leaf_carriers(leaf, variables);
-                }
-            }
-        }
         WrittenWordSlot::FloatArithmetic(operation, _) => {
             if variables.visit() {
                 collect_numeric_carriers(operation.operands(), variables);
@@ -11162,14 +11175,7 @@ mod tests {
             read_terms: Some(CollectedReads::default()),
             ..Default::default()
         };
-        let mut native = collector();
-        collect_bitvector_carriers(&written, &mut native);
-        let expected = KernelMemoryRead::at(point, &cell);
-        assert!(native.program_values.contains(&variable));
-        assert_eq!(
-            native.read_terms.as_ref().unwrap().ordered,
-            vec![(expected, kind)],
-        );
+        let expected = (KernelMemoryRead::at(point, &cell), kind);
         for root in [
             KernelTerm::owned_written_machine_operand(format, written.clone()),
             KernelTerm::machine_observation_leaf(
@@ -11187,8 +11193,13 @@ mod tests {
             };
             let mut retained = collector();
             collect_machine_operand_carriers(&root, &mut retained);
-            assert_eq!(retained.program_values, native.program_values);
-            assert_eq!(retained.read_terms, native.read_terms);
+            assert_eq!(
+                retained.program_values,
+                BTreeSet::from([variable, Variable(120_482)])
+            );
+            let reads = retained.read_terms.unwrap();
+            assert_eq!(reads.ordered, [expected.clone()]);
+            assert_eq!(reads.seen, HashSet::from([expected.clone()]));
             assert!(!root.node().written_call_has_native_output());
             assert!(!nested.has_native_output());
             assert!(read_output.get().is_none());
@@ -11519,9 +11530,6 @@ mod tests {
             .machine_arithmetic(format, &word)
             .unwrap();
         assert!(matches!(root.node(), KernelTermNode::Match(_)));
-        let mut expected = CarrierVariables::for_rewrite(false);
-        expected.pointer_terms = Some(Vec::new());
-        collect_bitvector_carriers(&KernelTermExport::machine(&root).unwrap(), &mut expected);
         let exports = KernelTermExport::machine_export_count();
         let outputs = KernelMatch::scalar_output_count();
         let mut carriers = CarrierVariables::for_rewrite(false);
@@ -11529,7 +11537,6 @@ mod tests {
         collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), outputs);
-        assert_eq!(carriers.pointer_terms, expected.pointer_terms);
         assert_eq!(
             carriers.pointer_terms.unwrap(),
             [a.clone(), a.clone(), a, c, b.clone(), b.clone(), b, d]
@@ -13930,69 +13937,64 @@ mod tests {
             .captured_machine_application()
             .expect("captured call observation")
             .clone();
-        let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+        for collect_pointers in [false, true] {
             let mut carriers = CarrierVariables::for_rewrite(false);
-            carriers.pointer_terms = pointer_terms.clone();
+            carriers.pointer_terms = collect_pointers.then(Vec::new);
             collect_machine_carriers(&call, &mut carriers);
-            (pointer_terms, carriers)
-        });
-        assert!(!application.has_native_call_output());
-        for (pointer_terms, carriers) in walked {
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = pointer_terms;
-            collect_bitvector_carriers(application.native_call(), &mut expected);
-            assert!(carriers.integer.contains(&integer));
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.algebraic, expected.algebraic);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            assert_eq!(carriers.integer, BTreeSet::from([integer]));
+            assert_eq!(
+                carriers.program_values,
+                BTreeSet::from([Variable(1_007_451), Variable(1_007_452)])
+            );
+            assert!(carriers.algebraic.is_empty());
+            // Each pointer contributes its address, provenance and owner.
+            assert_eq!(
+                carriers.pointer_terms,
+                collect_pointers
+                    .then(|| { [vec![element.clone(); 3], vec![value.clone(); 3]].concat() })
+            );
         }
+        assert!(!application.has_native_call_output());
     }
 
     #[test]
-    fn conversion_roots_walk_their_stored_operands_like_their_written_words() {
+    fn conversion_roots_collect_the_variable_in_its_own_scope() {
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_var};
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let variable = Variable(1_007_460);
-        for native in [
-            OldMachineTerm::IntegerToMachine {
-                destination: format,
-                value: IntegerTerm::var(variable).into(),
-            },
-            OldMachineTerm::BoolCast {
-                to: format,
-                value: StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(4),
-                    OldMachineTerm::var(variable),
-                ),
-            },
+        let integer = KernelTerm::variable(KernelType::Integer, variable);
+        let guard = conditions::compare(
+            format,
+            CompareRelation::LessEqual,
+            &int32_literal(4),
+            &int32_var(variable),
+        );
+        for (root, integers, program_values) in [
+            (
+                KernelTerm::integer_to_machine(format, integer).unwrap(),
+                BTreeSet::from([variable]),
+                BTreeSet::new(),
+            ),
+            (
+                KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap(),
+                BTreeSet::new(),
+                BTreeSet::from([variable]),
+            ),
         ] {
-            let root = KernelTermImport::default()
-                .machine_arithmetic(format, &native)
-                .unwrap();
             let machine = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
             assert!(!root.has_machine_leaf_output());
-            let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+            for pointer_terms in [None, Some(Vec::new())] {
                 let mut carriers = CarrierVariables::for_rewrite(false);
                 carriers.pointer_terms = pointer_terms.clone();
                 collect_machine_carriers(&machine, &mut carriers);
-                (pointer_terms, carriers)
-            });
+                assert_eq!(carriers.integer, integers);
+                assert_eq!(carriers.program_values, program_values);
+                assert!(carriers.algebraic.is_empty());
+                assert_eq!(carriers.pointer_terms, pointer_terms);
+            }
             assert!(!root.has_machine_leaf_output());
             assert!(matches!(machine.operand_view(), MachineOperandView::Old(_)));
-            for (pointer_terms, carriers) in walked {
-                let mut expected = CarrierVariables::for_rewrite(false);
-                expected.pointer_terms = pointer_terms;
-                collect_bitvector_carriers(&native, &mut expected);
-                assert!(
-                    carriers.integer.contains(&variable)
-                        || carriers.program_values.contains(&variable)
-                );
-                assert_eq!(carriers.program_values, expected.program_values);
-                assert_eq!(carriers.integer, expected.integer);
-                assert_eq!(carriers.algebraic, expected.algebraic);
-                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-            }
         }
     }
 
@@ -14002,7 +14004,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let [integer, other] = [1_007_470, 1_007_471].map(Variable);
-        let value = Address::symbolic(Variable(1_007_472));
+        let pointer = Variable(1_007_472);
+        let value = Address::symbolic(pointer);
         let call = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::ClickFunctionApplication {
@@ -14010,7 +14013,7 @@ mod tests {
                 arguments: vec![
                     PureFunctionArgument::Integer(IntegerTerm::var(integer).into()),
                     PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
-                        value,
+                        value.clone(),
                         ProgramType::Int32Pointer,
                     ))),
                 ],
@@ -14033,31 +14036,24 @@ mod tests {
         let [root, sum] =
             [leaf, sum].map(|term| SharedMachineIntegerTerm::from_shared(format, term).unwrap());
         assert!(root.captured_machine_application().is_none());
-        let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+        for collect_pointers in [false, true] {
             let mut carriers = CarrierVariables::for_rewrite(false);
-            carriers.pointer_terms = pointer_terms.clone();
+            carriers.pointer_terms = collect_pointers.then(Vec::new);
             collect_machine_carriers(&root, &mut carriers);
-            (pointer_terms, carriers)
-        });
+            assert_eq!(carriers.program_values, BTreeSet::from([pointer]));
+            assert_eq!(carriers.integer, BTreeSet::from([integer]));
+            assert!(carriers.algebraic.is_empty());
+            assert_eq!(
+                carriers.pointer_terms,
+                collect_pointers.then(|| vec![value.clone(); 3])
+            );
+        }
         let mut inner = CarrierVariables::for_rewrite(false);
         collect_machine_carriers(&sum, &mut inner);
+        assert_eq!(inner.program_values, BTreeSet::from([pointer, other]));
+        assert_eq!(inner.integer, BTreeSet::from([integer]));
+        assert!(inner.algebraic.is_empty());
         assert!(!application.has_native_call_output());
-        for (pointer_terms, carriers) in walked {
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = pointer_terms;
-            collect_bitvector_carriers(application.native_call(), &mut expected);
-            assert!(carriers.integer.contains(&integer));
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.algebraic, expected.algebraic);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-        }
-        let mut expected = CarrierVariables::for_rewrite(false);
-        collect_bitvector_carriers(application.native_call(), &mut expected);
-        expected.program_values.insert(other);
-        assert_eq!(inner.program_values, expected.program_values);
-        assert_eq!(inner.integer, expected.integer);
-        assert_eq!(inner.algebraic, expected.algebraic);
     }
 
     #[test]
@@ -14120,7 +14116,7 @@ mod tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let read =
             WrittenMachineRead::named(point.clone(), Box::new(address.clone()), LoadKind::Int32);
-        let leaf = KernelTerm::from_owned_machine_read(format, read.clone());
+        let leaf = KernelTerm::from_owned_machine_read(format, read);
         let sum = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
@@ -14146,30 +14142,22 @@ mod tests {
             collect_machine_carriers(machine, &mut carriers);
             carriers
         };
-        let walked = [None, Some(Vec::new())].map(|pointer_terms| walk(&root, pointer_terms));
-        let inner = walk(&sum, None);
+        let expected_read = (
+            KernelMemoryRead::at(point.clone(), &address),
+            LoadKind::Int32,
+        );
+        let check = |machine: &SharedMachineIntegerTerm, pointers, program_values| {
+            let carriers = walk(machine, pointers);
+            assert_eq!(carriers.program_values, program_values);
+            assert!(carriers.integer.is_empty());
+            assert!(carriers.algebraic.is_empty());
+            let reads = carriers.read_terms.unwrap();
+            assert_eq!(reads.ordered, [expected_read.clone()]);
+            assert_eq!(reads.seen, HashSet::from([expected_read.clone()]));
+            carriers.pointer_terms
+        };
+        assert_eq!(check(&sum, None, BTreeSet::from([offset, other])), None);
         assert!(output_is_empty());
-        let word = read.into_word();
-        for carriers in walked {
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
-            expected.read_terms = Some(CollectedReads::default());
-            collect_bitvector_carriers(&word, &mut expected);
-            assert!(carriers.program_values.contains(&offset));
-            assert_eq!(carriers.read_terms.as_ref().unwrap().ordered.len(), 1);
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.algebraic, expected.algebraic);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-            assert_eq!(carriers.read_terms, expected.read_terms);
-        }
-        let mut expected = CarrierVariables::for_rewrite(false);
-        expected.read_terms = Some(CollectedReads::default());
-        collect_bitvector_carriers(&word, &mut expected);
-        expected.program_values.insert(other);
-        assert_eq!(inner.program_values, expected.program_values);
-        assert_eq!(inner.integer, expected.integer);
-        assert_eq!(inner.read_terms, expected.read_terms);
 
         // A typed read descriptor walks its stored point and address alike.
         let descriptor = KernelTerm::shared_scalar_read_descriptor(
@@ -14183,31 +14171,26 @@ mod tests {
             Some(IntegerReadForm::Descriptor { .. })
         ));
         let machine = SharedMachineIntegerTerm::from_shared(format, descriptor.clone()).unwrap();
-        let walked = [None, Some(Vec::new())].map(|pointer_terms| walk(&machine, pointer_terms));
-        assert!(!descriptor.has_machine_leaf_output());
-        let word =
-            KernelMemoryRead::new(point, address.shared().clone()).written_scalar(LoadKind::Int32);
-        for carriers in walked {
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
-            expected.read_terms = Some(CollectedReads::default());
-            collect_bitvector_carriers(&word, &mut expected);
-            assert!(carriers.program_values.contains(&offset));
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.algebraic, expected.algebraic);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-            assert_eq!(carriers.read_terms, expected.read_terms);
+        for input in [&root, &machine] {
+            let vars = BTreeSet::from([offset]);
+            assert_eq!(check(input, None, vars.clone()), None);
+            assert_eq!(
+                check(input, Some(Vec::new()), vars),
+                Some(vec![address.clone()])
+            );
         }
+        assert!(output_is_empty());
+        assert!(!descriptor.has_machine_leaf_output());
     }
 
     #[test]
-    fn algebraic_reads_walk_their_parts_like_their_load_words() {
+    fn algebraic_reads_collect_the_declared_kind_and_scaled_address() {
+        use crate::kernel::test_terms::{int32_var, scaled_int32_root};
         let _session = VerificationSession::enter();
         let [base, index] = [1_007_490, 1_007_491].map(Variable);
         let pointer = Address::new(
             AddressBase::Symbolic(base),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
+            scaled_int32_root(int32_var(index), 4),
         );
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
         let algebraic_type =
@@ -14219,25 +14202,28 @@ mod tests {
                 pointer: Box::new(pointer.clone()),
             },
         };
-        let word = AlgebraicTermNode::memory_load_carrier(&point, &pointer, &algebraic_type);
-        for pointer_terms in [None, Some(Vec::new())] {
+        let expected = (
+            KernelMemoryRead::at(point, &pointer),
+            LoadKind::of_algebraic(&algebraic_type),
+        );
+        for collect_pointers in [false, true] {
             let mut carriers = CarrierVariables::for_rewrite(false);
-            carriers.pointer_terms = pointer_terms.clone();
+            carriers.pointer_terms = collect_pointers.then(Vec::new);
             carriers.read_terms = Some(CollectedReads::default());
             collect_algebraic_carriers(&read, &mut carriers);
-            let mut expected = CarrierVariables::for_rewrite(false);
-            expected.pointer_terms = pointer_terms;
-            expected.read_terms = Some(CollectedReads::default());
-            collect_bitvector_carriers(&word, &mut expected);
-            assert!(carriers.program_values.contains(&index));
-            assert_eq!(carriers.read_terms.as_ref().unwrap().ordered.len(), 1);
-            assert_eq!(carriers.program_values, expected.program_values);
-            assert_eq!(carriers.integer, expected.integer);
-            assert_eq!(carriers.algebraic, expected.algebraic);
-            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-            assert_eq!(carriers.read_terms, expected.read_terms);
-            // The term, field and value checkpoints come before the word's own.
-            assert_eq!(carriers.nodes, expected.nodes + 3);
+            assert_eq!(carriers.program_values, BTreeSet::from([base, index]));
+            assert!(carriers.integer.is_empty());
+            assert!(carriers.algebraic.is_empty());
+            assert_eq!(
+                carriers.pointer_terms,
+                collect_pointers.then(|| vec![pointer.clone()])
+            );
+            let reads = carriers.read_terms.unwrap();
+            assert_eq!(reads.ordered, [expected.clone()]);
+            assert_eq!(reads.seen, HashSet::from([expected.clone()]));
+            // Term, field, value, read, pointer, scaled offset, index root
+            // and the variable carried by that root.
+            assert_eq!(carriers.nodes, 8);
         }
     }
 
@@ -14546,13 +14532,19 @@ mod tests {
             collect_written_word_carriers(&slot, &mut carriers);
             assert_eq!(carriers.program_values, expected);
             assert_eq!(carriers.nodes, visits);
-            let (WrittenWordSlot::Leaf(_, output)
-            | WrittenWordSlot::Binary(_, output)
-            | WrittenWordSlot::FloatArithmetic(_, output)) = &slot
-            else {
-                panic!("expected a leaf or arithmetic argument")
-            };
-            assert!(output.get().is_none());
+            match &slot {
+                WrittenWordSlot::Leaf(_, output) | WrittenWordSlot::FloatArithmetic(_, output) => {
+                    assert!(output.get().is_none());
+                }
+                WrittenWordSlot::Produced(producer) => {
+                    assert!(matches!(
+                        producer.operand_root().node(),
+                        KernelTermNode::MachineBinary { .. }
+                    ));
+                    assert!(!producer.has_written_output());
+                }
+                _ => panic!("expected a leaf or arithmetic argument"),
+            }
         }
     }
 
@@ -14563,55 +14555,89 @@ mod tests {
         let [compared, integer, offset, argument] =
             [1_007_500, 1_007_501, 1_007_502, 1_007_503].map(Variable);
         let pointer = Address::new("slot_cell".into(), AddressOffset::variable(offset));
-        let words = [
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::Int32,
-                value: StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(4),
-                    OldMachineTerm::var(compared),
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_value, int32_var};
+        let format = MachineIntegerType::Int32;
+        let guard = conditions::compare(
+            format,
+            CompareRelation::LessEqual,
+            &int32_literal(4),
+            &int32_var(compared),
+        );
+        let count = SharedPureApplication::intern_fixture(
+            "slot_count".into(),
+            vec![PureFunctionArgument::Value(int32_value(int32_var(
+                argument,
+            )))],
+        );
+        let cases = [
+            (
+                WrittenWordSlot::BoolCast(format, guard, Default::default()),
+                Some(compared),
+                None,
+                4,
+            ),
+            (
+                WrittenWordSlot::IntegerConversion(
+                    SharedIntegerTerm::from_root(KernelTerm::variable(
+                        KernelType::Integer,
+                        integer,
+                    )),
+                    format,
+                    Default::default(),
                 ),
-            },
-            OldMachineTerm::IntegerToMachine {
-                value: SharedIntegerTerm::from(IntegerTerm::Variable(integer)),
-                destination: MachineIntegerType::Int32,
-            },
-            OldMachineTerm::IntegerAddress(Box::new(pointer.clone()), AddressObjectClass::NONE),
-            OldMachineTerm::PureApplicationCount(SharedPureApplication::intern_fixture(
-                "slot_count".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                    crate::kernel::RetainedInt32::from_written_word(OldMachineTerm::var(argument)),
-                ))],
-            )),
+                None,
+                Some(integer),
+                2,
+            ),
+            (
+                WrittenWordSlot::Address(
+                    Box::new(pointer.clone()),
+                    AddressObjectClass::NONE,
+                    Default::default(),
+                ),
+                Some(offset),
+                None,
+                3,
+            ),
+            (
+                WrittenWordSlot::rewritten_argument(KernelTerm::application_count(&count)).unwrap(),
+                Some(argument),
+                None,
+                5, // Count, argument, program value, root and variable.
+            ),
         ];
-        for word in words {
-            for pointer_terms in [None, Some(Vec::new())] {
-                let slot = WrittenWordSlot::from(word.clone());
+        for (slot, program, integer, visits) in cases {
+            for collect_pointers in [false, true] {
                 let mut carriers = CarrierVariables::for_rewrite(false);
-                carriers.pointer_terms = pointer_terms.clone();
+                carriers.pointer_terms = collect_pointers.then(Vec::new);
                 carriers.read_terms = Some(CollectedReads::default());
                 collect_written_word_carriers(&slot, &mut carriers);
-                let output = match &slot {
+                match &slot {
                     WrittenWordSlot::BoolCast(_, _, output)
                     | WrittenWordSlot::IntegerConversion(_, _, output)
-                    | WrittenWordSlot::Address(_, _, output)
-                    | WrittenWordSlot::Count(_, output) => output,
+                    | WrittenWordSlot::Address(_, _, output) => assert!(output.get().is_none()),
+                    WrittenWordSlot::Produced(producer) => assert!(!producer.has_written_output()),
                     other => panic!("unexpected slot {other:?}"),
-                };
-                assert!(output.get().is_none(), "{word:?} built its word");
-                let mut expected = CarrierVariables::for_rewrite(false);
-                expected.pointer_terms = pointer_terms;
-                expected.read_terms = Some(CollectedReads::default());
-                collect_bitvector_carriers(&word, &mut expected);
-                assert!(
-                    !(carriers.program_values.is_empty() && carriers.integer.is_empty()),
-                    "{word:?} collected no carriers"
+                }
+                assert_eq!(
+                    carriers.program_values,
+                    program.into_iter().collect::<BTreeSet<_>>()
                 );
-                assert_eq!(carriers.program_values, expected.program_values);
-                assert_eq!(carriers.integer, expected.integer);
-                assert_eq!(carriers.algebraic, expected.algebraic);
-                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-                assert_eq!(carriers.read_terms, expected.read_terms);
-                assert_eq!(carriers.nodes, expected.nodes);
+                assert_eq!(
+                    carriers.integer,
+                    integer.into_iter().collect::<BTreeSet<_>>()
+                );
+                assert!(carriers.algebraic.is_empty());
+                let pointers = collect_pointers.then(|| {
+                    if program == Some(offset) {
+                        vec![pointer.clone()]
+                    } else {
+                        Vec::new()
+                    }
+                });
+                assert_eq!(carriers.pointer_terms, pointers);
+                assert_eq!(carriers.read_terms, Some(CollectedReads::default()));
+                assert_eq!(carriers.nodes, visits, "{slot:?}");
             }
         }
     }
@@ -14621,43 +14647,42 @@ mod tests {
         use crate::kernel::RetainedBool;
         let _session = VerificationSession::enter();
         let compared = Variable(1_007_520);
-        let condition = StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(4),
-            OldMachineTerm::var(compared),
+        use crate::kernel::test_terms::{conditions, int32_literal, int32_var};
+        let condition = conditions::compare(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            &int32_literal(4),
+            &int32_var(compared),
         );
-        let values = [
-            RetainedBool::from_truth(&condition),
-            RetainedBool::literal(true),
-        ];
-        for (index, value) in values.into_iter().enumerate() {
+        for (value, program, visits) in [
+            (
+                RetainedBool::from_truth(&condition),
+                BTreeSet::from([compared]),
+                5,
+            ),
+            (RetainedBool::literal(true), BTreeSet::new(), 2),
+        ] {
             let program_value = ProgramValue::Bool(value);
-            let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+            for pointer_terms in [None, Some(Vec::new())] {
                 let mut carriers = CarrierVariables::for_rewrite(false);
-                carriers.pointer_terms = pointer_terms;
+                carriers.pointer_terms = pointer_terms.clone();
                 collect_program_value_carriers(&program_value, &mut carriers);
-                carriers
-            });
+                assert_eq!(carriers.program_values, program);
+                assert!(carriers.integer.is_empty());
+                assert!(carriers.algebraic.is_empty());
+                assert_eq!(carriers.pointer_terms, pointer_terms);
+                assert_eq!(carriers.nodes, visits);
+            }
             let ProgramValue::Bool(value) = &program_value else {
                 unreachable!()
             };
             assert!(!value.has_compatibility_word(), "the walk built the word");
-            assert_eq!(walked[0].program_values.contains(&compared), index == 0);
-            for carriers in walked {
-                let mut expected = CarrierVariables::for_rewrite(false);
-                expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
-                expected.visit();
-                collect_bitvector_carriers(value.old_form(), &mut expected);
-                assert_eq!(carriers.program_values, expected.program_values);
-                assert_eq!(carriers.integer, expected.integer);
-                assert_eq!(carriers.algebraic, expected.algebraic);
-                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
-                assert_eq!(carriers.nodes, expected.nodes);
-            }
         }
     }
 
     #[test]
-    fn memory_range_bounds_walk_their_stored_roots_like_their_written_terms() {
+    fn memory_range_bounds_collect_both_endpoints_and_the_base() {
+        use crate::kernel::test_terms::{int32_literal, int32_var};
         use crate::kernel::{KernelType, MachineBinaryOp, MachineIntegerType as T};
         let _session = VerificationSession::enter();
         let [start, end, offset, narrow] =
@@ -14668,7 +14693,7 @@ mod tests {
         );
         let word =
             |variable| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
-        let narrow = KernelTerm::variable(KernelType::Program(ProgramType::Int32), narrow);
+        let narrow_word = int32_var(narrow);
         let retained = |low: KernelTerm, high: KernelTerm| {
             MemoryRange::from_retained_bounds(&base, low.into(), high.into(), 4).unwrap()
         };
@@ -14686,15 +14711,21 @@ mod tests {
                 KernelTerm::machine_binary_shared(
                     T::Int32,
                     MachineBinaryOp::Add,
-                    [narrow.clone(), narrow],
+                    [narrow_word.clone(), narrow_word],
                 ),
                 word(end),
             ),
             MemoryRange::new(
                 base.address().clone(),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(end)),
+                MachineOperandView::Shared(&int32_literal(0)),
+                MachineOperandView::Shared(&int32_var(end)),
             ),
+        ];
+        let expected = [
+            BTreeSet::from([offset, end]),
+            BTreeSet::from([offset, start, end]),
+            BTreeSet::from([offset, narrow, end]),
+            BTreeSet::from([offset, end]),
         ];
         for (index, range) in ranges.iter().enumerate() {
             let (low, high) = range.retained_bounds();
@@ -14703,26 +14734,21 @@ mod tests {
             if index < 3 {
                 assert_eq!(shared, [true; 2], "range {index}");
             }
-            for pointer_terms in [None, Some(Vec::new())] {
-                let mut expected = CarrierVariables::for_rewrite(false);
-                expected.pointer_terms = pointer_terms.clone();
-                collect_program_value_carriers(
-                    &ProgramValue::Pointer(range.pointer_carrier()),
-                    &mut expected,
-                );
-                collect_bitvector_carriers(range.bound_terms().0, &mut expected);
-                collect_bitvector_carriers(range.bound_terms().1, &mut expected);
+            for collect_pointers in [false, true] {
                 let mut carriers = CarrierVariables::for_rewrite(false);
-                carriers.pointer_terms = pointer_terms;
+                carriers.pointer_terms = collect_pointers.then(Vec::new);
                 collect_resource_carriers(&Resource::Memory(range.clone()), &mut carriers);
-                assert!(carriers.program_values.contains(&end), "range {index}");
-                assert_eq!(
-                    carriers.program_values, expected.program_values,
-                    "range {index}"
-                );
-                assert_eq!(carriers.integer, expected.integer);
-                assert_eq!(carriers.algebraic, expected.algebraic);
-                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+                assert_eq!(carriers.program_values, expected[index], "range {index}");
+                assert!(carriers.integer.is_empty());
+                assert!(carriers.algebraic.is_empty());
+                let pointers = collect_pointers.then(|| {
+                    range
+                        .pointer_carrier()
+                        .pointers()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                });
+                assert_eq!(carriers.pointer_terms, pointers);
             }
         }
     }

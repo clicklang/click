@@ -7657,9 +7657,7 @@ fn written_call_slot_may_read(slot: &WrittenWordSlot) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     match slot {
         WrittenWordSlot::Call(call) => call.parts().1.iter().any(written_call_slot_may_read),
-        WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Count(..) | WrittenWordSlot::Read(..) => {
-            true
-        }
+        WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Read(..) => true,
         WrittenWordSlot::Produced(value) => operand_mentions_a_memory_load(value.operand_view()),
         WrittenWordSlot::Compound(compound) => compound.parts().iter().any(|part| match part {
             Part::Leaf(slot) => written_call_slot_may_read(slot),

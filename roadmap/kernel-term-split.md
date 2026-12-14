@@ -19,18 +19,23 @@ written when the multi-agent effort paused on 2026-12-13 (master
 
 ## Status
 
-Metric: `git grep -c OldMachineTerm origin/master -- src`, summed.
+Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 
 | Date | References | Files |
 |---|---|---|
 | Start of deletion-driven phase (2026-12-13 02:26 UTC) | 16,855 | — |
 | 2026-12-13 16:26 UTC (`3a8b47f934`) | 8,722 | 478 |
+| 2026-12-14 after #7030 (`20dbe1d5f6`) | 8,442 | 460 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
 `src/kernel/proof/term_rewrite.rs:10262`.
 
-References by area:
+On `20dbe1d5f6`, there are 307 `TODO(M5-delete)` lines and 27
+`collect_bitvector_carriers` lines. The latter are all in
+`src/kernel/proof/term_rewrite.rs`, alongside `TermRewrite::bits`.
+
+References by area on `3a8b47f934`:
 
 | Area | Refs | Previous owner |
 |---|---|---|
@@ -283,20 +288,36 @@ opens the exact stored input at its declared width. Preserve outer-scope
 guard selection, the strict full-width bound on a small remainder,
 and the cold-session work limits on growing composition prefixes.
 
-1. Rerun the census (`#[track_caller]` on the `KernelTerm::from_written_word_input`
+#7015 moved carrier collection for typed operands, observations and
+unsized calls to their selected producers. The two remaining entries to the
+old collector reserve variables for the old rewrite and its match scopes.
+#7017 moved call arguments to the same producers. #7025 preserved the
+source width of nested casts. #7022 and #7030 converted pointer, fold,
+graph and substitution fixtures to typed inputs.
+
+`WrittenWordSlot::Binary` and `Count` are gone. Both now use `Produced`.
+A count retains the selected slice even when its logical key is shared.
+A binary retains the operator format and both exact children. Keep
+`count_slots_keep_the_selected_slice_when_call_storage_keys_agree` and
+`unsized_binary_slots_build_keys_without_reconstructing_other_words`.
+
+1. Separate top-level inputs from nested slots in the census (`#[track_caller]` on the `KernelTerm::from_written_word_input`
    builders plus `crate::omt_census::wm_probe`). Census at the pause, by
    `WrittenWordSlot` kind (corpus / unit hits): Read 115,074 / 56,750;
    MixedCall 51,058 / 9,785; Compound 37,140 / 25,225; BoolCast 3,140 / 705;
    Address 3,002 / 5,005; Call 275 / 2,877; IntegerConversion 87 / 1,214;
    Leaf 0 / 373; Count 0 / 23; Binary 0 / 5; Produced, WordCall,
    FloatArithmetic 0 / 0.
-2. Delete the written-leaf consumer arms that reach zero, each with a
-   structural reason: `shared_comparison.rs` ~462 and ~696 (~677 is never
-   hit), and the `collect_bitvector_carriers` callers at `term_rewrite.rs`
-   ~183, ~239, ~1291, ~1305, ~1307, ~1405, ~2175 (element counts, after
-   step 6) and ~1802, ~4784, ~7623.
-3. Delete the test-only `WrittenWordSlot` kinds Leaf, Count and Binary and
-   the zero-hit Produced, WordCall and FloatArithmetic arms.
+2. Remove the remaining written consumer arms in `shared_comparison.rs`
+   and `TermRewrite::float_root` as their inputs acquire typed producers.
+   Check whole-call replacement before descending into unsized arguments.
+   Preserve the selected point on a read and the declared types inside a
+   numeric conversion.
+3. The earlier top-level census misses nested arguments. A local trace
+   of the unit tests exercised `Call`, `Leaf`, `Produced` and
+   `FloatArithmetic` during argument collection. Migrate their nested
+   builders and consumers before deleting those cases. A variable in an
+   unsized argument cannot take the enclosing call's result width.
 4. `KernelMatch`: once no producer builds `OldMachineTerm::AlgebraicMatch`,
    delete it, `AlgebraicBitvectorMatchArm`, and `term_rewrite.rs` ~7302 (arm
    bodies) and ~7413 (`substitute_written_machine_match`) in one PR.

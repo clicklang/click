@@ -2567,6 +2567,9 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let OldMachineTerm::PureApplicationCount(application) = &value {
+            return Self::count_for_observation(format, application, false);
+        }
         if let OldMachineTerm::RetainedBinary {
             format: operator_format,
             op,

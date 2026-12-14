@@ -7652,10 +7652,7 @@ fn collect_written_call_read_points(
         crate::instrumentation::record_deterministic_work(1);
         match slot {
             Slot::Call(call) => pending.push(call.parts().1.iter()),
-            Slot::MixedCall(_)
-            | Slot::Count(..)
-            | Slot::Address(..)
-            | Slot::IntegerConversion(..) => {}
+            Slot::MixedCall(_) | Slot::Address(..) | Slot::IntegerConversion(..) => {}
             Slot::Produced(producer) => {
                 collect_operand_read_points(producer.operand_view(), points, seen);
             }

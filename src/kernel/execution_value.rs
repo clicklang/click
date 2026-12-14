@@ -2151,14 +2151,6 @@ impl RetainedProgramValue {
     }
 }
 
-/// An exact binary spelling whose two selected operands are machine leaves.
-#[derive(Clone, Debug)]
-pub(crate) struct WrittenLeafBinary {
-    op: MachineBinaryOp,
-    format: MachineIntegerType,
-    operands: [WrittenOperandLeaf; 2],
-}
-
 /// The exact identity of a written machine leaf, independent of its carrier.
 /// The discriminants match the corresponding written machine constructors.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -2206,119 +2198,6 @@ impl WrittenOperandLeaf {
             Self::Literal(leaf) => OldMachineTerm::RetainedLiteral(leaf.clone()),
             Self::Shared(leaf) => OldMachineTerm::SharedLeaf(leaf.clone()),
         }
-    }
-
-    fn word32_constant(&self) -> Option<u32> {
-        let Self::Literal(leaf) = self else {
-            return None;
-        };
-        let WrittenMachineLeaf::Literal(
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            bits,
-        ) = leaf.written()
-        else {
-            return None;
-        };
-        Some(bits as u32)
-    }
-}
-
-impl WrittenLeafBinary {
-    /// The operator, format and both operand leaves: the binary's own key.
-    pub(in crate::kernel) fn parts(
-        &self,
-    ) -> (
-        MachineBinaryOp,
-        MachineIntegerType,
-        &[WrittenOperandLeaf; 2],
-    ) {
-        (self.op, self.format, &self.operands)
-    }
-
-    // TODO(M5-delete): import for `WrittenWordSlot`'s written binary ingress.
-    pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
-        let OldMachineTerm::RetainedBinary {
-            op,
-            format,
-            left,
-            right,
-        } = word
-        else {
-            return None;
-        };
-        Some(Self {
-            op: *op,
-            format: *format,
-            operands: [
-                WrittenOperandLeaf::from_word(&left.root().retained_machine_leaf()?)?,
-                WrittenOperandLeaf::from_word(&right.root().retained_machine_leaf()?)?,
-            ],
-        })
-    }
-
-    /// The captured machine leaves already own the written operands.
-    pub(in crate::kernel) fn operator_root(&self) -> KernelTerm {
-        KernelTerm::machine_binary_shared(
-            self.format,
-            self.op,
-            self.operands.each_ref().map(|operand| match operand {
-                WrittenOperandLeaf::Variable(variable) => variable.root().clone(),
-                WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
-                    leaf.root().clone()
-                }
-            }),
-        )
-    }
-
-    pub(in crate::kernel) fn key(&self) -> storage_keys::ScalarStorageKey {
-        storage_keys::ScalarStorageKey::word_binary_leaves(
-            self.op,
-            self.format,
-            self.operands.each_ref().map(WrittenOperandLeaf::leaf),
-        )
-    }
-
-    // TODO(M5-delete): the export behind `WrittenWordSlot::written`; dies with it.
-    pub(in crate::kernel) fn word(&self) -> OldMachineTerm {
-        let [left, right] = self.operands.each_ref().map(WrittenOperandLeaf::word);
-        OldMachineTerm::written_binary(self.format, self.op, left, right)
-    }
-
-    pub(in crate::kernel) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.op
-            .cmp(&other.op)
-            .then_with(|| self.format.cmp(&other.format))
-            .then_with(|| {
-                self.operands
-                    .each_ref()
-                    .map(WrittenOperandLeaf::leaf)
-                    .cmp(&other.operands.each_ref().map(WrittenOperandLeaf::leaf))
-            })
-    }
-
-    pub(in crate::kernel) fn word32_constant(&self) -> Option<u32> {
-        if !matches!(
-            self.format,
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32
-        ) {
-            return None;
-        }
-        let [left, right] = &self.operands;
-        self.op.evaluate_word32(
-            self.format,
-            left.word32_constant()?,
-            right.word32_constant()?,
-        )
-    }
-
-    #[cfg(test)]
-    fn hash_native(&self, state: &mut impl std::hash::Hasher) {
-        storage_keys::ScalarStorageKey::hash_written_binary(
-            self.op,
-            self.format,
-            self.operands.each_ref().map(WrittenOperandLeaf::leaf),
-            state,
-        );
     }
 }
 
@@ -2606,12 +2485,6 @@ impl RetainedProgramValue {
             }
             _ => None,
         }
-    }
-
-    /// A stored payload is always its root now; no written binary is kept.
-    // TODO(M5-delete): remove with its callers.
-    pub(in crate::kernel) fn written_leaf_binary(&self) -> Option<&WrittenLeafBinary> {
-        None
     }
 
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
