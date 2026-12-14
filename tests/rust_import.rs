@@ -7813,6 +7813,9 @@ fn rust_chunks_exact_remainder_metadata_and_bytes() {
         requires size != 0u64;
         ensures result == bytes.len() % size;
     } by {
+        have bytes.len() % size <= bytes.len();
+        apply(click::integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % size));
+        have to_integer(bytes.len() - bytes.len() % size) <= to_integer(bytes.len());
         step_until(function.exit);
         close();
     }
@@ -7855,6 +7858,9 @@ fn chunks_exact_is_proved_from_its_fields() {
         requires size != 0u64;
         ensures result == bytes.len() % size;
     } by {
+        have bytes.len() % size <= bytes.len();
+        apply(click::integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % size));
+        have to_integer(bytes.len() - bytes.len() % size) <= to_integer(bytes.len());
         step_until(function.exit);
         close();
     }
@@ -8252,7 +8258,20 @@ fn rust_u16_arithmetic_checks_its_own_width() {
         fn add(x: u16) -> u16 { requires x <= 65534; ensures result as u32 == x as u32 + 1u32; }
         fn sub(x: u16) -> u16 { requires 1 <= x; ensures result as u32 == x as u32 - 1u32; }
         fn mul(x: u16) -> u16 { requires x <= 21845; ensures result as u32 == x as u32 * 3u32; } by { have 0 <= (x as i32) * 3 by { deduce(0 <= x, x <= 21845); } have (x as i32) * 3 <= 65535 by { deduce(0 <= x, x <= 21845); } step_until(function.exit); close(); }
-        fn div(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as u32 == x as u32 / d as u32; }
+        fn div(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as u32 == x as u32 / d as u32; } by {
+            have 1u32 <= (d as u32);
+            have (x as u32) <= 65535u32;
+            have (d as u32) != 0u32;
+            have 1 <= to_integer(d as u32);
+            have to_integer(d as u32) != 0;
+            have to_integer(x as u32) <= 65535;
+            have to_integer(x as u32) <= 65535 * to_integer(d as u32);
+            apply(click::integer::uint32_divide_to_integer(x as u32, d as u32));
+            apply(click::integer::positive_divisor_quotient_upper(to_integer(x as u32), to_integer(d as u32), 65535));
+            have (x as u32) / (d as u32) <= 65535u32;
+            step_until(function.exit);
+            close();
+        }
         fn rem(x: u16, d: u16) -> u16 { requires 0 < d; ensures result as i32 == x as i32 % d as i32; }";
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     for (operator, input, divisor, label) in [

@@ -177,7 +177,6 @@ impl<T> generic_stack::Stack<T> {
                             length(List::Cons(v, List<T>::Nil)) == length(List<T>::Nil) + 1,
                             length(List<T>::Nil) == 0
                         );
-                        close();
                     }
                     List::Cons(w, more) => {
                         let { tail: next } = unfold(tail);
@@ -192,7 +191,6 @@ impl<T> generic_stack::Stack<T> {
                             to_integer(old(self.len)) == length(List::Cons(v, List::Cons(w, more))),
                             length(List::Cons(v, List::Cons(w, more))) == length(List::Cons(w, more)) + 1
                         );
-                        close();
                     }
                 }
             }

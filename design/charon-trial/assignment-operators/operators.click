@@ -287,4 +287,21 @@ fn added(words: &mut U32X4, other: &U32X4) {
     ensures other.0[3] == old(other.0[3]);
 }
 
-fn local(a: u32, b: u32) -> u32 { requires a <= 1000u32; requires b <= 1000u32; ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); }
+theorem xor_lanes(x: uint32, y: uint32, a: uint32, b: uint32) {
+    requires x == a;
+    requires y == b;
+    ensures (x ^ y) == (a ^ b) by {
+        rewrite(x, a);
+        rewrite(y, b);
+        close();
+    }
+}
+
+fn local(a: u32, b: u32) -> u32 { requires a <= 1000u32; requires b <= 1000u32; ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); } by {
+    step_until(function.exit);
+    let lanes = region(37).effect;
+    have at(lanes, words.0[0]) == a * 2u32 % 7u32 by { close(); }
+    have at(lanes, words.0[1]) == b * 2u32 % 7u32 by { close(); }
+    apply(xor_lanes(at(lanes, words.0[0]), at(lanes, words.0[1]), a * 2u32 % 7u32, b * 2u32 % 7u32));
+    close();
+}

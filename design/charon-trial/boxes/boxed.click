@@ -3,6 +3,11 @@ verifying "boxed.rs";
 fn boxed::boxed(x: u32) -> u32 {
     requires x < 100;
     ensures result == x + 1;
+} by {
+    step_until(function.exit);
+    have result == ((x + 1u32) as u32) by { close(); }
+    rewrite(result, ((x + 1u32) as u32));
+    close();
 }
 
 // A box moves out of `make` and into `read` with its allocation and cell:
