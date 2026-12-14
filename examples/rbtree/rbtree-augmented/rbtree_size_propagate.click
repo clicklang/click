@@ -36,7 +36,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
     ensures metadata.value == 1;
     ensures links.word == old(links.word);
 } by {
-    loop {
+    loop ensuring { fact metadata.value == 1; } {
         decreases propagate_remaining(rb, stop);
         owns metadata: size_metadata(old(rb));
         owns links: leaf_links(old(rb), stop);
@@ -45,6 +45,17 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
         invariant rb == old(rb) or rb == stop;
         invariant metadata.value == 1 or rb == old(rb);
         initialize by close();
+        otherwise {
+            have metadata.value == 1 by {
+                cases {
+                    metadata.value == 1 => { close(); }
+                    rb == old(rb) => {
+                        have address(rb) == address(old(rb)) by { rewrite(rb, old(rb)); close(); }
+                        close();
+                    }
+                }
+            }
+        }
         maintain by {
             have rb == old(rb) by {
                 cases {

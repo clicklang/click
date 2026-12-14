@@ -6574,6 +6574,15 @@ fn typed_literal_spelling(spelled: String, suffix: &str) -> String {
     let literal = magnitude.starts_with(|first: char| first.is_ascii_digit())
         && magnitude.parse::<f64>().is_ok();
     if literal {
+        // In Click and C sidecars these widths need an explicit cast.
+        if PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) && !rust_spelling() {
+            match suffix {
+                "i8" => return format!("({spelled} as int8)"),
+                "i16" => return format!("({spelled} as int16)"),
+                "u16" => return format!("({spelled} as uint16)"),
+                _ => {}
+            }
+        }
         format!("{spelled}{suffix}")
     } else {
         spelled
@@ -7190,21 +7199,21 @@ pub(in crate::surface) fn describe_callback_source(expression: &syntax::CExpress
 
 thread_local! {
     static REFERENCE_RESULT_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static NULL_LITERAL_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PROOF_LITERAL_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A generated proof cannot rely on a C declaration for `NULL`.
-pub(super) struct NullLiteralSourceScope(bool);
+/// Spell null pointers and narrow integers as typed, parseable proof source.
+pub(super) struct ProofLiteralSourceScope(bool);
 
-impl NullLiteralSourceScope {
+impl ProofLiteralSourceScope {
     pub(super) fn enter() -> Self {
-        Self(NULL_LITERAL_SOURCE.with(|slot| slot.replace(true)))
+        Self(PROOF_LITERAL_SOURCE.with(|slot| slot.replace(true)))
     }
 }
 
-impl Drop for NullLiteralSourceScope {
+impl Drop for ProofLiteralSourceScope {
     fn drop(&mut self) {
-        NULL_LITERAL_SOURCE.with(|slot| slot.set(self.0));
+        PROOF_LITERAL_SOURCE.with(|slot| slot.set(self.0));
     }
 }
 
@@ -7408,7 +7417,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             if let Some(pointer) = literal_value.value().pointer()
                 && pointer.is_null()
                 && !matches!(pointer.program_type(), ProgramType::FunctionPointer(_))
-                && NULL_LITERAL_SOURCE.with(std::cell::Cell::get) =>
+                && PROOF_LITERAL_SOURCE.with(std::cell::Cell::get) =>
         {
             let target = qualified_native_pointer_spelling(
                 crate::kernel::program_type_spelling(pointer.program_type()),
@@ -8873,6 +8882,11 @@ fn describe_contract_expression_grouping_casts(
             pointee_struct: None,
             ..
         }) => format!("address({})", describe_program_expression(expression)),
+        // A C++ reference actual denotes the address of its checked place.
+        // Print the source expression when replaying its call requirements.
+        SyntaxTerm::ProgramExpression(ProgramExpression::CheckedObjectAddress(place)) => {
+            format!("&({})", describe_program_expression(place))
+        }
         SyntaxTerm::ProgramExpression(expression) => describe_program_expression(expression),
         SyntaxTerm::Field { .. } if let Some(accessor) = describe_model_accessor(expression) => {
             accessor

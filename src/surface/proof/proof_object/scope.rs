@@ -1262,10 +1262,13 @@ impl<'a> ProofScope<'a> {
             }
             let mut facts = body.facts().clone();
             if deferred {
-                // Expanded terminal `cases` can put their per-arm return
+                // Expanded terminal `if` and `cases` can put their return
                 // proofs after the scope's deferred restoration. A C
                 // `branch` still ends the surrounding execution proof.
-                if execution.presentation.finished_execution_split == Some("cases") {
+                if matches!(
+                    execution.presentation.finished_execution_split,
+                    Some("cases" | "if")
+                ) {
                     execution.presentation.finished_execution_split =
                         root_execution.and_then(|root| root.presentation.finished_execution_split);
                 }

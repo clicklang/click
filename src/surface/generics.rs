@@ -1535,6 +1535,11 @@ fn instantiate_expression(
             SyntaxTerm::Index(Box::new(recurse(left)?), Box::new(recurse(right)?))
         }
         SyntaxTerm::BitwiseNot(inner) => SyntaxTerm::BitwiseNot(Box::new(recurse(inner)?)),
+        // Expanded rewrites may cast a conditional whose guard uses T.
+        SyntaxTerm::CUnary { operand, op } => SyntaxTerm::CUnary {
+            operand: Box::new(recurse(operand)?),
+            op: op.clone(),
+        },
         SyntaxTerm::If {
             condition,
             then_branch,

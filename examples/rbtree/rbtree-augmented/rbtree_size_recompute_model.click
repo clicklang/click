@@ -251,9 +251,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + rv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + rv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + rv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + rv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model));
@@ -358,9 +363,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + lv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + lv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + lv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + lv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model));
@@ -457,9 +467,14 @@ theorem compute_size_restores_subtree_size()
                                         reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                                         close();
                                     }
-                                    rewrite(sized_value(checked.model), 1 + lv + rv);
-                                    rewrite(sized_value(old(tree.model)), value);
-                                    deduce(result == 0 or 1 + lv + rv == value);
+                                    cases {
+                                        result == 0 => { close(); }
+                                        1 + lv + rv == value => {
+                                            rewrite(sized_value(old(tree.model)), value);
+                                            rewrite(value, 1 + lv + rv);
+                                            close();
+                                        }
+                                    }
                                 }
                                 have sized_left(checked.model) == sized_left(old(tree.model)) by {
                                     rewrite(checked.model, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model));

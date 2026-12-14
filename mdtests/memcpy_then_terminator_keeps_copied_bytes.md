@@ -48,6 +48,7 @@ void copy_n(char* dst, const char* src, uint64 n) {
                     memory(dst[0u64..n]), memory(src[0u64..n]),
                     statement(0).footprint, memory((src as (uint8 *))[k])
                 ));
+                have at(statement(1).entry, (src as (uint8 *))[k]) == at(statement(0).entry, (src as (uint8 *))[k]) by { close(); }
                 have at(statement(1).entry, (src as (uint8 *))[k]) == old((src as (uint8 *))[k]) by {
                     close();
                 }

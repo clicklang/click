@@ -259,10 +259,9 @@ impl KernelTermExport {
                                 pointer: Box::new(address.export()?),
                             },
                         }));
-                    } else if let KernelTermNode::If { arguments } = root.node() {
-                        let KernelType::Algebraic(ty) = root.ty() else {
-                            unreachable!()
-                        };
+                    } else if let (KernelType::Algebraic(ty), KernelTermNode::If { arguments }) =
+                        (root.ty(), root.node())
+                    {
                         pending.push(Task::If(ty, &arguments[0]));
                         pending.extend(arguments[1..].iter().rev().map(Task::Enter));
                     } else if let KernelTermNode::AlgebraicCall(call) = root.node() {
@@ -428,6 +427,34 @@ impl KernelTermExport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conditional_machine_field_exports_as_a_program_value() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let field = KernelTerm::machine_if_shared(
+            MachineIntegerType::Int32,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(999610)),
+                crate::kernel::test_terms::int32_variable(999611),
+                crate::kernel::test_terms::int32_variable(999612),
+            ],
+        );
+        let root = KernelConstructor {
+            algebraic_type: ty.algebraic_type,
+            variant: "Arm".into(),
+            fields: vec![field],
+        }
+        .into_term();
+        let exported = KernelTermExport::default().algebraic(&root).unwrap();
+        let AlgebraicTermNode::Constructor { fields, .. } = exported.node else {
+            panic!("expected a constructor");
+        };
+        assert!(matches!(
+            fields.as_slice(),
+            [AlgebraicValue::Program(ProgramValue::Int32(_))]
+        ));
+    }
 
     #[test]
     fn algebraic_constructor_match_keys_keep_native_field_identity() {
