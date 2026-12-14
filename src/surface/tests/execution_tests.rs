@@ -2485,17 +2485,17 @@ fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
     assert!(duplicates.is_empty(), "{duplicates:?}");
 }
 
-/// One cell, one kind of name, over the whole mdtest corpus: every C mdtest
-/// is verified under [`crate::kernel::mixed_read_names::capture`], which
-/// lists each integer read the equality graph saw named both by a selected
-/// program point and by its memory, with the line that built the
-/// memory-named one.
-/// Report all origins before failing so one run identifies every producer.
-/// Nightly: it verifies the corpus once more, serially.
+/// Check both read-name invariants on the same verification, including
+/// refusal fixtures. A cell cannot have both point and memory names, and
+/// assumption-free load equality must not identify two distinct names.
+/// Collect all failures before failing so one run identifies every producer.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies every C mdtest again under the mixed-read-name audit"]
-fn every_mdtest_reports_its_mixed_read_names() {
+#[ignore = "nightly: audits read names across every C mdtest"]
+fn every_mdtest_names_each_read_once() {
+    let report_facts = std::env::var_os("CLICK_REPORT_LOAD_VARIABLE_FACTS").is_some();
+    let mut totals = std::collections::BTreeMap::<String, (usize, usize, String)>::new();
+    let mut duplicates = Vec::new();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
     let only = std::env::var("CLICK_MIXED_READ_NAMES_ONLY").ok();
     let mut paths = std::fs::read_dir(&directory)
@@ -2534,17 +2534,36 @@ fn every_mdtest_reports_its_mixed_read_names() {
         let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();
-        let reports = on_mdtest_verifier_stack(|| {
-            crate::kernel::mixed_read_names::capture(|| {
-                // Refusal fixtures also exercise read naming.
+        let (reports, repeated, counts) = on_mdtest_verifier_stack(|| {
+            let verify = || {
                 let _ = match &project {
                     Some(project) => {
                         crate::surface::verify_c_project(project, &sources).map(|_| ())
                     }
                     None => verify_c_sources(click, &sources).map(|_| ()),
                 };
-            })
+            };
+            let mut repeated = Vec::new();
+            let mut counts = std::collections::BTreeMap::new();
+            let reports = crate::kernel::mixed_read_names::capture(|| {
+                repeated = crate::kernel::duplicate_read_names::capture(|| {
+                    if report_facts {
+                        counts = crate::kernel::load_variable_fact_census::capture(verify);
+                    } else {
+                        verify();
+                    }
+                });
+            });
+            (reports, repeated, counts)
         });
+        if !repeated.is_empty() {
+            duplicates.push(format!("{name}: {repeated:?}"));
+        }
+        for (kind, (count, example)) in counts {
+            let total = totals.entry(kind).or_insert((0, 0, example));
+            total.0 += count;
+            total.1 += 1;
+        }
         audited += 1;
         for report in &reports {
             let origin = report.rsplit("built at ").next().unwrap_or("").to_string();
@@ -2559,11 +2578,23 @@ fn every_mdtest_reports_its_mixed_read_names() {
     for (origin, count) in &by_origin {
         eprintln!("  {count:6} {origin}");
     }
+    if report_facts {
+        eprintln!("LOAD-VARIABLE FACTS over {audited} C mdtests:");
+        for (kind, (count, files, example)) in &totals {
+            eprintln!(
+                "  {count:>8} facts in {files:>5} mdtests  {kind}\n           e.g. {example}"
+            );
+        }
+    }
     assert!(audited > 0, "no mdtests audited (filter: {only:?})");
-    assert_eq!(total, 0, "a read was named by both a point and its memory");
+    assert!(
+        total == 0 && duplicates.is_empty(),
+        "{total} mixed read names; duplicate read names: {duplicates:#?}"
+    );
 }
 
 /// Match the mdtest harness's verifier stack for each audited proof.
+#[cfg(not(feature = "fast-gate"))]
 fn on_mdtest_verifier_stack<T: Send>(verify: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -2573,121 +2604,6 @@ fn on_mdtest_verifier_stack<T: Send>(verify: impl FnOnce() -> T + Send) -> T {
             .join()
             .expect("the audited verification completed")
     })
-}
-
-/// One read, one name, over the whole mdtest corpus: every C mdtest is
-/// verified under [`crate::kernel::duplicate_read_names::capture`], and no
-/// read may be named twice for a version the assumption-free load equality
-/// proves the same. Nightly: it verifies the corpus once more, serially.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies every C mdtest again under the read-name audit"]
-fn every_mdtest_names_each_read_once() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
-    let mut paths = std::fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-        .collect::<Vec<_>>();
-    paths.sort();
-    let mut duplicates = Vec::new();
-    for path in paths {
-        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
-            continue;
-        };
-        let (Some(click), Ok(inputs)) = (
-            mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
-        ) else {
-            continue;
-        };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
-            continue;
-        };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
-            .ok()
-            .flatten();
-        let reports = on_mdtest_verifier_stack(|| {
-            crate::kernel::duplicate_read_names::capture(|| {
-                let _ = match &project {
-                    Some(project) => {
-                        crate::surface::verify_c_project(project, &sources).map(|_| ())
-                    }
-                    None => verify_c_sources(click, &sources).map(|_| ()),
-                };
-            })
-        });
-        if reports.is_empty() {
-            continue;
-        }
-        duplicates.push(format!("{name}: {reports:?}"));
-    }
-    assert!(duplicates.is_empty(), "{duplicates:#?}");
-}
-
-/// Where load variables still reach facts: every C mdtest is verified under
-/// [`crate::kernel::load_variable_fact_census::capture`], and the facts that
-/// entered a context holding a load variable are printed by kind, with the
-/// mdtests that produced the most. A report, not a check: run it by name to
-/// see what removing load variables from facts still has to change.
-#[test]
-#[ignore = "report: verifies every C mdtest under the load-variable fact census"]
-fn report_load_variables_in_facts() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
-    let mut paths = std::fs::read_dir(&directory)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-        .collect::<Vec<_>>();
-    paths.sort();
-    let mut totals = std::collections::BTreeMap::<String, (usize, usize, String)>::new();
-    let mut verified = 0;
-    for path in paths {
-        let Ok(mdtest) = crate::cli::read_mdtest(&path) else {
-            continue;
-        };
-        let (Some(click), Ok(inputs)) = (
-            mdtest.click_source.as_deref(),
-            crate::cli::prepare_mdtest_inputs(&mdtest),
-        ) else {
-            continue;
-        };
-        let crate::cli::VerificationInput::Bundle(sources) = &inputs else {
-            continue;
-        };
-        let sources = sources
-            .iter()
-            .map(|(file, source)| (file.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
-            .ok()
-            .flatten();
-        let counts = on_mdtest_verifier_stack(|| {
-            crate::kernel::load_variable_fact_census::capture(|| {
-                let _ = match &project {
-                    Some(project) => {
-                        crate::surface::verify_c_project(project, &sources).map(|_| ())
-                    }
-                    None => verify_c_sources(click, &sources).map(|_| ()),
-                };
-            })
-        });
-        verified += 1;
-        for (kind, (count, example)) in counts {
-            let total = totals.entry(kind).or_insert((0, 0, example));
-            total.0 += count;
-            total.1 += 1;
-        }
-    }
-    eprintln!("LOAD-VARIABLE FACTS over {verified} C mdtests:");
-    for (kind, (count, files, example)) in &totals {
-        eprintln!("  {count:>8} facts in {files:>5} mdtests  {kind}\n           e.g. {example}");
-    }
 }
 
 #[cfg(feature = "fast-gate")]
