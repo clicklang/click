@@ -282,17 +282,39 @@ impl Bounds {
                 goal: None,
             };
         };
-        let inputs = cited
-            .iter()
-            .zip(premises)
-            .filter(|(fact, _)| signed(&fact.kernel))
-            .filter_map(|(_, source)| Link::from_surface(source))
-            .collect();
+        // A named or written conjunction supplies the same order links
+        // as separate citations. Keep the original evidence for replay.
+        let mut inputs = Vec::new();
+        let mut pending = Vec::new();
+        for (fact, &source) in cited.iter().zip(premises) {
+            pending.push((&fact.kernel, source));
+            while let Some((kernel, surface)) = pending.pop() {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return Self {
+                        inputs: vec![],
+                        goal: None,
+                    };
+                }
+                if let (Proposition::And(a, b), SyntaxProposition::And(left, right)) =
+                    (kernel, surface)
+                {
+                    pending.push((b, right));
+                    pending.push((a, left));
+                } else if signed(kernel)
+                    && let Some(link) = Link::from_surface(surface)
+                {
+                    inputs.push(link);
+                }
+            }
+        }
         let goal = proof
             .goal()
             .filter(|p| signed(p))
             .and_then(|_| Link::from_surface(goal))
-            .filter(|link| !link.strict && Link::literal(&link.right).is_some());
+            .filter(|link| {
+                !link.strict
+                    && (Link::literal(&link.left).is_some() || Link::literal(&link.right).is_some())
+            });
         Self { inputs, goal }
     }
 
@@ -304,16 +326,19 @@ impl Bounds {
         !self.inputs.is_empty()
     }
 
-    // A concrete stronger upper bound has the same indexed conclusion
-    // shape. Match the theorem against that bound to infer its arguments.
+    // A stronger bound has the same indexed shape. Substitute the
+    // theorem's literal endpoint and infer arguments from the other side.
     pub(super) fn output(&self, conclusion: &SyntaxProposition) -> Option<Adaptation> {
         let goal = self.goal.as_ref()?;
-        let (_, middle) = surface_nonstrict_parts(conclusion)?;
-        Link::gap(&middle, &goal.right)?;
-        let bound = Link {
-            left: goal.left.clone(),
-            right: middle.clone(),
-            strict: false,
+        let (left, right) = surface_nonstrict_parts(conclusion)?;
+        let mut bound = goal.clone();
+        let middle = if Link::gap(&goal.left, &left).is_some() {
+            bound.left = left.clone();
+            left
+        } else {
+            Link::gap(&right, &goal.right)?;
+            bound.right = right.clone();
+            right
         };
         Some(Adaptation {
             before: false,
@@ -336,18 +361,34 @@ impl Bounds {
         // Index just the cited edges ending at this bound. Never enumerate
         // pairs of facts or extend a path beyond one intermediate operand.
         let mut ends = std::collections::HashSet::new();
+        let mut strict = false;
+        let mut lower = None;
         for edge in &self.inputs {
-            if edge.right == goal.right {
-                if edge.left == goal.left {
-                    return edge.strict.then(|| TheoremApplication {
-                        name: "click::integer::int32_le_of_lt".into(),
-                        arguments: vec![goal.left.clone(), goal.right.clone()],
-                    });
-                }
-                if !edge.strict {
-                    ends.insert(&edge.left);
-                }
+            if edge.right != goal.right {
+                continue;
             }
+            if edge.left == goal.left {
+                if !edge.strict {
+                    // This requirement is already supplied. Reserve the
+                    // single adaptation for another conjunct.
+                    return None;
+                }
+                strict = true;
+            } else if !edge.strict {
+                if Link::gap(&goal.left, &edge.left).is_some() {
+                    lower = Some(&edge.left);
+                }
+                ends.insert(&edge.left);
+            }
+        }
+        if strict {
+            return Some(TheoremApplication {
+                name: "click::integer::int32_le_of_lt".into(),
+                arguments: vec![goal.left.clone(), goal.right.clone()],
+            });
+        }
+        if let Some(middle) = lower {
+            return Some(Self::transitive(goal, middle.clone()));
         }
         self.inputs
             .iter()
@@ -370,19 +411,26 @@ impl Bounds {
             .zip(&application.arguments)
             .map(|(p, argument)| (p.name().to_owned(), argument.clone()))
             .collect::<BTreeMap<_, _>>();
-        for requirement in theorem.requires() {
+        // Descend only through top-level conjunctions. Application still
+        // checks the complete requirement against the augmented citations.
+        let mut clauses = theorem.requires().iter().filter_map(|r| r.proposition());
+        let mut pending = Vec::new();
+        while let Some(source) = pending.pop().or_else(|| clauses.next()) {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
-            let Some(
-                source @ SyntaxProposition::Comparison {
+            match source {
+                SyntaxProposition::And(left, right) => {
+                    pending.push(right.as_ref());
+                    pending.push(left.as_ref());
+                    continue;
+                }
+                SyntaxProposition::Comparison {
                     operator: ComparisonOperator::LessEqual | ComparisonOperator::GreaterEqual,
                     ..
-                },
-            ) = requirement.proposition()
-            else {
-                continue;
-            };
+                } => {}
+                _ => continue,
+            }
             let intermediate = substitute_click_proposition(source, &bindings).ok()?;
             let goal = Link::from_surface(&intermediate)?;
             if let Some(law) = self.bridge(&goal) {
