@@ -35,10 +35,7 @@ fn domain_rule_conditions(
     rule: DomainRule,
 ) -> Option<Vec<Proposition>> {
     use crate::kernel::machine_integer::{Operation, comparison::condition_for_operand_views};
-    use crate::kernel::{
-        KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V,
-        SharedMachineIntegerTerm,
-    };
+    use crate::kernel::{KernelTerm, MachineBinaryOp, MachineOperandView as V};
     let ty = MachineIntegerType::Int32;
     if query.format != ty {
         return None;
@@ -47,8 +44,8 @@ fn domain_rule_conditions(
         .operands
         .each_ref()
         .map(|operand| operand.operand_view());
-    let zero = OldMachineTerm::constant(0);
-    let max = OldMachineTerm::constant(i32::MAX as u32);
+    let zero = KernelTerm::int32_literal(0);
+    let max = KernelTerm::int32_literal(i32::MAX as u32);
     let condition = |left, right, strict| {
         Proposition::condition_is(
             condition_for_operand_views(
@@ -65,42 +62,29 @@ fn domain_rule_conditions(
     };
     match (rule, query.operation) {
         (DomainRule::Increment, Operation::Add) if amount.word32_constant() == Some(1) => {
-            Some(vec![condition(value, V::Old(&max), true)])
+            Some(vec![condition(value, V::Shared(&max), true)])
         }
         (DomainRule::OnePlus, Operation::Add) if value.word32_constant() == Some(1) => {
-            Some(vec![condition(amount, V::Old(&max), true)])
+            Some(vec![condition(amount, V::Shared(&max), true)])
         }
         (DomainRule::NonnegativeAdd, Operation::Add) => {
-            let headroom = match amount {
-                V::Old(amount) => SharedMachineIntegerTerm::intern(
+            // The comparison reads literal arithmetic as its word. Keep a
+            // symbolic subtraction as the exact premise for proof replay.
+            let headroom = match amount.written_word32() {
+                Some(bits) => KernelTerm::int32_literal((i32::MAX as u32).wrapping_sub(bits)),
+                None => KernelTerm::machine_binary_shared(
                     ty,
-                    OldMachineTerm::logical_machine_binary(
-                        ty,
-                        MachineBinaryOp::Subtract,
-                        max,
-                        amount.clone(),
-                    ),
+                    MachineBinaryOp::Subtract,
+                    [max, KernelTerm::retained_machine_operand(ty, amount)],
                 ),
-                V::Shared(amount) => SharedMachineIntegerTerm::from_shared(
-                    ty,
-                    KernelTerm::machine_binary_shared(
-                        ty,
-                        MachineBinaryOp::Subtract,
-                        [
-                            KernelTermImport::default().machine(ty, &max),
-                            amount.clone(),
-                        ],
-                    ),
-                )
-                .expect("shared headroom"),
             };
             Some(vec![
-                condition(V::Old(&zero), amount, false),
-                condition(value, headroom.operand_view(), false),
+                condition(V::Shared(&zero), amount, false),
+                condition(value, V::Shared(&headroom), false),
             ])
         }
         (DomainRule::NonnegativeSubtract, Operation::Subtract) => Some(vec![
-            condition(V::Old(&zero), amount, false),
+            condition(V::Shared(&zero), amount, false),
             condition(amount, value, false),
         ]),
         _ => None,
@@ -525,11 +509,11 @@ impl PureFactContext {
         let Some((value, other)) = pair else {
             return false;
         };
-        let one = OldMachineTerm::constant(1);
+        let one = KernelTerm::int32_literal(1);
         [
             (Operation::Add, [value, other]),
-            (Operation::Add, [value, V::Old(&one)]),
-            (Operation::Subtract, [other, V::Old(&one)]),
+            (Operation::Add, [value, V::Shared(&one)]),
+            (Operation::Subtract, [other, V::Shared(&one)]),
         ]
         .into_iter()
         .all(|(operation, pair)| {
@@ -2791,34 +2775,10 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 // Less-than and less-or-equal use the normalized, folding word constructors.
                 // The two greater-order candidates probe the exact written spelling.
-                let (source, _) = match (relation, left, right) {
-                    (
-                        LessThan | LessEqual,
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
-                    ) => self
+                let (source, _) = match relation {
+                    LessThan | LessEqual => self
                         .condition_facts
-                        .signed_word_comparison_fact(relation, left, right),
-                    // The signed word constructors read a `uint32` literal as
-                    // its `int32` word.
-                    (LessThan | LessEqual, ..) => {
-                        let word = |view: MachineOperandView<'_>| {
-                            view.written_literal_bits()
-                                .filter(|(format, _)| *format == MachineIntegerType::UInt32)
-                                .map(|(_, bits)| KernelTerm::int32_literal(bits as u32))
-                        };
-                        let (left_word, right_word) = (word(left), word(right));
-                        self.condition_facts.retained_comparison_fact(
-                            MachineIntegerType::Int32,
-                            relation,
-                            [
-                                left_word.as_ref().map_or(left, MachineOperandView::Shared),
-                                right_word
-                                    .as_ref()
-                                    .map_or(right, MachineOperandView::Shared),
-                            ],
-                        )
-                    }
+                        .signed_order_fact(relation, [left, right]),
                     _ => self.condition_facts.retained_comparison_fact(
                         MachineIntegerType::Int32,
                         relation,
@@ -2976,14 +2936,14 @@ impl PureFactContext {
     pub(in crate::kernel) fn checks_exact_signed_order_path(
         &self,
         path: &[SignedOrderDerivationStep],
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
         require_strict: bool,
     ) -> bool {
         if path.is_empty() {
             return false;
         }
-        let mut current = MachineOperandView::Old(left);
+        let mut current = left;
         let mut strict = false;
         for step in path {
             if !step.lower_matches_view(current) {
@@ -3009,7 +2969,7 @@ impl PureFactContext {
             .and_then(|(current, right)| (current <= right).then_some(current < right));
         let reaches_right = path
             .last()
-            .is_some_and(|step| step.upper_matches_view(MachineOperandView::Old(right)));
+            .is_some_and(|step| step.upper_matches_view(right));
         (reaches_right || constant_connection.is_some())
             && (!require_strict || strict || constant_connection == Some(true))
     }
@@ -4696,32 +4656,63 @@ mod constant_prefix_certificate_tests {
     use super::*;
 
     #[test]
-    fn order_path_checks_normalized_constant_prefix_and_live_premise() {
-        let upper = OldMachineTerm::var(Variable(999_481));
-        let premise = StoredConditionTerm::signed_less_equal(2u32.into(), upper.clone());
-        let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
-        let path = context
-            .exact_signed_order_path_evidence(
-                MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                MachineOperandView::Old(&upper),
-                true,
-            )
-            .unwrap();
+    fn exact_signed_order_cites_the_admitted_negative_word() {
+        use crate::kernel::test_terms::{
+            int32_literal, int32_variable, machine_literal, root_condition, view,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let upper = int32_variable(999_483);
+        let minus_one = int32_literal(u32::MAX);
+        let unsigned = machine_literal(MachineIntegerType::UInt32, u32::MAX.into());
+        let source = root_condition::signed_less_than(minus_one.clone(), upper.clone());
+        let facts = PureFactContext::new().assume_condition_field(source.clone(), true);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let step = facts
+            .exact_direct_order_step(view(&unsigned), view(&upper), true)
+            .expect("the same signed word");
+        assert_eq!(step.premise, Proposition::condition_is(source, true));
+        assert!(facts.checks_exact_order_step(&step));
         assert!(
-            path[0].lower_matches_view(MachineOperandView::Shared(&KernelTerm::int32_literal(2)))
+            facts
+                .exact_direct_order_step(view(&int32_literal(0)), view(&upper), true)
+                .is_none()
         );
-        assert!(context.checks_exact_signed_order_path(&path, &1u32.into(), &upper, true));
-        assert!(context.checks_exact_signed_order_path(&path, &2u32.into(), &upper, false));
-        assert!(!context.checks_exact_signed_order_path(&path, &2u32.into(), &upper, true));
-        assert!(!context.checks_exact_signed_order_path(&path, &3u32.into(), &upper, false));
-        assert!(!context.checks_exact_signed_order_path(
-            &path,
-            &OldMachineTerm::var(Variable(999_482)),
-            &upper,
-            false,
-        ));
+        assert!(!PureFactContext::new().checks_exact_order_step(&step));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
+
+    #[test]
+    fn order_path_checks_normalized_constant_prefix_and_live_premise() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable, root_condition, view};
+        let _session = crate::kernel::VerificationSession::enter();
+        let upper = int32_variable(999_481);
+        let two = int32_literal(2);
+        let premise = root_condition::signed_less_equal(two.clone(), upper.clone());
+        let context = PureFactContext::new().assume_condition_field(premise, true);
+        let one = int32_literal(1);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let path = context
+            .exact_signed_order_path_evidence(view(&one), view(&upper), true)
+            .unwrap();
+        assert!(path[0].lower_matches_view(view(&two)));
+        let reaches = |from: &crate::kernel::KernelTerm, strict| {
+            context.checks_exact_signed_order_path(&path, view(from), view(&upper), strict)
+        };
+        assert!(reaches(&one, true));
+        assert!(reaches(&two, false));
+        assert!(!reaches(&two, true));
+        assert!(!reaches(&int32_literal(3), false));
+        assert!(!reaches(&int32_variable(999_482), false));
         let empty = PureFactContext::new();
-        assert!(!empty.checks_exact_signed_order_path(&path, &1u32.into(), &upper, true));
+        assert!(!empty.checks_exact_signed_order_path(&path, view(&one), view(&upper), true));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert!(!upper.has_cached_machine_leaf());
     }
 }
 
@@ -5365,6 +5356,35 @@ mod shared_domain_evidence_tests {
     };
 
     #[test]
+    fn nonnegative_add_uses_the_folded_headroom_for_a_literal_amount() {
+        use crate::kernel::machine_integer::definedness::OverflowQueryView;
+        use crate::kernel::test_terms::{int32_literal, int32_variable, view};
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = int32_variable(978005);
+        let exports = KernelTermExport::machine_export_count();
+        for (amount, expected) in [(0, 0x7fff_ffff), (2, 0x7fff_fffd), (0x7fff_ffff, 0)] {
+            let amount = int32_literal(amount);
+            let query = OverflowQueryView::from_operands(
+                MachineIntegerType::Int32,
+                Operation::Add,
+                [view(&value), view(&amount)],
+            )
+            .unwrap();
+            let required = domain_rule_conditions(&query, DomainRule::NonnegativeAdd).unwrap();
+            let (format, relation, [lower, upper], truth) =
+                required[1].machine_comparison_operands().unwrap();
+            assert_eq!(
+                (format, relation, truth),
+                (MachineIntegerType::Int32, CompareRelation::LessEqual, true)
+            );
+            assert!(lower.same_predicate_operand(view(&value)));
+            assert_eq!(upper.written_word32(), Some(expected));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!value.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn fresh_domain_rules_retain_sources_and_refuse_missing_premises() {
         for rule in 0..4 {
             let _session = crate::kernel::VerificationSession::enter();
@@ -5408,8 +5428,7 @@ mod shared_domain_evidence_tests {
                         ty,
                         Op::Subtract,
                         [
-                            crate::kernel::KernelTermImport::default()
-                                .machine(ty, &OldMachineTerm::constant(i32::MAX as u32)),
+                            KernelTerm::int32_literal(i32::MAX as u32),
                             amount.shared_operand().unwrap().clone(),
                         ],
                     );
