@@ -282,10 +282,35 @@ impl ScalarStorageKey {
     }
 
     fn written_call_shape(name: &str, slots: &[WrittenWordSlot]) -> ScalarShape {
-        ScalarShape::Application(
-            name.to_owned(),
-            slots.iter().map(Self::for_written_slot).collect(),
-        )
+        // A word-only argument can itself be an unsized call. Build its
+        // complete key once, bottom up, without recursing on the call depth.
+        let mut pending = vec![(name, slots.iter(), Vec::with_capacity(slots.len()))];
+        loop {
+            let (_, inputs, keys) = pending.last_mut().expect("written call");
+            if let Some(input) = inputs.next() {
+                if let WrittenWordSlot::Call(call) = input {
+                    let (name, slots) = call.parts();
+                    pending.push((name, slots.iter(), Vec::with_capacity(slots.len())));
+                } else {
+                    keys.push(Self::for_written_slot(input));
+                }
+                continue;
+            }
+            let (name, _, keys) = pending.pop().expect("completed written call");
+            let shape = ScalarShape::Application(name.into(), keys);
+            let Some((_, _, parent)) = pending.last_mut() else {
+                return shape;
+            };
+            parent.push(Self::new(shape));
+        }
+    }
+
+    /// Follow the selected call's original arguments during exact substitution.
+    pub(in crate::kernel) fn word_call_arguments(&self) -> &[Self] {
+        let ScalarShape::Application(_, keys) = &self.0.shape else {
+            unreachable!("word-only call key")
+        };
+        keys
     }
 
     pub(in crate::kernel) fn for_written_call(name: &str, slots: &[WrittenWordSlot]) -> Self {

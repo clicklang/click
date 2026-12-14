@@ -509,11 +509,10 @@ impl TermRewrite<'_> {
                         observation.written_call_parts()
                     }
                     node => node.written_word_slots(),
-                } && self.can_replay_written_call()
-                    && !is_written_float_conversion(name, slots.len()) =>
+                } =>
                 {
                     self.replay_written_call(&term, name, slots, |name, arguments| {
-                        KernelTerm::written_word_call(format, name, arguments)
+                        KernelTerm::rebuilt_machine_word_call(format, name, arguments)
                     })?
                 }
                 KernelTermNode::MachineObservationInput { observation, .. }
@@ -701,20 +700,6 @@ impl TermRewrite<'_> {
         get(root)
     }
 
-    pub(super) fn can_replay_written_call(&self) -> bool {
-        // No leaf can match a call itself. A registered variable can
-        // still name a read in any of its arguments.
-        self.source_disabled
-            || self.bitvector.is_none_or(|(source, _)| {
-                matches!(
-                    source.node(),
-                    KernelTermNode::Variable(_)
-                        | KernelTermNode::MachineLiteral(_)
-                        | KernelTermNode::ThreadHandle(_)
-                )
-            })
-    }
-
     fn replay_mixed_slot(&mut self, slot: &ApplicationSlot, changed: &mut bool) -> ApplicationSlot {
         if let ApplicationSlot::Scalar { producer, .. } = slot
             && !producer.is_pointer_integer()
@@ -772,25 +757,101 @@ impl TermRewrite<'_> {
             return None;
         }
         self.visit();
+        // A word-only source can be a typed application or a retained
+        // signature. Neither form lends its result width to its arguments.
+        let source = self.bitvector.filter(|_| !self.source_disabled);
+        let word_source = source.and_then(|(from, to)| {
+            let producer = from.retained_observation_producer();
+            let key = match producer.node() {
+                KernelTermNode::MachineWordCall { .. } => producer.scalar_storage_key(),
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    let (name, slots) = observation.written_call_parts()?;
+                    ScalarStorageKey::for_written_call(name, slots)
+                }
+                node => {
+                    node.written_word_slots()?;
+                    producer.scalar_storage_key()
+                }
+            };
+            Some((key, to))
+        });
+        let mixed_source = source.and_then(|(from, to)| {
+            let producer = from.retained_observation_producer();
+            let identity = match producer.node() {
+                KernelTermNode::Call { .. } => producer.machine_call_identity()?,
+                KernelTermNode::MachineObservationInput { observation, .. } => {
+                    observation.captured_machine_application()?.identity()
+                }
+                node => {
+                    let WrittenWordSlot::MixedCall(call) = node.written_word_slot()? else {
+                        return None;
+                    };
+                    let (name, slots) = call.parts();
+                    SharedPureApplication::identity_for_written_slots(name, slots)
+                }
+            };
+            Some((identity, to))
+        });
+        // Keep the original child keys alongside the input iterators. Rebuilding
+        // a key at every possible hit would revisit long equal-name prefixes.
+        let candidate = word_source
+            .as_ref()
+            .map(|_| ScalarStorageKey::for_written_call(name, slots));
+        if self.checked_work_exhausted() {
+            return None;
+        }
+        if let (Some((from, to)), Some(key)) = (&word_source, &candidate)
+            && from == key
+        {
+            self.changed = true;
+            let KernelType::Program(ty) = term.ty() else {
+                unreachable!("numeric call")
+            };
+            return if let Some(format) = MachineIntegerType::from_program_type(*ty) {
+                Some(self.bit_replacement_operand(format, to))
+            } else {
+                KernelTerm::opaque_float_replacement(KernelFloatType::from_program_type(*ty)?, to)
+            };
+        }
         let mut changed = false;
-        let mut calls = vec![(name, slots.iter(), Vec::new())];
+        let mut calls = vec![(
+            name,
+            slots.iter().enumerate(),
+            candidate.as_ref(),
+            Vec::new(),
+        )];
         loop {
             if self.checked_work_exhausted() {
                 return None;
             }
-            let (_, inputs, outputs) = calls.last_mut().expect("written call");
-            if let Some(input) = inputs.next() {
+            let (_, inputs, key, outputs) = calls.last_mut().expect("written call");
+            if let Some((index, input)) = inputs.next() {
                 if let WrittenWordSlot::Call(call) = input {
                     let (name, slots) = call.parts();
-                    if !is_written_float_conversion(name, slots.len()) {
-                        self.visit();
-                        calls.push((name, slots.iter(), Vec::new()));
+                    self.visit();
+                    let child = key.map(|k| &k.word_call_arguments()[index]);
+                    if let (Some((from, to)), Some(key)) = (&word_source, child)
+                        && from == key
+                    {
+                        self.changed = true;
+                        changed = true;
+                        outputs.push(WrittenWordSlot::rewritten_argument((*to).clone())?);
                         continue;
                     }
+                    calls.push((name, slots.iter().enumerate(), child, Vec::new()));
+                    continue;
                 }
                 if let WrittenWordSlot::MixedCall(call) = input {
                     self.visit();
-                    let (_, slots) = call.parts();
+                    let (name, slots) = call.parts();
+                    if let Some((from, to)) = &mixed_source
+                        && *from == SharedPureApplication::identity_for_written_slots(name, slots)
+                    {
+                        self.changed = true;
+                        changed = true;
+                        outputs.push(WrittenWordSlot::rewritten_argument((*to).clone())?);
+                        continue;
+                    }
                     let mut arguments = Vec::with_capacity(slots.len());
                     for slot in slots {
                         if self.refusal_status().is_some() {
@@ -845,8 +906,32 @@ impl TermRewrite<'_> {
                 });
                 continue;
             }
-            let (name, _, outputs) = calls.pop().expect("finished written call");
-            if let Some((_, _, parent)) = calls.last_mut() {
+            let (name, _, _, outputs) = calls.pop().expect("finished written call");
+            // A nested signature supplies its own widths. A top-level
+            // opaque float, unlike a machine word, was already rejected
+            // by the float importer for this destination.
+            if (!calls.is_empty() || FloatOperandView::from_shared(term).is_none())
+                && let [operand] = outputs.as_slice()
+                && let Some(WrittenMachineLeaf::Literal(carrier, bits)) = operand.written_leaf()
+                && let Some((format, bits)) =
+                    crate::kernel::primitives::float_conversion::folded_word_conversion(
+                        name, carrier, bits,
+                    )
+            {
+                let literal = KernelTerm::machine_word(format, bits);
+                let Some((_, _, _, parent)) = calls.last_mut() else {
+                    let KernelType::Program(ty) = term.ty() else {
+                        unreachable!("machine call")
+                    };
+                    return Some(literal.with_machine_observation_type(
+                        MachineIntegerType::from_program_type(*ty)?,
+                    ));
+                };
+                changed = true;
+                parent.push(WrittenWordSlot::rewritten_argument(literal)?);
+                continue;
+            }
+            if let Some((_, _, _, parent)) = calls.last_mut() {
                 parent.push(WrittenWordSlot::untyped_call(name.into(), outputs));
                 continue;
             }
@@ -857,12 +942,6 @@ impl TermRewrite<'_> {
             });
         }
     }
-}
-
-fn is_written_float_conversion(name: &str, arity: usize) -> bool {
-    arity == 1
-        && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
-            .is_some()
 }
 
 impl TermRewrite<'_> {
@@ -2809,6 +2888,266 @@ mod call_tests {
     }
 
     #[test]
+    fn exact_arithmetic_replacement_in_a_nested_word_call_keeps_the_sibling() {
+        use crate::kernel::test_terms::{int32_add, int32_literal, int32_variable, stored};
+        let _session = VerificationSession::enter();
+        let [a, b] = [996836, 996837].map(int32_variable);
+        let source = int32_add(a.clone(), b.clone());
+        let other = int32_add(b, a);
+        let to = int32_add(source.clone(), int32_literal(3));
+        let wrap = |value| {
+            KernelTerm::written_word_call(
+                MachineIntegerType::UInt64,
+                "outer".into(),
+                [WrittenWordSlot::untyped_call(
+                    "inner".into(),
+                    [
+                        WrittenWordSlot::from(stored(value)),
+                        WrittenWordSlot::from(stored(other.clone())),
+                    ],
+                )],
+            )
+        };
+        let input = wrap(source.clone());
+        let expected = wrap(to.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
+        let output = rewrite.shared_machine_operand(&input).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(output, expected);
+        for call in [&input, &output] {
+            assert!(!call.node().written_call_has_native_output());
+            let (_, [WrittenWordSlot::Call(inner)]) = call.node().written_word_slots().unwrap()
+            else {
+                panic!("expected an untyped call")
+            };
+            assert!(!inner.has_native_output());
+            for slot in inner.parts().1 {
+                let WrittenWordSlot::Produced(value) = slot else {
+                    panic!("arithmetic argument")
+                };
+                assert!(!value.has_written_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn exact_word_call_source_selects_before_descent_and_preserves_the_literal_carrier() {
+        use crate::kernel::test_terms::{int32_literal, uint32_literal};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let source = KernelTerm::machine_word_call(format, "inner".into(), vec![int32_literal(7)]);
+        let replacement =
+            KernelTerm::machine_word_call(format, "keep".into(), vec![source.clone()]);
+        let slot = |root| WrittenWordSlot::rewritten_argument(root).unwrap();
+        let inner = |value| WrittenWordSlot::untyped_call("inner".into(), [slot(value)]);
+        let outer = |first| {
+            KernelTerm::written_word_call(
+                MachineIntegerType::UInt64,
+                "outer".into(),
+                [first, inner(uint32_literal(7))],
+            )
+        };
+        let input = outer(inner(int32_literal(7)));
+        let expected = outer(slot(replacement.clone()));
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+        let output = rewrite.shared_machine_operand(&input).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(output, expected);
+        let (
+            _,
+            [
+                WrittenWordSlot::Produced(producer),
+                WrittenWordSlot::Call(other),
+            ],
+        ) = output.node().written_word_slots().unwrap()
+        else {
+            panic!("selected argument")
+        };
+        assert_eq!(producer.operand_root(), &replacement);
+        assert!(!producer.has_written_output());
+        assert!(!other.has_native_output());
+        assert!(!input.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn exact_mixed_call_source_matches_boxed_arguments_but_not_a_word_only_call() {
+        use crate::kernel::test_terms::{int32_literal, int32_value, int32_variable};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let argument = int32_variable(996842);
+        let source = call(format, argument.clone());
+        let mixed = WrittenWordSlot::mixed_call(
+            "rewrite_call".into(),
+            [PureFunctionArgument::Value(int32_value(&argument))],
+            crate::kernel::DeclaredResultType::int32(),
+        );
+        let replacement = int32_literal(42);
+        let outer = |first| {
+            KernelTerm::written_word_call(
+                format,
+                "outer".into(),
+                [
+                    first,
+                    WrittenWordSlot::untyped_call(
+                        "rewrite_call".into(),
+                        [WrittenWordSlot::rewritten_argument(argument.clone()).unwrap()],
+                    ),
+                ],
+            )
+        };
+        let input = outer(mixed);
+        let expected = outer(WrittenWordSlot::rewritten_argument(replacement.clone()).unwrap());
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+        assert_eq!(rewrite.shared_machine_operand(&input), Some(expected));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert!(!input.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn opaque_float_call_source_uses_the_selected_machine_replacement_once() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let arg = int32_variable(996843);
+        let source =
+            KernelTerm::machine_word_call(format, "opaque_float".into(), vec![arg.clone()]);
+        let replacement = int32_literal(0x7fc0_0012);
+        let float = KernelFloatType::Float32;
+        let input = KernelTerm::opaque_float_call(
+            float,
+            "opaque_float".into(),
+            vec![WrittenWordSlot::rewritten_argument(arg).unwrap()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
+        let result = rewrite.float_root(FloatOperandView::Shared(&input));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(result, float.written_literal(format, 0x7fc0_0012));
+        assert!(!input.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn written_numeric_calls_use_the_signature_before_the_observation_width() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        let _session = VerificationSession::enter();
+        let observed = MachineIntegerType::UInt64;
+        let source = int32_variable(996847);
+        let slot = |root| WrittenWordSlot::rewritten_argument(root).unwrap();
+        let call =
+            |input| KernelTerm::written_word_call(observed, "c_float32_to_int32".into(), [input]);
+        let input = call(slot(source.clone()));
+        let other = int32_variable(996848);
+        let float = KernelFloatType::Float32;
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(996848));
+        let convert = |root| {
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, root)
+                .unwrap()
+                .with_machine_observation_type(observed)
+        };
+        let nan = 0x7fc0_0037;
+        let exports = KernelTermExport::machine_export_count();
+        let floats = KernelTermExport::float_export_count();
+        for (to, expected) in [
+            (other.clone(), convert(variable)),
+            (
+                int32_literal(0xbfc0_0000),
+                int32_literal(u32::MAX).with_machine_observation_type(observed),
+            ),
+            (
+                int32_literal(nan),
+                convert(float.written_literal(MachineIntegerType::Int32, nan.into())),
+            ),
+        ] {
+            let mut rewrite = TermRewrite::for_bits_checked(&source, &to);
+            let result = rewrite.shared_machine_operand(&input).unwrap();
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(result, expected);
+            assert!(!input.node().written_call_has_native_output());
+        }
+        let nested = call(WrittenWordSlot::untyped_call(
+            "c_int32_to_float32".into(),
+            [slot(source.clone())],
+        ));
+        let expected = convert(
+            KernelTerm::numeric_float_convert(
+                ProgramType::Float32,
+                ProgramType::Int32,
+                other.clone(),
+            )
+            .unwrap(),
+        );
+        let mut rewrite = TermRewrite::for_bits_checked(&source, &other);
+        assert_eq!(rewrite.shared_machine_operand(&nested), Some(expected));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(!nested.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::float_export_count(), floats);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn nested_numeric_calls_fold_only_defined_literals_at_their_own_formats() {
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        let _session = VerificationSession::enter();
+        let from = int32_variable(996835);
+        let call = |name: &str, operand| WrittenWordSlot::untyped_call(name.into(), [operand]);
+        let wrap = |slot| {
+            KernelTerm::written_word_call(MachineIntegerType::UInt16, "outer".into(), [slot])
+        };
+        let leaf = |root: &KernelTerm| WrittenWordSlot::rewritten_argument(root.clone()).unwrap();
+        let nested = |root: &KernelTerm| {
+            wrap(call(
+                "c_float64_to_int32",
+                call("c_float32_to_float64", leaf(root)),
+            ))
+        };
+        let source = nested(&from);
+        let exports = KernelTermExport::machine_export_count();
+        for (bits, expected) in [
+            (0xbfc0_0000, wrap(leaf(&int32_literal(u32::MAX)))),
+            (
+                0x7fc0_0000,
+                wrap(call(
+                    "c_float64_to_int32",
+                    leaf(&KernelTerm::machine_word(
+                        MachineIntegerType::UInt64,
+                        0x7ff8_0000_0000_0000,
+                    )),
+                )),
+            ),
+        ] {
+            let to = int32_literal(bits);
+            let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+            let output = rewrite.shared_machine_operand(&source).unwrap();
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(output, expected);
+            assert!(!output.node().written_call_has_native_output());
+        }
+        let (_, [WrittenWordSlot::Call(outer)]) = source.node().written_word_slots().unwrap()
+        else {
+            panic!("float64 conversion")
+        };
+        let (_, [WrittenWordSlot::Call(inner)]) = outer.parts() else {
+            panic!("float32 conversion")
+        };
+        assert!(!outer.has_native_output());
+        assert!(!inner.has_native_output());
+        assert!(!source.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn unsized_call_replay_keeps_literal_width_and_a_sibling_read_cold() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int64;
@@ -2868,45 +3207,40 @@ mod call_tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let ty = KernelType::Program(ProgramType::Int32);
-        let from = OldMachineTerm::var(Variable(995853));
-        let float =
-            KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(995853));
-        let conversion =
-            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, float)
-                .unwrap();
+        use crate::kernel::test_terms::{int32_literal, int32_variable};
+        let from = int32_variable(995853);
+        let variable =
+            |n| KernelTerm::variable(KernelType::Program(ProgramType::Float32), Variable(n));
+        let conversion = |operand| {
+            KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, operand)
+                .unwrap()
+        };
         let sibling = KernelTerm::integer_literal(3.into());
         let call = KernelTerm::fixture_call(
             ty,
             "mixed_conversion".into(),
-            vec![sibling.clone(), conversion],
+            vec![sibling.clone(), conversion(variable(995853))],
         );
-        for to in [
-            OldMachineTerm::var(Variable(995854)),
-            OldMachineTerm::constant(0x3fc0_0000),
-            OldMachineTerm::constant(0x7fc0_1234),
+        let exports = KernelTermExport::machine_export_count();
+        for (to, expected) in [
+            (int32_variable(995854), conversion(variable(995854))),
+            (int32_literal(0x3fc0_0000), int32_literal(1)),
+            (
+                int32_literal(0x7fc0_1234),
+                conversion(KernelFloatType::Float32.written_literal(format, 0x7fc0_1234)),
+            ),
         ] {
-            let expected = OldMachineTerm::rebuild_pure_application(
-                "c_float32_to_int32".into(),
-                vec![to.clone()],
-            );
-            let from_root = crate::kernel::proof::term_rewrite::written_source_root(&from);
-            let to_replacement = crate::kernel::proof::term_rewrite::written_replacement_root(&to);
-            let exports = KernelTermExport::machine_export_count();
-            let mut rewrite = TermRewrite::for_bits_checked(&from_root, &to_replacement);
+            let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
             let result = rewrite.shared_machine_operand(&call).unwrap();
             assert_eq!(rewrite.refusal(), None);
             assert!(!call.has_cached_machine_leaf());
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
             let KernelTermNode::Call { name, arguments } = result.node() else {
                 panic!("mixed call")
             };
             assert_eq!(name, "mixed_conversion");
             assert_eq!(arguments[0], sibling);
-            assert_eq!(
-                arguments[1].ty(),
-                &KernelType::Program(format.program_type())
-            );
-            assert_eq!(KernelTermExport::machine(&arguments[1]).unwrap(), expected);
+            assert_eq!(arguments[1], expected);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

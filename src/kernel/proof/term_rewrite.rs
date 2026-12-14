@@ -10284,8 +10284,7 @@ impl<'a> TermRewrite<'a> {
                             continue;
                         }
                         KernelTermNode::ImportedScalar(_)
-                            if let Some((name, slots)) = term.node().written_word_slots()
-                                && self.can_replay_written_call() =>
+                            if let Some((name, slots)) = term.node().written_word_slots() =>
                         {
                             let Some(value) =
                                 self.replay_written_call(term, name, slots, |name, arguments| {
