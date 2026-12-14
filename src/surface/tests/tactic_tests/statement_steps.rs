@@ -58,15 +58,17 @@ fn proof_step_supports_explicit_preservation() {
         "have separate(statement(0).footprint, memory(p[0])) by { close(); }",
         "",
     );
-    let error = crate::surface::proof::without_implicit_solve(|| {
+    // Concrete indexes let checked replay establish disjointness directly.
+    crate::surface::proof::without_implicit_solve(|| {
         verify_c_sources(&missing_separation, &[("transport.c", c_source)])
     })
-    .expect_err("checked replay requires footprint separation");
-    assert!(
-        error.message().contains("available semantic fact"),
-        "{}",
-        error.message()
-    );
+    .expect("the two cells are disjoint");
+    let overlapping = missing_separation.replace("p[0] == old(p[0])", "p[1] == old(p[1])");
+    assert_ne!(overlapping, missing_separation);
+    crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(&overlapping, &[("transport.c", c_source)])
+    })
+    .expect_err("a write cannot preserve the overwritten cell");
 }
 
 #[test]

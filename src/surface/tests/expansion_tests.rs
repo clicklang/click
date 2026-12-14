@@ -6366,14 +6366,16 @@ fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
 #[ignore = "nightly: 4s in the parallel gate"]
 fn initialize_closer_expansion_names_an_invariant_once_per_owed_goal() {
     let anchor = "            }\n            close();\n        }\n        maintain";
-    let quantified = "have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {\n                have";
+    let quantified = "have forall (k: int32) { 0 <= k and k <= n implies viewable(a[0..k]) } by {\n                intro()";
     for fixture in [
         "mdtests/loop_initialize_narrows_a_held_range_under_a_universal.md",
         "mdtests/loop_quantified_viewable_invariant_bounded_by_its_views_clause.md",
     ] {
         let expanded =
             expand_mdtest_site_and_reverify(fixture, anchor, "            }\n            ".len());
-        assert_eq!(expanded.matches(quantified).count(), 2, "{expanded}");
+        let (_, initialization) = expanded.split_once("initialize by {").unwrap();
+        let (initialization, _) = initialization.split_once("maintain by {").unwrap();
+        assert_eq!(initialization.matches(quantified).count(), 2, "{expanded}");
     }
 }
 
