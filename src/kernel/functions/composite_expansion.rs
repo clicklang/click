@@ -363,44 +363,6 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
         if definition.facts().is_empty() {
             continue;
         }
-        let body_active = {
-            let mut population_state = state.clone();
-            population_state
-                .locals
-                .bind_resource_parameters(definition.parameters(), &arguments)
-                .map_err(|refusal| match refusal {
-                    ResourceParameterRefusal::NotProgramValue => {
-                        internal("an argument is not a program value")
-                    }
-                    ResourceParameterRefusal::WrongType(_) => {
-                        internal("an argument has the wrong type")
-                    }
-                })?;
-            bind_composite_witnesses(
-                definition,
-                &arguments.native_values(),
-                &mut population_state,
-                assumptions,
-            )
-            .ok_or_else(|| internal("could not bind the resource witnesses"))?;
-            let mut budget = ExecutionBudget::beside_live_state();
-            let evaluation_assumptions = assumptions
-                .clone()
-                .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads()
-                // Opening a held composite assumes the body its fold established.
-                .assume_entry_clause_spans()
-                .assume_held_resource_domains();
-            match evaluate_composite_resource_body_condition(
-                definition,
-                &population_state,
-                &evaluation_assumptions,
-                &mut budget,
-            ) {
-                Some(active) => active,
-                None => continue,
-            }
-        };
         let mut population_state = state.clone();
         population_state
             .locals
@@ -420,7 +382,6 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             assumptions,
         )
         .ok_or_else(|| internal("could not bind the resource witnesses"))?;
-        let mut budget = ExecutionBudget::beside_live_state();
         let evaluation_assumptions = assumptions
             .clone()
             .allow_symbolic_contract_loads()
@@ -428,9 +389,16 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             // Opening a held composite assumes the body its fold established.
             .assume_entry_clause_spans()
             .assume_held_resource_domains();
-        if !body_active {
+        if evaluate_composite_resource_body_condition(
+            definition,
+            &population_state,
+            &evaluation_assumptions,
+            &mut ExecutionBudget::beside_live_state(),
+        ) != Some(true)
+        {
             continue;
         }
+        let mut budget = ExecutionBudget::beside_live_state();
         // Definition facts are justified by the population body, even while
         // that body is opaque in the surface proof context. Expose the body
         // only in this kernel-local state so heap-dependent invariants can
