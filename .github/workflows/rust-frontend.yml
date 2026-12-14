@@ -9,6 +9,8 @@ on:
       - 'scripts/build-charon.sh'
       - 'scripts/charon-toolchain.sh'
       - 'scripts/package-rust-frontend*'
+      - 'src/bin/cargo-click.rs'
+      - 'src/languages/rust/registry.rs'
       - 'src/languages/rust/runtime.rs'
       - 'src/languages/rust/charon-profile.json'
       - 'src/bin/click/version*.rs'

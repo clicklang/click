@@ -266,8 +266,10 @@ files. Keep the usual `verifying "src/lib.rs";` in the sidecar and import
 `pub use crate::module::item` exports at the crate root. Otherwise use the
 compiler's qualified declaration path. A missing contract names the item.
 
-1. Generate and commit `Cargo.lock`. Run `click capture search.click` with
-   Cargo on `PATH` and the Click Rust frontend installed. Capture runs
+1. Generate and commit `Cargo.lock`. In a trusted checkout run
+   `cargo click capture search.click` with
+   Cargo on `PATH` and the Click Rust frontend installed. The separate `cargo-click` tool ships
+   with `click add rust`. Treat it as a build command. It runs
    `cargo metadata --locked` for the verification target. Cargo may fetch
    registry packages. Set `CARGO_NET_OFFLINE=true` to require cached packages.
 2. Commit the sidecar, interfaces and `.click/captures` alongside the

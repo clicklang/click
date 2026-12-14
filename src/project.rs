@@ -90,6 +90,12 @@ pub enum UnitSelection {
     Program(PreparedProgram),
 }
 
+#[derive(Clone, Copy)]
+enum CaptureTool {
+    Click,
+    Cargo,
+}
+
 fn project_directory() -> String {
     ".".to_string()
 }
@@ -449,11 +455,22 @@ impl Project {
     /// Prepares every unit as [`Project::lock`] does, running C++ units with
     /// `cpp_exporter` when given instead of `CLICK_CPP_EXPORTER`.
     pub fn lock_with_cpp_exporter(&self, cpp_exporter: Option<&Path>) -> Result<(), String> {
-        self.write_captures(None, cpp_exporter)
+        self.write_captures(None, cpp_exporter, CaptureTool::Click)
     }
 
     /// Captures the configured compilations of the given paths.
     pub fn capture_sources(&self, paths: &[PathBuf]) -> Result<(), String> {
+        self.capture_paths(paths, CaptureTool::Click)
+    }
+
+    pub(crate) fn capture_manifest(&self, paths: &[PathBuf]) -> Result<(), String> {
+        if paths.len() != 1 {
+            return Err("cargo click capture needs one Rust manifest unit".into());
+        }
+        self.capture_paths(paths, CaptureTool::Cargo)
+    }
+
+    fn capture_paths(&self, paths: &[PathBuf], tool: CaptureTool) -> Result<(), String> {
         let mut selected = BTreeMap::<String, BTreeSet<String>>::new();
         for path in paths {
             let canonical = fs::canonicalize(path)
@@ -467,13 +484,14 @@ impl Project {
             })?;
             selected.entry(unit.to_owned()).or_default().insert(source);
         }
-        self.write_captures(Some(&selected), None)
+        self.write_captures(Some(&selected), None, tool)
     }
 
     fn write_captures(
         &self,
         selected: Option<&BTreeMap<String, BTreeSet<String>>>,
         cpp_exporter: Option<&Path>,
+        tool: CaptureTool,
     ) -> Result<(), String> {
         if !self.has_units() {
             return Err(format!(
@@ -506,6 +524,17 @@ impl Project {
         for (name, unit) in &self.units {
             if selected.is_some_and(|units| !units.contains_key(name)) {
                 continue;
+            }
+            match (tool, unit.spec.manifest.is_some()) {
+                (CaptureTool::Click, true) => {
+                    return Err(format!(
+                        "unit `{name}` requires a Cargo build. In a trusted checkout run `cargo click capture <sidecar.click>`"
+                    ));
+                }
+                (CaptureTool::Cargo, false) => {
+                    return Err(format!("unit `{name}` is not a Rust manifest unit"));
+                }
+                _ => {}
             }
             let (language, mut lock, unit_artifacts) = match unit.spec.language.as_str() {
                 "c++" => {
@@ -710,6 +739,14 @@ impl Project {
             Ok(inputs) => return Ok(inputs),
             Err(error) => error,
         };
+        if selected
+            .iter()
+            .any(|s| self.units[s.unit].spec.manifest.is_some())
+        {
+            return Err(format!(
+                "{original_error}\nClick cannot refresh a Cargo build. In a trusted checkout run `cargo click capture <sidecar.click>`"
+            ));
+        }
         let mut stale = BTreeMap::<String, BTreeSet<String>>::new();
         for source in &selected {
             if selected.len() > 1
@@ -734,7 +771,7 @@ impl Project {
         if stale.is_empty() {
             return Err(original_error);
         }
-        self.write_captures(Some(&stale), None)?;
+        self.write_captures(Some(&stale), None, CaptureTool::Click)?;
         self.load_selected_sources(&selected)
     }
 

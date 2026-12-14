@@ -18,7 +18,7 @@ can sit beside sources or in a separate tree under the project.
 The manifest is `.click/captures/manifest.json`. Captures live beside it,
 grouped by unit, with their source paths preserved.
 
-Ordinary `click verify` refreshes the missing or stale captures it needs.
+Ordinary `click verify` refreshes missing or stale captures except Cargo manifest units.
 Use `click capture` to force a fresh capture or to produce files for later
 compiler-free verification with `click verify --locked`.
 
@@ -122,8 +122,9 @@ requires no layout or file names in it, and never writes into it.
 A Rust unit is one crate or one single-file program. It takes no `compiler`,
 `env`, `option_profile` or `args`. A [Cargo manifest unit](../rust.md#cargo-registry-dependencies)
 uses `manifest` and `roots` to infer the library and its inputs. Capture
-requires the user's Cargo and the pinned Rust frontend. Use the sidecar
-path so Click can load the project's interfaces.
+for a manifest unit runs separately via `cargo click capture <sidecar.click>`
+in a trusted checkout. Install it with `click add rust`. Neither `click capture`
+nor automatic refresh starts Cargo.
 
 For an explicit unit, `sources` lists exactly one source with no arguments. Without a `crate` object the source is a lone Rust
 2024 file read from its own directory, as `examples/basic-rust` does. With

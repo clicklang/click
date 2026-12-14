@@ -419,10 +419,10 @@ fn cargo_registry_capture_is_relocatable_and_refuses_build_scripts() {
     let lock = root.join(".click/captures/manifest.json");
     let original = fs::read_to_string(&lock).unwrap();
     let capture = || {
-        Command::new(env!("CARGO_BIN_EXE_click"))
+        Command::new(env!("CARGO_BIN_EXE_cargo-click"))
             .current_dir(&root)
             .env("CARGO_NET_OFFLINE", "true")
-            .args(["capture", "search.click"])
+            .args(["click", "capture", "search.click"])
             .output()
             .unwrap()
     };
@@ -441,4 +441,59 @@ fn cargo_registry_capture_is_relocatable_and_refuses_build_scripts() {
     );
     assert!(!root.join("ran").exists());
     assert_eq!(original, fs::read_to_string(lock).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "nightly: CLI execution boundary across capture and refresh"]
+fn click_never_invokes_cargo_for_manifest_units() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("project");
+    examples::committed_project(&root, REGISTRY_PROJECT);
+    for tool in ["cargo", "cargo-click"] {
+        let p = t.path().join(tool);
+        fs::write(&p, "#!/bin/sh\necho ran > \"$MARKER\"\nexit 1\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .args(args)
+            .env("PATH", t.path())
+            .env("MARKER", t.path().join("ran"))
+            .env("CLICK_NO_VERSION_DISPATCH", "1")
+            .output()
+            .unwrap();
+        assert!(!t.path().join("ran").exists(), "{args:?}");
+        output
+    };
+    success(run(&["verify", "search.click"]));
+    for args in [
+        &["capture", "search.click"][..],
+        &["capture"],
+        &["capture", "src/lib.rs"],
+    ] {
+        let output = run(args);
+        assert!(
+            !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains("cargo click capture"),
+            "{output:?}"
+        );
+    }
+    fs::write(root.join("src/lib.rs"), "// changed").unwrap();
+    for _ in 0..2 {
+        let output = run(&["verify", "search.click"]);
+        assert!(
+            !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains("cargo click capture"),
+            "{output:?}"
+        );
+        assert!(
+            !run(&["verify", "--locked", "search.click"])
+                .status
+                .success()
+        );
+        let _ = fs::remove_file(root.join(".click/captures/manifest.json"));
+    }
 }

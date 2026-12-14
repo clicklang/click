@@ -12,6 +12,8 @@ trap 'rm -rf "$stage"' EXIT
 python3 scripts/package-rust-frontend.py "$stage/rust" \
     --charon-bin "$charon_bin" --sysroot "$sysroot" \
     --charon-license target/charon-source/LICENSE.md
+cargo build --locked --release --bin cargo-click
+cp "${CARGO_TARGET_DIR:-target}/release/cargo-click" "$stage/rust/bin/cargo-click"
 host="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["host"])' < "$stage/rust/frontend.json")"
 archive="click-rust-frontend-$host.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$output/$archive" -C "$stage" rust

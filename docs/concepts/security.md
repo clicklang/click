@@ -9,9 +9,9 @@ argument or automatic refresh. No command-line flag can waive this rule.
 ## Current limits
 
 This is a design requirement. Enforcement is incomplete. In particular,
-compiler-backed C capture accepts a project compiler setting and Cargo
-manifest capture can invoke Cargo. Ordinary verification can refresh missing
-or stale inputs. Do not assume an arbitrary checkout is safe to run through
+compiler-backed C capture accepts a project compiler setting. Ordinary
+verification can refresh missing or stale non-Cargo inputs. Click refuses
+to start Cargo for manifest units, even during automatic refresh. Do not assume an arbitrary checkout is safe to run through
 these paths. Parsing untrusted inputs also carries implementation and
 resource risks. Click provides no general filesystem or network sandbox.
 
@@ -31,7 +31,7 @@ from a trusted builder. Review imported contracts and the selected claims.
 
 ## Building a project
 
-Commands that run project code belong to separate build tools. The planned
+Commands that run project code belong to separate build tools. The separate
 `cargo click capture` command has the trust requirements of a Cargo build.
 Only invoke it where building that checkout is acceptable. A build script
 or procedural macro may execute on the host. Any code it generates in the

@@ -974,6 +974,17 @@ pub fn per_sidecar_config_refusal(config: &Path) -> String {
 
 /// Captures the configured compilations selected by a sidecar.
 pub fn capture_sidecar(sidecar: &Path) -> Result<(), String> {
+    let (project, paths) = capture_selection(sidecar)?;
+    project.capture_sources(&paths)
+}
+
+/// Entry point exclusively for the separate cargo-click build tool.
+pub fn cargo_capture_sidecar(sidecar: &Path) -> Result<(), String> {
+    let (project, paths) = capture_selection(sidecar)?;
+    project.capture_manifest(&paths)
+}
+
+fn capture_selection(sidecar: &Path) -> Result<(crate::project::Project, Vec<PathBuf>), String> {
     let source = fs::read_to_string(sidecar)
         .map_err(|error| format!("read `{}`: {error}", sidecar.display()))?;
     refuse_per_sidecar_config(sidecar)?;
@@ -996,7 +1007,7 @@ pub fn capture_sidecar(sidecar: &Path) -> Result<(), String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut project = project;
     project.set_interfaces(read_click_project(sidecar, &source)?.interface_candidates());
-    project.capture_sources(&paths)
+    Ok((project, paths))
 }
 
 /// The project whose units list a sidecar's `verifying` sources, found as the

@@ -52,7 +52,7 @@ for constraints on unsafe Rust.
   `tests/fixtures/rust-path-dependency/` replays offline with the locked
   manifests and sources present.
 - **Registry packages.** [Manifest units](../docs/reference/rust.md#cargo-registry-dependencies)
-  use the user's Cargo at capture to resolve the locked graph. Click builds
+  use the separate `cargo click capture` build command to resolve the locked graph. Click builds
   checksum-checked ordinary libraries with its pinned rustc and records
   resolved versions and features. Verification replays without dependency
   sources, Cargo or the frontend. A project imports its own contracts

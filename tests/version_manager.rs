@@ -60,7 +60,12 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
         ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
     };
     let staged = t.path().join("staged");
-    for name in ["bin/charon", "bin/charon-driver", "runtime/bin/rustc"] {
+    for name in [
+        "bin/charon",
+        "bin/charon-driver",
+        "runtime/bin/rustc",
+        "bin/cargo-click",
+    ] {
         fs::create_dir_all(staged.join(name).parent().unwrap()).unwrap();
         fs::write(staged.join(name), b"frontend fixture").unwrap();
     }
@@ -111,6 +116,10 @@ fn rust_frontend_install_checks_the_archive_and_installs_beside_its_click_versio
     let result = run(&["add", "rust"]);
     assert!(result.status.success(), "{result:?}");
     assert!(installed.join("frontends/rust/runtime/bin/rustc").is_file());
+    assert_eq!(
+        fs::read(home.join("bin/cargo-click")).unwrap(),
+        b"frontend fixture"
+    );
     assert!(
         String::from_utf8_lossy(&run(&["version", "list"]).stdout)
             .contains("Rust frontend: Charon fixture-version")
