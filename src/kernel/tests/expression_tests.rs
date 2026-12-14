@@ -2770,10 +2770,9 @@ fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(crate::kernel::canonical_term(&old_word(&int32_read(
-                    state.program_point(),
-                    pointer
-                ))))
+                value: crate::kernel::test_terms::int32_value(crate::kernel::eval::canonical_root(
+                    &int32_read(state.program_point(), pointer)
+                ))
                 .into(),
                 state: Box::new(state),
             },
@@ -3530,10 +3529,9 @@ fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
             state: Box::new(state.clone()),
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
-                value: int32(crate::kernel::canonical_term(&old_word(&int32_read(
-                    state.program_point(),
-                    derived
-                ))))
+                value: crate::kernel::test_terms::int32_value(crate::kernel::eval::canonical_root(
+                    &int32_read(state.program_point(), derived)
+                ))
                 .into(),
                 state: Box::new(state),
             },

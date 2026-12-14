@@ -1300,11 +1300,11 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
             true,
         );
         let canonical = |field: &Address| {
-            Address::loaded(&canonical_term(&OldMachineTerm::read_named(
-                ProgramPoint::at(&origin),
-                Box::new(field.clone()),
-                LoadKind::Int32,
-            )))
+            let root =
+                crate::kernel::test_terms::int32_read(ProgramPoint::at(&origin), field.clone());
+            Address::loaded_from_operand(crate::kernel::MachineOperandView::Shared(
+                &canonical_root(&root),
+            ))
             .unwrap()
         };
         let direct = canonical(&field_a);
@@ -1962,12 +1962,16 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
             );
         }
         let raw =
-            scalar_read_for_exact_cell_at(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1);
+            select_exact_scalar_cell(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1)
+                .written_read(LoadKind::UInt8);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..2 {
-                let read = canonical_scalar_read(&raw);
+                let read = KernelTerm::from_owned_machine_read(
+                    MachineIntegerType::UInt8,
+                    selected_scalar_read(&raw),
+                );
                 assert_eq!(
-                    scalar_read_observation(crate::kernel::MachineOperandView::Old(&read))
+                    scalar_read_observation(crate::kernel::MachineOperandView::Shared(&read))
                         .unwrap()
                         .bytes,
                     1,

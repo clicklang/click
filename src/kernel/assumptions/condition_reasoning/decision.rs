@@ -754,9 +754,9 @@ impl PureFactContext {
                     }
                 }
                 MachineIntegerType::Int64 => {
-                    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
                     if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                        &left, &right,
+                        operands[0],
+                        operands[1],
                     ) {
                         return Some(true);
                     }

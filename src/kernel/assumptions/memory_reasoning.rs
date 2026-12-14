@@ -1,8 +1,10 @@
 use super::*;
+use crate::kernel::MachineCastSpelling;
+#[cfg(test)]
+use crate::kernel::OldMachineTerm;
 use crate::kernel::constant_u32;
 use crate::kernel::reasoning::element_count_from_byte_operand;
 use crate::kernel::{CompareRelation, MachineIntegerType, RangeIndexKind};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 /// A root `int32` literal operand.
 fn int32_literal_root(value: u32) -> KernelTerm {

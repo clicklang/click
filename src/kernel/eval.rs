@@ -133,8 +133,6 @@ pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
 pub(in crate::kernel) use memory_loads::canonical_read_of_load;
 pub(crate) use memory_loads::canonical_root;
-pub(in crate::kernel) use memory_loads::canonical_selected_read_value;
-pub(crate) use memory_loads::canonical_term;
 pub(crate) use memory_loads::check_canonical_at_creation;
 #[cfg(test)]
 pub(crate) use memory_loads::count_canonical_at_creation_violations;
@@ -171,6 +169,7 @@ pub(in crate::kernel) use memory_loads::observed_scalar_read_width;
 pub(crate) use memory_loads::offsets_have_same_canonical_form;
 #[cfg(test)]
 pub(crate) use memory_loads::proposition_mentions_scalar_read;
+#[cfg(test)]
 pub(in crate::kernel) use memory_loads::read_access_width;
 pub(crate) use memory_loads::read_over_write_execution_value;
 #[cfg(test)]
@@ -221,6 +220,7 @@ pub(super) use memory_loads::{
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
+pub(in crate::kernel) use memory_loads::{canonical_selected_read_value, selected_scalar_read};
 pub(in crate::kernel) use memory_loads::{canonical_stage_read, selected_float_input};
 pub(in crate::kernel) use memory_loads::{
     comparison_cell_of_exact_read, indexed_comparison_read_point,
@@ -228,8 +228,6 @@ pub(in crate::kernel) use memory_loads::{
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,
 };
-#[cfg(test)]
-pub(super) use memory_loads::{load_substitution_term_visits, reset_load_substitution_term_visits};
 #[cfg(test)]
 pub(crate) use memory_loads::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use memory_loads::{

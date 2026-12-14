@@ -1389,7 +1389,7 @@ pub(super) fn canonical_affine_atom_key(
             use crate::kernel::execution_value::storage_keys::ScalarAtom;
             use crate::kernel::memory_history::CanonicalReadValue;
             return Some(match canonical {
-                CanonicalReadValue::RetainedRead(_, read) => {
+                CanonicalReadValue::RetainedRead(read) => {
                     let (load, kind) = read.identity();
                     ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
                 }

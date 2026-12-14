@@ -30,6 +30,8 @@ Metric: `git grep -c OldMachineTerm <revision> -- src`, summed.
 | 2026-12-14, #7045 (`4be3b187e8`) | 7,887 | 457 |
 | 2026-12-14, #7049 (`e15afc645c`) | 7,567 | 454 |
 | 2026-12-14, #7050 (`78ef444989`) | 7,342 | 451 |
+| 2026-12-14, #7063 (`633494ce96`) | 7,228 | 445 |
+| 2026-12-14, #7064 (`c78019bc60`) | 7,197 | 445 |
 
 Other counters on `3a8b47f934`: 313 `TODO(M5-delete)` markers;
 `collect_bitvector_carriers` 36 references; `TermRewrite::bits` at
@@ -331,14 +333,15 @@ rewrites now use the selected roots. `KernelFloatType::value` and
 `canonical_float_cells_keep_selected_reads_and_fold_known_inputs` and
 `float_pointer_rewrites_keep_the_selected_point_and_scope`.
 
-One exporter boundary remains. An exported scalar match can still produce
-`OldMachineTerm::AlgebraicMatch`. On capture,
-`substitute_written_machine_match` opens its selected operand as an
-unsized argument. It reserves guard and arm names, renames the capturing
-declarations and then substitutes the read or variable. Keep the separate
-Integer reservation policy. Delete this entry, the old match variant,
-`AlgebraicBitvectorMatchArm` and the arm import together once the last
-exporter is gone.
+An exported scalar match can still produce
+`OldMachineTerm::AlgebraicMatch`. The dedicated match substitution walker
+is gone. The typed substitution keeps the Integer reservation policy,
+reserves the guard and arm names, and freshens a capturing declaration
+before substituting a read or variable. Keep
+`substitution_freshens_each_integral_match_carrier` and
+`substitution_reserves_match_binders_on_the_rhs_before_rewriting_lhs`.
+Once the last exporter is gone, remove the old match variant,
+`AlgebraicBitvectorMatchArm` and the arm import together.
 
 ## Remaining work by area
 
@@ -408,50 +411,32 @@ rootless inputs. Keep it until stored program values always carry roots.
 
 ### Memory history, loads and canonicalization
 
-Files: `memory_history.rs` (180), `memory_history/**` (66),
-`eval/memory_loads.rs` and `eval/memory_loads/**` (about 224),
-`assumptions/memory_reasoning.rs` (35), `reasoning/memory_resolution.rs`
-(17), `primitives/memory_state.rs` (60), `primitives/resource_algebra.rs`
-(16). `primitives/memory_equality_index/` is done.
+The written canonicalization and scalar selection walkers are gone.
+`structural_root` performs read-over-write, `select_stored_integer_expression`
+selects reads and `canonical_root` does both. For an operand view,
+`eval::canonical_machine_operand` takes the format at the boundary.
+Offset indices use `eval::canonicalized_offset_index` with a retained root.
 
-1. **Delete the written canonicalization** (`canonical_term`,
-   `canonicalize_atomic_loads`, `canonicalize_atomic_loads_deep`). The root
-   walk now handles structural, selection and fused stages directly.
-   `compatibility_root` and the written predicate rebuild are gone.
-   Use `structural_root` for read-over-write, `select_stored_integer_expression`
-   for read selection alone and `canonical_root` for both. For an operand
-   view, `eval::canonical_machine_operand` takes the format at the boundary.
-   Keep `numeric_canonicalization_keeps_float_guard_stages_and_conversion_widths`
-   and `canonical_predicate_read_keeps_the_held_word_cold`.
+The structural cache distinguishes a whole root from an atomic read.
+A read key includes the full load kind, load, written program point and
+address identity. An unresolved read keeps its selected producer.
+The canonicalization tests pin the expected operands and charge each
+shared guard and arm once. Keep
+`numeric_canonicalization_keeps_float_guard_stages_and_conversion_widths`,
+`canonical_predicate_read_keeps_the_held_word_cold` and
+`canonical_root_charges_once_per_shared_guard_and_arm`.
 
-   Track callers with `git grep -n -E "canonical_term|canonicalize_atomic_loads|select_(graph_)?scalar_reads" -- src`.
-   Include references passed to `map`. Remaining groups after #7050 include
+Remaining consumers include
 
-   - offset indices, store equations, range bounds and composite witnesses,
-   - condition keys, intervals, resolved loads and difference graph queries,
-   - equality graph inputs and scalar evidence,
-   - structural comparisons in certification and search, signed arithmetic,
-     Boolean pointer rewrites and load-variable substitution.
-
-   Delete tests that only pin the retired written walks with those walks.
-   Keep fixed expectations for typed results, including the identity of
-   unresolved reads and the spelling of their declared producers.
-2. Remaining `memory_history.rs` production code: `transport_framed_atomic_bitvector`
-   and `normalize_exact_memory_loads_in_bitvector` (blocked on step 6 and the
-   `map_leaf` callers); `collect_bitvector_read_points` (blocked on root
-   nodes for float and generic written-cast payloads; see the "X root node
-   for …" TODOs around lines 665–761, 1116, 1381, 1496, 5974); evidence APIs
-   such as `atomic_memory_load_equality_evidence` (~4068) and
-   `uint64_values_known_equal`.
-3. `eval/memory_loads.rs`: `canonicalized_offset_index_term` and
-   `written_offset_index` (callers in `eval/operators.rs`, `spec.rs` ~5921 and
-   `canonical_scaled_offset` ~6090, `surface/lowering/contract_environment.rs`,
-   `kernel_term/reads.rs`); `canonical_form_of_load`; `select_scalar_reads`.
-4. `memory_state.rs`, `memory_reasoning.rs`, `resource_algebra.rs`: not
-   started. `AlgebraicValue::Program` in resource arguments stores an old
-   `ProgramValue` (`functions.rs`, about 3,100 references at last count) and
-   needs a representation migration through resource
-   algebra/matching/framing/display.
+- `memory_history.rs` and its submodules, including
+  `transport_framed_atomic_bitvector`, `normalize_exact_memory_loads_in_bitvector`,
+  `collect_bitvector_read_points` and `atomic_memory_load_equality_evidence`.
+  These concern framed transport, exact normalization, dependency tracking
+  and evidence. Preserve their separate obligations.
+- `eval/memory_loads.rs`, `memory_state.rs`, `memory_reasoning.rs` and
+  `resource_algebra.rs`. Resource arguments can still store a
+  `ProgramValue` in `AlgebraicValue::Program`. Follow it through matching,
+  framing and display when migrating its representation.
 
 ### Evaluation, specs, pointers and ranges
 
@@ -522,10 +507,10 @@ Counts after #6966: `decision.rs` 66 (about 12 production), `memory_conditions.r
 These have no detailed notes beyond the counts in [Status](#status) and the
 TODO markers in the files.
 
-- `reasoning/substitution.rs` (277): `substitute_bitvector_variable` has
-  external callers only on old and oracle paths. Delete the engine and its
-  internal `stored_word` arms after the callers convert. One TODO for
-  `load.into_word()`.
+- `reasoning/substitution.rs` now uses the scoped root traversal. The
+  standalone `substitute_bitvector_variable` engine is gone. Convert the
+  remaining written fixtures, preserving the selected read site and
+  capture checks.
 - `assumptions.rs` (243), `proposition_reasoning.rs` (142),
   `variable_collection.rs` (90; `RetainedIntegerScopeSummaries` ~5398),
   `functions/**` (102).

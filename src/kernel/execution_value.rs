@@ -944,9 +944,9 @@ impl StoredMemoryValue {
 
     pub(in crate::kernel) fn with_checked_machine_read(
         &self,
-        producer: &StoredMachineTerm,
+        source: MachineIntegerType,
+        read: &crate::kernel::WrittenMachineRead,
     ) -> Option<Self> {
-        let (source, read) = producer.exact_written_read()?;
         let carrier = MachineIntegerType::from_program_type(self.program_type())?;
         // The memo keys a read by its load and kind. Bits64 carries either
         // signedness, so the destination cell supplies the outer carrier.
@@ -961,7 +961,7 @@ impl StoredMemoryValue {
         (source == carrier || same_wide_word).then(|| {
             Self(std::sync::Arc::new(StoredMemoryData {
                 word_output: Default::default(),
-                value: StoredProgramPayload::from_written_read(carrier, read.into_owned()),
+                value: StoredProgramPayload::from_written_read(carrier, read.clone()),
                 key: Default::default(),
                 observed: self.is_observed(),
             }))

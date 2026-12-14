@@ -175,7 +175,6 @@ pub(crate) use equality_graph::{
 pub(crate) use eval::canonical_condition_fact;
 pub(crate) use eval::canonical_int32_offset;
 pub(crate) use eval::canonical_read_at;
-pub(crate) use eval::canonical_term;
 #[cfg(test)]
 pub(crate) use eval::count_canonical_at_creation_violations;
 #[cfg(test)]

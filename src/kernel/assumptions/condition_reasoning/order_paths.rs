@@ -63,8 +63,8 @@ impl PureFactContext {
         let right_key = key(right);
         let separated = |endpoint: MachineOperandView<'_>| {
             self.signed_order_bounds
-                .get_operand(endpoint)
-                .is_some_and(|bounds| {
+                .search_bounds(endpoint)
+                .any(|bounds| {
                     bounds.operand_keys().any(|(lower, upper, strict, _)| {
                         strict
                             && ((key(lower) == left_key && key(upper) == right_key)
@@ -72,14 +72,7 @@ impl PureFactContext {
                     })
                 })
         };
-        let canonical = |view: MachineOperandView<'_>| match view {
-            MachineOperandView::Old(term) => separated(MachineOperandView::Old(
-                // TODO(M5-delete): X; a written word is canonicalized as written.
-                &crate::kernel::eval::canonical_term(term),
-            )),
-            MachineOperandView::Shared(_) => false,
-        };
-        separated(left) || separated(right) || canonical(left) || canonical(right)
+        separated(left) || separated(right)
     }
 
     pub(in crate::kernel) fn decide_from_order_facts<'a>(

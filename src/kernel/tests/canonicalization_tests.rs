@@ -1,6 +1,6 @@
 // These tests exercise discovery explicitly through kernel::search::ProofSearch.
 use super::*;
-use crate::kernel::binary_node;
+use crate::kernel::eval::canonical_root;
 use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
@@ -344,166 +344,106 @@ fn pointer_loaded_from_an_opaque_cell_is_named_by_its_read() {
 
 // --- canonical form: determinism and idempotence --------------------------
 
-fn unresolved_canonicalization_test_load() -> OldMachineTerm {
+fn unresolved_canonicalization_test_load() -> KernelTerm {
     let memory = SymbolicMemory::new().with_block("canonical-shapes", 8);
-    OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-        Box::new(Address::new(
-            "canonical-shapes".into(),
-            AddressOffset::constant(0),
-        )),
-        crate::kernel::LoadKind::Int32,
+    int32_read(
+        ProgramPoint::at(&intern_memory(memory)),
+        Address::new("canonical-shapes".into(), AddressOffset::constant(0)),
     )
 }
 
 #[test]
-fn canonical_term_is_idempotent_for_every_term_shape() {
-    macro_rules! machine_binary {
-        ($format:ident, $op:ident, $left:expr, $right:expr) => {
-            OldMachineTerm::written_binary(
-                MachineIntegerType::$format,
-                MachineBinaryOp::$op,
-                $left,
-                $right,
-            )
-        };
-    }
-    macro_rules! machine_unary {
-        ($format:ident, $op:ident, $value:expr) => {
-            OldMachineTerm::written_unary(MachineIntegerType::$format, MachineUnaryOp::$op, $value)
-        };
-    }
-    macro_rules! unary {
-        ($variant:ident, $value:expr) => {
-            OldMachineTerm::legacy_cast(MachineCastSpelling::$variant, Box::new($value))
-        };
-    }
+fn canonical_root_is_idempotent_for_every_term_shape() {
+    use MachineBinaryOp::*;
+    use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
 
+    let _session = crate::kernel::VerificationSession::enter();
     let load = unresolved_canonicalization_test_load();
-    let u32_value = OldMachineTerm::constant(3);
-    let i64_value = OldMachineTerm::int64_constant(3);
-    let u64_value = OldMachineTerm::uint64_constant(3);
-    let terms = vec![
-        OldMachineTerm::constant(3),
-        OldMachineTerm::int64_constant(3),
-        OldMachineTerm::uint64_constant(3),
-        OldMachineTerm::var(Variable(30_001)),
-        machine_binary!(Int32, Add, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, Subtract, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, Multiply, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, Divide, load.clone(), u32_value.clone()),
-        machine_binary!(UInt32, Divide, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, Remainder, load.clone(), u32_value.clone()),
-        machine_binary!(UInt32, Remainder, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, ShiftLeft, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, ShiftRight, load.clone(), u32_value.clone()),
-        machine_binary!(UInt32, ShiftRight, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, BitwiseAnd, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, BitwiseOr, load.clone(), u32_value.clone()),
-        machine_binary!(Int32, BitwiseXor, load.clone(), u32_value.clone()),
-        machine_unary!(Int32, BitwiseNot, load.clone()),
-        OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [
-                    crate::kernel::MachineOperandView::Old(&load),
-                    crate::kernel::MachineOperandView::Old(&u32_value),
-                ],
-            ),
-            then_term: Box::new(load.clone()),
-            else_term: Box::new(u32_value.clone()),
-        },
-        OldMachineTerm::RangeFold {
-            start: Box::new(load.clone()),
-            end: Box::new(u32_value.clone()),
-            initial: Box::new(load.clone()),
-            accumulator: Variable(30_002),
-            item: Variable(30_003),
-            body: Box::new(load.clone()),
-        },
-        OldMachineTerm::PureFunctionApplication {
-            name: "canonical_shapes".to_string(),
-            arguments: vec![load.clone(), u32_value.clone()],
-        },
+    let three = int32_literal(3);
+    let mut terms = vec![
+        three.clone(),
+        int64_literal(3),
+        uint64_literal(3),
+        int32_variable(30_001),
+        machine_if(
+            &root_condition::int32_equal(load.clone(), three.clone()),
+            load.clone(),
+            three.clone(),
+        ),
+        int32_range_fold(
+            Variable(30_002),
+            Variable(30_003),
+            [load.clone(), three.clone(), load.clone(), load.clone()],
+        ),
+        word_call(Int32, "canonical_shapes", vec![load.clone(), three]),
         load.clone(),
-        unary!(Int64From32, load.clone()),
-        unary!(UInt64From32, load.clone()),
-        unary!(UInt32From64, load.clone()),
-        unary!(Int64FromUInt32, load.clone()),
-        unary!(UInt64FromInt32, load.clone()),
-        unary!(UInt64FromInt64, load.clone()),
-        machine_unary!(Int64, BitwiseNot, load.clone()),
-        machine_unary!(UInt64, BitwiseNot, load.clone()),
-        machine_binary!(Int64, Add, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, Subtract, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, Multiply, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, Divide, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, Remainder, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, ShiftLeft, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, ShiftRight, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, BitwiseAnd, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, BitwiseOr, load.clone(), i64_value.clone()),
-        machine_binary!(Int64, BitwiseXor, load.clone(), i64_value.clone()),
-        machine_binary!(UInt64, Add, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, Subtract, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, Multiply, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, Divide, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, Remainder, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, ShiftLeft, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, ShiftRight, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, BitwiseAnd, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, BitwiseOr, load.clone(), u64_value.clone()),
-        machine_binary!(UInt64, BitwiseXor, load, u64_value),
     ];
-
+    for spelling in [
+        MachineCastSpelling::Int64From32,
+        MachineCastSpelling::UInt64From32,
+        MachineCastSpelling::UInt32From64,
+        MachineCastSpelling::Int64FromUInt32,
+        MachineCastSpelling::UInt64FromInt32,
+        MachineCastSpelling::UInt64FromInt64,
+    ] {
+        terms.push(legacy_cast(spelling, load.clone()));
+    }
+    for format in [Int32, UInt32, Int64, UInt64] {
+        let operand = load.with_machine_observation_type(format);
+        terms.push(KernelTerm::machine_unary_shared(
+            format,
+            MachineUnaryOp::BitwiseNot,
+            operand.clone(),
+        ));
+        for operation in [
+            Add, Subtract, Multiply, Divide, Remainder, ShiftLeft, ShiftRight, BitwiseAnd,
+            BitwiseOr, BitwiseXor,
+        ] {
+            terms.push(binary(
+                format,
+                operation,
+                operand.clone(),
+                machine_literal(format, 3),
+            ));
+        }
+    }
     for term in terms {
-        let once = crate::kernel::eval::canonical_term(&term);
+        let once = canonical_root(&term);
         assert_eq!(
-            crate::kernel::eval::canonical_term(&once),
+            canonical_root(&once),
             once,
-            "canonicalization was not idempotent for {term:?}",
+            "canonicalization changed the second time for {term:?}"
         );
     }
 }
 
 #[test]
-fn canonical_term_is_idempotent_at_multiple_term_depths() {
+fn canonical_root_is_idempotent_at_multiple_term_depths() {
     let mut samples = Vec::new();
     for target_depth in [1_usize, 8, 32, 96, 256] {
         let mut term = unresolved_canonicalization_test_load();
         for depth in 0..target_depth {
-            term = binary_node!(
+            let guard = root_condition::int32_equal(term, int32_literal(depth as u32));
+            term = binary_root!(
                 Int32,
                 Add,
-                OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&term),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
-                                depth as u32
-                            ))
-                        ]
-                    ),
-                    then_term: Box::new(unresolved_canonicalization_test_load()),
-                    else_term: Box::new(OldMachineTerm::constant(depth as u32 + 1)),
-                },
-                OldMachineTerm::constant(depth as u32 + 2),
+                machine_if(
+                    &guard,
+                    unresolved_canonicalization_test_load(),
+                    int32_literal(depth as u32 + 1)
+                ),
+                int32_literal(depth as u32 + 2),
             );
         }
-
         crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
-        crate::kernel::eval::reset_load_substitution_term_visits();
-        let once = crate::kernel::eval::canonical_term(&term);
+        let once = canonical_root(&term);
         let atomic_visits = crate::kernel::memory_history::atomic_canonicalization_term_visits();
-        let substitution_visits = crate::kernel::eval::load_substitution_term_visits();
+        let root_visits = crate::kernel::memory_history::root_canonicalization_visits();
         assert!(atomic_visits <= 7 * target_depth + 2);
-        assert!(substitution_visits <= 7 * target_depth + 2);
-        samples.push((target_depth, atomic_visits, substitution_visits));
+        assert!(root_visits <= 7 * target_depth + 2);
+        samples.push((target_depth, atomic_visits, root_visits));
         assert_eq!(
-            crate::kernel::eval::canonical_term(&once),
+            canonical_root(&once),
             once,
             "canonicalization was not idempotent at depth {target_depth}",
         );
@@ -514,9 +454,9 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
 }
 
 #[test]
-fn canonical_term_is_independent_of_contextual_equalities() {
+fn canonical_root_is_independent_of_contextual_equalities() {
     let term = int32_var(Variable(30_004));
-    let canonical = crate::kernel::eval::canonical_term(&old_word(&term));
+    let canonical = canonical_root(&term);
     let equal_to_one = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
@@ -548,11 +488,8 @@ fn canonical_term_is_independent_of_contextual_equalities() {
         crate::kernel::search::ProofSearch::derive_proposition(&(equal_to_two), &equals(2))
             .is_some()
     );
-    assert_eq!(
-        crate::kernel::eval::canonical_term(&old_word(&term)),
-        canonical
-    );
-    assert_eq!(canonical, old_word(&term));
+    assert_eq!(canonical_root(&term), canonical);
+    assert_eq!(canonical, term);
 }
 
 #[test]
@@ -574,38 +511,36 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         OverflowOperation::Add,
         [&load, &one].map(view),
     );
-    let overflow = OldMachineTerm::If {
-        condition: guard.clone(),
-        then_term: Box::new(old_word(&int32_literal(2))),
-        else_term: Box::new(old_word(&int32_literal(3))),
-    };
-    let pointer_offset = OldMachineTerm::If {
-        condition: StoredConditionTerm::written_offset_equal(
-            &scaled_int32_node(load.clone(), 4),
-            &AddressOffset::constant(28),
-        ),
-        then_term: Box::new(old_word(&int32_literal(4))),
-        else_term: Box::new(old_word(&int32_literal(5))),
-    };
-
-    let canonical_overflow = crate::kernel::api::canonicalize_atomic_loads(&overflow);
-    let OldMachineTerm::If { condition, .. } = canonical_overflow else {
-        panic!("expected conditional term");
-    };
-    let (format, operation, [left, right]) = condition.producer_view().overflow().unwrap();
+    let overflow = machine_if(&guard, int32_literal(2), int32_literal(3));
+    let offset = scaled_int32_node(load.clone(), 4);
+    let pointer_offset = machine_if(
+        &StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(28)),
+        int32_literal(4),
+        int32_literal(5),
+    );
+    fn structural_guard(root: &KernelTerm) -> KernelTerm {
+        let canonical = crate::kernel::memory_history::structural_root(root);
+        let crate::kernel::KernelTermNode::If {
+            arguments: [guard, _, _],
+        } = canonical.node()
+        else {
+            panic!("expected conditional term");
+        };
+        guard.clone()
+    }
+    let guard = structural_guard(&overflow);
+    let (format, operation, [left, right]) = crate::kernel::BooleanOperandView::Shared(&guard)
+        .overflow()
+        .unwrap();
     assert_eq!(format, MachineIntegerType::Int32);
     assert_eq!(operation, OverflowOperation::Add);
     assert_eq!(left.word32_constant(), Some(7));
     assert_eq!(right.word32_constant(), Some(1));
 
-    let canonical_pointer_offset = crate::kernel::api::canonicalize_atomic_loads(&pointer_offset);
-    let OldMachineTerm::If { condition, .. } = canonical_pointer_offset else {
-        panic!("expected conditional term");
-    };
+    let guard = structural_guard(&pointer_offset);
     assert!(matches!(
-        condition.producer_view().written_offset_operands(),
-        Some([left, _])
-            if left == &scaled_int32_node(load.clone(), 4)
+        crate::kernel::BooleanOperandView::Shared(&guard).written_offset_operands(),
+        Some([left, _]) if left == &offset
     ));
 }
 
@@ -672,13 +607,8 @@ fn canonical_offset_equality_keeps_its_raw_spelling_after_offsets_fold() {
 #[test]
 fn canonical_offset_term_is_complete_and_idempotent_at_multiple_depths() {
     for depth in [64, 128, 256] {
-        let mut offset = scaled_int32_node(
-            old_root(
-                MachineIntegerType::Int32,
-                &unresolved_canonicalization_test_load(),
-            ),
-            4,
-        );
+        let read = unresolved_canonicalization_test_load();
+        let mut offset = scaled_int32_node(read.clone(), 4);
         for _ in 0..depth {
             offset = AddressOffset::raw_add(offset, AddressOffset::constant(1));
         }
@@ -697,7 +627,7 @@ fn canonical_offset_term_is_complete_and_idempotent_at_multiple_depths() {
         assert!(
             matches!(leaf.view(),
                 crate::kernel::OffsetView::Int32Scaled { index: value, .. }
-                    if value.structural_value() == &unresolved_canonicalization_test_load()
+                    if value.operand_view_preserving_casts().same_written_cell(view(&read))
             ),
             "the deepest scaled index should retain its read at depth {depth}: {leaf:?}",
         );
@@ -731,14 +661,8 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
         ProgramPoint::at(&memory),
         Address::new("data".into(), AddressOffset::constant(0)),
     );
-    let indexed_load_variable = old_root(
-        MachineIntegerType::Int32,
-        &crate::kernel::eval::canonical_term(&old_word(&indexed)),
-    );
-    let first_load_variable = old_root(
-        MachineIntegerType::Int32,
-        &crate::kernel::eval::canonical_term(&old_word(&first)),
-    );
+    let indexed_load_variable = canonical_root(&indexed);
+    let first_load_variable = canonical_root(&first);
     assert_ne!(
         indexed_load_variable, first_load_variable,
         "distinct addresses take distinct load variables"
@@ -786,13 +710,10 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
         &PureFactContext::new(),
         None,
     ));
-    let other_epoch_load = old_root(
-        MachineIntegerType::Int32,
-        &crate::kernel::eval::canonical_term(&old_word(&int32_read(
-            ProgramPoint::at(&other_epoch),
-            Address::new("data".into(), AddressOffset::constant(0)),
-        ))),
-    );
+    let other_epoch_load = canonical_root(&int32_read(
+        ProgramPoint::at(&other_epoch),
+        Address::new("data".into(), AddressOffset::constant(0)),
+    ));
     let other_epoch_goal = Proposition::condition_is(
         root_condition::int32_equal(indexed_load_variable.clone(), other_epoch_load),
         true,
@@ -805,13 +726,10 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
         .is_none()
     );
 
-    let other_block_load = old_root(
-        MachineIntegerType::Int32,
-        &crate::kernel::eval::canonical_term(&old_word(&int32_read(
-            ProgramPoint::at(&memory),
-            Address::new("other-data".into(), AddressOffset::constant(0)),
-        ))),
-    );
+    let other_block_load = canonical_root(&int32_read(
+        ProgramPoint::at(&memory),
+        Address::new("other-data".into(), AddressOffset::constant(0)),
+    ));
     let other_block_goal = Proposition::condition_is(
         root_condition::int32_equal(indexed_load_variable, other_block_load),
         true,
@@ -859,17 +777,17 @@ fn load_variables_compare_as_loads_under_bounds_pinned_indices() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("p", 12));
     let j = int32_var(Variable(7));
     let cell = |offset: AddressOffset| {
-        crate::kernel::eval::canonical_term(&old_word(&int32_read(
+        canonical_root(&int32_read(
             ProgramPoint::at(&memory),
             Address::new("p".into(), offset),
-        )))
+        ))
     };
     let indexed = cell(scaled_int32_node(j.clone(), 4));
     let third = cell(AddressOffset::constant(8));
     assert_ne!(indexed, third);
     // The index is a free variable of the load variable's denotation.
     let mut variables = BTreeSet::new();
-    crate::kernel::reasoning::collect_bitvector_variables(&indexed, &mut variables);
+    crate::kernel::reasoning::collect_operand_bitvector_variables(view(&indexed), &mut variables);
     assert!(variables.contains(&Variable(7)));
 
     let pinned = PureFactContext::new()
@@ -896,13 +814,19 @@ fn load_variable_free_variables_exclude_its_state_cells() {
         Address::new("p".into(), scaled_int32_node(int32_var(counter), 4)),
         crate::kernel::test_terms::int32_literal_value(5),
     );
-    let load_variable = crate::kernel::eval::canonical_term(&old_word(&int32_read(
-        ProgramPoint::at(&(crate::kernel::intern_memory(written))),
+    let load_variable = canonical_root(&int32_read(
+        ProgramPoint::at(&intern_memory(written)),
         Address::new("p".into(), AddressOffset::constant(8)),
-    )));
-    assert!(matches!(load_variable, OldMachineTerm::MemoryLoad(..)));
+    ));
+    assert!(matches!(
+        load_variable.node(),
+        crate::kernel::KernelTermNode::MemoryLoad { .. }
+    ));
     let mut variables = BTreeSet::new();
-    crate::kernel::reasoning::collect_bitvector_variables(&load_variable, &mut variables);
+    crate::kernel::reasoning::collect_operand_bitvector_variables(
+        view(&load_variable),
+        &mut variables,
+    );
     assert!(!variables.contains(&counter));
 }
 

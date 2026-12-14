@@ -978,17 +978,19 @@ mod tests {
                 assert!(!raw.has_cached_native_argument());
                 assert!(!root.has_cached_native_argument());
                 let written = StoredConditionTerm::written_address_equal(&local, &other.clone());
-                let guarded = OldMachineTerm::If {
-                    condition: written.clone(),
-                    then_term: Box::new(OldMachineTerm::constant(1)),
-                    else_term: Box::new(OldMachineTerm::constant(0)),
-                };
-                let OldMachineTerm::If { condition, .. } = crate::kernel::canonical_term(&guarded)
+                let guarded = crate::kernel::test_terms::machine_if(
+                    &written,
+                    crate::kernel::test_terms::int32_literal(1),
+                    crate::kernel::test_terms::int32_literal(0),
+                );
+                let canonical = crate::kernel::eval::canonical_root(&guarded);
+                let KernelTermNode::If {
+                    arguments: [condition, _, _],
+                } = canonical.node()
                 else {
                     panic!("expected a guarded word")
                 };
-                let [left, _] = condition
-                    .operand_view()
+                let [left, _] = BooleanOperandView::Shared(condition)
                     .written_address_operands()
                     .expect("address guard");
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {

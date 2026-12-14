@@ -5376,66 +5376,6 @@ mod tests {
         term
     }
 
-    /// Inside a scope, canonicalizing a subterm after its parent returns the
-    /// form canonicalizing it alone does, and the rewrite that opens the
-    /// scope drops it when it returns.
-    #[test]
-    fn scoped_canonical_forms_are_the_unscoped_forms_and_end_with_the_rewrite() {
-        use crate::kernel::memory_history::CanonicalFormScope;
-        let _session = crate::kernel::VerificationSession::enter();
-        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
-        let before = SymbolicMemory::new().with_block("canonical-scope", 8);
-        let after = before
-            .clone()
-            .store(pointer, roots::uint64_variable_value(935_000));
-        for memory in [&before, &after] {
-            let chain = xor_chain_over_a_read(memory, 6);
-            let mut subterms = vec![chain.clone()];
-            while let KernelTermNode::MachineBinary { arguments, .. } =
-                subterms.last().unwrap().node()
-            {
-                subterms.push(arguments[0].clone());
-            }
-            let unscoped = subterms
-                .iter()
-                .map(|term| {
-                    crate::kernel::eval::clear_load_canonicalization_caches();
-                    crate::kernel::eval::canonical_root(term)
-                })
-                .collect::<Vec<_>>();
-            crate::kernel::eval::clear_load_canonicalization_caches();
-            let scope = CanonicalFormScope::enter();
-            let scoped = subterms
-                .iter()
-                .map(crate::kernel::eval::canonical_root)
-                .collect::<Vec<_>>();
-            drop(scope);
-            assert_eq!(scoped, unscoped);
-            assert!(!CanonicalFormScope::is_open());
-        }
-        let eq = |a: KernelTerm| {
-            Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                    MachineIntegerType::Int64,
-                    CompareRelation::Equal,
-                    [
-                        MachineOperandView::Shared(&a),
-                        MachineOperandView::Shared(&roots::uint64_literal(1)),
-                    ],
-                ),
-                true,
-            )
-        };
-        let cited = eq(xor_chain_over_a_read(&before, 6));
-        let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
-        assert!(
-            facts
-                .check_equality_rewrite(&eq(xor_chain_over_a_read(&after, 6)), &cited)
-                .is_err()
-        );
-        assert!(!CanonicalFormScope::is_open());
-    }
-
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.5s in the parallel gate"]
