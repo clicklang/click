@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn revealed_null_comparisons_replay_as_pointer_comparisons() {
+    for (ty, guard) in [
+        ("int32*", "p == 0"),
+        ("int32*", "0 == p"),
+        ("int32*", "p == p"),
+        ("uint8*", "p == 0"),
+    ] {
+        let source = format!(
+            "function tag(p: {ty}) -> int32 {{ if {guard} {{ 1 }} else {{ 0 }} }}
+             theorem test() {{ ensures tag(0) == 1 by close(); }}"
+        );
+        let claim = crate::surface::claim_labels::claim(&source, &[], "ensures");
+        let expanded = expand_c_claim_source_by_label(&source, &[], &claim)
+            .unwrap_or_else(|error| panic!("{ty} {guard}: {}", error.report()));
+        crate::surface::check_audit_claim(&claim, true, || {
+            verify_click_theorems(&expanded).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{ty} {guard}: {error}\n{expanded}"));
+    }
+}
+
+#[test]
 fn expanded_addition_and_subtraction_preserve_association() {
     for operations in [" - 1".repeat(20), " - 1 + 1".repeat(20)] {
         let expression = format!("value{operations} - (other - 1)");

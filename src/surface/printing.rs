@@ -203,14 +203,22 @@ fn comparison_operand(
     other: &SyntaxTerm,
     mode: PropositionSpelling,
 ) -> String {
-    // A pointer comparison supplies the type of the null pointer constant.
-    // The diagnostic spelling `NULL` requires a C macro that Click source
-    // cannot assume.
+    // A pointer operand supplies the type of a bare zero. After reveal
+    // substitutes a null argument into `p == 0`, neither side would supply
+    // it. Keep the typed literal there so replay sees a pointer comparison.
     if mode == PropositionSpelling::Source
         && let Some(pointer) = expression.pointer_literal()
         && pointer.is_null()
     {
-        return "0".into();
+        let other_is_zero = matches!(other, SyntaxTerm::IntegerLiteral(text) if text == "0")
+            || other.pointer_literal().is_some_and(|p| p.is_null())
+            || other
+                .machine_word(crate::kernel::MachineIntegerType::Int32)
+                .and_then(|word| word.written_literal_bits())
+                .is_some_and(|(_, bits)| bits == 0);
+        if !other_is_zero {
+            return "0".into();
+        }
     }
     fn typed_count_reference(expression: &SyntaxTerm) -> Option<String> {
         match expression {

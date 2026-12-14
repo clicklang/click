@@ -4677,6 +4677,10 @@ impl Elaborator<'_> {
         target_type == ProgramType::UInt8Pointer
             && pointee_struct.is_none()
             && integer_mode != crate::kernel::IntegerCastMode::PointerCoercion
+            // A typed integer literal carries its own type. In particular,
+            // the printer spells a typed null as `0u64 as (uint8 *)`.
+            && !matches!(operand, SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+                if matches!(value.program_type(), ProgramType::Int64 | ProgramType::UInt64))
             && !matches!(
                 self.contract_expression_click_type(operand, typing),
                 Some(ClickType::Program(
