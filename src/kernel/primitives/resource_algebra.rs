@@ -6,6 +6,51 @@ mod observable;
 mod ownership_admission;
 pub(crate) use ownership_admission::FlatBodyAdmission;
 
+/// During one admission, the owned-member, memory and address indexes
+/// often share a predecessor. Walk that history once. Each index still
+/// selects its own live facts, and independent checkpoints stay separate.
+pub(in crate::kernel) struct AdmissionChanges<'a> {
+    pub(super) source: &'a ResourceContext,
+    previous: Vec<(ResourceContext, Option<Vec<ResourceFact>>)>,
+}
+
+impl AdmissionChanges<'_> {
+    fn since(&mut self, prior: &ResourceContext) -> Option<&[ResourceFact]> {
+        let index = self
+            .previous
+            .iter()
+            .position(|(checkpoint, _)| checkpoint.shares_storage_with(prior))
+            .unwrap_or_else(|| {
+                let changed = self.source.changed_inputs_from(prior, |fact| {
+                    fact.is_own() || fact.memory_range().is_some()
+                });
+                self.previous.push((prior.clone(), changed));
+                self.previous.len() - 1
+            });
+        self.previous[index].1.as_deref()
+    }
+
+    pub(super) fn memory_since(&mut self, prior: &ResourceContext) -> Option<Vec<ResourceFact>> {
+        Some(
+            self.since(prior)?
+                .iter()
+                .filter(|fact| fact.memory_range().is_some())
+                .cloned()
+                .collect(),
+        )
+    }
+
+    pub(super) fn owned_since(&mut self, prior: &ResourceContext) -> Option<Vec<ResourceFact>> {
+        Some(
+            self.since(prior)?
+                .iter()
+                .filter(|fact| fact.is_own())
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
 /// A proof-aware composition query in progress on this thread. Bridging a
 /// query's state form to a carrier entry can itself ask whether a
 /// pointer survived a call havoc, which is served by the same composition,
@@ -2238,13 +2283,11 @@ impl ResourceContext {
         self.changed_inputs_from(previous, |fact| fact.memory_range().is_some())
     }
 
-    /// New live owned members, of memory or not, between two retained
-    /// checkpoints, by the same walk as `changed_memory_inputs_from`.
-    pub(in crate::kernel) fn changed_owned_inputs_from(
-        &self,
-        previous: &Self,
-    ) -> Option<Vec<ResourceFact>> {
-        self.changed_inputs_from(previous, ResourceFact::is_own)
+    pub(in crate::kernel) fn admission_changes(&self) -> AdmissionChanges<'_> {
+        AdmissionChanges {
+            source: self,
+            previous: Vec::new(),
+        }
     }
 
     fn changed_inputs_from(

@@ -896,13 +896,17 @@ pub(in crate::kernel) struct ObjectEvidenceSources {
     address_source_checkpoints: PersistentMap<usize, ResourceContext>,
 }
 impl ObjectEvidenceSources {
-    pub(in crate::kernel) fn admit(&mut self, source: &ResourceContext) {
+    pub(in crate::kernel) fn admit(
+        &mut self,
+        changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+    ) {
+        let source = changes.source;
         if !source.borrow_dependencies.map.is_empty() {
             let origin = std::sync::Arc::as_ptr(&source.storage.origin) as usize;
             let delta = self
                 .source_checkpoints
                 .get(&origin)
-                .and_then(|prior| source.changed_memory_inputs_from(prior));
+                .and_then(|prior| changes.memory_since(prior));
             let facts = delta.unwrap_or_else(|| source.iter().cloned().collect());
             let mut bases = facts
                 .iter()
@@ -933,7 +937,7 @@ impl ObjectEvidenceSources {
                 self.partition_sources.insert(base, sources);
             }
         }
-        Self::admit_into(&mut self.resources, &mut self.source_checkpoints, source);
+        Self::admit_into(&mut self.resources, &mut self.source_checkpoints, changes);
         if !source.storage.index.memory_by_block.is_empty()
             && source
                 .memory_equalities
@@ -945,7 +949,7 @@ impl ObjectEvidenceSources {
             Self::admit_into(
                 &mut self.address_resources,
                 &mut self.address_source_checkpoints,
-                source,
+                changes,
             );
         }
     }
@@ -982,13 +986,14 @@ impl ObjectEvidenceSources {
     fn admit_into(
         resources: &mut ResourceContext,
         checkpoints: &mut PersistentMap<usize, ResourceContext>,
-        source: &ResourceContext,
+        changes: &mut super::resource_algebra::AdmissionChanges<'_>,
     ) {
+        let source = changes.source;
         // Retained sources keep their origin alive; keys cannot be reused.
         let origin = std::sync::Arc::as_ptr(&source.storage.origin) as usize;
         let delta = checkpoints
             .get(&origin)
-            .and_then(|prior| source.changed_memory_inputs_from(prior));
+            .and_then(|prior| changes.memory_since(prior));
         if resources.is_empty() {
             *resources = source.clone();
         } else if let Some(delta) = delta {

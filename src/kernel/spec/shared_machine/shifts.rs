@@ -171,7 +171,15 @@ impl ShiftOperands {
             word_count,
             // The native operator imports both narrow operands at the
             // result width. The checked count retains its own domain.
-            exact_word_count_format: Some(if wide { count_format } else { format }),
+            // A retained uint64 count follows the same low-word route
+            // as with_retained_uint64_count, including symbolic casts.
+            exact_word_count_format: if wide {
+                Some(count_format)
+            } else if right_format == MachineIntegerType::UInt64 {
+                None
+            } else {
+                Some(format)
+            },
             program_count_before_widening,
         })
     }

@@ -75,14 +75,18 @@ impl std::fmt::Debug for CompositionMemberIndex {
 impl CompositionMemberIndex {
     /// Lists `resources`, a composition just stated, under the owned members
     /// it added since the last state of its origin admitted here.
-    pub(in crate::kernel) fn admit(&mut self, resources: &ResourceContext) {
+    pub(in crate::kernel) fn admit(
+        &mut self,
+        changes: &mut super::resource_algebra::AdmissionChanges<'_>,
+    ) {
+        let resources = changes.source;
         let ordinal = self.next;
         self.next += 1;
         let origin = std::sync::Arc::as_ptr(&resources.storage.origin) as usize;
         let added = self
             .checkpoints
             .get(&origin)
-            .and_then(|prior| resources.changed_owned_inputs_from(prior))
+            .and_then(|prior| changes.owned_since(prior))
             .map(|changed| {
                 changed
                     .into_iter()
