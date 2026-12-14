@@ -34,7 +34,7 @@ int32 restore_twice(bool early, int32& value) {
     // `first`'s fields keep their values across `second`'s destructor.
     step(); step();
     have first.saved == old(value) by close();
-    let before_second = statement(1).exit;
+    let before_second = call(4).entry;
     step();
     have separate(memory(first), memory(second)) by close();
     have separate(memory(first), memory(value)) by close();
