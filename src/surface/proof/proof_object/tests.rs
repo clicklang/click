@@ -13841,7 +13841,7 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
     let tactics = function_block.ensures()[0].proof().tactics().unwrap();
     let program = crate::surface::proof::build_internal_proof(tactics, "mixed call outcomes")
         .expect("explicit branch proof should build");
-    let checked = crate::surface::proof::checked_drivers::try_check_structural_function_proof(
+    let checked = crate::surface::proof::checked_drivers::try_check_function_proof(
         root.execution().unwrap(),
         &PureFactList::default(),
         &constants,

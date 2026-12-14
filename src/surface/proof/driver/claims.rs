@@ -1460,10 +1460,7 @@ fn prove_claims_by_checked_tactics(
     initial.core = opened_entry
         .into_execution_core_with_environment(function_environment)
         .map_err(ClickError::new)?;
-    // The checked drivers are tried in order: the structural driver owns
-    // scopes and branches, and the flat driver owns linear proofs. A decline
-    // tries the next checked driver; an error is terminal.
-    let structural = try_check_structural_function_proof(
+    let direct_proof = try_check_function_proof(
         &initial,
         &pure_facts,
         &constants,
@@ -1480,29 +1477,6 @@ fn prove_claims_by_checked_tactics(
         &function,
         &arguments,
     )?;
-    let direct_proof = match structural {
-        Ok(proof) => Ok(proof),
-        Err(structural_decline) => try_check_flat_function_proof(
-            &initial,
-            &pure_facts,
-            &constants,
-            &program,
-            generated_by_source_index,
-            expansion_capture.as_deref_mut(),
-            function_block,
-            parsed_function,
-            proof_label,
-            function_environment,
-            spec_definitions,
-            resource_environment,
-            theorem_environment,
-            &function,
-            &arguments,
-        )?
-        // The structural driver's reason names more than the flat driver's,
-        // which only checks linear proofs: keep the more specific of the two.
-        .map_err(|flat_decline| structural_decline.max(flat_decline)),
-    };
     if let Ok(proof) = direct_proof {
         match finish_ordered_proof_units(
             expansion_capture,

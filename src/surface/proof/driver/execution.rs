@@ -2278,17 +2278,10 @@ fn advance_checked_linear_continuation<'a>(
     Ok(Ok((proof, Vec::new())))
 }
 
-/// Checks one flat function proof on a single persistent `Proof` lineage.
-/// The source shape excludes structural proof branches, resource scopes, and
-/// loop regions. Execution operations advance the frontier immediately;
-/// result-aware suffix operations are retained only as source-order metadata
-/// and are applied to the typed outcome goals during finalization. The exact
-/// empty-frame transport segment owns its continuation transactionally, so
-/// its smart statement steps may use the indexed selector without exporting a
-/// partial descendant; other direct and compatibility callers retain the
-/// narrower standalone-step policy.
+/// Linear and structural scripts are disjoint. The other driver would
+/// always decline with Shape, the least specific diagnostic.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn try_check_flat_function_proof<'a>(
+pub(in crate::surface::proof) fn try_check_function_proof<'a>(
     execution: &ExecutionProofState,
     pure_facts: &PureFactList,
     constants: &ExecutionProofConstants,
@@ -2305,61 +2298,17 @@ pub(in crate::surface::proof) fn try_check_flat_function_proof<'a>(
     function: &'a ProgramFunction,
     arguments: &'a [ProgramExpression],
 ) -> Driven<Proof<'a>> {
-    // A retained proof or a terminal error publishes what the driver
-    // captured; only a decline (`Ok(None)`) leaves the cursor untouched.
-    let mut staged = expansion_capture.as_deref().cloned();
-    let result = try_check_flat_function_proof_inner(
-        execution,
-        pure_facts,
-        constants,
-        program,
-        generated_by_source_index,
-        &mut staged,
-        function_block,
-        parsed_function,
-        claim_label,
-        function_environment,
-        spec_definitions,
-        resource_environment,
-        theorem_environment,
-        function,
-        arguments,
-    );
-    if !matches!(result, Ok(Err(_)))
-        && let (Some(expansion_capture), Some(staged)) = (expansion_capture, staged)
-    {
-        *expansion_capture = staged;
-    }
-    result
-}
-
-#[allow(clippy::too_many_arguments)]
-fn try_check_flat_function_proof_inner<'a>(
-    execution: &ExecutionProofState,
-    pure_facts: &PureFactList,
-    constants: &ExecutionProofConstants,
-    program: &InternalProofNode,
-    generated_by_source_index: Option<usize>,
-    staged_expansion_capture: &mut Option<ExpansionCapture>,
-    function_block: &'a FunctionBlock,
-    parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a crate::surface::ClaimId,
-    function_environment: &'a ExecutionEnvironment,
-    spec_definitions: SpecDefinitions<'a>,
-    resource_environment: &'a ResourceEnvironment,
-    theorem_environment: &'a TheoremEnvironment,
-    function: &'a ProgramFunction,
-    arguments: &'a [ProgramExpression],
-) -> Driven<Proof<'a>> {
-    let Some(tactics) = linear_execution_tactics(program) else {
-        return decline();
+    let linear = linear_execution_tactics(program);
+    let first_index = match linear {
+        Some([]) => return decline(),
+        Some(tactics) => tactics[0].index,
+        None => internal_proof_first_index(program).ok_or_else(|| {
+            ClickError::new(format!("`{claim_label}` has no structural proof tactics"))
+        })?,
     };
-    if tactics.is_empty() {
-        return decline();
-    }
     let root = Proof::for_execution_frontier(
         claim_label,
-        tactics[0].index,
+        first_index,
         execution.clone(),
         pure_facts.clone(),
         constants.clone(),
@@ -2372,6 +2321,46 @@ fn try_check_flat_function_proof_inner<'a>(
         spec_definitions,
         theorem_environment,
     );
+    // Only a decline leaves the capture cursor untouched.
+    let mut staged = expansion_capture.as_deref().cloned();
+    let check = if linear.is_some() {
+        try_check_flat_function_proof_inner
+    } else {
+        try_check_structural_function_proof_inner
+    };
+    let result = check(
+        root,
+        program,
+        constants,
+        generated_by_source_index,
+        &mut staged,
+        claim_label,
+    );
+    if !matches!(result, Ok(Err(_)))
+        && let (Some(expansion_capture), Some(staged)) = (expansion_capture, staged)
+    {
+        *expansion_capture = staged;
+    }
+    result
+}
+
+/// Checks one flat function proof on a single persistent `Proof` lineage.
+/// The source shape excludes structural proof branches, resource scopes, and
+/// loop regions. Execution operations advance the frontier immediately;
+/// result-aware suffix operations are retained only as source-order metadata
+/// and are applied to the typed outcome goals during finalization. The exact
+/// empty-frame transport segment owns its continuation transactionally, so
+/// its smart statement steps may use the indexed selector without exporting a
+/// partial descendant; other direct and compatibility callers retain the
+/// narrower standalone-step policy.
+fn try_check_flat_function_proof_inner<'a>(
+    root: Proof<'a>,
+    program: &InternalProofNode,
+    constants: &ExecutionProofConstants,
+    generated_by_source_index: Option<usize>,
+    staged_expansion_capture: &mut Option<ExpansionCapture>,
+    claim_label: &'a crate::surface::ClaimId,
+) -> Driven<Proof<'a>> {
     let (mut proof, remaining) = driven!(advance_checked_linear_continuation(
         root,
         program,
@@ -2407,64 +2396,6 @@ fn try_check_flat_function_proof_inner<'a>(
         proof = next;
     }
     Ok(Ok(proof))
-}
-
-/// Checks one function proof containing supported top-level resource scopes
-/// and execution branches without exporting any checked structure back into
-/// parallel semantic state. Linear prefixes, structural bodies and joins,
-/// intervening continuations, the frame, and the outcome suffix remain one
-/// persistent Proof lineage; a miss publishes neither semantic state nor
-/// expansion metadata.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn try_check_structural_function_proof<'a>(
-    execution: &ExecutionProofState,
-    pure_facts: &PureFactList,
-    constants: &ExecutionProofConstants,
-    program: &InternalProofNode,
-    generated_by_source_index: Option<usize>,
-    expansion_capture: Option<&mut ExpansionCapture>,
-    function_block: &'a FunctionBlock,
-    parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a crate::surface::ClaimId,
-    function_environment: &'a ExecutionEnvironment,
-    spec_definitions: SpecDefinitions<'a>,
-    resource_environment: &'a ResourceEnvironment,
-    theorem_environment: &'a TheoremEnvironment,
-    function: &'a ProgramFunction,
-    arguments: &'a [ProgramExpression],
-) -> Driven<Proof<'a>> {
-    // The linear driver owns these scripts. Running them here would execute
-    // their entire prefix only to decline for lack of structural tactics,
-    // forcing the caller to check the same execution again in the linear driver.
-    if linear_execution_tactics(program).is_some() {
-        return decline();
-    }
-    // A retained proof or a terminal error publishes what the driver
-    // captured; only a decline (`Ok(None)`) leaves the cursor untouched.
-    let mut staged = expansion_capture.as_deref().cloned();
-    let result = try_check_structural_function_proof_inner(
-        execution,
-        pure_facts,
-        constants,
-        program,
-        generated_by_source_index,
-        &mut staged,
-        function_block,
-        parsed_function,
-        claim_label,
-        function_environment,
-        spec_definitions,
-        resource_environment,
-        theorem_environment,
-        function,
-        arguments,
-    );
-    if !matches!(result, Ok(Err(_)))
-        && let (Some(expansion_capture), Some(staged)) = (expansion_capture, staged)
-    {
-        *expansion_capture = staged;
-    }
-    result
 }
 
 /// A terminal closer after a proof-only prefix can refute its case at the
@@ -2932,43 +2863,22 @@ fn join_execution_case_arms<'a>(
         .with_proof_refusal(ProofRefusal::Tactic))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Checks one function proof containing supported top-level resource scopes
+/// and execution branches without exporting any checked structure back into
+/// parallel semantic state. Linear prefixes, structural bodies and joins,
+/// intervening continuations, the frame, and the outcome suffix remain one
+/// persistent Proof lineage; a miss publishes neither semantic state nor
+/// expansion metadata.
 fn try_check_structural_function_proof_inner<'a>(
-    execution: &ExecutionProofState,
-    pure_facts: &PureFactList,
-    constants: &ExecutionProofConstants,
+    mut proof: Proof<'a>,
     program: &InternalProofNode,
+    constants: &ExecutionProofConstants,
     generated_by_source_index: Option<usize>,
     staged_expansion_capture: &mut Option<ExpansionCapture>,
-    function_block: &'a FunctionBlock,
-    parsed_function: &'a crate::languages::interface::ImportedFunction,
     claim_label: &'a crate::surface::ClaimId,
-    function_environment: &'a ExecutionEnvironment,
-    spec_definitions: SpecDefinitions<'a>,
-    resource_environment: &'a ResourceEnvironment,
-    theorem_environment: &'a TheoremEnvironment,
-    function: &'a ProgramFunction,
-    arguments: &'a [ProgramExpression],
 ) -> Driven<Proof<'a>> {
     let proof_site = constants.proof_site.clone();
     let owning_source_index = generated_by_source_index.unwrap_or(usize::MAX);
-    let mut proof = Proof::for_execution_frontier(
-        claim_label,
-        internal_proof_first_index(program).ok_or_else(|| {
-            ClickError::new(format!("`{claim_label}` has no structural proof tactics"))
-        })?,
-        execution.clone(),
-        pure_facts.clone(),
-        constants.clone(),
-        function_block,
-        function,
-        parsed_function,
-        arguments,
-        function_environment,
-        resource_environment,
-        spec_definitions,
-        theorem_environment,
-    );
     let mut current = program;
     let mut remaining = Vec::new();
     let mut saw_structure = false;
