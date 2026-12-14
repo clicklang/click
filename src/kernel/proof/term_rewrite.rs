@@ -13798,7 +13798,7 @@ mod tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let address = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(index), 8),
+            crate::kernel::test_terms::int32_var_offset(index, 8),
         );
         let loaded = Address::loaded_value(&memory, &address);
         let mut carriers = CarrierVariables::default();
@@ -15120,7 +15120,7 @@ mod tests {
             memory: SymbolicMemory::new(),
             base: Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(source), 4),
+                crate::kernel::test_terms::int32_var_offset(source, 4),
             ),
             bytes: crate::kernel::StoredMachineTerm::from(4),
             wide: false,
@@ -15156,7 +15156,7 @@ mod pointer_integer_rewrite_tests {
             Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(coordinate)), 1),
+                    crate::kernel::test_terms::int32_var_offset(Variable(coordinate), 1),
                 ),
                 ProgramType::UInt8Pointer,
             )
@@ -16409,7 +16409,7 @@ mod comparison_read_batch_tests {
             epoch: Some(123),
             mutex: Address::new(
                 "sealed".into(),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(source), 1),
+                crate::kernel::test_terms::int32_var_offset(source, 1),
             ),
         });
         let input = Proposition::And(

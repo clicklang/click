@@ -300,7 +300,7 @@ mod tests {
                 raw.clone()
                     .with_address(raw.with_offset(AddressOffset::raw_add(
                         AddressOffset::constant(0),
-                        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999102)), 4),
+                        crate::kernel::test_terms::int32_var_offset(Variable(999102), 4),
                     ))),
             );
         }

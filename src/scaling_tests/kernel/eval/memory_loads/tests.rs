@@ -369,7 +369,11 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_000)), 1, false),
+        crate::kernel::test_terms::scale_int64_root(
+            crate::kernel::test_terms::int64_var(Variable(95_000)),
+            1,
+            false,
+        ),
     );
     let alias = Address::symbolic(Variable(95_001));
     let empty = PureFactContext::new();
@@ -534,7 +538,7 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
     let owner = Address::symbolic(Variable(95_300));
     let alias = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_301)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(95_301), 4),
     );
     let field = owner.offset_by_bytes(8);
     let queried = alias.offset_by_bytes(8);
@@ -678,7 +682,7 @@ fn pointer_read_premises_register_definitions_before_transitive_queries() {
     let retained_state = intern_memory_ref(&memory);
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_600)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(95_600), 4),
     );
     let parent = Address::symbolic(Variable(95_601));
     let successor = Address::symbolic(Variable(95_602));
@@ -770,7 +774,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     let retained_state = intern_memory_ref(&memory);
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_400)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(95_400), 4),
     );
     let alias = Address::symbolic(Variable(95_401));
     let address = base.offset_by_bytes(16);
@@ -951,7 +955,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
     let alias = Address::symbolic(Variable(95_510));
     let address = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_511)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(95_511), 4),
     );
     let stored = Address::symbolic(Variable(95_512));
     let replacement = Address::symbolic(Variable(95_513));
@@ -1277,11 +1281,11 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         }
         let a = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_091)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(940_091), 4),
         );
         let b = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_092)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(940_092), 4),
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
@@ -1341,7 +1345,7 @@ fn opaque_word_call_frame(size: u32) -> (SymbolicMemory, PureFactContext, Addres
     let input = |name| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(name), 4),
         )
     };
     let word = input(989_700);
@@ -2240,10 +2244,7 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
             ),
             true,
         ));
-        let pointer = Address::new(
-            block,
-            AddressOffset::scale_int32(OldMachineTerm::var(index), 4),
-        );
+        let pointer = Address::new(block, crate::kernel::test_terms::int32_var_offset(index, 4));
         let (outcomes, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_memory_load_paths(
                 &memory,

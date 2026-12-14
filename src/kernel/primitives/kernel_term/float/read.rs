@@ -61,7 +61,7 @@ mod tests {
         let second = intern_memory(SymbolicMemory::new());
         let pointer = Address::new(
             AddressBase::Symbolic(Variable(999814)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(999815)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(999815), 4),
         );
         let address = pointer.shared().clone();
         let mut identities = std::collections::HashSet::new();

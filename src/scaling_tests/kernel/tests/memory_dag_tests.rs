@@ -216,7 +216,7 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
     let input = |name| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(name), 4),
         )
     };
     let base = input(979_000);
@@ -368,11 +368,11 @@ fn stored_field_value_uses_indexed_base_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     let left = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_001)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(105_001), 4),
     );
     let right = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(105_002)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(105_002), 4),
     );
     let write = left.offset_by_bytes(16);
     let read = right.offset_by_bytes(16);
@@ -420,7 +420,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let left = base(106_001);
@@ -544,7 +544,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     let base = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(id), 4),
         )
     };
     let write_base = base(160_001);

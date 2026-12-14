@@ -2789,7 +2789,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
     };
     let alias = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(9_850_100)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(9_850_100), 4),
     );
     let count_of = |pointer: Pointer| SpecExpression::CountedResourceCount {
         name: "reference".into(),

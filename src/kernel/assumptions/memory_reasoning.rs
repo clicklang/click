@@ -7175,7 +7175,7 @@ mod shared_range_index_tests {
         let absolute = OldMachineTerm::add(start.clone(), OldMachineTerm::var(Variable(1018322)));
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(1018323)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(1018323), 4),
         );
         let pointer =
             base.offset_by_int32_elements(crate::kernel::MachineOperandView::Old(&absolute));

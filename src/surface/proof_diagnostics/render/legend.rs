@@ -677,7 +677,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(986_420)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(986_420), 1),
         );
         let index = OldMachineTerm::var(Variable(986_421));
         for (offset, expected) in [

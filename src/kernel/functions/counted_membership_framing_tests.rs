@@ -62,7 +62,7 @@ fn caller_flat_exclusions_keep_new_composites_fragments_and_views() {
     let object = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(index), 4),
         )
     };
     let cell = object(783_901);

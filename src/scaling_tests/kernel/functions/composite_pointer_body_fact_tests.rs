@@ -169,7 +169,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     let model = Address::symbolic(Variable(700));
     let program = Address::new(
         AddressBase::Symbolic(Variable(701)),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(702)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(702), 4),
     );
     let null = Address::null();
     let alias = pointer_fact(&model, &program, true);
@@ -393,7 +393,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         let input = |name| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(name), 4),
             )
         };
         let word = input(719_100);

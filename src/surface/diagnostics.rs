@@ -11428,8 +11428,8 @@ mod typed_machine_operand_tests {
         use crate::kernel::{Address, AddressOffset};
         let _session = crate::kernel::VerificationSession::enter();
         let binding = ParameterBinding::default();
-        let k = || AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998_831)), 4);
-        let j = || AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(998_832)), 1);
+        let k = || crate::kernel::test_terms::int32_var_offset(Variable(998_831), 4);
+        let j = || crate::kernel::test_terms::int32_var_offset(Variable(998_832), 1);
         let c = AddressOffset::constant;
         let add = AddressOffset::raw_add;
         let at = |offset| Address::symbolic(Variable(998_830)).with_offset(offset);

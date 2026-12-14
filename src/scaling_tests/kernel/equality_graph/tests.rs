@@ -429,7 +429,7 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
         &x,
         &Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(yv), 4)
+            crate::kernel::test_terms::int32_var_offset(yv, 4)
         )
     ));
     // New unrelated definitions must not make rediscovery visit more than

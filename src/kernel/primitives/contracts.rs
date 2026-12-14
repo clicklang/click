@@ -5460,7 +5460,7 @@ mod guarded_quantified_cell_tests {
     fn parameter() -> Address {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(7)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(7), 1),
         )
     }
 
@@ -5630,7 +5630,7 @@ mod guarded_quantified_cell_tests {
         // A base that moves with the binder is not one fixed range.
         let moving = wide_cell(&Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(index()), 1),
+            crate::kernel::test_terms::int32_var_offset(index(), 1),
         ));
         assert_eq!(
             MemoryRange::guarded_quantified_cells(&moving, index(), &bound, 1),

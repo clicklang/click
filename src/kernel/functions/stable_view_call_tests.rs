@@ -1191,7 +1191,7 @@ fn candidate_conditional_composite_with_an_undecided_guard_still_needs_its_entry
     let (function, environment) = conditional_owner("candidate_guarded_symbolic_free");
     let symbolic = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(910_101)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(910_101), 4),
     );
     let paths = execute_program_function_call_paths(
         &ExecutionState::new(),

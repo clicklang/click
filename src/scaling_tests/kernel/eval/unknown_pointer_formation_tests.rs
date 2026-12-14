@@ -10,7 +10,7 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
             let other = Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(932_000 + i)), 4),
+                    crate::kernel::test_terms::int32_var_offset(Variable(932_000 + i), 4),
                 ),
                 ProgramType::Int32Pointer,
             );

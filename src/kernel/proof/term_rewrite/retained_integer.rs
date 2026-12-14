@@ -697,7 +697,7 @@ mod tests {
         let from = Variable(991970);
         let address = Address::new(
             AddressBase::Symbolic(Variable(991971)),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
+            crate::kernel::test_terms::int32_var_offset(from, 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
         let read = OldMachineTerm::read_named(

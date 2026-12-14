@@ -3161,8 +3161,8 @@ mod tests {
         let query = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::add(
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_811)), 4),
-                AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_812)), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(989_811), 4),
+                crate::kernel::test_terms::int32_var_offset(Variable(989_812), 4),
             ),
         );
         let equality = Proposition::condition_is(
@@ -3189,7 +3189,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_100)), 1),
+            crate::kernel::test_terms::int32_var_offset(Variable(989_100), 1),
         );
         let narrow = base.offset_by_elements(
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(Variable(989_101))),
@@ -3379,17 +3379,17 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let parent = Address::symbolic(Variable(4000000));
         let model = Address::symbolic(Variable(4065536));
-        let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::var(Variable(1542185793994)),
+        let old_read = parent.with_offset(crate::kernel::test_terms::int32_var_offset(
+            Variable(1542185793994),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(2035320285104), 4),
         );
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100000), 4),
         );
         let facts = PureFactContext::new()
             .assume_condition_field(
@@ -3456,17 +3456,17 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let parent = Address::symbolic(Variable(4000000));
         let model = Address::symbolic(Variable(4065536));
-        let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::var(Variable(1542185793994)),
+        let old_read = parent.with_offset(crate::kernel::test_terms::int32_var_offset(
+            Variable(1542185793994),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(2035320285104)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(2035320285104), 4),
         );
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(100000), 4),
         );
         let facts = PureFactContext::new()
             .assume_condition_field(

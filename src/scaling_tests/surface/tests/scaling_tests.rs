@@ -7729,7 +7729,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
     let at = |variable: u64| {
         Address::new(
             "goal".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(variable), 4),
         )
     };
     let loadable = |base: Address, bytes: u32| Proposition::MemoryLoadable {

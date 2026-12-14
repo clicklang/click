@@ -350,7 +350,7 @@ fn wide_address(terms: u64) -> crate::kernel::Address {
     for term in 0..terms {
         offset = AddressOffset::add(
             offset,
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(149_100 + term)), 4),
+            crate::kernel::test_terms::int32_var_offset(Variable(149_100 + term), 4),
         );
     }
     crate::kernel::Address::new(

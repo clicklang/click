@@ -4,12 +4,17 @@
 
 use crate::kernel::{
     AddressOffset, KernelTerm, MachineIntegerType, MachineOperandView, OffsetTree,
-    SharedMachineIntegerTerm,
+    SharedMachineIntegerTerm, Variable,
 };
 
 fn index(format: MachineIntegerType, value: KernelTerm) -> SharedMachineIntegerTerm {
     SharedMachineIntegerTerm::from_shared(format, value.with_machine_observation_type(format))
         .expect("a machine index operand")
+}
+
+/// A scaled `int32` variable at this byte width.
+pub(crate) fn int32_var_offset(variable: Variable, byte_width: i64) -> AddressOffset {
+    scaled_int32_root(super::int32_var(variable), byte_width)
 }
 
 /// The written `int32` index node, scale kept even when it is a literal.

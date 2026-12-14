@@ -975,8 +975,8 @@ fn borrow_certificate_recheck_scales_with_explicit_transition_delta() {
 fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
     use crate::kernel::{Address, AddressOffset, StoredConditionTerm};
     let p = Address::new("overlap".into(), AddressOffset::constant(0));
-    let q = p.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::var(Variable(600)),
+    let q = p.with_offset(crate::kernel::test_terms::int32_var_offset(
+        Variable(600),
         1,
     ));
     let protected = crate::kernel::test_terms::int32_literal_range(p.clone(), 0, 1);

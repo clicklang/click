@@ -99,7 +99,7 @@ fn same_block_offset_rewrite_work(
     let theorems = TheoremEnvironment::new(&[]);
     let base = Address::new(
         crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(8_179_100)), 4),
+        crate::kernel::test_terms::int32_var_offset(Variable(8_179_100), 4),
     );
     let remaining = OldMachineTerm::var(Variable(8_179_101));
     // `k as uint32 as int32`: σ of the low word, as written.

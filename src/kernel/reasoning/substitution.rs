@@ -2467,8 +2467,8 @@ mod resource_frame_substitution_tests {
         let renamed = Variable(10998574);
         let offset = |a, b| {
             AddressOffset::raw_add(
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(a), 4),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(b), 8),
+                crate::kernel::test_terms::int32_var_offset(a, 4),
+                crate::kernel::test_terms::int32_var_offset(b, 8),
             )
         };
         for order in [declarations, [declarations[1], declarations[0]]] {
@@ -2749,7 +2749,7 @@ mod resource_frame_substitution_tests {
         let variable = Variable(71_900);
         let address = Address::new(
             AddressBase::Symbolic(variable),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(variable), 1),
+            crate::kernel::test_terms::int32_var_offset(variable, 1),
         );
         let live = ResourceFact::own(Resource::MutexLive(MutexIdentity {
             epoch: Some(123),
@@ -2793,7 +2793,7 @@ mod resource_frame_substitution_tests {
             AddressBase::ExternalArgument,
             AddressOffset::raw_add(
                 AddressOffset::raw_add(
-                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
+                    crate::kernel::test_terms::int32_var_offset(Variable(100_000), 4),
                     AddressOffset::constant(8),
                 ),
                 AddressOffset::constant(4),
@@ -2878,7 +2878,7 @@ mod resource_frame_substitution_tests {
         let range = MemoryRange::from_bound_operands(
             Address::new(
                 AddressBase::Concrete("substitution:range".into()),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
+                crate::kernel::test_terms::int32_var_offset(from, 4),
             ),
             bound(OldMachineTerm::var(from)),
             bound(binary_node!(
@@ -11260,7 +11260,7 @@ mod integer_range_fold_substitution_tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("array", 16));
         let pointer = Address::new(
             AddressBase::Concrete("array".into()),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(item), 4),
+            crate::kernel::test_terms::int32_var_offset(item, 4),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -11306,7 +11306,7 @@ mod integer_range_fold_substitution_tests {
             AddressBase::Concrete("array".into()),
             AddressOffset::raw_add(
                 AddressOffset::constant(4),
-                AddressOffset::scaled_int32_node(OldMachineTerm::var(item), 4),
+                crate::kernel::test_terms::int32_var_offset(item, 4),
             ),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
@@ -12258,7 +12258,7 @@ fn variable_substitution_keeps_contract_displacements_retained() {
     let from = Variable(999989);
     let to = crate::kernel::test_terms::int32_literal(17);
     let input = AddressOffset::raw_add(
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
+        crate::kernel::test_terms::int32_var_offset(from, 4),
         AddressOffset::constant(16),
     );
     let stored = crate::kernel::StoredPointerOffset::from_written(&input.clone());
