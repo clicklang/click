@@ -190,6 +190,12 @@ admit owned read roots without populating a machine leaf. For 64-bit reads,
 `owned_read_roots_keep_their_selected_load_at_each_integer_width` and
 `resource_read_collection_scales_with_selected_arguments`.
 
+Cell creation now takes the selected `WrittenMachineRead`. Keep registered
+16-bit outputs, 128-bit canonical reads and narrow specification bounds on
+their roots. The Surface printer must check for a recorded holding before
+printing the source of a versioned word read in either representation.
+Keep `a_recorded_cell_read_raises_by_the_keyword_named_local_that_held_it`.
+
 Remaining sites include:
 
 - `term_shape` `build_raw` and `term_operations` `node32`. Follow them to

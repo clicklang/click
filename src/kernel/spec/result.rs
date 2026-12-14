@@ -415,22 +415,26 @@ impl SpecValue {
             if !matches!(format.format().bits(), 8 | 16) {
                 return None;
             }
-            let bound = narrow_comparison_literal(format, bits)?;
-            Some((format, read.machine_read_leaf()?.clone(), bound))
+            if !matches!(read.node(), KernelTermNode::MemoryLoad { .. }) {
+                return None;
+            }
+            Some((
+                format,
+                read.clone(),
+                narrow_comparison_literal(format, bits)?,
+            ))
         };
-        // A fitting literal uses the read's format with the same atom
-        // as the native comparison. Read just that descriptor, including
-        // its exact point and cell, without exporting the execution value.
+        // Retain the selected read and spell a fitting bound at its width.
         if let Some((format, left, right)) = narrow_read_bound(self, right).or_else(|| {
             narrow_read_bound(right, self).map(|(format, read, bound)| (format, bound, read))
         }) {
             return Ok(Some(Proposition::condition_is(
-                StoredConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare_views(
                     format,
                     relation,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        MachineOperandView::Shared(&left),
+                        MachineOperandView::Shared(&right),
                     ],
                 ),
                 op != ComparisonOperator::NotEqual,
@@ -772,12 +776,9 @@ fn native_comparison_operand(
     if let Some(root) = value.shared()
         && let KernelType::Program(ty) = root.ty()
         && let Some(format) = MachineIntegerType::from_program_type(*ty)
-        && let Some(read) = root.machine_read_leaf()
+        && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
     {
-        return Ok(
-            crate::kernel::wrap_exact_machine_value(format, read.clone())
-                .map(std::borrow::Cow::Owned),
-        );
+        return Ok(crate::kernel::wrap_machine_root(format, root).map(std::borrow::Cow::Owned));
     }
     let SpecValue::Shared(root) = value else {
         return Ok(Some(value.native()));
@@ -1497,6 +1498,7 @@ mod condition_output_tests {
         assert_eq!(kind, LoadKind::UInt16);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
+        assert!(!root.has_cached_machine_leaf());
     }
 
     #[test]
@@ -1542,6 +1544,7 @@ mod condition_output_tests {
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
+        assert!(!root.has_cached_machine_leaf());
     }
 
     /// A native 8- or 16-bit specification comparison builds its condition

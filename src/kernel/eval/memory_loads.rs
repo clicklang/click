@@ -8578,15 +8578,14 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
 
 fn canonical_wide_read(value: ProgramValue) -> ProgramValue {
     let (format, view) = value.written_integer_operand().expect("wide read carrier");
-    let Some((point, _, _)) = view.written_read_point() else {
+    let Some((point, address, kind)) = view.written_read_point() else {
         return value;
     };
     if point.read_version_id().is_some() {
         return value;
     }
-    let written = view.written_predicate_operand();
-    crate::kernel::wrap_exact_machine_value(format, canonical_scalar_read(&written))
-        .unwrap_or(value)
+    let cell = canonical_scalar_cell(ScalarReadDescriptor::new(point, &address, kind));
+    crate::kernel::cell_run_value(format.program_type(), cell.written_read(kind))
 }
 
 fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel::KernelMemoryRead {
