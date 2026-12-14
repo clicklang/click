@@ -5454,141 +5454,156 @@ pub(super) fn validate_predicate_calls_in_proposition(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
+    validate_proposition_calls(
+        proposition,
+        click_functions,
+        context,
+        PredicateCalls::Declared(predicates),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum PredicateCalls<'a> {
+    Declared(&'a BTreeMap<String, usize>),
+    ArgumentsOnly,
+    IfCondition,
+}
+
+fn validate_proposition_calls(
+    proposition: &SyntaxProposition,
+    click_functions: &BTreeMap<String, usize>,
+    context: &str,
+    policy: PredicateCalls<'_>,
+) -> Result<(), ClickError> {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
+            SyntaxProposition::Value(expression) => {
+                validate_contract_expression_calls(expression, click_functions, context)
+            }
+
+            SyntaxProposition::Comparison { left, right, .. } => {
+                validate_contract_expression_calls(left, click_functions, context)?;
+                validate_contract_expression_calls(right, click_functions, context)
+            }
+            SyntaxProposition::FloatClassification { expression, .. } => {
+                validate_contract_expression_calls(expression, click_functions, context)
+            }
+            SyntaxProposition::Separate { left, right } => {
+                validate_resource_subject_calls(left, click_functions, context)?;
+                validate_resource_subject_calls(right, click_functions, context)
+            }
+            SyntaxProposition::ResourceViewable { resource } => {
+                validate_resource_subject_calls(resource, click_functions, context)
+            }
+            SyntaxProposition::Contains { parent, child } => {
+                validate_resource_subject_calls(parent, click_functions, context)?;
+                validate_resource_subject_calls(child, click_functions, context)
+            }
+            SyntaxProposition::Loadable { segment } => {
+                validate_contract_segment_calls(segment, click_functions, context)
+            }
+            SyntaxProposition::Defined { expression }
+            | SyntaxProposition::IsA {
+                pointer: expression,
+                ..
+            } => validate_contract_expression_calls(expression, click_functions, context),
             SyntaxProposition::And(left, right)
             | SyntaxProposition::Or(left, right)
             | SyntaxProposition::Implies(left, right) => {
                 pending.push(right);
                 pending.push(left);
+                Ok(())
             }
-            proposition => {
-                validate_predicate_calls_in_proposition_one(
-                    proposition,
-                    predicates,
-                    click_functions,
-                    context,
-                )?;
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::At {
+                proposition: body, ..
             }
-        }
-    }
-    Ok(())
-}
-
-fn validate_predicate_calls_in_proposition_one(
-    proposition: &SyntaxProposition,
-    predicates: &BTreeMap<String, usize>,
-    click_functions: &BTreeMap<String, usize>,
-    context: &str,
-) -> Result<(), ClickError> {
-    match proposition {
-        SyntaxProposition::Value(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_resource_subject_calls(resource, click_functions, context)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            validate_resource_subject_calls(parent, click_functions, context)?;
-            validate_resource_subject_calls(child, click_functions, context)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => validate_contract_expression_calls(expression, click_functions, context),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            validate_predicate_calls_in_proposition(left, predicates, click_functions, context)?;
-            validate_predicate_calls_in_proposition(right, predicates, click_functions, context)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::At {
-            proposition: body, ..
-        }
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            validate_predicate_calls_in_proposition(body, predicates, click_functions, context)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_predicate_calls_in_proposition(body, predicates, click_functions, context)
-        }
-        SyntaxProposition::PredicateCall { name, arguments } => {
-            if name == "held" {
-                if arguments.len() != 1 {
-                    return Err(ClickError::new(format!(
-                        "held expects one mutex pointer in {context}, got {}",
-                        arguments.len()
-                    )));
-                }
-                return validate_contract_expression_calls(&arguments[0], click_functions, context);
+            | SyntaxProposition::ForAll { body, .. }
+            | SyntaxProposition::Exists { body, .. } => {
+                pending.push(body);
+                Ok(())
             }
-            if name == "little_endian" {
-                return if arguments.is_empty() {
-                    Ok(())
-                } else {
-                    Err(ClickError::new("little_endian expects no arguments"))
-                };
+            SyntaxProposition::RangeAll {
+                start, end, body, ..
             }
-            if matches!(name.as_str(), "same_allocation" | "ieee_eq") {
-                if arguments.len() != 2 {
-                    let operands = if name == "same_allocation" {
-                        "two pointer arguments"
-                    } else {
-                        "two floating-point operands"
-                    };
-                    return Err(ClickError::new(format!(
-                        "{name} expects {operands} in {context}, got {}",
-                        arguments.len()
-                    )));
+            | SyntaxProposition::RangeAny {
+                start, end, body, ..
+            } => {
+                validate_contract_expression_calls(start, click_functions, context)?;
+                validate_contract_expression_calls(end, click_functions, context)?;
+                pending.push(body);
+                Ok(())
+            }
+            SyntaxProposition::PredicateCall { name, arguments } => {
+                match policy {
+                    PredicateCalls::IfCondition if name != "ieee_eq" => {
+                        return Err(ClickError::new(format!(
+                            "predicate call `{name}` is not supported in `if` expression condition in {context}"
+                        )));
+                    }
+                    PredicateCalls::Declared(predicates) => {
+                        validate_predicate_arity(name, arguments.len(), predicates, context)?
+                    }
+                    PredicateCalls::ArgumentsOnly | PredicateCalls::IfCondition => {}
                 }
                 for argument in arguments {
                     validate_contract_expression_calls(argument, click_functions, context)?;
                 }
-                return Ok(());
+                Ok(())
             }
-            let Some(arity) = predicates.get(name) else {
-                return Err(ClickError::new(format!(
-                    "unknown predicate `{name}` in {context}{}",
-                    crate::surface::validation::library_import_hint(name)
-                )));
-            };
-            if *arity != arguments.len() {
-                return Err(ClickError::new(format!(
-                    "predicate `{name}` expects {arity} argument(s), got {} in {context}",
-                    arguments.len()
-                )));
-            }
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
+        }?;
     }
+    Ok(())
+}
+
+fn validate_predicate_arity(
+    name: &str,
+    arity_found: usize,
+    predicates: &BTreeMap<String, usize>,
+    context: &str,
+) -> Result<(), ClickError> {
+    if name == "held" {
+        if arity_found != 1 {
+            return Err(ClickError::new(format!(
+                "held expects one mutex pointer in {context}, got {arity_found}"
+            )));
+        }
+        return Ok(());
+    }
+    if name == "little_endian" {
+        return if arity_found == 0 {
+            Ok(())
+        } else {
+            Err(ClickError::new("little_endian expects no arguments"))
+        };
+    }
+    if matches!(name, "same_allocation" | "ieee_eq") {
+        if arity_found != 2 {
+            let operands = if name == "same_allocation" {
+                "two pointer arguments"
+            } else {
+                "two floating-point operands"
+            };
+            return Err(ClickError::new(format!(
+                "{name} expects {operands} in {context}, got {arity_found}"
+            )));
+        }
+
+        return Ok(());
+    }
+    let Some(arity) = predicates.get(name) else {
+        return Err(ClickError::new(format!(
+            "unknown predicate `{name}` in {context}{}",
+            crate::surface::validation::library_import_hint(name)
+        )));
+    };
+    if *arity != arity_found {
+        return Err(ClickError::new(format!(
+            "predicate `{name}` expects {arity} argument(s), got {arity_found} in {context}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn validate_program_valued_function_folds(
@@ -5700,9 +5715,12 @@ fn validate_contract_expression_calls(
             validate_contract_expression_calls(value, click_functions, context)
         }
 
-        SyntaxTerm::Proposition(proposition) => {
-            validate_value_proposition_calls(proposition, click_functions, context, true)
-        }
+        SyntaxTerm::Proposition(proposition) => validate_proposition_calls(
+            proposition,
+            click_functions,
+            context,
+            PredicateCalls::ArgumentsOnly,
+        ),
         SyntaxTerm::Resource(subject) => {
             validate_resource_subject_calls(subject, click_functions, context)
         }
@@ -5887,82 +5905,12 @@ fn validate_if_condition_proposition(
     click_functions: &BTreeMap<String, usize>,
     context: &str,
 ) -> Result<(), ClickError> {
-    validate_value_proposition_calls(proposition, click_functions, context, false)
-}
-
-fn validate_value_proposition_calls(
-    proposition: &SyntaxProposition,
-    click_functions: &BTreeMap<String, usize>,
-    context: &str,
-    allow_predicates: bool,
-) -> Result<(), ClickError> {
-    match proposition {
-        SyntaxProposition::Value(expression) => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-
-        SyntaxProposition::Comparison { left, right, .. } => {
-            validate_contract_expression_calls(left, click_functions, context)?;
-            validate_contract_expression_calls(right, click_functions, context)
-        }
-        SyntaxProposition::FloatClassification { expression, .. } => {
-            validate_contract_expression_calls(expression, click_functions, context)
-        }
-        SyntaxProposition::Separate { left, right } => {
-            validate_resource_subject_calls(left, click_functions, context)?;
-            validate_resource_subject_calls(right, click_functions, context)
-        }
-        SyntaxProposition::ResourceViewable { resource } => {
-            validate_resource_subject_calls(resource, click_functions, context)
-        }
-        SyntaxProposition::Contains { parent, child } => {
-            validate_resource_subject_calls(parent, click_functions, context)?;
-            validate_resource_subject_calls(child, click_functions, context)
-        }
-        SyntaxProposition::Loadable { segment } => {
-            validate_contract_segment_calls(segment, click_functions, context)
-        }
-        SyntaxProposition::Defined { expression }
-        | SyntaxProposition::IsA {
-            pointer: expression,
-            ..
-        } => validate_contract_expression_calls(expression, click_functions, context),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            validate_value_proposition_calls(left, click_functions, context, allow_predicates)?;
-            validate_value_proposition_calls(right, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::Not(body)
-        | SyntaxProposition::At {
-            proposition: body, ..
-        }
-        | SyntaxProposition::ForAll { body, .. }
-        | SyntaxProposition::Exists { body, .. } => {
-            validate_value_proposition_calls(body, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::RangeAll {
-            start, end, body, ..
-        }
-        | SyntaxProposition::RangeAny {
-            start, end, body, ..
-        } => {
-            validate_contract_expression_calls(start, click_functions, context)?;
-            validate_contract_expression_calls(end, click_functions, context)?;
-            validate_value_proposition_calls(body, click_functions, context, allow_predicates)
-        }
-        SyntaxProposition::PredicateCall { name, arguments }
-            if allow_predicates || name == "ieee_eq" =>
-        {
-            for argument in arguments {
-                validate_contract_expression_calls(argument, click_functions, context)?;
-            }
-            Ok(())
-        }
-        SyntaxProposition::PredicateCall { name, .. } => Err(ClickError::new(format!(
-            "predicate call `{name}` is not supported in `if` expression condition in {context}"
-        ))),
-    }
+    validate_proposition_calls(
+        proposition,
+        click_functions,
+        context,
+        PredicateCalls::IfCondition,
+    )
 }
 
 /// Retained declaration aliases must be typed even when no clause uses them.
