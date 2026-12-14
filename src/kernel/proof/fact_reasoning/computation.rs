@@ -429,9 +429,7 @@ fn stored_uint8_literal(
 
 /// Retained native comparisons may read the operands as exact Integers.
 fn stored_uint8_observation(term: &SharedIntegerTerm) -> Option<num_bigint::BigInt> {
-    let Some(value) = term.root().exact_shared_integer_observation() else {
-        return None;
-    };
+    let value = term.root().exact_shared_integer_observation()?;
     stored_uint8_literal(value.ty(), value.operand_view()).map(|byte| byte.to_integer())
 }
 

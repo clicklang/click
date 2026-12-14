@@ -475,7 +475,6 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            use crate::kernel::test_terms::root_condition::*;
             use crate::kernel::test_terms::*;
             let x = machine_variable(format, Variable(982003));
             let bound = binary(

@@ -1,6 +1,5 @@
 #[test]
 fn balanced_unit_sum_domain_requires_all_three_original_domains() {
-    use crate::kernel::StoredConditionTerm;
     let a = int32_var(Variable(100));
     let b = int32_var(Variable(101));
     let one = int32_literal(1);
@@ -927,7 +926,7 @@ fn return_proposition_accepts_materialized_reads_without_widening_or_value_facts
         base,
         bytes: crate::kernel::StoredMachineTerm::new(
             crate::kernel::MachineIntegerType::Int32,
-            (bytes),
+            bytes,
         ),
         wide: false,
     };
@@ -2979,7 +2978,7 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
 #[test]
 fn branch_interface_comparisons_retain_exact_shared_source_authority() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView};
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineOperandView};
     for format in [
         MachineIntegerType::Int32,
         MachineIntegerType::UInt32,

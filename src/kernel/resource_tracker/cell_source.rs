@@ -4,8 +4,6 @@
 //! `docs/internals/resource-tracker.md` and `docs/internals/memory-dag.md`.
 
 #[cfg(test)]
-use crate::kernel::binary_node;
-#[cfg(test)]
 use crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence;
 use crate::kernel::primitives::*;
 use crate::kernel::reasoning::*;

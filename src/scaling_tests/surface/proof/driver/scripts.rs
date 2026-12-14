@@ -1,7 +1,7 @@
 // Scaling tests of the return join in src/surface/proof/driver/scripts.rs.
 use super::*;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
-use crate::kernel::{CompareRelation, MachineIntegerType, OldMachineTerm, StoredConditionTerm};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn return_join_visits_fact_suffixes() {

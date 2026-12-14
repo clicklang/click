@@ -28,10 +28,6 @@ pub(in crate::surface) fn contains_old_expression(expression: &SyntaxTerm) -> bo
     search_expression(expression, ExpressionSearch::Old)
 }
 
-pub(in crate::surface) fn contains_resource_count(expression: &SyntaxTerm) -> bool {
-    search_expression(expression, ExpressionSearch::Count)
-}
-
 #[derive(Clone, Copy)]
 enum ExpressionSearch<'a> {
     Old,

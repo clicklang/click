@@ -13,8 +13,6 @@ use super::prelude::*;
 use super::primitives::{BitvectorComparisonOp, WrittenConditionKey};
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::difference_graph::DifferenceGraph;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::primitives::PointerMetadata;
@@ -4500,7 +4498,7 @@ impl PureFactContext {
         BITVECTOR_EQUALITY_INDEX_FACT_VISITS.with(Cell::get)
     }
 
-    /// How many condition facts `exact_signed_constant` has examined on this
+    /// How many condition facts `exact_signed_constant_view` has examined on this
     /// thread since the last reset.
     #[cfg(test)]
     pub(crate) fn exact_constant_fact_visits() -> usize {
@@ -5107,6 +5105,7 @@ impl PureFactContext {
         self.equality_graph.add_uint64_equality(left, right);
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn uint64_values_known_equal(
         &self,
         left: &OldMachineTerm,
@@ -6073,7 +6072,7 @@ impl PureFactContext {
     }
 
     /// Files one true equality under each side it pins to a
-    /// constant. The two sides are filed exactly as `exact_signed_constant`
+    /// constant. The two sides are filed exactly as `exact_signed_constant_view`
     /// used to read them from a scan: the left side names the right side's
     /// constant, and the right side, unless it is the left side itself,
     /// names the left side's.
@@ -6207,21 +6206,6 @@ impl PureFactContext {
         self.equality_graph.exact_uint64_equalities(term)
     }
 
-    /// A full-width observer result can name the same unchanged cell at a
-    /// later state. Inspect only equality neighbors of the queried values;
-    /// never search unrelated conditions for a matching load.
-    #[cfg(test)]
-    pub(in crate::kernel) fn uint64_values_equal_for_range_resolution(
-        &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.uint64_values_equal_for_range_resolution_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
     pub(in crate::kernel) fn uint64_values_equal_for_range_resolution_views(
         &self,
         left: MachineOperandView<'_>,
@@ -6296,19 +6280,6 @@ impl PureFactContext {
             self.equality_graph
                 .adjust_scalar_evidence_input(&widened, value, None);
         }
-    }
-
-    /// The members of `term`'s recorded-equality class other than `term`:
-    /// one walk over the indexed equality graph, bounded by the class.
-    #[cfg(test)]
-    pub(in crate::kernel) fn recorded_equality_class(
-        &self,
-        term: &OldMachineTerm,
-    ) -> BTreeSet<OldMachineTerm> {
-        self.equality_graph
-            .scalar_evidence_class(term)
-            .into_iter()
-            .collect()
     }
 
     pub(in crate::kernel) fn recorded_equality_class_view(
@@ -10870,7 +10841,7 @@ pub(in crate::kernel) fn memory_range_shallowly_contained(
 ///   index may appear, whichever of the two ranges is rebased must carry a
 ///   constant start — which is what the shapes that reach here do: a child at
 ///   the parent's own base, or a child `[0..k]` at a pointer into the parent.
-/// * both counts come from [`affine_range_element_count`], which is the count
+/// * both counts come from [`affine_range_element_count_views`], which is the count
 ///   and not a bound on it.
 ///
 /// Ranges with different element widths have a narrower route: all endpoints
@@ -11552,20 +11523,6 @@ fn pointer_in_range_for_memory_resolution(
     )
 }
 
-/// Pins a term to a signed constant using EXACT facts only: either the term
-/// is itself constant, or one recorded exact equality names its value. Exact
-/// condition facts are pinned verbatim into certificates, so both smart
-/// execution and check see the same set and the answer is deterministic.
-/// One hop, no recursion: a value-dependent range endpoint like
-/// `owner->len` is separated from its constant by exactly the recorded
-/// resource fact, never by a rewrite chain.
-pub(in crate::kernel) fn exact_signed_constant(
-    term: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> Option<i64> {
-    exact_signed_constant_view(MachineOperandView::Old(term), assumptions)
-}
-
 impl PureFactContext {
     /// A caller can cover a symbolic read-only family with a larger interval.
     /// Use only the requested endpoint and record the exact premise used.
@@ -11618,7 +11575,7 @@ pub(in crate::kernel) fn exact_signed_constant_view(
 }
 
 /// The constant an exact equality's other side names, read the way
-/// [`exact_signed_constant`] reads it: signed 32-bit, then 64-bit signed,
+/// [`exact_signed_constant_view`] reads it: signed 32-bit, then 64-bit signed,
 /// then 64-bit unsigned when it fits.
 fn exact_equality_constant(candidate: MachineOperandView<'_>) -> Option<i64> {
     candidate
@@ -11630,29 +11587,6 @@ fn exact_equality_constant(candidate: MachineOperandView<'_>) -> Option<i64> {
                 .uint64_constant()
                 .and_then(|value| i64::try_from(value).ok())
         })
-}
-
-/// [`exact_signed_constant`] for a term whose *sixty-four-bit* value is the
-/// question — the value an `Int64Scaled` displacement scales.
-///
-/// A thirty-two-bit fact names a thirty-two-bit value and says nothing about
-/// the other word, so it may not answer here: a low word of `0xFFFFFFFF` is
-/// `-1`, and is equally `4294967295`, and is equally `2^32 + 4294967295`.
-/// `exact_signed_constant` accepts one, which is right for the thirty-two-bit
-/// quantities it was written for and wrong for this one. Only a sixty-four-bit
-/// constant term, or arithmetic established through recorded exact
-/// sixty-four-bit equalities, pins a value here.
-///
-/// `unsigned` says how the scaling reads it, and the two readings are
-/// different numbers: `size_t` `4294967295` displaces forwards by that many
-/// elements, while the same word read signed is the element below the base.
-#[cfg(test)]
-pub(in crate::kernel) fn exact_sixty_four_bit_constant(
-    term: &OldMachineTerm,
-    unsigned: bool,
-    assumptions: &PureFactContext,
-) -> Option<i64> {
-    exact_sixty_four_bit_constant_view(MachineOperandView::Old(term), unsigned, assumptions)
 }
 
 pub(in crate::kernel) fn exact_sixty_four_bit_constant_view(
@@ -11708,21 +11642,6 @@ pub(in crate::kernel) fn exact_wide_scaled_offset_constant(
         }
         _ => None,
     }
-}
-
-#[cfg(test)]
-pub(in crate::kernel) fn bitvector_index_in_range_shallow(
-    index: &OldMachineTerm,
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    bitvector_index_in_range_shallow_views(
-        MachineOperandView::Old(index),
-        MachineOperandView::Old(start),
-        MachineOperandView::Old(end),
-        assumptions,
-    )
 }
 
 pub(in crate::kernel) fn bitvector_index_in_range_shallow_views(
@@ -11832,7 +11751,7 @@ pub(in crate::kernel) fn bitvector_index_in_range_shallow_views(
 /// Whether an exact element delta lands inside `[start, end)`, by affine
 /// arithmetic over the range's own endpoints.
 ///
-/// This is the tail of [`bitvector_index_in_range_shallow`], over a delta
+/// This is the tail of [`bitvector_index_in_range_shallow_views`], over a delta
 /// rather than one index term, because a pointer's delta is an `i64` constant
 /// beside a symbolic index and joining the two would need the modular add this
 /// rule must not trust. The arms above that tail state the index as a term, so
@@ -11844,7 +11763,7 @@ pub(in crate::kernel) fn bitvector_index_in_range_shallow_views(
 /// "outside" conclusion survives that reduction — a residue past the count is
 /// outside whichever way the terms wrapped — and "inside" does not, so the
 /// offset here is the real one ([`exact_affine_index_difference_views`]) and the
-/// length is the real element count ([`affine_range_element_count`]), or this
+/// length is the real element count ([`affine_range_element_count_views`]), or this
 /// concludes nothing. The remaining arm compares the offset against the
 /// range's length as a *term*, which is a signed order over that term's value
 /// and needs no count.
@@ -11904,7 +11823,7 @@ pub(in crate::kernel) fn element_delta_in_range_by_affine_arithmetic_views(
 /// An upper bound on the number of elements `start..end` can really span, for
 /// a rule about to read an affine constant difference as an order.
 ///
-/// [`affine_bitvector_difference_constant`] computes in `i64` while its
+/// [`affine_bitvector_difference_constant_views`] computes in `i64` while its
 /// arguments are modular 32-bit terms, so what it returns is the true
 /// difference only *modulo* `2^32`. That is enough for a disequality — the
 /// residue is nonzero — and not enough for an order: `i + 1` is one above `i`
@@ -11933,31 +11852,6 @@ pub(in crate::kernel) fn affine_range_element_count_bound(
         return Some(count);
     }
     assumptions.established_range_element_count_bound(start, end, element_width)
-}
-
-/// The number of elements a range spans, when its endpoints' affine difference
-/// determines it. This is the count itself, not a bound.
-///
-/// A range `p[start..end)` denotes `memory_range_byte_count` bytes from the
-/// address of element `start`, and that byte count is the modular term
-/// `(end - start) * width`. So the element count is the *signed* value of the
-/// 32-bit term `end - start`, which is the residue of an affine constant
-/// difference read as `int32` — exactly, with nothing assumed: the affine walk
-/// is faithful modulo `2^32`, and modulo `2^32` is all the count is. A residue
-/// in the upper half is a negative count, a reversed range that holds no cells
-/// and fails its own valid-span guard, and this answers `None` for it rather
-/// than a count no conclusion should use.
-///
-/// Contrast [`affine_range_element_count_bound`], which answers for a range
-/// whose endpoints have *no* constant difference by consulting its span
-/// facts. A bound is all an "outside" conclusion needs; a membership
-/// conclusion needs the count.
-pub(in crate::kernel) fn affine_range_element_count(
-    start: &OldMachineTerm,
-    end: &OldMachineTerm,
-) -> Option<i64> {
-    let residue = affine_bitvector_difference_constant(end, start)?.rem_euclid(1i64 << 32);
-    (residue < (1i64 << 31)).then_some(residue)
 }
 
 /// Whether a range's element count is a real count and not a residue standing
@@ -12076,7 +11970,7 @@ fn bitvector_index_outside_range_shallow_view(
 /// byte offsets cannot pass off a residue as one;
 /// [`exact_affine_index_difference_views`] for the subtraction, which is where the
 /// wrap that `p[i..i + 1]` hides at `i == i32::MAX` would be; and
-/// [`affine_range_element_count`] for the count.
+/// [`affine_range_element_count_views`] for the count.
 fn pointer_in_range_shallow(
     pointer: &Address,
     base: &Address,
@@ -12122,73 +12016,6 @@ fn pointer_in_range_shallow(
         return false;
     };
     0 <= offset && offset < count
-}
-
-pub(in crate::kernel) fn affine_bitvector_difference_constant(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-) -> Option<i64> {
-    let mut terms = BTreeMap::new();
-    let mut constant = 0i64;
-    collect_affine_bitvector_terms(left, 1, &mut terms, &mut constant)?;
-    collect_affine_bitvector_terms(right, -1, &mut terms, &mut constant)?;
-    terms.retain(|_, coefficient| *coefficient != 0);
-    terms.is_empty().then_some(constant)
-}
-
-fn collect_affine_bitvector_terms(
-    term: &OldMachineTerm,
-    coefficient: i64,
-    terms: &mut BTreeMap<crate::kernel::execution_value::storage_keys::ScalarStorageKey, i64>,
-    constant: &mut i64,
-) -> Option<()> {
-    match term {
-        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-            *constant = constant
-                .checked_add(coefficient.checked_mul(i64::from(constant_u32(*value) as i32))?)?;
-        }
-        binary_term!(Int32, Add, left, right) => {
-            collect_affine_bitvector_terms(left, coefficient, terms, constant)?;
-            collect_affine_bitvector_terms(right, coefficient, terms, constant)?;
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            collect_affine_bitvector_terms(left, coefficient, terms, constant)?;
-            collect_affine_bitvector_terms(right, coefficient.checked_neg()?, terms, constant)?;
-        }
-        binary_term!(Int32, Multiply, left, right) => {
-            if let Some(value) = left.as_const() {
-                collect_affine_bitvector_terms(
-                    right,
-                    coefficient.checked_mul(i64::from(value as i32))?,
-                    terms,
-                    constant,
-                )?;
-            } else {
-                let value = right.as_const()?;
-                collect_affine_bitvector_terms(
-                    left,
-                    coefficient.checked_mul(i64::from(value as i32))?,
-                    terms,
-                    constant,
-                )?;
-            }
-        }
-        atom => {
-            // Atoms are keyed by their canonical form, so a load term and
-            // its load variable cancel affinely; the verdict
-            // stays assumption-free and check-identical because the
-            // canonical form is deterministic.
-            let current = terms
-                .entry(
-                    crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
-                        &crate::kernel::eval::canonical_term(atom),
-                    ),
-                )
-                .or_default();
-            *current = current.checked_add(coefficient)?;
-        }
-    }
-    Some(())
 }
 
 impl ProofObligation {
@@ -12405,7 +12232,7 @@ impl ProofObligation {
                 width,
                 relation,
                 [
-                    crate::kernel::MachineOperandView::Old(&divisor),
+                    crate::kernel::MachineOperandView::Old(divisor),
                     crate::kernel::MachineOperandView::Old(&endpoint),
                 ],
             )) == Some(true)
@@ -17351,6 +17178,23 @@ fn held_index_add_nonoverflow(
     a.contains_known_overflow_query(&query, false)
 }
 
+/// The number of elements a range spans, when its endpoints' affine difference
+/// determines it. This is the count itself, not a bound.
+///
+/// A range `p[start..end)` denotes `memory_range_byte_count` bytes from the
+/// address of element `start`, and that byte count is the modular term
+/// `(end - start) * width`. So the element count is the *signed* value of the
+/// 32-bit term `end - start`, which is the residue of an affine constant
+/// difference read as `int32` — exactly, with nothing assumed: the affine walk
+/// is faithful modulo `2^32`, and modulo `2^32` is all the count is. A residue
+/// in the upper half is a negative count, a reversed range that holds no cells
+/// and fails its own valid-span guard, and this answers `None` for it rather
+/// than a count no conclusion should use.
+///
+/// Contrast [`affine_range_element_count_bound`], which answers for a range
+/// whose endpoints have *no* constant difference by consulting its span
+/// facts. A bound is all an "outside" conclusion needs; a membership
+/// conclusion needs the count.
 fn affine_range_element_count_views(
     start: MachineOperandView<'_>,
     end: MachineOperandView<'_>,

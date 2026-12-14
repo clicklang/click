@@ -158,9 +158,7 @@ fn offset_mentions_source(
             }
             continue;
         }
-        let Some(root) = roots.pop() else {
-            return None;
-        };
+        let root = roots.pop()?;
         if !seen.insert(root.id()) {
             continue;
         }

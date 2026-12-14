@@ -169,7 +169,7 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
         [
-            crate::kernel::MachineOperandView::Old(&boxed(OldMachineTerm::var(i)).as_ref()),
+            crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::var(i)).as_ref()),
             crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(n)),
         ],
     );
@@ -215,9 +215,9 @@ fn one_fact_context_keeps_a_variable_at_one_width() {
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&boxed(n.clone()).as_ref()),
+                crate::kernel::MachineOperandView::Old(boxed(n.clone()).as_ref()),
                 crate::kernel::MachineOperandView::Old(
-                    &boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
+                    boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
                 ),
             ],
         ),
@@ -229,10 +229,8 @@ fn one_fact_context_keeps_a_variable_at_one_width() {
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&boxed(n).as_ref()),
-                crate::kernel::MachineOperandView::Old(
-                    &boxed(OldMachineTerm::constant(5)).as_ref(),
-                ),
+                crate::kernel::MachineOperandView::Old(boxed(n).as_ref()),
+                crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::constant(5)).as_ref()),
             ],
         ),
         true,
@@ -247,9 +245,9 @@ fn separate_fact_contexts_may_use_one_variable_number_at_different_widths() {
             MachineIntegerType::UInt64,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&boxed(n.clone()).as_ref()),
+                crate::kernel::MachineOperandView::Old(boxed(n.clone()).as_ref()),
                 crate::kernel::MachineOperandView::Old(
-                    &boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
+                    boxed(OldMachineTerm::uint64_constant(10)).as_ref(),
                 ),
             ],
         ),
@@ -260,10 +258,8 @@ fn separate_fact_contexts_may_use_one_variable_number_at_different_widths() {
             MachineIntegerType::Int32,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&boxed(n).as_ref()),
-                crate::kernel::MachineOperandView::Old(
-                    &boxed(OldMachineTerm::constant(5)).as_ref(),
-                ),
+                crate::kernel::MachineOperandView::Old(boxed(n).as_ref()),
+                crate::kernel::MachineOperandView::Old(boxed(OldMachineTerm::constant(5)).as_ref()),
             ],
         ),
         true,
@@ -405,9 +401,9 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
             MachineIntegerType::Int64,
             CompareRelation::LessThan,
             [
-                crate::kernel::MachineOperandView::Old(&boxed(binary).as_ref()),
+                crate::kernel::MachineOperandView::Old(boxed(binary).as_ref()),
                 crate::kernel::MachineOperandView::Old(
-                    &boxed(OldMachineTerm::int64_constant(0)).as_ref(),
+                    boxed(OldMachineTerm::int64_constant(0)).as_ref(),
                 ),
             ],
         );

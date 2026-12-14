@@ -25,6 +25,7 @@ impl KernelFloatType {
         StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
     }
 
+    #[cfg(test)]
     pub(crate) fn classification(
         self,
         value: OldMachineTerm,

@@ -4841,7 +4841,7 @@ mod recovered_word_cast_tests {
         let cell = Address::symbolic(Variable(994_900));
         let pointee = ProgramType::UInt64Pointer;
         let stored = Pointer::new(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&stored_word))
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(stored_word))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )
@@ -4871,7 +4871,7 @@ mod recovered_word_cast_tests {
             &cell,
         );
         let other = Pointer::new(
-            Address::from_integer_address(crate::kernel::MachineOperandView::Old(&other))
+            Address::from_integer_address(crate::kernel::MachineOperandView::Old(other))
                 .expect("test value reconstructs a numeric address"),
             pointee,
         )

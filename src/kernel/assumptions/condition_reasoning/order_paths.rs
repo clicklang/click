@@ -1,7 +1,9 @@
 use super::*;
+use crate::kernel::MachineCastSpelling;
+#[cfg(test)]
+use crate::kernel::OldMachineTerm;
 use crate::kernel::constant_u64;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 /// The largest constants with an order path to an endpoint: through any
 /// path, and through a path with a strict step.
@@ -297,8 +299,8 @@ impl PureFactContext {
                 format,
                 CompareRelation::Equal,
                 [
-                    crate::kernel::MachineOperandView::Old(&a),
-                    crate::kernel::MachineOperandView::Old(&b),
+                    crate::kernel::MachineOperandView::Old(a),
+                    crate::kernel::MachineOperandView::Old(b),
                 ],
             );
             return field.producer_view().constant().or_else(|| {
@@ -545,7 +547,7 @@ impl PureFactContext {
                             CompareRelation::Equal,
                             [
                                 index.operand_view(),
-                                MachineOperandView::Shared(&int32_word(element as i32)),
+                                MachineOperandView::Shared(&int32_word(element)),
                             ],
                         )
                         .producer_view(),

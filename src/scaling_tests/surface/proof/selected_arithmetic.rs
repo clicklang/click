@@ -235,8 +235,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
 #[test]
 fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
     use crate::kernel::{
-        IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, MachineBinaryOp,
-        SharedMachineIntegerTerm,
+        IntegerTerm, KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm,
     };
     for format in [
         MachineIntegerType::Int32,

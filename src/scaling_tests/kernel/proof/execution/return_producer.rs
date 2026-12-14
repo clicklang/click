@@ -1,8 +1,7 @@
 use super::super::tests::bound_return_producer;
 use super::*;
-use crate::kernel::StoredConditionTerm;
+use crate::kernel::Variable;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
-use crate::kernel::{OldMachineTerm, Variable};
 
 #[test]
 fn return_producer_ignores_unrelated_history_and_facts() {

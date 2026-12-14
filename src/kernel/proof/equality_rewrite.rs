@@ -99,7 +99,6 @@ fn rewrite_pointer_index<'a>(
     from: &'a KernelTerm,
     to: &'a KernelTerm,
 ) -> SharedMachineIntegerTerm {
-    let to = to.into();
     rewrite_machine_argument(value, from, to, written_leaf_rewrite(from, to))
 }
 
@@ -135,7 +134,7 @@ fn rewrite_byte_count<'a>(
     } else {
         MachineIntegerType::Int32
     };
-    rewrite_stored_word(bytes, format, from, to.into())
+    rewrite_stored_word(bytes, format, from, to)
 }
 
 /// A stored machine word rewritten from its root, kept at `format`.

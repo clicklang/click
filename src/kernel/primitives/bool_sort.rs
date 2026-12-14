@@ -53,7 +53,7 @@ impl super::StoredConditionTerm {
             byte,
             super::CompareRelation::Equal,
             [
-                crate::kernel::MachineOperandView::Old(&word),
+                crate::kernel::MachineOperandView::Old(word),
                 crate::kernel::MachineOperandView::Old(&zero),
             ],
         )

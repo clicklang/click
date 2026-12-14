@@ -867,8 +867,8 @@ fn condition_for_operand_views_in(
             format,
             relation,
             [
-                crate::kernel::MachineOperandView::Old(&left),
-                crate::kernel::MachineOperandView::Old(&right),
+                crate::kernel::MachineOperandView::Old(left),
+                crate::kernel::MachineOperandView::Old(right),
             ],
         );
         // Only identical or literal operands: a comparison the operands'

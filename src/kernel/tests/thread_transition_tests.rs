@@ -71,8 +71,7 @@ fn mapped_create_status_retains_its_root_and_selects_only_its_own_branch() {
 #[test]
 fn state_substitution_keeps_the_pending_create_status_producer() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
-        StoredMachineTerm,
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, StoredMachineTerm,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;

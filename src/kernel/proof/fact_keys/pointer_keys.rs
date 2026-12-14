@@ -380,7 +380,7 @@ mod tests {
     use super::*;
     use crate::kernel::test_terms::{binary, int32_literal, int32_var, read_word, shared_machine};
     use crate::kernel::{
-        KernelTermExport, MachineBinaryOp, StoredMachineTerm, SubobjectBounds, VerificationSession,
+        KernelTermExport, MachineBinaryOp, SubobjectBounds, VerificationSession,
         test_terms::machine_variable,
     };
     fn pointer(offset: AddressOffset) -> Pointer {

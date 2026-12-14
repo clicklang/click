@@ -49,15 +49,6 @@ pub(crate) fn float64_value(root: KernelTerm) -> ProgramValue {
     float_value(KernelFloatType::Float64, root)
 }
 
-/// The stored operand of `root` observed at `format`, the value
-/// `StoredMachineTerm::from_written_word(format, word)` stores.
-pub(crate) fn stored_at(
-    format: MachineIntegerType,
-    root: KernelTerm,
-) -> crate::kernel::StoredMachineTerm {
-    super::stored(root.with_machine_observation_type(format))
-}
-
 /// The shared machine Integer operand of `root` at `format`, the operand
 /// `SharedMachineIntegerTerm::intern(format, word)` interns.
 pub(crate) fn shared_machine(

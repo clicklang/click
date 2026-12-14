@@ -243,11 +243,6 @@ pub(super) fn normalized_contradiction_condition(
     Some(StoredConditionTerm::address_offset_equal(&a, &b))
 }
 
-#[cfg(test)]
-fn canonical_contradiction_condition(condition: &StoredConditionTerm) -> StoredConditionTerm {
-    normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone())
-}
-
 /// Lazily instantiate a constant-bounded universal. Each requested instance
 /// costs one unit plus substitution work; a missing proof stops the caller
 /// without lowering the rest of the numeric domain. Two-index smart proofs
@@ -4030,11 +4025,12 @@ impl PureFactContext {
                             MachineIntegerType::Int32 | MachineIntegerType::UInt32
                         )
                     });
-                    if literal_bound {
-                        same(fact_right, right) && same(fact_left, left)
+                    let (first, second) = if literal_bound {
+                        ((fact_right, right), (fact_left, left))
                     } else {
-                        same(fact_left, left) && same(fact_right, right)
-                    }
+                        ((fact_left, left), (fact_right, right))
+                    };
+                    same(first.0, first.1) && same(second.0, second.1)
                 }
                 _ => false,
             };
@@ -6149,8 +6145,8 @@ mod contradiction_condition_order_tests {
                     format,
                     CompareRelation::Equal,
                     [
-                        crate::kernel::MachineOperandView::Old(&left),
-                        crate::kernel::MachineOperandView::Old(&right),
+                        crate::kernel::MachineOperandView::Old(left),
+                        crate::kernel::MachineOperandView::Old(right),
                     ],
                 )
             }

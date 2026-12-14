@@ -1482,20 +1482,6 @@ impl SharedMachineIntegerTerm {
         arithmetic_imports::read_free_root_depth(root)
     }
 
-    /// Exact retained carrier allocation, distinct from numeric equality.
-    pub(super) fn payload_id(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-
-    /// An explicit native operand already imported in this verification.
-    /// Read-only: a miss does not import syntax or retain an opaque payload.
-    pub(crate) fn retained_import(ty: MachineIntegerType, value: &OldMachineTerm) -> Option<Self> {
-        if let Some(found) = arithmetic_imports::Probe::new(value).and_then(|probe| probe.get(ty)) {
-            return Some(found);
-        }
-        Self::retained_import_key(&MachineIntegerKey::indexed_native(ty, value)?)
-    }
-
     fn retained_import_key(key: &MachineIntegerKey) -> Option<Self> {
         let fingerprint = key.fingerprint();
         let found = MACHINE_INTEGER_INTERNER

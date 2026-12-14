@@ -2479,8 +2479,7 @@ fn loadable_candidate_selection_ignores_facts_about_other_objects() {
     use crate::kernel::OffsetTree;
     use crate::kernel::search::proposition_search::{candidate_visits, reset_candidate_visits};
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
-        Variable,
+        Address, AddressOffset, Proposition, PureFactContext, SymbolicMemory, Variable,
     };
 
     let memory = SymbolicMemory::new();
@@ -10964,7 +10963,13 @@ fn closing_framed_returns_ignores_the_nonstatic_store_prefix() {
         assert_eq!(closes.len(), 5 * (returns + 1));
         // The fifth close checks the write footprint. Summing all five
         // hides a small linear scan behind the cost of returning ownership.
-        closes.chunks_exact(5).map(|path| path[4]).max().unwrap()
+        closes
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .map(|path| path[4])
+            .max()
+            .unwrap()
     });
     eprintln!("framed return footprint work: {costs:?}");
     assert!(costs.iter().all(|work| *work <= costs[0] + 4), "{costs:?}");

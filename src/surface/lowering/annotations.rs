@@ -9502,8 +9502,8 @@ mod integer_source_quantifier_tests {
     #[test]
     fn captured_integer_freshness_ignores_unrelated_heap_state() {
         use crate::kernel::{
-            Address, AddressBase, AddressOffset, OldMachineTerm, ProgramType, ProgramValue,
-            SpecExpression, SpecPoint, SpecPureFunctionArgument, SymbolicMemory,
+            Address, AddressBase, AddressOffset, ProgramType, ProgramValue, SpecExpression,
+            SpecPoint, SpecPureFunctionArgument, SymbolicMemory,
         };
 
         let explicit = Variable::produced(crate::kernel::Producer::ProofQuantifier, 2_001);

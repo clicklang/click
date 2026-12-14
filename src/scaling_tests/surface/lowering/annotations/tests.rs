@@ -281,8 +281,8 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
 #[test]
 fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() {
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, InstanceId, OldMachineTerm, PureFactContext, Resource,
-        ResourceContext, ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+        Address, AddressBase, InstanceId, PureFactContext, Resource, ResourceContext, ResourceFact,
+        ResourceFieldSchema, ResourceFieldType, ResourceInstance,
     };
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);

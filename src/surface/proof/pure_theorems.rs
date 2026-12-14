@@ -344,9 +344,8 @@ impl PureTheoremContext {
                 ))) => {
                     let interface_type = declared
                         .interface_type()
-                        .expect("a program type has an interface type")
-                        .clone();
-                    let sort = let_value_sort(name, interface_type.clone().to_kernel_type())?;
+                        .expect("a program type has an interface type");
+                    let sort = let_value_sort(name, interface_type.to_kernel_type())?;
                     let witness = issue_let_witness(name, sort)?;
                     let variable = witness.variable();
                     context.values.insert(

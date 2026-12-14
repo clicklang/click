@@ -6,7 +6,7 @@ use crate::kernel::test_terms::{
     binary, float32_value, float64_value, folded_add, int32_literal, int32_literal_value,
     int32_value, int32_var, int64_literal, integer_observation, old_root, old_word, read_word,
     retained_int64, retained_uint32, retained_uint64, root_condition, scale_int32_root,
-    scaled_int32_root, scaled_int64_root, shared_machine, stored, uint32_literal, uint64_literal,
+    scaled_int32_root, scaled_int64_root, shared_machine, uint32_literal, uint64_literal,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 use crate::surface::tests::raw_machine_comparison;
@@ -1663,8 +1663,7 @@ fn external_byte_range_requirement(binder: Variable, length: &OldMachineTerm) ->
                         // TODO(M5-delete): bridge for a callee that still takes the old word
                         old_word(&index),
                     ),
-                ))
-                .into(),
+                )),
                 wide: false,
             }),
         ),
@@ -1736,8 +1735,7 @@ fn external_symbolic_element_requirement_term(
                 binary_node!(Int32, Add, index.clone(), old_word(&int32_literal(1)),),
                 index,
             ),
-        ))
-        .into(),
+        )),
         wide: false,
     }
 }
@@ -2043,8 +2041,7 @@ fn strlen_symbolic_element_range_rejects_wrong_identity() {
                 // TODO(M5-delete): bridge for a callee that still takes the old word
                 old_word(&int32_var(Variable(100_001))),
             ),
-        ))
-        .into(),
+        )),
         wide: false,
     };
     assert!(
@@ -2207,8 +2204,7 @@ fn non_external_named_range_still_uses_general_synthesis() {
                 // TODO(M5-delete): bridge for a callee that still takes the old word
                 old_word(&int32_var(Variable(100_001))),
             ),
-        ))
-        .into(),
+        )),
         wide: false,
     };
     let synthesized =
@@ -2467,8 +2463,7 @@ fn external_element_range_requirement(
                 // TODO(M5-delete): bridge for a callee that still takes the old word
                 old_word(&int32_literal(width)),
             ),
-        ))
-        .into(),
+        )),
         wide: false,
     }
 }
@@ -2887,7 +2882,7 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
 fn mixed_calls_raise_boxed_word_arguments_without_export() {
     use crate::kernel::{
         IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView,
-        PureFunctionArgument, SharedMachineIntegerTerm,
+        PureFunctionArgument,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -8254,7 +8249,6 @@ fn retained_pure_call_observations_raise_the_written_slots() {
 fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() {
     use crate::kernel::{
         IntegerTerm, KernelMatch, KernelTerm, KernelTermExport, PureFunctionArgument,
-        SharedMachineIntegerTerm,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -9703,7 +9697,7 @@ fn check_equality_certificate(
                         // TODO(M5-delete): bridge for a callee that still takes the old word
                         old_root(
                             MachineIntegerType::Int32,
-                            &index.written_predicate_operand().into_owned(),
+                            &index.written_predicate_operand(),
                         ),
                         4,
                     )
@@ -13828,8 +13822,7 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
 #[test]
 fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments() {
     use crate::kernel::{
-        KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
-        SliceElement,
+        KernelTermExport, PureFunctionArgument, SharedPureApplication, SliceElement,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let word = int32_literal(3);
@@ -15700,11 +15693,12 @@ fn a_written_slot_raises_its_old_word_without_reentering_itself() {
     let variable = Variable(1_017_301);
     let bound = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
     let format = MachineIntegerType::Int64;
-    for word in [OldMachineTerm::PureFunctionApplication {
-        name: "opaque_word".into(),
-        // TODO(M5-delete): bridge for a callee that still takes the old word
-        arguments: vec![old_word(&int32_var(variable))],
-    }] {
+    {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: "opaque_word".into(),
+            // TODO(M5-delete): bridge for a callee that still takes the old word
+            arguments: vec![old_word(&int32_var(variable))],
+        };
         let slot = crate::kernel::KernelTerm::written_machine_operand_view(
             format,
             MachineOperandView::Old(&word),

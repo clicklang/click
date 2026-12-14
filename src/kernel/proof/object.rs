@@ -3923,7 +3923,7 @@ mod tests {
                         base: Address::new("alpha".into(), AddressOffset::constant(0)),
                         bytes: crate::kernel::StoredMachineTerm::from_written_word(
                             crate::kernel::MachineIntegerType::Int32,
-                            (OldMachineTerm::var(variable)),
+                            OldMachineTerm::var(variable),
                         ),
                         wide: false,
                     }),

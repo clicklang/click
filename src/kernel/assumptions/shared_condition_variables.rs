@@ -359,7 +359,8 @@ mod tests {
             machine_variable(MachineIntegerType::Int32, variable),
             int32_literal(10),
         );
-        for stored in [condition.clone()] {
+        {
+            let stored = condition.clone();
             let context = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(stored.clone(), false));
             let (singleton, value) = context.singleton_condition_variable(variable).unwrap();

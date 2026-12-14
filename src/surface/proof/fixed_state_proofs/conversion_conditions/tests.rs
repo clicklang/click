@@ -138,8 +138,7 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
                     OldMachineTerm::var(Variable(1)),
                     OldMachineTerm::constant(4),
                 ),
-            ))
-            .into(),
+            )),
             wide: false,
         });
     let message = refuse_unproved_conversion_bounds(

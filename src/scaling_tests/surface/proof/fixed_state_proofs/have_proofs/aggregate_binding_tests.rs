@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::test_terms::int32_literal_value;
-use crate::kernel::test_terms::int32_value;
 
 fn selection_work(selected: u32, unrelated: u32) -> usize {
     let _session = crate::kernel::VerificationSession::enter();

@@ -6610,7 +6610,7 @@ impl BorrowLedger {
         let attempted = MemoryRange::new_with_element_width(
             Address::new(block.clone(), super::AddressOffset::constant(0)),
             crate::kernel::MachineOperandView::Old(&0u32.into()),
-            crate::kernel::MachineOperandView::Old(&size),
+            crate::kernel::MachineOperandView::Old(size),
             1,
         );
         Some(BorrowRefusal::ActiveDependency.diagnostic_with_subject(

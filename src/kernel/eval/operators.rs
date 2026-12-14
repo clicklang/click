@@ -3715,7 +3715,7 @@ fn pointer_offset_by_elements_paths(
     } else {
         match offset {
             MachineOperandView::Old(offset) => pointer.offset_by_typed_elements(
-                crate::kernel::MachineOperandView::Old(&offset),
+                crate::kernel::MachineOperandView::Old(offset),
                 byte_width,
                 unsigned,
                 wide,

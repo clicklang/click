@@ -215,7 +215,7 @@ fn condition_hash_reuses_the_key_of_a_growing_shared_dag() {
 
 #[test]
 fn mixed_integer_descriptor_identity_survives_handle_drop_without_exports() {
-    use crate::kernel::{KernelFold, KernelFoldIndex, SharedMachineIntegerTerm};
+    use crate::kernel::{KernelFold, KernelFoldIndex};
     let format = MachineIntegerType::Int32;
     let variable = Variable(10993710);
     let guard = Variable(10993711);

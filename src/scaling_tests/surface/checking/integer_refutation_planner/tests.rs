@@ -27,7 +27,7 @@ fn work_grows_linearly_with_independent_unused_premises() {
 
 #[test]
 fn type_range_rows_grow_linearly_with_machine_observations() {
-    use crate::kernel::{MachineIntegerType, OldMachineTerm};
+    use crate::kernel::MachineIntegerType;
     let observe =
         |id: u64| integer_observation(MachineIntegerType::UInt32, int32_var(Variable(id))).unwrap();
     let mut samples = Vec::new();

@@ -89,7 +89,7 @@ fn exclusive_member_update_and_transfer_scale_over_neighboring_members() {
             count_compare(
                 CompareRelation::GreaterEqual,
                 &count_word(i32::MAX as u32 - size - 1),
-                &events
+                events
                     .observe_symbolic(&scope)
                     .unwrap()
                     .written_entry_count(),
@@ -159,7 +159,7 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
             .assume_condition_field(
                 count_compare(
                     CompareRelation::Equal,
-                    &entry
+                    entry
                         .observe_symbolic(&scope)
                         .unwrap()
                         .written_entry_count(),

@@ -74,11 +74,10 @@ fn hash_leaf(view: View<'_>) -> Option<u64> {
         point.seen_memory().arena_id().1.hash(&mut hash);
         kind.hash(&mut hash);
         pointer_identity_hash(address)?.hash(&mut hash);
-    } else if let Some(address) = view.written_integer_address() {
+    } else {
+        let address = view.written_integer_address()?;
         HashKind::Address.hash(&mut hash);
         pointer_identity_hash(address)?.hash(&mut hash);
-    } else {
-        return None;
     }
     Some(hash.finish())
 }

@@ -233,14 +233,14 @@ fn check_expression(
             check(base, bindings)?;
         }
         SyntaxTerm::Call { name, arguments } => {
-            if !independent.contains(generic_instance_source_name(name)) {
-                if let Some(callee) = functions.get(generic_instance_source_name(name)) {
-                    for (parameter, argument) in callee.parameters().iter().zip(arguments) {
-                        if parameter_carries_click_memory_state(parameter)
-                            && !pointer_has_state(argument, bindings)
-                        {
-                            return Err(());
-                        }
+            if !independent.contains(generic_instance_source_name(name))
+                && let Some(callee) = functions.get(generic_instance_source_name(name))
+            {
+                for (parameter, argument) in callee.parameters().iter().zip(arguments) {
+                    if parameter_carries_click_memory_state(parameter)
+                        && !pointer_has_state(argument, bindings)
+                    {
+                        return Err(());
                     }
                 }
             }

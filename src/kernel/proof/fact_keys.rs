@@ -3469,8 +3469,7 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         ));
     }
     use crate::kernel::machine_integer::comparison::{
-        ComparisonOperand, machine_comparison_view, structural_comparison_from_integer_operands,
-        written_integer_comparison,
+        structural_comparison_from_integer_operands, written_integer_comparison,
     };
     if let Some((operator, operands)) = written_integer_comparison(operand) {
         if let Some(view) =
@@ -5008,7 +5007,7 @@ mod memory_state_alpha_tests {
     };
     use crate::kernel::{
         IntegerRangeFoldIndex, ProgramValue, SharedIntegerRangeEndpoint, SharedIntegerTerm,
-        SharedMachineIntegerTerm, SymbolicMemory,
+        SymbolicMemory,
     };
 
     // TODO(M5-delete): needs root API for written word call slots

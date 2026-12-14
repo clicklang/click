@@ -405,7 +405,7 @@ fn retained_order_bounds_prepare_one_new_store_transition() {
         // Bare and written probes at entry, then the written transition
         // after retaining the bound. Include the initial store at x0.
         assert!(
-            stores >= n + 1 && stores <= 3 * (n + 1),
+            stores > n && stores <= 3 * (n + 1),
             "n={n}, stores={stores}"
         );
         if n == 4 {

@@ -927,7 +927,7 @@ fn equality_graph_queries_do_not_build_the_condition_fact_index() {
     PureFactContext::reset_bitvector_equality_index_fact_visits();
 
     for term in &connected {
-        assert!(assumptions.int32_values_known_equal_views(view(&root), view(&term)));
+        assert!(assumptions.int32_values_known_equal_views(view(&root), view(term)));
     }
 
     assert_eq!(

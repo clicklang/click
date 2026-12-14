@@ -408,10 +408,6 @@ impl IteratedGuard {
     pub(crate) fn value_operand(&self) -> MachineOperandView<'_> {
         self.value.operand_view()
     }
-
-    pub(crate) fn value(&self) -> &StoredMachineTerm {
-        &self.value
-    }
 }
 
 impl IteratedSpec {

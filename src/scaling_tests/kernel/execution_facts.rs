@@ -1,6 +1,6 @@
 use super::*;
+use crate::kernel::Variable;
 use crate::kernel::test_terms::{int32_literal, int32_var, root_condition};
-use crate::kernel::{OldMachineTerm, Variable};
 
 fn equation(index: u64) -> Proposition {
     Proposition::condition_is(

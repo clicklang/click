@@ -226,7 +226,6 @@ pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_ca
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
 pub(crate) use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
 pub(crate) use functions::ResourceModelArmDecision;
-pub(crate) use functions::ResourceModelArmSelection;
 pub(crate) use functions::ResourceRewriteRefusal;
 pub(crate) use functions::StorageWriteOutsideFootprint;
 pub(crate) use functions::arm_algebraic_payload_spelling;

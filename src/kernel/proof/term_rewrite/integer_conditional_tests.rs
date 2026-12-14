@@ -3,7 +3,7 @@
 //! and reduced to one arm by a rewrite that decides its condition.
 
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::CompareRelation;
 
 fn integer(id: u64) -> IntegerTerm {
     IntegerTerm::var(Variable(id))
