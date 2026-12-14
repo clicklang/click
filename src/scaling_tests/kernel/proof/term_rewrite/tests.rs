@@ -2039,7 +2039,7 @@ fn float_predicates_and_machine_casts_share_arithmetic_carrier_work() {
                 .unwrap();
         let exports = KernelTermExport::float_export_count();
         let mut vars = CarrierVariables::for_rewrite(true);
-        collect_machine_operand_carriers(MachineOperandView::Shared(&cast), &mut vars);
+        collect_machine_operand_carriers(&cast, &mut vars);
         assert_eq!(vars.program_values, BTreeSet::from([variable]));
         assert!(!vars.exhausted());
         assert!(
@@ -2093,7 +2093,7 @@ fn machine_conversions_collect_shared_integers_and_numeric_addresses() {
             [cast.clone(), numeric.clone()],
         );
         let mut variables = CarrierVariables::for_rewrite(true);
-        collect_machine_operand_carriers(MachineOperandView::Shared(&machine), &mut variables);
+        collect_machine_operand_carriers(&machine, &mut variables);
         assert_eq!(variables.integer, BTreeSet::from([integer]));
         assert_eq!(variables.program_values, BTreeSet::from([base]));
         assert!(!variables.exhausted());
@@ -2106,7 +2106,7 @@ fn machine_conversions_collect_shared_integers_and_numeric_addresses() {
             pointer_terms: Some(Vec::new()),
             ..Default::default()
         };
-        collect_machine_operand_carriers(MachineOperandView::Shared(&machine), &mut occurrences);
+        collect_machine_operand_carriers(&machine, &mut occurrences);
         assert_eq!(occurrences.pointer_terms.unwrap(), [address]);
         assert!(!cast.has_cached_machine_leaf());
         assert!(!numeric.has_cached_machine_leaf());
@@ -2135,7 +2135,7 @@ fn machine_conditional_carriers_visit_each_shared_guard_node_once() {
         let machine =
             KernelTerm::machine_if_shared(format, [guard.clone(), word(982804), word(982805)]);
         let mut variables = CarrierVariables::for_rewrite(true);
-        collect_machine_operand_carriers(MachineOperandView::Shared(&machine), &mut variables);
+        collect_machine_operand_carriers(&machine, &mut variables);
         assert_eq!(variables.integer, BTreeSet::from([integer]));
         assert_eq!(
             variables.program_values,

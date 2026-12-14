@@ -344,7 +344,7 @@ impl SpecValue {
         // A native integer, or a pointer-integer's numeric part, borrows its
         // written operand like a shared one.
         let operand = match self {
-            Self::Native(value) => value.numeric_value().machine_operand(),
+            Self::Native(value) => value.numeric_value().written_integer_operand(),
             Self::Shared(_) => self.machine(),
         };
         let (format, view) = operand?;

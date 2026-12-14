@@ -76,7 +76,7 @@ impl SequenceValues {
                 }
                 item.value().written_machine()
             }
-            SequenceValuesStorage::Input(values) => values.get(index)?.machine_operand(),
+            SequenceValuesStorage::Input(values) => values.get(index)?.written_integer_operand(),
         }
     }
     /// The scalar comparison of an admitted integer may project the numeric

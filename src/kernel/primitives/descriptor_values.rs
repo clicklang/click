@@ -1396,11 +1396,7 @@ impl StoredMachineTerm {
     pub fn compare(&self, relation: CompareRelation, other: &Self) -> Option<StoredConditionTerm> {
         let format = self.format();
         (format == other.format()).then(|| {
-            let arguments = [self, other].map(|term| {
-                term.producer_root().unwrap_or_else(|| {
-                    StoredConditionTerm::machine_predicate_operand(format, term.operand_view())
-                })
-            });
+            let arguments = [self, other].map(|term| term.operand_root().clone());
             StoredConditionTerm(KernelTerm::boolean_comparison_raw(
                 format, relation, arguments,
             ))
@@ -1491,11 +1487,16 @@ impl StoredMachineTerm {
             None => self.operand_view().word32_constant(),
         }
     }
+    /// Construction admits machine integers only. Even a native program
+    /// value stores its integer operand as a typed root.
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
+        self.0
+            .written_operand_root()
+            .expect("stored machine producer")
+    }
+
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
-        match self.0.written_operand_root() {
-            Some(root) => MachineOperandView::Shared(root),
-            None => self.old_form().into(),
-        }
+        MachineOperandView::Shared(self.operand_root())
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value()
@@ -1553,28 +1554,9 @@ impl StoredMachineTerm {
     }
 
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        if matches!(
-            self.format(),
-            MachineIntegerType::Int8
-                | MachineIntegerType::UInt8
-                | MachineIntegerType::Int16
-                | MachineIntegerType::UInt16
-                | MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::Int64
-                | MachineIntegerType::UInt64
-                | MachineIntegerType::Int128
-                | MachineIntegerType::UInt128
-        ) {
-            return self
-                .0
-                .legacy_retained_word()
-                .expect("written retained machine descriptor");
-        }
-        match self.0.old_form() {
-            ProgramValue::Bool(v) => v.old_form(),
-            _ => unreachable!("machine descriptor operand"),
-        }
+        self.0
+            .legacy_retained_word()
+            .expect("written retained machine descriptor")
     }
 }
 impl std::fmt::Debug for StoredMachineTerm {
@@ -4236,6 +4218,40 @@ mod protocol_value_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stored_integer_arguments_keep_their_producer_at_every_width() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(10_994_004);
+        let exports = KernelTermExport::machine_export_count();
+        for format in [
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
+            T::Int128,
+            T::UInt128,
+        ] {
+            let value = format.symbolic_value(variable);
+            let expected =
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            assert_eq!(value.written_integer_root(), Some((format, &expected)));
+            let retained = RetainedProgramValue::boxed_scalar(value);
+            let stored = StoredMachineTerm::from_retained_value(&retained).unwrap();
+            assert_eq!(stored.operand_root(), &expected);
+            let comparison = stored.compare(CompareRelation::Equal, &stored).unwrap();
+            let root = comparison.kernel_operand();
+            let (_, operands) = root.machine_predicate_roots().unwrap();
+            assert_eq!(operands, [&expected, &expected]);
+            assert!(!stored.has_written_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

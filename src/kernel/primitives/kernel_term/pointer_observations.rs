@@ -89,10 +89,7 @@ impl KernelTerm {
         class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
         if address == &Address::null() {
-            Self::retained_machine_operand(
-                format,
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
-            )
+            Self::machine_word(MachineIntegerType::UInt64, 0).with_machine_observation_type(format)
         } else {
             Self::numeric_address_term(format, address, AddressObjectClass::new(class))
         }

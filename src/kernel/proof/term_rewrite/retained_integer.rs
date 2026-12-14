@@ -73,10 +73,7 @@ impl TermRewrite<'_> {
                     KernelTermNode::BoolCompare { arguments, .. }
                     | KernelTermNode::BoolOverflow { arguments, .. } => {
                         for operand in arguments {
-                            collect_machine_operand_carriers(
-                                MachineOperandView::Shared(operand),
-                                &mut variables,
-                            );
+                            collect_machine_operand_carriers(operand, &mut variables);
                             if variables.exhausted() {
                                 self.reserve_source_variables(variables);
                                 return None;
@@ -91,10 +88,7 @@ impl TermRewrite<'_> {
                         } else {
                             variables.program_values.insert(fold.item);
                             for endpoint in &fold.arguments[..2] {
-                                collect_machine_operand_carriers(
-                                    MachineOperandView::Shared(endpoint),
-                                    &mut variables,
-                                );
+                                collect_machine_operand_carriers(endpoint, &mut variables);
                             }
                             pending.extend(&fold.arguments[2..]);
                         }
@@ -107,10 +101,7 @@ impl TermRewrite<'_> {
                         pending.extend(arguments);
                     }
                     KernelTermNode::MachineObservation { operand, .. } => {
-                        collect_machine_operand_carriers(
-                            MachineOperandView::Shared(operand),
-                            &mut variables,
-                        );
+                        collect_machine_operand_carriers(operand, &mut variables);
                         if variables.exhausted() {
                             self.reserve_source_variables(variables);
                             return None;
