@@ -152,9 +152,8 @@ format for all three languages.
 
   Both runtimes already follow this order (`src/languages/cpp/runtime.rs`,
   `src/languages/rust/runtime.rs`), and `CLICK_CPP_EXPORTER` is documented
-  as a development override. The Rust `runtime::resolve` keeps a legacy
-  `exporter` path parameter that its only caller passes as `None`; remove it,
-  since config files carry no front-end paths.
+  as a development override. Project configuration cannot select a
+  front-end executable.
 - **Identity handshake.** Before running a front end, Click asks it for its
   identity and compares that with the compiled-in pin. Rust's
   `src/languages/rust/charon-profile.json` is the model: it pins the
