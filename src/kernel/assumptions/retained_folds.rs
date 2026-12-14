@@ -44,11 +44,9 @@ impl MemoryLoadCollector<'_> {
                     term.node(),
                     KernelTermNode::Fold(_) | KernelTermNode::Match(_)
                 )
-                && let KernelType::Program(ty) = term.ty()
-                && let Some(format) = MachineIntegerType::from_program_type(*ty)
-                && let Some(value) = SharedMachineIntegerTerm::from_shared(format, term.clone())
+                && term.is_shared_machine_operand()
             {
-                self.shared_machine(&value, width)?;
+                self.shared_machine_root(term, width)?;
                 continue;
             }
             match term.node() {
@@ -80,7 +78,27 @@ impl MemoryLoadCollector<'_> {
                     pending.push((&fold.arguments[0], endpoint_width));
                 }
                 KernelTermNode::ImportedScalar(input) => {
-                    self.bitvector(input.value(), Some(input.carrier().byte_width()))?
+                    self.word_input(term, Some(input.carrier().byte_width()))?
+                }
+                KernelTermNode::FloatRead(_) => {
+                    self.memory_read_descriptor(
+                        term.float_read_parts().expect("floating read"),
+                        width,
+                    )?;
+                }
+                KernelTermNode::FloatCompare {
+                    format, arguments, ..
+                } => {
+                    let width = Some(format.load_kind().byte_width());
+                    pending.extend(arguments.iter().rev().map(|child| (child, width)));
+                }
+                KernelTermNode::FloatClassify {
+                    format, operand, ..
+                } => {
+                    pending.push((operand, Some(format.load_kind().byte_width())));
+                }
+                KernelTermNode::FloatCall(_) => {
+                    return Err("opaque Click function may hide a current memory load".into());
                 }
                 KernelTermNode::NativeDescriptor(_)
                 | KernelTermNode::ObservedArgument(_)
@@ -263,9 +281,6 @@ fn push_offset_memory_loads<'a>(
     Ok(())
 }
 
-// TODO(M5-delete): these tests compare the retained walks with the written
-// collectors in assumptions.rs (`MemoryLoadCollector::bitvector`); they become
-// direct assertions when those collectors are deleted with that file's PR.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,13 +293,24 @@ mod tests {
         let point = ProgramPoint::at(&crate::kernel::intern_memory_ref(&memory));
         let word = Address::symbolic(Variable(999967));
         let wide = Address::symbolic(Variable(999968));
+        use crate::kernel::test_terms::{read_root, scaled_int32_root, scaled_int64_root};
         let offset = AddressOffset::raw_add(
-            AddressOffset::scaled_int32_node(
-                OldMachineTerm::read_named(point.clone(), Box::new(word.clone()), LoadKind::Int32),
+            scaled_int32_root(
+                read_root(
+                    MachineIntegerType::Int32,
+                    point.clone(),
+                    word.clone(),
+                    LoadKind::Int32,
+                ),
                 4,
             ),
-            AddressOffset::scaled_int64_node(
-                OldMachineTerm::read_named(point, Box::new(wide.clone()), LoadKind::Bits64),
+            scaled_int64_root(
+                read_root(
+                    MachineIntegerType::UInt64,
+                    point,
+                    wide.clone(),
+                    LoadKind::Bits64,
+                ),
                 8,
                 true,
             ),
@@ -309,36 +335,20 @@ mod tests {
     #[test]
     fn common_float_conversions_preserve_native_memory_collection_refusal() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (source, target, name) in [
-            (
-                ProgramType::Float32,
-                ProgramType::Int32,
-                "c_float32_to_int32",
-            ),
-            (
-                ProgramType::Float64,
-                ProgramType::UInt64,
-                "c_float64_to_uint64",
-            ),
-            (
-                ProgramType::Int32,
-                ProgramType::Float32,
-                "c_int32_to_float32",
-            ),
+        for (source, target) in [
+            (ProgramType::Float32, ProgramType::Int32),
+            (ProgramType::Float64, ProgramType::UInt64),
+            (ProgramType::Int32, ProgramType::Float32),
         ] {
-            let native = OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: vec![OldMachineTerm::var(Variable(999973))],
-            };
             let operand = KernelTerm::variable(KernelType::Program(source), Variable(999973));
             let root = KernelTerm::numeric_float_convert(target, source, operand).unwrap();
             let current = SymbolicMemory::new();
-            let expected =
-                MemoryLoadCollector::new(&current, &mut Vec::new()).bitvector(&native, None);
-            let actual =
-                MemoryLoadCollector::new(&current, &mut Vec::new()).common(vec![(&root, None)]);
-            assert!(expected.is_err());
-            assert_eq!(actual, expected);
+            let mut loads = Vec::new();
+            let error = MemoryLoadCollector::new(&current, &mut loads)
+                .common(vec![(&root, None)])
+                .unwrap_err();
+            assert_eq!(error, "opaque pure function may hide a current memory load");
+            assert!(loads.is_empty());
         }
     }
 
@@ -362,16 +372,17 @@ mod tests {
                 accumulator: Variable(991512),
                 item: Variable(991513),
                 body: IntegerTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    condition: crate::kernel::test_terms::root_condition::written_comparison(
                         format,
                         CompareRelation::LessThan,
                         [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::read_named(
-                                ProgramPoint::at(&(crate::kernel::intern_memory_ref(&current))),
-                                Box::new(pointer.clone()),
+                            &crate::kernel::test_terms::read_root(
+                                format,
+                                ProgramPoint::at(&crate::kernel::intern_memory_ref(&current)),
+                                pointer.clone(),
                                 LoadKind::Int32,
-                            )),
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            ),
+                            &crate::kernel::test_terms::machine_literal(format, 0),
                         ],
                     ),
                     then_term: IntegerTerm::constant_i64(1).into(),
@@ -402,12 +413,13 @@ mod tests {
         let current = SymbolicMemory::new();
         let memory = crate::kernel::intern_memory_ref(&current);
         let pointer = Address::symbolic(Variable(991501));
-        let read = OldMachineTerm::read_named(
+        let read = crate::kernel::test_terms::read_root(
+            MachineIntegerType::UInt64,
             ProgramPoint::at(&memory),
-            Box::new(pointer),
+            pointer.clone(),
             LoadKind::Bits64,
         );
-        let bound = SharedIntegerRangeEndpoint::intern(read.clone());
+        let bound = SharedIntegerRangeEndpoint::from_shared(read.clone()).unwrap();
         let source = IntegerTerm::RangeFold {
             index: IntegerRangeFoldIndex::UInt64 {
                 start: bound.clone(),
@@ -416,10 +428,9 @@ mod tests {
             initial: IntegerTerm::constant_i64(0).into(),
             accumulator: Variable(991502),
             item: Variable(991503),
-            body: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::UInt64,
-                read,
-            ))
+            body: IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, read).unwrap(),
+            )
             .into(),
         };
         for body_is_call in [false, true] {
@@ -448,7 +459,7 @@ mod tests {
             expected.sort();
             expected.dedup();
             assert_eq!(actual, expected);
-            assert_eq!(actual.len(), 1);
+            assert_eq!(actual, [(pointer.clone(), 8)]);
         }
     }
 }

@@ -152,3 +152,52 @@ fn boolean_fold_dependencies_use_the_written_carrier_and_read_point() {
     assert!(!argument.has_compatibility_word());
     assert!(!root.has_cached_native_argument());
 }
+
+#[test]
+fn floating_guard_dependencies_share_arithmetic_and_recheck_the_selected_memory() {
+    use crate::kernel::{ComparisonOperator, FloatBinaryOperator, KernelFloatType};
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let current = SymbolicMemory::new().with_block("guard-read", 8);
+        let later = current.clone().with_block("other-guard-cell", 8);
+        let address = SymbolicMemory::global_pointer("guard-read");
+        let point = ProgramPoint::at(&crate::kernel::intern_memory_ref(&current));
+        let read = KernelTerm::float_read(format, point, address.shared().clone());
+        for depth in [16, 64, 256, 1024] {
+            let mut sum = read.clone();
+            for _ in 0..depth {
+                sum =
+                    KernelTerm::float_binary(format, FloatBinaryOperator::Add, [sum.clone(), sum])
+                        .unwrap();
+            }
+            let comparison = KernelTerm::float_compare(
+                format,
+                ComparisonOperator::LessThan,
+                [sum.clone(), KernelTerm::float_negate(format, sum).unwrap()],
+            )
+            .unwrap();
+            let term = Term::Condition(StoredConditionTerm::from_root(comparison).unwrap());
+            let exports = KernelTermExport::float_export_count();
+            let machine_exports = KernelTermExport::machine_export_count();
+            for (state, expected) in [
+                (
+                    &current,
+                    vec![(address.clone(), format.load_kind().byte_width())],
+                ),
+                (&later, vec![]),
+            ] {
+                let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    current_memory_loads_in_term(&term, state)
+                });
+                assert_eq!(actual.unwrap(), expected);
+                assert!(
+                    work <= 8 * depth + 100,
+                    "{format:?} depth={depth} work={work}"
+                );
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            assert!(!read.has_cached_machine_leaf());
+        }
+    }
+}
